@@ -2,6 +2,7 @@
 import importlib.util
 import io
 import json
+import os
 import subprocess
 from pathlib import Path
 import tarfile
@@ -17,6 +18,44 @@ spec.loader.exec_module(build)
 
 
 class RootfsBuild(unittest.TestCase):
+    def test_native_hook_never_follows_linked_output_into_another_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            target = base / 'target'
+            for name in ('usr/lib', 'etc/k2-platform', 'usr/libexec/k2-platform'):
+                (target / name).mkdir(parents=True, exist_ok=True)
+            (target / 'etc/k2-platform/image-profile').write_text('system\n')
+            host = base / 'host'
+            (host / 'bin').mkdir(parents=True)
+            compiler = host / 'bin/arm-linux-gcc'
+            compiler.write_text('#!/bin/sh\ntouch "$HOST_DIR/compiler-called"\nexit 0\n')
+            compiler.chmod(0o755)
+            sentinel = base / 'preserved'
+            sentinel.write_bytes(b'preserved host fixture')
+            helper = target / 'usr/libexec/k2-platform/state-check'
+            for kind in ('symlink', 'hardlink'):
+                if kind == 'symlink':
+                    helper.symlink_to(sentinel)
+                else:
+                    os.link(sentinel, helper)
+                result = subprocess.run(['sh', str(ROOT / build.POST_BUILD), str(target)],
+                    env=dict(os.environ, HOST_DIR=str(host)))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((host / 'compiler-called').exists())
+                self.assertEqual(sentinel.read_bytes(), b'preserved host fixture')
+                helper.unlink()
+
+    def test_native_helper_is_recompiled_but_package_changes_cannot_reuse_the_target(self):
+        old = dict(schema=1, profile='system', source_sha256=build.SHA256,
+                   inputs={'rootfs/profiles/system/defconfig': 'unchanged'})
+        added = dict(old, inputs=dict(old['inputs'], **{build.STATE_CHECK_SOURCE: 'native-source'}))
+        self.assertTrue(build.reusable(old, added))
+        changed = dict(added, inputs=dict(added['inputs'], **{build.STATE_CHECK_SOURCE: 'new-source'}))
+        self.assertTrue(build.reusable(added, changed))
+        self.assertFalse(build.reusable(added, old))
+        changed['inputs']['rootfs/profiles/system/defconfig'] = 'changed-packages'
+        self.assertFalse(build.reusable(added, changed))
+
     def test_source_changes_during_build_cannot_publish_a_manifest(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -62,7 +101,7 @@ class RootfsBuild(unittest.TestCase):
     def test_export_rejects_cross_profile_payloads_and_private_account_material(self):
         system_files = dict.fromkeys(('usr/sbin/k2-platform-init', 'usr/bin/nano', 'usr/bin/less',
             'usr/bin/zip', 'usr/bin/unzip', 'usr/bin/curl', 'usr/bin/openssl',
-            'etc/ssl/certs/ca-certificates.crt'), b'synthetic executable or certificate')
+            'etc/ssl/certs/ca-certificates.crt', 'usr/libexec/k2-platform/state-check'), b'synthetic executable or certificate')
         system_files['etc/shadow'] = b'root:!:0:0:99999:7:::\nnobody:*:0:0:99999:7:::\n'
         system_files['etc/passwd'] = b'root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/false\n'
         with tempfile.TemporaryDirectory() as temporary:
@@ -76,6 +115,7 @@ class RootfsBuild(unittest.TestCase):
             export(system_files)
             build.check_profile_export(archive_path, 'system')
             for extra in ('usr/sbin/k2-minimal-trial', 'usr/sbin/k2-slotlog',
+                          'etc/private/root-password.sha512',
                           'etc/private/ssh_host_rsa_key', 'etc/dropbear/dropbear_ed25519_host_key'):
                 export(dict(system_files, **{extra: b'forbidden fixture'}))
                 with self.subTest(extra=extra), self.assertRaises(ValueError):

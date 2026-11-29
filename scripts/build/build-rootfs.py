@@ -58,6 +58,7 @@ BUSYBOX_FRAGMENT = 'rootfs/profiles/kernel-test/busybox.fragment'
 POST_BUILD = 'rootfs/hooks/post-build'
 LIBNL_HOOK = 'rootfs/hooks/libnl-no-rpath.py'
 DROPBEAR_OPTIONS = 'rootfs/configs/dropbear.localoptions.h'
+STATE_CHECK_SOURCE = 'rootfs/profiles/system/native/state-check.c'
 REQUIRED_APPLETS = {'CONFIG_BLOCKDEV=y', 'CONFIG_STAT=y', 'CONFIG_FEATURE_STAT_FORMAT=y', 'CONFIG_TIMEOUT=y'}
 SYSTEM_APPLETS = {'CONFIG_NTPD=y', 'CONFIG_MDEV=y', 'CONFIG_FEATURE_MDEV_CONF=y',
     'CONFIG_MODPROBE=y', 'CONFIG_DEPMOD=y', 'CONFIG_IP=y', 'CONFIG_IPADDR=y',
@@ -97,10 +98,14 @@ def reusable(saved, expected):
     fragment = 'rootfs/profiles/' + expected.get('profile', 'kernel-test') + '/busybox.fragment'
     if (fragment in old) != (fragment in new):
         return False
+    native = STATE_CHECK_SOURCE if expected.get('profile') == 'system' else None
+    if native in old and native not in new:
+        return False
     def immutable(values):
         # Cleanup is reapplied during finalization; a changed libnl hook clears
-        # that package below. Other package/profile inputs remain immutable.
-        return {k: v for k, v in values.items() if k not in ('scripts/build/build-rootfs.py', fragment, POST_BUILD, LIBNL_HOOK, DROPBEAR_OPTIONS) and not k.startswith(overlay)}
+        # that package below. The native helper is always recompiled. Other
+        # package/profile inputs remain immutable.
+        return {k: v for k, v in values.items() if k not in ('scripts/build/build-rootfs.py', fragment, POST_BUILD, LIBNL_HOOK, DROPBEAR_OPTIONS, native) and not k.startswith(overlay)}
     return immutable(old) == immutable(new)
 
 
@@ -140,14 +145,15 @@ def check_profile_export(path, profile):
             if any(any(part.startswith(forbidden) for part in name.split('/')) for name in entries):
                 raise ValueError('Diagnostic payload leaked into system rootfs')
             tools = ('usr/bin/nano', 'usr/bin/less', 'usr/bin/zip', 'usr/bin/unzip', 'usr/bin/curl',
-                     'usr/bin/openssl', 'etc/ssl/certs/ca-certificates.crt')
+                     'usr/bin/openssl', 'etc/ssl/certs/ca-certificates.crt',
+                     'usr/libexec/k2-platform/state-check')
             if any(name not in entries or not (entries[name].isfile() or entries[name].issym()) for name in tools):
                 raise ValueError('Base system lacks a required tool or CA bundle')
         elif 'usr/sbin/k2-platform-init' in entries:
             raise ValueError('Normal system startup leaked into diagnostic rootfs')
         for name, entry in entries.items():
             leaf = name.rsplit('/', 1)[-1]
-            if (leaf in ('authorized_keys', 'ssh_password_hash') or
+            if (leaf in ('authorized_keys', 'ssh_password_hash', 'root-password.sha512') or
                     (leaf.startswith('ssh_host_') and leaf.endswith('_key')) or
                     (leaf.startswith('dropbear_') and leaf.endswith('_host_key'))):
                 raise ValueError('Generic rootfs contains private SSH provisioning')
@@ -262,6 +268,8 @@ def build(args):
         subprocess.run(make + ['dropbear-dirclean'], env=env, check=True)
     subprocess.run(make + ['all'], env=env, check=True)
     check_arm(obj / 'target/usr/sbin/dropbear')
+    if profile == 'system':
+        check_arm(obj / 'target/usr/libexec/k2-platform/state-check')
     applets = REQUIRED_APPLETS | SYSTEM_APPLETS if profile == 'system' else REQUIRED_APPLETS
     busybox = set((obj / 'build/busybox-1.37.0/.config').read_text().splitlines())
     if not applets <= busybox:

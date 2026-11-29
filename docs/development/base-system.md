@@ -81,6 +81,10 @@ partition numbers, import a stock overlay or initialize an arbitrary shared
 directory. Keep credentials and imported radio firmware outside generic images
 and release artifacts.
 
+The platform-side [storage handoff contract](../architecture/platform-storage.md)
+defines the runtime mounts and read-only validator. Distribution activation and
+physical backing storage still require their own qualification.
+
 Full OS installation, component selection, application configuration, overall
 service composition and OTA packaging belong to the main distribution. The
 platform builder does not stage partitions or change boot selection.
@@ -88,7 +92,7 @@ platform builder does not stage partitions or change boot selection.
 ## Offline verification
 
 ```sh
-python3 -m unittest tests.rootfs.test_rootfs -v
+python3 -m unittest tests.rootfs.test_rootfs tests.rootfs.test_system_state tests.rootfs.test_system_storage -v
 python3 -m unittest discover -s tests -v
 ```
 

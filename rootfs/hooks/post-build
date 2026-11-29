@@ -12,3 +12,23 @@ for helper in "$target"/usr/lib/libstdc++.so.*-gdb.py; do
     [ -f "$helper" ] || exit 1
     rm -- "$helper"
 done
+
+if [ -f "$target/etc/k2-platform/image-profile" ] &&
+   [ "$(cat "$target/etc/k2-platform/image-profile")" = system ]; then
+    platform=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+    [ -n "${HOST_DIR:-}" ] || exit 1
+    for folder in "$target/usr/libexec" "$target/usr/libexec/k2-platform"; do
+        [ ! -L "$folder" ] || exit 1
+        mkdir -p "$folder"
+    done
+    helper="$target/usr/libexec/k2-platform/state-check"
+    [ ! -L "$helper" ] || exit 1
+    if [ -e "$helper" ]; then
+        [ -f "$helper" ] && [ "$(stat -c '%h' "$helper")" = 1 ] || exit 1
+    fi
+    "$HOST_DIR/bin/arm-linux-gcc" -static -O2 -std=c11 -Wall -Wextra -Werror \
+        "-ffile-prefix-map=$platform=." \
+        "$platform/rootfs/profiles/system/native/state-check.c" \
+        -o "$helper"
+    chmod 0755 "$helper"
+fi

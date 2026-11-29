@@ -11,6 +11,7 @@
 ## Architecture
 
 - [Repository layout and source ownership](architecture/repository-layout.md)
+- [Platform persistent-storage handoff](architecture/platform-storage.md)
 - [Boot-image memory layout](architecture/boot-layout.md)
 - [Reserved-slot log format](architecture/slot-log.md)
 
