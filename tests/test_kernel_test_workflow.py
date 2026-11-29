@@ -38,7 +38,7 @@ class WorkflowTests(unittest.TestCase):
         self.original['kernel_sha256']['bootB'] = hashlib.sha256(self.backup).hexdigest()
         (self.state / 'baseline.json').write_text(json.dumps(self.original))
         (self.package / 'qualification.json').write_text(json.dumps({'kernel_build': 'fixture-kernel'}))
-        self.environment = {'boot_partition': 'bootA', 'root_partition': 'rootfsA',
+        self.environment = {'boot_partition': 'bootA', 'root_partition': 'rootfsA', 'boot_normal': 'run stock_boot',
                             'boot_fastboot': 'fastboot', 'private_factory_value': 'must-not-enter-issue-zip'}
 
     def test_block_size_request_uses_native_size_t_with_64_bit_result(self):
@@ -222,6 +222,64 @@ class WorkflowTests(unittest.TestCase):
         self.last_writes.assert_not_called()
         self.assertTrue((self.state / 'bootB.backup').exists())
         self.assertFalse((self.state / 'restoration-verified').exists())
+
+    def test_pending_report_outputs_can_be_retried_without_following_symlinks(self):
+        self.staging()
+        sentinel = self.package / 'unrelated.txt'
+        sentinel.write_text('unchanged')
+        (self.package / '.report.json.pending').symlink_to(sentinel)
+        (self.package / '.issue.zip.pending').write_bytes(b'incomplete zip')
+        code, _, _ = self.report()
+        self.assertEqual(code, 1)
+        self.assertEqual(sentinel.read_text(), 'unchanged')
+        with zipfile.ZipFile(self.package / 'issue.zip') as archive:
+            self.assertIn('report.json', archive.namelist())
+        self.assertFalse((self.package / '.report.json.pending').exists())
+        self.assertFalse((self.package / '.issue.zip.pending').exists())
+        self.assertTrue((self.state / 'restoration-verified').exists())
+
+    def test_owned_unconsumed_request_routes_normal_boot_before_restoring(self):
+        self.staging()
+        (self.state / 'trial-requested').write_text('1')
+        engine = self.engine
+        observed = dict(self.environment, **engine.UPDATES)
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(engine, 'original_stock', return_value=(self.original, self.original)))
+            stack.enter_context(mock.patch.object(engine, 'environment', side_effect=[observed, dict(observed, boot_fastboot='run boot_normal')]))
+            sets = stack.enter_context(mock.patch.object(engine, 'set_environment'))
+            writes = stack.enter_context(mock.patch.object(engine, 'write_b'))
+            stack.enter_context(mock.patch.object(engine, 'FLAG'))
+            engine.FLAG.read_text.return_value = '0x5f'
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            self.assertEqual(engine.report(self.package, self.state), 1)
+        sets.assert_called_once_with({'boot_fastboot': 'run boot_normal'})
+        writes.assert_not_called()
+        self.assertTrue((self.state / 'bootB.backup').exists())
+        self.assertTrue((self.state / 'cancellation-requested').exists())
+        self.assertFalse((self.state / 'restoration-verified').exists())
+        code, _, _ = self.report()
+        self.assertEqual(code, 1)  # Cancelled is not a compatibility pass.
+        result = json.loads((self.package / 'report.json').read_text())
+        self.assertEqual(result['status'], 'cancelled')
+        self.assertEqual(result['kernel_checks_status'], 'not run')
+        self.assertTrue((self.state / 'restoration-verified').exists())
+        self.assertFalse((self.state / 'bootB.backup').exists())
+
+    def test_original_stock_accepts_only_this_runs_unconsumed_request(self):
+        self.original.update(root='rootfsA', kernel='fixture-stock')
+        (self.state / 'baseline.json').write_text(json.dumps(self.original))
+        (self.state / 'trial-requested').write_text('1')
+        engine = self.engine
+        with mock.patch.object(engine.baseline, 'capture', return_value=self.original), mock.patch.object(engine, 'idle'), mock.patch.object(engine, 'FLAG'):
+            engine.FLAG.read_text.return_value = '0x5f'
+            self.assertEqual(engine.original_stock(self.state), (self.original, self.original))
+            (self.state / 'trial-requested').unlink()
+            with self.assertRaises(ValueError):
+                engine.original_stock(self.state)
+            (self.state / 'trial-requested').write_text('1')
+            with mock.patch.object(engine.baseline, 'capture', return_value=dict(self.original, boot_id='another-boot')):
+                with self.assertRaises(ValueError):
+                    engine.original_stock(self.state)
 
     def test_corrupted_backup_refuses_all_partition_writes(self):
         self.staging()

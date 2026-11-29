@@ -93,3 +93,9 @@ A supervised development-only [operator stage](../docs/peripheral-diagnostics.md
 Qualified supervised bundles set `recovery_wait_seconds` to `390` in `release.json`; normal bundles use `180`. The warning and consent receipt record that limit. The kernel attempts return as soon as all checks finish, while retaining the independent 90-second normal or 300-second supervised deadline.
 
 For the tested Plus peripheral diagnostic profile, normal return is qualified with the explicit `build-kernel.py --watchdog-first-restart-probe` option. See the [reset-method controls and ordering](../docs/watchdog-restart.md#restart-handler-ordering) and [hardware scope](../docs/kernel-validation.md#watchdog-first-normal-restart). Setup-only bundles remain unchanged; this qualification does not extend to other models or the standard firmware profile.
+
+## Interrupted setup or reporting
+
+Report retries discard incomplete temporary report/ZIP outputs and preserve the saved trial assessment while restoration is pending. Keep the private state directory and backups intact until restoration is verified.
+
+If the original boot is still running with this run's one-time request armed, reporting verifies the saved normal boot command and routes that request to normal stock startup. Only after the tool confirms that route, reboot or power-cycle, reconnect and run `--report` again to finish restoration. The result is cancelled, not a compatibility pass. An unowned request or unexpected boot environment blocks this path. This cancellation path has offline regression coverage; live cancellation needs separate qualification.

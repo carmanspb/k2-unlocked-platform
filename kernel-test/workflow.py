@@ -206,7 +206,10 @@ def original_stock(state):
     require(current['serial_number'] == original['serial_number'] and current['root'] == original['root'] and
             current['kernel'] == original['kernel'], 'Reconnect to this run\'s original stock firmware first')
     require(current['kernel_sha256'].get('bootA') == original['kernel_sha256']['bootA'], 'Original kernel A changed')
-    require(FLAG.read_text().strip() == '0x0', 'One-shot request has not cleared')
+    request = FLAG.read_text().strip()
+    owned_unconsumed = (request == '0x5f' and current['boot_id'] == original['boot_id'] and
+                        (state / 'trial-requested').is_file())
+    require(request == '0x0' or owned_unconsumed, 'One-shot request has not cleared')
     idle()
     return original, current
 
@@ -273,6 +276,24 @@ def report(package, state, manual_recovery=False):
         observed = environment()
         require(all(value == env.get(key) for key, value in observed.items() if key not in UPDATES) and
                 all(key in observed for key in env if key not in UPDATES), 'Unrelated boot environment change; retain backups')
+        if current['boot_id'] == original['boot_id'] and FLAG.read_text().strip() == '0x5f':
+            # The stock flag interface cannot clear a request. Route its consumption
+            # through the original normal boot, without loading the staged candidate.
+            require((state / 'trial-requested').is_file() and bool(env.get('boot_normal')),
+                    'Cannot cancel an unowned request or missing normal boot command')
+            route = 'run boot_normal'
+            require(all(observed.get(key) == value for key, value in UPDATES.items() if key != 'boot_fastboot') and
+                    observed.get('boot_fastboot') in (UPDATES['boot_fastboot'], route),
+                    'Unexpected trial handlers; retain backups')
+            if not (state / 'cancellation-requested').exists():
+                stage_marker(state, 'cancellation-requested')
+            set_environment({'boot_fastboot': route})
+            require(environment() == dict(observed, boot_fastboot=route), 'Cancellation route readback failed')
+            if not (state / 'cancellation-routed').exists():
+                stage_marker(state, 'cancellation-routed')
+            print('Trial cancellation pending: one-time request now routes to the original normal boot.')
+            print('Reboot or power-cycle, reconnect to stock, then run --report to finish restoration.')
+            return 1
         assessment = state / 'trial-assessment.json'
         if assessment.exists():
             saved = read_json(assessment)
@@ -327,6 +348,9 @@ def report(package, state, manual_recovery=False):
         result['status'] = 'passed' if all(result['checks'].values()) else 'inconclusive'
         if not result['checks']['outside_log_window_unchanged'] or (result['checks']['final_record'] and not result['checks']['no_kernel_fault_observed']):
             result['status'] = 'failed'
+        if (state / 'cancellation-routed').exists():
+            result['status'] = 'cancelled'
+            result['kernel_checks_status'] = 'not run'
     elif (state / 'blocked.json').exists():
         result['status'] = 'blocked'
         result['preflight'] = read_json(state / 'blocked.json')
@@ -343,10 +367,15 @@ def finish_report(package, state, result, manual_recovery):
         result['status'] = 'failed'
         result['issues'] = ['Automatic return did not restore SSH; a manual power cycle was required.']
     pending = package / '.report.json.pending'
+    if pending.exists() or pending.is_symlink():
+        pending.unlink()
     baseline.save(pending, result)
     os.replace(pending, package / 'report.json')
     if result['status'] not in ('passed', 'cancelled'):
-        with zipfile.ZipFile(package / '.issue.zip.pending', 'x', compression=zipfile.ZIP_DEFLATED) as archive:
+        pending_zip = package / '.issue.zip.pending'
+        if pending_zip.exists() or pending_zip.is_symlink():
+            pending_zip.unlink()
+        with zipfile.ZipFile(pending_zip, 'x', compression=zipfile.ZIP_DEFLATED) as archive:
             archive.write(package / 'report.json', 'report.json')
             # Explicit files only: private backups/environment are never issue attachments.
             for name in ('baseline.json', 'consent.json', 'early.log', 'final.log', 'blocked.json', 'manual-recovery.json'):
