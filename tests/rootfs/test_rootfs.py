@@ -17,6 +17,84 @@ spec.loader.exec_module(build)
 
 
 class RootfsBuild(unittest.TestCase):
+    def test_source_changes_during_build_cannot_publish_a_manifest(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = root / 'archive'; archive.write_bytes(b'fixture')
+            output = root / 'output'
+            obj = output / 'build'
+            (obj / 'build/busybox-1.37.0').mkdir(parents=True)
+            (obj / 'build/busybox-1.37.0/.config').write_text('\n'.join(build.REQUIRED_APPLETS))
+            (obj / '.config').write_text((ROOT / 'rootfs/profiles/kernel-test/defconfig').read_text())
+            original = build.inputs()
+            (output / '.k2-rootfs.json').write_text(json.dumps(dict(
+                schema=1, profile='kernel-test', source_sha256=build.SHA256, inputs=original)))
+            (output / 'artifacts').mkdir()
+            manifest = output / 'artifacts/manifest.json'
+            manifest.write_text('previous publication')
+            changed = dict(original, **{'scripts/build/build-rootfs.py': 'changed-during-build'})
+            real_digest = build.digest
+            with mock.patch.object(build, 'inputs', side_effect=(original, changed)), \
+                    mock.patch.object(build, 'digest', side_effect=lambda p: build.SHA256 if p == archive else real_digest(p)), \
+                    mock.patch.object(build.subprocess, 'run'), \
+                    mock.patch.object(build, 'check_arm'), mock.patch.object(build, 'check_export'), \
+                    mock.patch.object(build, 'check_profile_export'), \
+                    self.assertRaisesRegex(ValueError, 'sources changed during the build'):
+                build.build(SimpleNamespace(archive=archive, output=output, downloads=root/'dl', reuse=True, jobs=2))
+            self.assertFalse(manifest.exists())
+            self.assertFalse((output / 'artifacts/rootfs.tar').exists())
+
+    def test_both_profiles_resolve_distinct_overlays_and_system_tools(self):
+        diagnostic = (ROOT / 'rootfs/profiles/kernel-test/defconfig').read_text()
+        system = (ROOT / 'rootfs/profiles/system/defconfig').read_text()
+        build.check_config(system, 'system')
+        for text, profile in ((diagnostic, 'system'), (system, 'kernel-test')):
+            with self.subTest(profile=profile), self.assertRaises(ValueError):
+                build.check_config(text, profile)
+        with self.assertRaises(ValueError):
+            build.check_config(system.replace('BR2_PACKAGE_CA_CERTIFICATES=y', ''), 'system')
+        with self.assertRaises(ValueError):
+            build.check_config(system + '\nBR2_PACKAGE_SUDO=y\n', 'system')
+        build.check_busybox_fragment((ROOT / 'rootfs/profiles/system/busybox.fragment').read_text(), 'system')
+        with self.assertRaises(ValueError):
+            build.check_busybox_fragment((ROOT / 'rootfs/profiles/system/busybox.fragment').read_text())
+
+    def test_export_rejects_cross_profile_payloads_and_private_account_material(self):
+        system_files = dict.fromkeys(('usr/sbin/k2-platform-init', 'usr/bin/nano', 'usr/bin/less',
+            'usr/bin/zip', 'usr/bin/unzip', 'usr/bin/curl', 'usr/bin/openssl',
+            'etc/ssl/certs/ca-certificates.crt'), b'synthetic executable or certificate')
+        system_files['etc/shadow'] = b'root:!:0:0:99999:7:::\nnobody:*:0:0:99999:7:::\n'
+        system_files['etc/passwd'] = b'root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/false\n'
+        with tempfile.TemporaryDirectory() as temporary:
+            archive_path = Path(temporary) / 'rootfs.tar'
+            def export(files):
+                with tarfile.open(archive_path, 'w') as archive:
+                    for name, data in files.items():
+                        entry = tarfile.TarInfo('./' + name)
+                        entry.size = len(data)
+                        archive.addfile(entry, io.BytesIO(data))
+            export(system_files)
+            build.check_profile_export(archive_path, 'system')
+            for extra in ('usr/sbin/k2-minimal-trial', 'usr/sbin/k2-slotlog',
+                          'etc/private/ssh_host_rsa_key', 'etc/dropbear/dropbear_ed25519_host_key'):
+                export(dict(system_files, **{extra: b'forbidden fixture'}))
+                with self.subTest(extra=extra), self.assertRaises(ValueError):
+                    build.check_profile_export(archive_path, 'system')
+            export(dict(system_files, **{'etc/shadow': b'root::0:0:99999:7:::\n'}))
+            with self.assertRaises(ValueError):
+                build.check_profile_export(archive_path, 'system')
+            export(dict(system_files, **{'etc/shadow': b'root:!:0:0:99999:7:::\nservice:$6$fixture:0:0:99999:7:::\n'}))
+            with self.assertRaises(ValueError):
+                build.check_profile_export(archive_path, 'system')
+            export(dict(system_files, **{'etc/passwd': system_files['etc/passwd'].replace(b'/bin/false', b'/bin/sh')}))
+            with self.assertRaises(ValueError):
+                build.check_profile_export(archive_path, 'system')
+            export({'usr/sbin/k2-minimal-init': b'fixture', 'etc/shadow': system_files['etc/shadow'],
+                    'etc/passwd': system_files['etc/passwd']})
+            build.check_profile_export(archive_path, 'kernel-test')
+            with self.assertRaises(ValueError):
+                build.check_profile_export(archive_path, 'system')
+
     def test_profile_inputs_exclude_other_profiles_but_keep_shared_package_hooks(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

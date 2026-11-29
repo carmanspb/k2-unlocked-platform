@@ -13,6 +13,7 @@ distribution and produces installation/update images.
 | `rootfs/configs/` | Shared package configuration. |
 | `rootfs/profiles/` | Separate userspace profile configurations and overlays. |
 | `rootfs/profiles/kernel-test/overlay/` | Restricted diagnostic startup, with paths relative to target `/`. |
+| `rootfs/profiles/system/overlay/` | Normal base-system startup, with paths relative to target `/`. |
 | `rootfs/hooks/` | Build-host cleanup and package configuration hooks. These are not printer commands. |
 | `scripts/build/` | Kernel and base-rootfs builders and source preparation. |
 | `scripts/assemble/` | Platform image preparation and private provisioning inputs. These commands do not install images. |

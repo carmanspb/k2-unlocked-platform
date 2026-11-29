@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Platform startup only; the distribution owns application service composition.
+::sysinit:/usr/sbin/k2-platform-init start
+::shutdown:/usr/sbin/k2-platform-init stop
+::shutdown:/bin/umount -a -r

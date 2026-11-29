@@ -2,6 +2,8 @@
 
 - `profiles/kernel-test/` owns the restricted diagnostic defconfig, BusyBox
   fragment and overlay. Overlay paths are relative to the target `/`.
+- `profiles/system/` owns the independent base-system defconfig, BusyBox fragment
+  and normal startup overlay. See the [base-system guide](../docs/development/base-system.md).
 - `configs/` holds shared package configuration, including Dropbear options.
 - `hooks/` contains build-host finalization and package configuration hooks.
 - `Config.in`, `external.desc` and `external.mk` define the Buildroot external tree.
