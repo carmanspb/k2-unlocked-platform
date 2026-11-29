@@ -1,0 +1,37 @@
+WARNING — KERNEL AND ROOTFS COMPATIBILITY CHECK
+
+Run this check at your own risk. A kernel, driver, storage or power fault can
+cause data loss, an unresponsive printer or hardware damage. RECOVERY IS NOT
+GUARANTEED. Read the recovery guide carefully: {recovery_url}
+
+This tool backs up and independently verifies BOTH inactive payloads before
+staging a new kernel and read-only rootfs. It uses the qualified one-time boot
+route, preserves the original/default pair and never changes normal slot
+selection or partition geometry. Stock's shared overlay, account, calibration
+and network files are not mounted by the trial. Runtime changes stay in RAM.
+The printer must be ready and idle with zero heater targets. This check does
+not command movement, probing, extrusion, heating or printing.
+
+Backup and verification can take several minutes before a boot is requested.
+The trial attempts bounded log capture and an automatic restart to the original
+firmware. A crash before userspace or a failed restart can require a power cycle.
+After the one-time request message and SSH disconnection, wait {reconnect_wait},
+then reconnect over SSH and run ./kernel-test --report. If SSH
+is still unavailable, power-cycle, reconnect, then run ./kernel-test --report
+--manual-recovery. Do not rerun setup or delete this folder while recovery is
+pending. An unconsumed one-time request is first routed to original stock; the
+tool may ask for another power cycle before restoring both inactive payloads.
+
+The report records acceptance for this serial number and MAC address. Review
+them before sharing. No Wi-Fi passwords, Creality account details/tokens, SSH
+credentials or other personal account information are collected in the report.
+Recovery backups and boot-environment snapshots are never issue attachments.
+Failed checks retain bounded logs privately for review; the issue ZIP contains
+the concise report. Backups remain until restoration and stock checks pass.
+
+Printer: {model}
+Serial number: {serial_number}
+MAC address: {mac_address}
+Candidate kernel: {kernel_build}
+
+To authorize this check on this machine, type I ACCEPT THE RISKS.

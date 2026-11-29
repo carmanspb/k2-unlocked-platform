@@ -1,0 +1,33 @@
+WARNING — INACTIVE-SLOT RECOVERY CONTROL
+
+Run this check at your own risk. Storage faults, power loss or a software error
+can cause data loss or an unbootable printer. RECOVERY IS NOT GUARANTEED.
+Read the recovery guide carefully: {recovery_url}
+
+The printer stays on its installed firmware. This check does not boot a new
+kernel, change boot selection, restart services, move the printer or activate
+heaters. It requires ready/idle state and zero heater targets before writes.
+
+After acceptance, the tool backs up and independently verifies BOTH inactive
+payloads. It stages a different rootfs as data in the inactive rootfs partition,
+then restores and verifies both complete originals. The original/default pair,
+factory partition table and shared user/account/calibration storage stay intact.
+Accepting this warning cannot override failed preflight checks.
+
+Keep this folder and its private backups until recovery is verified. If the
+command fails or SSH disconnects, reconnect to stock and run ./kernel-test --report.
+If stock does not return, follow the recovery guide; a power cycle may help,
+but additional equipment or service may be needed. Do not rerun setup over a
+pending recovery folder.
+
+Reports include this printer's serial number and MAC address. Review them before
+sharing. No Wi-Fi passwords, Creality account details/tokens, SSH credentials or
+other personal account information are collected. Private recovery backups are
+never included in an issue ZIP. Failed restoration retains its backups.
+
+Printer: {model}
+Serial number: {serial_number}
+MAC address: {mac_address}
+Installed kernel: {kernel_build}
+
+To authorize this storage check on this machine, type I ACCEPT THE RISKS.

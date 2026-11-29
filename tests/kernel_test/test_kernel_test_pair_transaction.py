@@ -1,0 +1,232 @@
+"""Interrupted pair staging/restoration with disposable files, never block nodes."""
+import hashlib
+import contextlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def load(name, filename):
+    spec = importlib.util.spec_from_file_location(name, ROOT / 'tools/kernel-test/runtime' / filename)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class PairFixture:
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.state = self.root / 'state'
+        self.state.mkdir(mode=0o700)
+        self.storage = load('transaction_storage', 'pair_storage.py')
+        with mock.patch.dict(sys.modules, pair_storage=self.storage):
+            self.tx = load('pair_transaction_test', 'pair_transaction.py')
+        self.normal = 'A'
+        self.files, self.original, self.writes = {}, {}, []
+        payloads = {name: (minor, self.storage.CHUNK * (2 if name.startswith('boot') else 4))
+                    for name, (minor, size) in self.storage.PAYLOADS.items()}
+        patch = mock.patch.object(self.storage, 'PAYLOADS', payloads)
+        patch.start()
+        self.addCleanup(patch.stop)
+        for index, (name, (_, size)) in enumerate(payloads.items()):
+            self.original[name] = bytes([index + 10]) * size
+            self.files[name] = self.root / name
+            self.files[name].write_bytes(self.original[name])
+            self.files[name].chmod(0o600)
+        def open_payload(name, normal_slot=None):
+            if normal_slot is not None:
+                self.assertIn(name, self.storage.pair(normal_slot))
+                self.writes.append(name)
+            return os.open(self.files[name], os.O_RDONLY if normal_slot is None else os.O_RDWR)
+        patch = mock.patch.object(self.storage, 'block_open', side_effect=open_payload)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def guard(self):
+        return {'normal_slot': self.normal, 'serial_number': '00000000000001',
+                'layout_sha256': '0' * 64, 'payload_sha256': self.tx.inventory_hashes()}
+
+    def candidates(self):
+        result = {}
+        for name in self.storage.pair(self.normal):
+            size = self.storage.PAYLOADS[name][1] if name.startswith('boot') else self.storage.CHUNK + 19
+            path = self.root / (name + '.candidate')
+            path.write_bytes(b'c' * size)
+            path.chmod(0o600)
+            result[name] = {'path': path, 'size': size, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+        return result
+
+    def assert_originals(self):
+        for name in self.original:
+            self.assertEqual(self.files[name].read_bytes(), self.original[name], name)
+
+    def run_cycle(self):
+        self.tx.prepare(self.state, self.guard)
+        candidates = self.candidates()
+        self.tx.stage(self.state, self.guard, candidates)
+        self.assertTrue((self.state / 'pair-stage-verified.json').is_file())
+        for name, candidate in candidates.items():
+            staged = self.files[name].read_bytes()
+            self.assertEqual(staged[:candidate['size']], candidate['path'].read_bytes())
+            self.assertEqual(staged[candidate['size']:], self.original[name][candidate['size']:])
+        self.tx.restore(self.state, self.guard)
+        self.assert_originals()
+        self.assertTrue((self.state / 'pair-backup/verified.json').is_file())
+        self.assertTrue((self.state / 'pair-restore-verified.json').is_file())
+        self.assertEqual(set(self.writes), set(self.storage.pair(self.normal)))
+        before = list(self.writes)
+        self.tx.restore(self.state, self.guard)
+        self.assertEqual(self.writes, before, 'Already verified restoration must not rewrite the pair')
+        self.assertNotIn(str(self.root), (self.state / 'pair-stage-intent.json').read_text())
+
+
+
+class PairTransaction(PairFixture, unittest.TestCase):
+    def test_interrupted_journal_write_does_not_publish_partial_json(self):
+        real_fdopen = os.fdopen
+        @contextlib.contextmanager
+        def interrupted(descriptor, mode):
+            with real_fdopen(descriptor, mode) as stream:
+                class PartialWriter:
+                    def write(self, data):
+                        stream.write(data[:1])
+                        stream.flush()
+                        raise OSError('simulated interrupted journal write')
+                yield PartialWriter()
+        with mock.patch.object(self.tx.os, 'fdopen', side_effect=interrupted), self.assertRaises(OSError):
+            self.tx.save(self.state, 'paired-assessment.json', {'checks': {'complete': True}})
+        self.assertFalse((self.state / 'paired-assessment.json').exists())
+        self.tx.save(self.state, 'paired-assessment.json', {'checks': {'complete': True}})
+        self.assertEqual(self.tx.load(self.state, 'paired-assessment.json'), {'checks': {'complete': True}})
+
+    def test_atomic_journal_preserves_existing_final_and_refuses_unsafe_pending(self):
+        self.tx.save(self.state, 'existing.json', {'original': True})
+        with self.assertRaises(FileExistsError):
+            self.tx.save(self.state, 'existing.json', {'replacement': True})
+        self.assertEqual(self.tx.load(self.state, 'existing.json'), {'original': True})
+        other = self.root / 'unrelated'
+        other.write_bytes(b'preserve')
+        (self.state / '.kernel-test-assessment.json.pending').symlink_to(other)
+        with self.assertRaises(ValueError):
+            self.tx.save(self.state, 'assessment.json', {'complete': True})
+        self.assertEqual(other.read_bytes(), b'preserve')
+        self.assertFalse((self.state / 'assessment.json').exists())
+
+    def test_complete_cycle_preserves_default_a_and_original_tail(self):
+        self.run_cycle()
+
+    def test_complete_cycle_discovers_a_when_default_is_b(self):
+        self.normal = 'B'
+        self.run_cycle()
+
+    def fail_second_chunk(self, name):
+        original_write = os.pwrite
+        inode = self.files[name].stat().st_ino
+        def write(descriptor, data, offset):
+            if os.fstat(descriptor).st_ino == inode and offset >= self.storage.CHUNK:
+                raise OSError('Simulated power loss during rootfs write')
+            return original_write(descriptor, data, offset)
+        return mock.patch.object(self.tx.os, 'pwrite', side_effect=write)
+
+    def test_interrupted_rootfs_stage_restores_both_and_retains_backups(self):
+        self.tx.prepare(self.state, self.guard)
+        with self.fail_second_chunk('rootfsB'), self.assertRaises(OSError):
+            self.tx.stage(self.state, self.guard, self.candidates())
+        self.assertFalse((self.state / 'pair-stage-verified.json').exists())
+        self.assertTrue((self.state / 'pair-write-rootfsB.json').is_file())
+        with self.assertRaises(ValueError):
+            self.tx.stage(self.state, self.guard, self.candidates())
+        self.tx.restore(self.state, self.guard)
+        self.assert_originals()
+        self.assertTrue((self.state / 'pair-backup/rootfsB.backup').exists())
+
+    def test_interrupted_restore_can_be_retried_from_the_same_backups(self):
+        self.tx.prepare(self.state, self.guard)
+        self.tx.stage(self.state, self.guard, self.candidates())
+        with self.fail_second_chunk('rootfsB'), self.assertRaises(OSError):
+            self.tx.restore(self.state, self.guard)
+        self.assertFalse((self.state / 'pair-restore-verified.json').exists())
+        self.assertTrue((self.state / 'pair-restore-intent.json').exists())
+        self.tx.restore(self.state, self.guard)
+        self.assert_originals()
+
+    def test_corrupt_second_backup_blocks_all_restore_writes(self):
+        self.tx.prepare(self.state, self.guard)
+        self.tx.stage(self.state, self.guard, self.candidates())
+        (self.state / 'pair-backup/rootfsB.backup').write_bytes(b'corrupt')
+        self.writes.clear()
+        with self.assertRaises(ValueError):
+            self.tx.restore(self.state, self.guard)
+        self.assertEqual(self.writes, [])
+        self.assertFalse((self.state / 'pair-restore-intent.json').exists())
+        self.assertTrue((self.state / 'pair-backup/bootB.backup').exists())
+
+    def test_guard_change_between_writes_stops_before_second_target(self):
+        self.tx.prepare(self.state, self.guard)
+        def guarded():
+            if self.writes:
+                raise ValueError('Inactive rootfs mounted or heater target became nonzero')
+            return self.guard()
+        with self.assertRaisesRegex(ValueError, 'mounted or heater'):
+            self.tx.stage(self.state, guarded, self.candidates())
+        self.assertEqual(self.writes, ['bootB'])
+        self.assertEqual(self.files['rootfsB'].read_bytes(), self.original['rootfsB'])
+        self.tx.restore(self.state, self.guard)
+        self.assert_originals()
+
+    def test_changed_identity_or_original_root_blocks_staging_or_recovery(self):
+        self.tx.prepare(self.state, self.guard)
+        with self.assertRaises(ValueError):
+            self.tx.stage(self.state, lambda: dict(self.guard(), serial_number='00000000000002'), self.candidates())
+        self.assertEqual(self.writes, [])
+        self.tx.stage(self.state, self.guard, self.candidates())
+        self.files['rootfsA'].write_bytes(b'changed by an external fixture actor')
+        self.writes.clear()
+        with self.assertRaises(ValueError):
+            self.tx.restore(self.state, self.guard)
+        self.assertEqual(self.writes, [])
+        self.assertTrue((self.state / 'pair-backup/rootfsB.backup').exists())
+
+    def test_late_inactive_change_prevents_verified_restore_marker(self):
+        self.tx.prepare(self.state, self.guard)
+        self.tx.stage(self.state, self.guard, self.candidates())
+        changed = []
+        def interfered():
+            if len(self.writes) == 4 and not changed:
+                with self.files['rootfsB'].open('r+b') as stream:
+                    stream.write(b'x')
+                changed.append(True)
+            return self.guard()
+        with self.assertRaisesRegex(ValueError, 'Payload changed'):
+            self.tx.restore(self.state, interfered)
+        self.assertFalse((self.state / 'pair-restore-verified.json').exists())
+        self.assertTrue((self.state / 'pair-backup/rootfsB.backup').exists())
+        self.tx.restore(self.state, self.guard)
+        self.assert_originals()
+
+    def test_inactive_change_after_backup_blocks_staging_without_write_intent(self):
+        self.tx.prepare(self.state, self.guard)
+        self.files['rootfsB'].write_bytes(b'x' * self.storage.PAYLOADS['rootfsB'][1])
+        with self.assertRaisesRegex(ValueError, 'Payload changed before staging'):
+            self.tx.stage(self.state, self.guard, self.candidates())
+        self.assertEqual(self.writes, [])
+        self.assertFalse((self.state / 'pair-stage-intent.json').exists())
+
+    def test_second_candidate_checksum_failure_prevents_first_device_write(self):
+        self.tx.prepare(self.state, self.guard)
+        candidates = self.candidates()
+        candidates['rootfsB']['sha256'] = 'f' * 64
+        with self.assertRaises(ValueError):
+            self.tx.stage(self.state, self.guard, candidates)
+        self.assertEqual(self.writes, [])
+        self.assertFalse((self.state / 'pair-stage-intent.json').exists())
+        self.assert_originals()

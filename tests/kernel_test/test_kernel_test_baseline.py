@@ -1,0 +1,180 @@
+"""Baseline privacy, missing evidence and comparison semantics."""
+import importlib.util
+from pathlib import Path
+import unittest
+import struct
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location('baseline_test', ROOT / 'tools/kernel-test/runtime/baseline.py')
+baseline = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(baseline)
+
+
+class StockFixture:
+    def __init__(self):
+        self.reads = []
+        self.commands = []
+
+    def read(self, path, limit=4096, binary=False):
+        self.reads.append(path)
+        values = {'/proc/device-tree/model': 'Fixture printer',
+                  '/proc/device-tree/compatible': b'fixture,board\0',
+                  '/proc/sys/kernel/osrelease': 'fixture-kernel',
+                  '/proc/sys/kernel/random/boot_id': 'fixture-boot',
+                  '/sys/devices/system/cpu/online': '0-1',
+                  '/sys/devices/system/clocksource/clocksource0/current_clocksource': 'arch_sys_counter',
+                  '/proc/cmdline': 'console=fixture root=/dev/mmcblk0p6 secret=must-not-be-retained'}
+        return values[path]
+
+    def command(self, args):
+        self.commands.append(args)
+        return '00000000000001' if args[-1] == 'sn' else 'fixture-value'
+
+    def paths(self, pattern):
+        return []
+
+    def sha256(self, path):
+        return 'a' * 64
+
+
+class BaselineTests(unittest.TestCase):
+    def regulatory(self, global_country='00', firmware='CN (CN/38)'):
+        stock = StockFixture()
+        original = stock.command
+        def command(args):
+            if args == ['iw', 'reg', 'get']:
+                return 'global\ncountry ' + global_country + ': DFS-UNSET\nSSID=must-not-be-retained'
+            if args == ['wl', '-i', 'wlan0', 'country']:
+                if firmware is None:
+                    raise FileNotFoundError()
+                return firmware
+            return original(args)
+        stock.command = command
+        return baseline.capture(stock, include_regulatory=True)
+
+    def test_active_firmware_country_is_selected_without_user_confirmation(self):
+        report = self.regulatory()
+        self.assertEqual(report['wifi_regulatory']['selected'],
+                         {'country': 'CN', 'ccode': 'CN', 'revision': 38, 'source': 'stock-wl-country'})
+        self.assertEqual(report['wifi_regulatory']['kernel']['global_country'], '00')
+        self.assertNotIn('must-not-be-retained', str(report))
+        self.assertFalse(report['errors'])
+
+    def test_firmware_country_name_suffix_is_discarded(self):
+        report = self.regulatory(firmware='CN (CN/38) CHINA')
+        self.assertEqual(report['wifi_regulatory']['selected']['country'], 'CN')
+        self.assertEqual(report['wifi_regulatory']['selected']['revision'], 38)
+        self.assertNotIn('CHINA', str(report))
+
+    def test_conflicting_concrete_countries_are_not_selected(self):
+        report = self.regulatory(global_country='US')
+        self.assertEqual(report['wifi_regulatory']['status'], 'conflicting')
+        self.assertIsNone(report['wifi_regulatory']['selected'])
+
+    def test_global_country_is_used_when_firmware_getter_is_unavailable(self):
+        selected = self.regulatory(global_country='DE', firmware=None)['wifi_regulatory']['selected']
+        self.assertEqual(selected['country'], 'DE')
+        self.assertEqual(selected['source'], 'stock-iw-global')
+
+    def test_world_only_snapshot_does_not_guess_a_country(self):
+        report = self.regulatory(firmware=None)
+        self.assertEqual(report['wifi_regulatory']['status'], 'unavailable')
+        self.assertIsNone(report['wifi_regulatory']['selected'])
+        self.assertFalse(report['errors'])
+
+    def test_regulatory_observation_is_not_a_hardware_identity_invariant(self):
+        before = self.regulatory()
+        after = dict(before)
+        after.pop('wifi_regulatory')
+        self.assertEqual(baseline.compare(before, after)['status'], 'passed')
+
+    def test_partition_baseline_records_starts_and_labels_without_raw_uevent(self):
+        stock = StockFixture()
+        read = stock.read
+        values = {'partition': '7', 'start': '700000', 'size': '614400', 'ro': '0',
+                  'dev': '179:7', 'uevent': 'PARTNAME=rootfsB\nPARTUUID=must-not-be-retained\n'}
+        stock.paths = lambda pattern: [Path('/sys/class/block/mmcblk0p7')] if pattern == '/sys/class/block/mmcblk0p*' else []
+        stock.read = lambda path, *args, **kwargs: values[Path(path).name] if path.startswith('/sys/class/block/') else read(path, *args, **kwargs)
+        result = baseline.capture(stock)
+        self.assertFalse(result['errors'])
+        self.assertEqual(result['schema'], 2)
+        self.assertEqual(result['partitions']['mmcblk0p7'], dict(
+            (key, value) for key, value in dict(values, label='rootfsB').items() if key != 'uevent'))
+        self.assertNotIn('must-not-be-retained', str(result))
+        values['uevent'] += 'PARTNAME=bootA\n'
+        self.assertIn('partitions.mmcblk0p7.label', baseline.capture(stock)['errors'])
+
+    def test_allowlist_does_not_retain_commandline_or_read_account_files(self):
+        stock = StockFixture()
+        report = baseline.capture(stock)
+        self.assertEqual(report['errors'], [])
+        self.assertEqual(report['root'], '/dev/mmcblk0p6')
+        self.assertNotIn('must-not-be-retained', str(report))
+        self.assertFalse(any('UDISK' in name or '/etc/' in name for name in stock.reads))
+        self.assertEqual(stock.commands[0], ['/usr/bin/get_sn_mac.sh', 'sn'])
+        self.assertNotIn(['/usr/bin/get_sn_mac.sh', 'mac'], stock.commands)
+
+    def test_older_baseline_schema_cannot_verify_new_geometry_capture(self):
+        current = baseline.capture(StockFixture())
+        result = baseline.compare(dict(current, schema=1), current)
+        self.assertEqual(result['status'], 'failed')
+        self.assertIn('baseline_schema', result['changed_fields'])
+
+    def test_missing_stock_field_cannot_pass(self):
+        report = baseline.capture(StockFixture())
+        report['errors'].append('kernel_sha256.bootA')
+        self.assertEqual(baseline.compare(report, report)['status'], 'inconclusive')
+
+    def test_identity_or_slot_change_fails_but_boot_id_and_time_do_not(self):
+        before = baseline.capture(StockFixture())
+        after = dict(before, boot_id='another-boot', captured_at_utc='later')
+        self.assertEqual(baseline.compare(before, after)['status'], 'passed')
+        after['serial_number'] = '00000000000002'
+        self.assertEqual(baseline.compare(before, after)['status'], 'failed')
+
+    def test_missing_root_is_recorded_as_unavailable(self):
+        stock = StockFixture()
+        read = stock.read
+        stock.read = lambda name, *args, **kwargs: 'no-root-here' if name == '/proc/cmdline' else read(name, *args, **kwargs)
+        report = baseline.capture(stock)
+        self.assertIn('root', report['errors'])
+        self.assertIsNone(report['root'])
+
+
+class StockTreeFingerprint(unittest.TestCase):
+    def tree(self, value=3300000, padding=b'', duplicate=False, reverse=False):
+        strings = b'compatible\0voltage\0'
+        prop = lambda index, data: struct.pack('>3I',3,len(data),index)+data+bytes(-len(data)%4)
+        properties = [prop(0,b'fixture,board\0'), prop(11,struct.pack('>I',value))]
+        if reverse:
+            properties.reverse()
+        if duplicate:
+            properties.append(properties[0])
+        body=struct.pack('>I',1)+bytes(4)+b''.join(properties)+struct.pack('>2I',2,9)
+        start=56; names=start+len(body); size=names+len(strings)+len(padding)
+        return struct.pack('>10I',0xd00dfeed,size,start,names,40,17,16,0,len(strings),len(body))+bytes(16)+body+strings+padding
+
+    def test_unused_memory_and_property_order_do_not_change_fingerprint(self):
+        expected = baseline.tree_fingerprint(self.tree())
+        self.assertEqual(expected, baseline.tree_fingerprint(self.tree(padding=b'arbitrary-unused-memory')))
+        self.assertEqual(expected, baseline.tree_fingerprint(self.tree(reverse=True)))
+
+    def test_electrical_property_changes_are_not_ignored(self):
+        self.assertNotEqual(baseline.tree_fingerprint(self.tree()),
+                            baseline.tree_fingerprint(self.tree(value=5000000)))
+
+    def test_memory_reservations_and_boot_cpu_are_not_ignored(self):
+        original = self.tree()
+        h = list(struct.unpack_from('>10I', original))
+        h[1] += 16; h[2] += 16; h[3] += 16
+        reserved = struct.pack('>10I', *h) + struct.pack('>QQ', 0x48000000, 0x100000) + original[40:]
+        expected = baseline.tree_fingerprint(original)
+        self.assertNotEqual(expected, baseline.tree_fingerprint(reserved))
+        changed_cpu = bytearray(original)
+        struct.pack_into('>I', changed_cpu, 28, 1)
+        self.assertNotEqual(expected, baseline.tree_fingerprint(changed_cpu))
+
+    def test_duplicate_or_truncated_properties_are_rejected(self):
+        for blob in (self.tree(duplicate=True), self.tree()[:-1], b'not a device tree'):
+            with self.assertRaises(ValueError):
+                baseline.tree_fingerprint(blob)

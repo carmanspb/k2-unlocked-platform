@@ -1,0 +1,67 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Bounded return and B-tail logs; never mount shared stock storage.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+[ "$(uname -r)" = 6.18.37-k2-unlocked-minimal ] || exit 1
+[ "$(id -u)" = 0 ] || exit 1
+[ "$#" = 1 ] || exit 64
+kind=$(tr '\000' '\n' </proc/device-tree/compatible | head -n 1)
+case "$kind" in
+    linux,dummy-virt) root=/dev/vda7; target=/dev/vda5; limit=15 ;;
+    creality,k2plus) root=/dev/mmcblk0p7; target=/dev/mmcblk0p5; limit=90 ;;
+    *) exit 1 ;;
+esac
+flags=0
+roots=0
+for argument in $(cat /proc/cmdline); do
+    case "$argument" in
+        k2_kernel_test=1|k2_slot_log=1|k2_minimal_trial=1) flags=$((flags + 1)) ;;
+        k2_kernel_test=*|k2_slot_log=*|k2_minimal_trial=*) exit 1 ;;
+        root=*) [ "$argument" = "root=$root" ] || exit 1; roots=$((roots + 1)) ;;
+    esac
+done
+[ "$flags" = 3 ] && [ "$roots" = 1 ] || exit 1
+# Count each flag independently: duplicates cannot substitute for a missing flag.
+for flag in k2_kernel_test=1 k2_slot_log=1 k2_minimal_trial=1; do
+    grep -Eq "(^| )$flag( |$)" /proc/cmdline || exit 1
+done
+awk '$2=="/" && $3=="squashfs" && $4~/^ro(,|$)/ {ok=1} END {exit !ok}' /proc/mounts
+snapshot() {
+    { printf '%s\n' '--- startup ---'; head -c 131072 /run/log/startup.log;
+      printf '%s\n' '--- kernel ---'; dmesg | head -c 524288;
+    } >/run/private/trial-snapshot.log
+}
+case "${1:-}" in
+    --start)
+        [ ! -e /run/private/return-worker.pid ] || exit 1
+        # Arm return before optional logging or networking can stall.
+        "$0" --worker >/run/log/return-worker.log 2>&1 &
+        echo "$!" >/run/private/return-worker.pid
+        snapshot
+        timeout -k 2 15 /usr/sbin/k2-slotlog record </run/private/trial-snapshot.log
+        printf '%s\n' "$target" >/run/private/log-target
+        printf 'minimal-linux-early-log-committed\n' >>/run/log/startup.log
+        ;;
+    --worker)
+        for attempt in $(seq 1 "$limit"); do
+            [ ! -f /run/private/checks-complete ] || break
+            sleep 1
+        done
+        if [ -f /run/private/checks-complete ]; then
+            echo minimal-linux-return-after-checks >>/run/log/startup.log
+        else
+            echo minimal-linux-deadline-reached >>/run/log/startup.log
+        fi
+        echo minimal-linux-reboot-requested >>/run/log/startup.log
+        if snapshot && timeout -k 2 15 /usr/sbin/k2-slotlog final </run/private/trial-snapshot.log; then
+            echo minimal-linux-final-log-committed >/dev/console
+        else
+            echo minimal-linux-final-log-unavailable >/dev/console
+        fi
+        /sbin/reboot -f
+        echo minimal-linux-reboot-returned-power-cycle-required >/dev/console
+        ;;
+    *) exit 64 ;;
+esac

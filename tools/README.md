@@ -1,5 +1,11 @@
 # Platform tools
 
-[`diagnostic/`](diagnostic/) contains the low-level boot environment, loggers and stock-kernel bootstrap assets. Build and validation commands remain under [`scripts/`](../scripts/).
+[`kernel-test/`](kernel-test/) owns the kernel compatibility workflow:
 
-The stock-firmware user entry point and release setup live in [`kernel-test/`](../kernel-test/).
+- `host/`: diagnostic preparation, offline audits, VM checks and bundle creation.
+- `installer/`: the stock-compatible release installer.
+- `runtime/`: the printer command, safety/recovery modules and diagnostic payloads.
+
+Platform builders live under [`scripts/`](../scripts/). The downloaded release
+bundle keeps its `./kernel-test` command and flat layout independent of this
+source organization. See the [workflow guide](kernel-test/README.md).

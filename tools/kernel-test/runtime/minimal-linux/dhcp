@@ -1,0 +1,46 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# DHCP may configure only the trial WLAN and its RAM resolver.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+[ "$(uname -r)" = 6.18.37-k2-unlocked-minimal ] && [ "$(id -u)" = 0 ] || exit 1
+[ "${interface:-}" = wlan0 ] || exit 1
+valid_ip() {
+    printf '%s\n' "$1" | awk -F '[.]' 'NF!=4 {exit 1} {for(i=1;i<=4;i++) if($i!~/^[0-9]+$/ || length($i)>3 || $i+0>255) exit 1}'
+}
+case "${1:-}" in
+    deconfig)
+        rm -f /run/private/dhcp-ready
+        ifconfig wlan0 0.0.0.0
+        ;;
+    bound|renew)
+        [ "$(cat /run/private/storage-ready)" = protected ] || exit 1
+        valid_ip "${ip:-}" && valid_ip "${subnet:-}" || exit 1
+        set -- ${router:-}
+        gateway=${1:-}
+        [ -z "$gateway" ] || valid_ip "$gateway" || exit 1
+        count=0
+        for server in ${dns:-}; do
+            valid_ip "$server" || exit 1
+            count=$((count + 1))
+            [ "$count" -le 3 ] || exit 1
+        done
+        # This is the reviewed Buildroot skeleton link, never a stock mount.
+        case "$(readlink /etc/resolv.conf)" in
+            ../tmp/resolv.conf|/tmp/resolv.conf) ;;
+            *) exit 1 ;;
+        esac
+        [ ! -L /tmp/resolv.conf ] || exit 1
+        ifconfig wlan0 "$ip" netmask "$subnet" up
+        if [ -n "$gateway" ]; then
+            route del default dev wlan0 >/dev/null 2>&1 || :
+            route add default gw "$gateway" dev wlan0
+        fi
+        : >/tmp/resolv.conf
+        for server in ${dns:-}; do printf 'nameserver %s\n' "$server" >>/tmp/resolv.conf; done
+        chmod 0600 /tmp/resolv.conf
+        printf 'qualified\n' >/run/private/dhcp-ready
+        ;;
+    *) exit 1 ;;
+esac
