@@ -2,24 +2,33 @@
 
 ## Development policies
 
-- [Contributing and issue ownership](../CONTRIBUTING.md)
-- [Repository protection setup](development/repository-protection.md)
+- [Contributing](../CONTRIBUTING.md)
+- [Shared reporting guide](https://github.com/carmanspb/k2-unlocked/blob/main/docs/development/bug-reports.md)
+- [Shared PR policy](https://github.com/carmanspb/k2-unlocked/blob/main/docs/development/pull-requests.md)
 - [Shared privacy policy](https://github.com/carmanspb/k2-unlocked/blob/main/docs/development/documentation-privacy.md)
+- [Repository protection setup](development/repository-protection.md)
+
+## Architecture
+
+- [Repository layout and source ownership](architecture/repository-layout.md)
+- [Boot-image memory layout](architecture/boot-layout.md)
+- [Reserved-slot log format](architecture/slot-log.md)
 
 ## Development guides
 
-- [Kernel builds and source pins](kernel-build.md)
-- [Diagnostic images](diagnostic-image.md)
-- [Boot layout checks](boot-layout.md)
-- [Display, touch and camera checks](peripheral-diagnostics.md)
-- [Wireless diagnostics](wireless-diagnostics.md)
-- [Static diagnostic runtime](lean-diagnostic-runtime.md)
-- [Watchdog and restart validation](watchdog-restart.md)
+- [Kernel builds and source pins](development/kernel-build.md)
+- [Minimal Linux root filesystem](development/minimal-linux.md)
+- [Kernel and hardware validation](development/kernel-validation.md)
+- [Boot-layout validation](development/boot-layout-validation.md)
+- [Slot-log preparation and validation](development/slot-log-validation.md)
+- [Diagnostic images](development/diagnostic-image.md)
+- [Stock-kernel diagnostic control](development/stock-diagnostics.md)
+- [Display, touch and camera checks](development/peripheral-diagnostics.md)
+- [Wireless diagnostics](development/wireless-diagnostics.md)
+- [Static diagnostic runtime](development/lean-diagnostic-runtime.md)
+- [Watchdog and restart validation](development/watchdog-restart.md)
+- [Kernel-test setup and workflow contract](../tools/kernel-test/README.md)
 
-## Printer compatibility and recovery
+## Recovery
 
-- [Kernel compatibility workflow](../kernel-test/README.md)
-- [Hardware validation scope](kernel-validation.md)
-- [Recovery](kernel-test-recovery.md)
-- [Stock-kernel control](stock-diagnostics.md)
-- [Reserved-slot log format](slot-log.md)
+- [Recovering from a kernel compatibility check](recovery/kernel-test.md)

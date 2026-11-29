@@ -14,7 +14,7 @@ into this component. Read the applicable shared files before acting.
    checkout's root, not from the platform repository.
 3. If no matching checkout is available, read the canonical GitHub files linked
    below through the GitHub connector or authenticated GitHub access. Do not
-   assume relative sibling links exist in a standalone camera checkout.
+   assume relative sibling links exist in a standalone platform checkout.
 4. If required guidance cannot be read by either route, report the missing
    source before performing the action it governs. Do not invent a local
    replacement policy or silently treat unavailable guidance as permission.
@@ -34,8 +34,10 @@ into this component. Read the applicable shared files before acting.
 
 ## Platform routes
 
+- Source placement and installed-path ownership: [repository layout](../docs/architecture/repository-layout.md).
 - Contribution and validation: [CONTRIBUTING.md](../CONTRIBUTING.md).
 - PR checks and hardware boundaries: [pull-requests.md](pull-requests.md).
+- Documentation placement: [documentation.md](documentation.md).
 - Build, diagnostics and recovery: [documentation index](../docs/README.md).
 
 Kernel, device trees, OS foundation and boot integration belong here. Distribution assembly and approved OTA releases belong to K2 Unlocked. Keep identity, calibration and recovery protected. Live printer operations require task-specific authorization.

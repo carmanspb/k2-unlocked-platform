@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Build an experimental, explicitly selected K2 kernel from a pinned archive."""
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import re
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+
+ROOT = Path(__file__).resolve().parents[2]
+VERSION = '6.18.37'
+ARCHIVE_SHA256 = 'a83cd200e6646db52866b8309e9137b9e9048b613cbda10ced2b811aae125255'
+MODELS = ('k2-plus', 'k2-pro')
+MARKER = '.k2-kernel-build'
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def prepare(archive, output, reuse):
+    if sha256(archive) != ARCHIVE_SHA256:
+        raise ValueError('Linux source archive checksum mismatch')
+    if output.exists() and any(output.iterdir()):
+        if not reuse or not (output / MARKER).is_file() or (output / MARKER).read_text() != ARCHIVE_SHA256 + '\n':
+            raise ValueError('Use a fresh output directory or --reuse with this build directory')
+        return output / f'linux-{VERSION}'
+    output.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(archive, 'r:xz') as source:
+        source.extractall(output, filter='data')
+    (output / MARKER).write_text(ARCHIVE_SHA256 + '\n')
+    return output / f'linux-{VERSION}'
+
+
+def protect_private_initramfs(output, data):
+    # The NUL-terminated newc filename is absent from ordinary diagnostic init.
+    private = b'wireless.expected-mac\0' in data
+    if private:
+        os.umask(0o077)
+        output.chmod(0o700)
+    return private
+
+
+def build(args):
+    if args.model not in MODELS:
+        raise ValueError('Select k2-plus or k2-pro; base K2 is unsupported')
+    if args.jobs < 1:
+        raise ValueError('Jobs must be positive')
+    profile = getattr(args, 'profile', 'standard')
+    minimal = profile == 'minimal-ssh'
+    if minimal and (args.model != 'k2-plus' or getattr(args, 'initramfs', None) is not None):
+        raise ValueError('Minimal Linux requires K2 Plus and an external rootfs, without --initramfs')
+    peripheral = getattr(args, 'peripheral_drivers', False)
+    stock_wait = getattr(args, 'stock_watchdog_wait_probe', False)
+    watchdog_first = getattr(args, 'watchdog_first_restart_probe', False) or minimal
+    if watchdog_first and not minimal and (profile != 'diagnostic' or args.model != 'k2-plus' or not peripheral or stock_wait):
+        raise ValueError('Watchdog-first probe requires the Plus peripheral diagnostic profile without another reset experiment')
+    if stock_wait and (profile != 'diagnostic' or args.model != 'k2-plus' or not peripheral):
+        raise ValueError('Stock watchdog wait probe requires the Plus peripheral diagnostic profile')
+    pwm_controller = getattr(args, 'backlight_pwm_controller', False) or peripheral
+    if peripheral and (profile != 'diagnostic' or args.model != 'k2-plus'):
+        raise ValueError('Peripheral diagnostics require the K2 Plus diagnostic profile')
+    if pwm_controller and (profile != 'diagnostic' or args.model != 'k2-plus'):
+        raise ValueError('Backlight PWM controller diagnostics require the K2 Plus diagnostic profile')
+    archive, output = args.source_archive.resolve(), args.output.resolve()
+    source = prepare(archive, output, args.reuse)
+    spec = importlib.util.spec_from_file_location('support', ROOT / 'scripts/build/apply-kernel-support.py')
+    support = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(support)
+    support.apply(source)
+    obj = output / 'build'
+    obj.mkdir(exist_ok=True)
+    config_name = 'diagnostic_defconfig' if profile in ('diagnostic', 'minimal-ssh') else 'k2_defconfig'
+    shutil.copyfile(ROOT / 'kernel/configs' / config_name, obj / '.config')
+    if minimal:
+        spec = importlib.util.spec_from_file_location('minimal_profile', ROOT / 'scripts/validate/minimal-kernel-profile.py')
+        minimal_profile = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(minimal_profile)
+        (obj / '.config').write_text(minimal_profile.configuration((obj / '.config').read_text()))
+    if stock_wait:
+        with (obj / '.config').open('a') as config:
+            config.write('CONFIG_K2_STOCK_WATCHDOG_WAIT=y\n')
+    if watchdog_first:
+        with (obj / '.config').open('a') as config:
+            config.write('CONFIG_K2_WATCHDOG_FIRST=y\n')
+    if pwm_controller:
+        text = (obj / '.config').read_text()
+        symbols = ('PWM', 'K2_PWM', 'K2_PWM_BACKLIGHT_ONLY', 'PWM_SYSFS')
+        text = '\n'.join(line for line in text.splitlines()
+                         if not any(line.startswith('CONFIG_' + name + '=') or
+                                    line == '# CONFIG_' + name + ' is not set'
+                                    for name in symbols))
+        text += '\nCONFIG_PWM=y\nCONFIG_K2_PWM=y\nCONFIG_K2_PWM_BACKLIGHT_ONLY=y\n'
+        text += '# CONFIG_PWM_SYSFS is not set\n'
+        (obj / '.config').write_text(text)
+    if peripheral:
+        enabled = ('K2_PERIPHERAL_DIAGNOSTICS', 'DRM', 'DRM_SUN4I', 'DRM_SUN8I_MIXER',
+                   'DRM_FBDEV_EMULATION', 'DRM_CLIENT_DEFAULT_FBDEV', 'FB', 'K2_PANEL',
+                   'INPUT_EVDEV', 'INPUT_MISC', 'INPUT_UINPUT', 'MEDIA_SUPPORT', 'MEDIA_SUPPORT_FILTER',
+                   'MEDIA_CAMERA_SUPPORT', 'MEDIA_USB_SUPPORT', 'VIDEO_DEV', 'USB_VIDEO_CLASS')
+        disabled = ('DRM_SUN4I_HDMI', 'DRM_SUN4I_BACKEND', 'DRM_SUN6I_DSI', 'DRM_SUN8I_DW_HDMI',
+                    'USB_VIDEO_CLASS_INPUT_EVDEV', 'MEDIA_SUBDRV_AUTOSELECT', 'MEDIA_PLATFORM_SUPPORT', 'MEDIA_TEST_SUPPORT',
+                    'MEDIA_ANALOG_TV_SUPPORT', 'MEDIA_DIGITAL_TV_SUPPORT', 'MEDIA_RADIO_SUPPORT',
+                    'MEDIA_SDR_SUPPORT', 'VIDEO_CAMERA_SENSOR', 'VIDEO_CAMERA_LENS', 'VIDEO_V4L2_SUBDEV_API', 'FB_SIMPLE', 'DRM_SIMPLEDRM')
+        names = set(enabled + disabled)
+        text = '\n'.join(line for line in (obj / '.config').read_text().splitlines()
+                         if not any(line.startswith('CONFIG_' + name + '=') or
+                                    line == '# CONFIG_' + name + ' is not set' for name in names))
+        text += '\n' + ''.join('CONFIG_' + name + '=y\n' for name in enabled)
+        text += ''.join('# CONFIG_' + name + ' is not set\n' for name in disabled)
+        (obj / '.config').write_text(text)
+    initramfs_hash = None
+    private_identity = False
+    if profile == 'diagnostic':
+        initramfs = getattr(args, 'initramfs', None)
+        if initramfs is None:
+            raise ValueError('Diagnostic builds require --initramfs from the userspace build')
+        data = initramfs.read_bytes()
+        if not data.startswith(b'070701'):
+            raise ValueError('Expected an uncompressed newc initramfs')
+        private_identity = protect_private_initramfs(output, data)
+        target = source / 'k2-diagnostic'
+        target.mkdir(exist_ok=True)
+        (target / 'initramfs.cpio').write_bytes(data)
+        initramfs_hash = sha256(target / 'initramfs.cpio')
+        with (obj / '.config').open('a') as config:
+            config.write('CONFIG_INITRAMFS_SOURCE="k2-diagnostic/initramfs.cpio"\n')
+    env = os.environ.copy()
+    env.update(KBUILD_BUILD_USER='builder', KBUILD_BUILD_HOST='k2-unlocked',
+               KBUILD_BUILD_TIMESTAMP='Thu Jan 1 00:00:00 UTC 1970',
+               KBUILD_BUILD_VERSION='1', SOURCE_DATE_EPOCH='0', LC_ALL='C')
+    make = ['make', '-C', str(source), f'O={obj}', 'ARCH=arm',
+            f'CROSS_COMPILE={args.cross_compile}']
+    subprocess.run(make + ['olddefconfig'], env=env, check=True)
+    config = (obj / '.config').read_text()
+    for setting in ('CONFIG_K2_BOARD_SUPPORT=y', 'CONFIG_ARM_APPENDED_DTB=y',
+                    'CONFIG_EXTRA_FIRMWARE=""', 'CONFIG_MODULES=y' if minimal else '# CONFIG_MODULES is not set'):
+        if setting not in config.splitlines():
+            raise ValueError(f'Required build setting missing: {setting}')
+    if profile in ('diagnostic', 'minimal-ssh'):
+        spec = importlib.util.spec_from_file_location('diagnostic', ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
+        diagnostic = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(diagnostic)
+        if minimal:
+            minimal_profile.check_config(config, diagnostic)
+        elif diagnostic.check_config(config.encode()) != pwm_controller:
+            raise ValueError('Resolved PWM restriction does not match the requested stage')
+        forbidden = ('CPU_FREQ', 'K2_CPUFREQ', 'K2_PANEL',
+                     'REGULATOR_PWM', 'DRM', 'MTD', 'SOUND', 'MEDIA_SUPPORT')
+        if peripheral:
+            forbidden = tuple(name for name in forbidden if name not in ('K2_PANEL', 'DRM', 'MEDIA_SUPPORT'))
+        for symbol in forbidden:
+            if any(f'CONFIG_{symbol}={value}' in config.splitlines() for value in ('y', 'm')):
+                raise ValueError(f'Diagnostic profile enabled forbidden CONFIG_{symbol}')
+        for symbol in ('ARCH_VIRT', 'SERIAL_AMBA_PL011_CONSOLE', 'VIRTIO_NET'):
+            if f'CONFIG_{symbol}=y' not in config.splitlines():
+                raise ValueError(f'Diagnostic VM validation requires CONFIG_{symbol}')
+    subprocess.run(make + [f'-j{args.jobs}', 'zImage', 'scripts_dtc'] + (['modules'] if minimal else []), env=env, check=True)
+    artifacts = output / 'artifacts' / args.model
+    if profile == 'diagnostic':
+        artifacts = artifacts / 'diagnostic'
+    elif minimal:
+        artifacts = artifacts / 'minimal-ssh'
+    artifacts.mkdir(parents=True, exist_ok=True)
+    dtb = artifacts / f'{args.model}.dtb'
+    dts = ROOT / 'kernel/dts' / f'{args.model}.dts'
+    if profile in ('diagnostic', 'minimal-ssh'):
+        # UART0 is the debug console; omit printer MCU UARTs from the first trial.
+        text = dts.read_text()
+        nodes = re.findall(r'(?m)^\t\t(serial@[0-9a-f]+) \{', text)
+        disabled = [name for name in nodes if name != 'serial@2500000']
+        text += '\n/ { soc {\n'
+        text += ''.join(f'{name} {{ status = "disabled"; }};\n' for name in disabled)
+        if not minimal:
+            text += 'usb@4100000 { status = "okay"; dr_mode = "peripheral"; };\n'
+            text += 'usb@4101000 { status = "disabled"; };\n'
+            text += 'usb@4101400 { status = "disabled"; };\n'
+            text += 'phy@4100400 { /delete-property/ usb0_vbus-supply; };\n'
+        text += '}; };\n'
+        if not minimal:
+            text += '/ { regulator-usb0-vbus { status = "disabled"; }; };\n'
+        if pwm_controller:
+            text += '/ { backlight { status = "disabled"; }; '
+            text += 'regulator-vdd-cpu { status = "disabled"; }; };\n'
+        if peripheral:
+            # Keep the boot backlight/CPU PWM state; exercise RGB scanout only.
+            text += '/ { panel { /delete-property/ backlight; creality,stock-gc9503-rgb; }; };\n'
+            text += '/ { soc { pinctrl@2000000 { lcd-rgb666-k2-pins { /delete-property/ drive-strength; /delete-property/ bias-disable; }; }; }; };\n'
+        dts = obj / f'{args.model}-diagnostic.dts'
+        dts.write_text(text)
+    dtc = subprocess.run([str(obj / 'scripts/dtc/dtc'), '-I', 'dts', '-O', 'dtb',
+                          '-o', str(dtb), str(dts)],
+                         check=True, capture_output=True, text=True)
+    if dtc.stderr:
+        raise ValueError('Device-tree compilation produced diagnostics: ' + dtc.stderr)
+    if profile in ('diagnostic', 'minimal-ssh'):
+        diagnostic.check_tree(dtb.read_bytes(), args.model, pwm_backlight_only=pwm_controller,
+                              peripheral_drivers=peripheral, usb_host=minimal)
+    if minimal:
+        minimal_profile.package_modules(obj, artifacts)
+    shutil.copyfile(obj / 'arch/arm/boot/zImage', artifacts / 'zImage')
+    shutil.copyfile(obj / '.config', artifacts / 'kernel.config')
+    with (artifacts / 'zImage-dtb').open('wb') as image:
+        for path in (artifacts / 'zImage', dtb):
+            with path.open('rb') as stream:
+                shutil.copyfileobj(stream, image)
+    inputs = sorted((ROOT / 'kernel').rglob('*')) + [ROOT / 'scripts/build/build-kernel.py', ROOT / 'scripts/build/apply-kernel-support.py']
+    if profile in ('diagnostic', 'minimal-ssh'):
+        inputs.append(ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
+        inputs.append(ROOT / 'tools/kernel-test/host/wireless-diagnostic.py')
+    if minimal:
+        inputs.append(ROOT / 'scripts/validate/minimal-kernel-profile.py')
+    manifest = {
+        'schema': 1, 'model': args.model, 'profile': profile, 'linux': VERSION,
+        'diagnostic_peripherals': peripheral,
+        'stock_watchdog_wait_probe': stock_wait,
+        'watchdog_first_restart_probe': watchdog_first,
+        'diagnostic_panel_profile': 'stock-1.1.8.0-gc9503-rgb' if peripheral else None,
+        'diagnostic_pwm_stage': 'controller-only' if pwm_controller else 'disabled',
+        'source_archive_sha256': ARCHIVE_SHA256,
+        'compiler': subprocess.check_output([args.cross_compile + 'gcc', '-dumpfullversion'], text=True).strip(),
+        'status': 'experimental-offline-only',
+        'initramfs_sha256': initramfs_hash,
+        'contains_printer_identity': private_identity,
+        'inputs': {str(path.relative_to(ROOT)): sha256(path) for path in inputs if path.is_file()},
+        'files': {path.name: sha256(path) for path in sorted(artifacts.iterdir())
+                  if path.is_file() and path.name != 'manifest.json'},
+    }
+    (artifacts / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    print(f'Built experimental {args.model} artifacts; no installation performed.')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--profile', choices=('standard', 'diagnostic', 'minimal-ssh'), default='standard')
+    parser.add_argument('--stock-watchdog-wait-probe', action='store_true',
+                        help='Plus diagnostic-only stock-style reset wait; not a production default')
+    parser.add_argument('--watchdog-first-restart-probe', action='store_true',
+                        help='Plus diagnostic-only priority test before firmware restart handlers')
+    parser.add_argument('--initramfs', type=Path, help='Userspace newc archive for diagnostic builds')
+    parser.add_argument('--peripheral-drivers', action='store_true',
+                        help='Plus diagnostic batch: RGB display, evdev/uinput and USB UVC; no PWM consumers')
+    parser.add_argument('--backlight-pwm-controller', action='store_true',
+                        help='Plus diagnostic only: restrict PWM to channel 5 and disable both consumers')
+    parser.add_argument('--model', required=True, choices=MODELS)
+    parser.add_argument('--source-archive', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--reuse', action='store_true', help='Reuse this script\'s previous source/build cache')
+    parser.add_argument('--jobs', type=int, default=4)
+    parser.add_argument('--cross-compile', default='arm-linux-gnueabihf-')
+    args = parser.parse_args()
+    try:
+        build(args)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f'Build failed: {error}\n')
+
+
+if __name__ == '__main__':
+    main()

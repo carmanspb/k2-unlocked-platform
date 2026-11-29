@@ -1,0 +1,60 @@
+# Platform repository layout
+
+This repository owns the kernel, base Linux userspace, hardware integration and
+kernel compatibility tools. Component repositories own application releases.
+The main K2 Unlocked repository selects pinned releases, assembles the complete
+distribution and produces installation/update images.
+
+## Source ownership
+
+| Directory | Contents |
+| --- | --- |
+| `kernel/` | Kernel configurations, patches, device trees and board-support sources. |
+| `rootfs/configs/` | Buildroot userspace profiles. |
+| `rootfs/overlay/` | Files installed into the base printer filesystem, with paths relative to `/`. |
+| `rootfs/hooks/` | Build-host cleanup and package configuration hooks. These are not printer commands. |
+| `scripts/build/` | Kernel and base-rootfs builders and source preparation. |
+| `scripts/assemble/` | Platform image preparation and private provisioning inputs. These commands do not install images. |
+| `scripts/validate/` | Platform configuration validation shared by builders and image preparation. |
+| `services/` | Platform service ownership and application-integration conventions. |
+| `tools/kernel-test/host/` | Diagnostic builders, offline audits, VM checks and release-bundle preparation. |
+| `tools/kernel-test/installer/` | Stock-compatible installer distributed with kernel-test releases. |
+| `tools/kernel-test/runtime/` | Printer-side verification command, workflow/recovery modules and diagnostic payload sources. |
+| `tests/` | Host regression suites grouped by kernel, rootfs and kernel-test responsibilities; shared native fixtures live in `tests/fixtures/`. |
+| `docs/` | Developer guides, architecture references and recovery procedures. |
+| `work/` | Ignored local build outputs and scratch files. Keep credentials and private printer data outside the checkout. |
+
+## Installed paths and verification files
+
+`rootfs/overlay/usr/sbin/k2-minimal-init` installs as
+`/usr/sbin/k2-minimal-init` on the printer. It is not a build-host utility.
+Build hooks under `rootfs/hooks/` run on the build host instead.
+
+The minimal SSH profile is a restricted platform qualification image. Its init
+supports guarded trials; it is not the finished distribution startup contract.
+Verification payloads under `tools/kernel-test/runtime/diagnostic/` and
+`runtime/minimal-linux/` are added by image preparation as needed, rather than
+treated as normal production applications. Compatibility trials retain their
+storage, logging and recovery restrictions.
+
+## Entry points
+
+Run commands from the repository root:
+
+```sh
+python3 scripts/build/build-kernel.py --help
+python3 scripts/build/build-rootfs.py --help
+python3 scripts/assemble/prepare-minimal-rootfs.py --help
+python3 scripts/assemble/prepare-minimal-boot.py --help
+python3 tools/kernel-test/host/release-package.py --help
+python3 -m unittest discover -s tests -v
+```
+
+Source organization is separate from the downloaded kernel-test bundle layout.
+Release preparation keeps the bundle flat, so users still run `./kernel-test`
+after installation. Installed bundles remain self-contained, including the
+files needed to finish a pending trial and recovery. Previously prepared image
+manifests must be regenerated and revalidated against their source paths.
+
+See the [development index](../README.md), [base userspace guide](../development/minimal-linux.md)
+and [kernel-test workflow](../../tools/kernel-test/README.md).

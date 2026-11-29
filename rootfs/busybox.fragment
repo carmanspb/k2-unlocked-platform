@@ -1,0 +1,9 @@
+# Required by the early eMMC read-only guard.
+CONFIG_BLOCKDEV=y
+
+# Check private SSH provisioning ownership and permissions.
+CONFIG_STAT=y
+CONFIG_FEATURE_STAT_FORMAT=y
+
+# Bound log writers and optional trial probes.
+CONFIG_TIMEOUT=y

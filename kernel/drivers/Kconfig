@@ -21,6 +21,20 @@ config K2_PERIPHERAL_DIAGNOSTICS
 	  validates its drivers and board wiring. This does not enable printer
 	  MCU ports, CPU-voltage control or backlight consumers.
 
+config K2_MINIMAL_LINUX
+	bool "K2 Plus restricted external-root Linux profile"
+	default n
+	help
+	  Mark the explicitly selected read-only-rootfs development profile.
+	  Packaging validates its hardware restrictions and wireless modules.
+
+config K2_MINIMAL_ROOT_GUARD
+	bool
+	default y if K2_MINIMAL_LINUX
+	help
+	  Stop before mounting an unexpected root or selecting stock init.
+	  The physical trial is restricted to the A-default Plus inactive B root.
+
 config K2_PWM
 	bool "K2 shared D1 PWM controller"
 	default y
@@ -39,10 +53,10 @@ config K2_STOCK_WATCHDOG_WAIT
 config K2_WATCHDOG_FIRST
 	bool "Diagnostic watchdog-first normal restart"
 	default n
-	depends on SUNXI_WATCHDOG && K2_PERIPHERAL_DIAGNOSTICS
+	depends on SUNXI_WATCHDOG && (K2_PERIPHERAL_DIAGNOSTICS || K2_MINIMAL_LINUX)
 	help
 	  Test the existing Sunxi watchdog before firmware restart handlers.
-	  The Plus diagnostic builder explicitly selects this experiment;
+	  The Plus peripheral and minimal-Linux profiles select this ordering;
 	  other builds retain priority 128. Reset register programming and
 	  normal device/CPU shutdown remain unchanged.
 

@@ -1,0 +1,17 @@
+CONFIG_K2_MINIMAL_LINUX=y
+CONFIG_K2_MINIMAL_ROOT_GUARD=y
+CONFIG_LOCALVERSION="-k2-unlocked-minimal"
+CONFIG_MODULES=y
+# CONFIG_MODULE_UNLOAD is not set
+CONFIG_CFG80211=m
+CONFIG_BRCMFMAC=m
+CONFIG_BRCMUTIL=m
+CONFIG_CRYPTO_SHA256=y
+CONFIG_SQUASHFS=y
+CONFIG_SQUASHFS_ZLIB=y
+CONFIG_UNIX98_PTYS=y
+# CONFIG_GPIO_CDEV is not set
+# CONFIG_GPIO_SYSFS is not set
+# CONFIG_SPI_SPIDEV is not set
+# CONFIG_BLK_DEV_INITRD is not set
+CONFIG_CMDLINE="init=/usr/sbin/k2-minimal-init rootwait ro panic=0 clk_ignore_unused pd_ignore_unused regulator_ignore_unused"

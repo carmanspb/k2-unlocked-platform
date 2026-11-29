@@ -65,6 +65,6 @@ static int fixture_pause(void) { if (!opened) abort();event("held-open\n");_exit
 #define close fixture_close
 #define pause fixture_pause
 #define main expiry_main
-#include "../../tools/diagnostic/watchdog-expiry.c"
+#include "../../tools/kernel-test/runtime/diagnostic/watchdog-expiry.c"
 #undef main
 int main(void) { fixture=getenv("FIXTURE");if (!fixture) return 2;return expiry_main(); }

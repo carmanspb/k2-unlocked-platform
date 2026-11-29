@@ -3,6 +3,8 @@
 
 - **Problem:**
 - **Solution:**
+<!-- Use a plain reference to the central K2 Unlocked issue; omit if none applies. -->
+- **Related Issue:**
 
 ## Key Changes
 
