@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Build reproducible setup-only kernel-test assets; never publishes a release."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import stat
+import zipfile
+
+ROOT = Path(__file__).resolve().parent
+FILES = ('kernel-test', 'kernel_test.py', 'WARNING.txt', 'baseline.py')
+
+
+def build(release, repository, output):
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}', release):
+        raise ValueError('Use an explicit release tag without slashes')
+    if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository):
+        raise ValueError('Repository must be owner/name')
+    if output.exists():
+        raise ValueError('Use a fresh release output directory')
+    contents = {name: (ROOT / name).read_bytes() for name in FILES}
+    manifest = {'schema': 1, 'tool': 'kernel-test', 'release': release, 'repository': repository,
+                'workflow_qualified': False, 'warning_version': 3, 'recovery_wait_seconds': 180,
+                'files': {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}}
+    contents['release.json'] = (json.dumps(manifest, sort_keys=True, indent=2) + '\n').encode()
+    output.mkdir(parents=True)
+    archive = output / 'kernel-test.zip'
+    with zipfile.ZipFile(archive, 'x', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
+        for name, data in sorted(contents.items()):
+            entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            entry.create_system = 3
+            entry.external_attr = (stat.S_IFREG | (0o755 if name == 'kernel-test' else 0o644)) << 16
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            bundle.writestr(entry, data)
+    checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+    (output / 'kernel-test.zip.sha256').write_text(checksum + '  kernel-test.zip\n')
+    (output / 'kernel-test-install.py').write_bytes((ROOT / 'install.py').read_bytes())
+    return manifest
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--release', required=True)
+    parser.add_argument('--repository', default='carmanspb/k2-unlocked-platform')
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        build(args.release, args.repository, args.output)
+    except (OSError, ValueError) as error:
+        parser.exit(1, str(error) + '\n')
+    print('Prepared installer, ZIP and checksum. No kernel payload or qualified workflow is included.')
+
+
+if __name__ == '__main__':
+    main()

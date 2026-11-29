@@ -1,0 +1,13 @@
+name: Platform verification
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host regression tests
+        run: python3 -m unittest discover -s tests -v

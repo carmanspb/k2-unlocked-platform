@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Read only watchdog class attributes. Never open /dev/watchdog or change its state.
+set -eu
+export PATH=/bin
+found=no
+for device in /sys/class/watchdog/watchdog*; do
+    [ -d "$device" ] && [ -r "$device/identity" ] || continue
+    identity=$(head -c 64 "$device/identity")
+    [ "$identity" = sunxi-wdt ] || continue
+    found=yes
+    echo watchdog-registered-sunxi
+    for field in state nowayout timeout bootstatus; do
+        if [ -r "$device/$field" ]; then
+            value=$(head -c 32 "$device/$field")
+            case "$field:$value" in
+                state:active|state:inactive) ;;
+                state:*) echo watchdog-state-unavailable; continue ;;
+                *) case "$value" in ''|*[!0-9]*) echo "watchdog-$field-unavailable"; continue ;; esac ;;
+            esac
+            printf 'watchdog-%s %s\n' "$field" "$value"
+        else
+            echo "watchdog-$field-unavailable"
+        fi
+    done
+done
+[ "$found" = yes ] || echo watchdog-registration-unavailable

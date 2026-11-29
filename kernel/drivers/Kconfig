@@ -1,0 +1,62 @@
+config K2_BOARD_SUPPORT
+	bool "Experimental Creality K2 Plus / K2 Pro board support"
+	depends on ARM && ARCH_SUNXI && OF
+	help
+	  Recognize the K2 Plus and Pro ARM machines. Individual hardware
+	  drivers can be omitted for initial diagnostic boots.
+
+if K2_BOARD_SUPPORT
+
+config K2_PANEL
+	bool "K2 Plus / Pro display panels"
+	default y
+	depends on DRM && DRM_PANEL && GPIOLIB && REGULATOR
+	select DRM_MIPI_DSI
+
+config K2_PERIPHERAL_DIAGNOSTICS
+	bool "K2 Plus display, evdev and UVC diagnostic batch"
+	default n
+	help
+	  Marks an explicitly selected peripheral test build. Packaging still
+	  validates its drivers and board wiring. This does not enable printer
+	  MCU ports, CPU-voltage control or backlight consumers.
+
+config K2_PWM
+	bool "K2 shared D1 PWM controller"
+	default y
+	depends on PWM
+
+config K2_STOCK_WATCHDOG_WAIT
+	bool "Diagnostic stock-style watchdog restart wait"
+	default n
+	depends on SUNXI_WATCHDOG && K2_PERIPHERAL_DIAGNOSTICS
+	help
+	  Compare the stock single-program wait against mainline's repeated
+	  mode writes. Select only in an explicitly reviewed Plus diagnostic
+	  build. Reset register addresses, values and the normal reboot path
+	  stay unchanged. This is not a production reset qualification.
+
+config K2_WATCHDOG_FIRST
+	bool "Diagnostic watchdog-first normal restart"
+	default n
+	depends on SUNXI_WATCHDOG && K2_PERIPHERAL_DIAGNOSTICS
+	help
+	  Test the existing Sunxi watchdog before firmware restart handlers.
+	  The Plus diagnostic builder explicitly selects this experiment;
+	  other builds retain priority 128. Reset register programming and
+	  normal device/CPU shutdown remain unchanged.
+
+config K2_PWM_BACKLIGHT_ONLY
+	bool "Restrict K2 PWM to the verified Plus backlight channel"
+	depends on K2_PWM
+	help
+	  Permit only channel 5 on the K2 Plus. Refuse other channels and
+	  an asserted controller reset, preserving the boot CPU regulator.
+	  This restriction does not qualify clocks, pinctrl or backlight GPIOs.
+
+config K2_CPUFREQ
+	bool "K2 read-only CPU-bin profile selection"
+	default y
+	depends on CPU_FREQ && NVMEM
+
+endif

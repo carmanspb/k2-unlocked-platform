@@ -1,0 +1,53 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+export PATH=/bin
+set -eu
+umask 077
+log() { echo "$*"; }
+wpa_pid=''
+cleanup() {
+    if [ -n "$wpa_pid" ]; then kill "$wpa_pid" 2>/dev/null || :; wait "$wpa_pid" 2>/dev/null || :; fi
+    ifconfig wlan0 down >/dev/null 2>&1 || :
+    # Remove the RAM credential file even when a probe fails.
+    rm -f /run/private/wpa.conf
+    log network-session-stopped
+}
+trap cleanup EXIT
+trap 'exit 1' TERM INT HUP
+[ -r /wireless.expected-mac ] && [ -r /sys/class/net/wlan0/address ] || exit 1
+[ "$(cat /sys/class/net/wlan0/address)" = "$(cat /wireless.expected-mac)" ] || exit 1
+# Capability/regulatory reporting must finish before any association attempt.
+[ -r /run/private/wireless-inspection-complete ] || exit 1
+/bin/k2-network-input || exit 1
+log network-association-started
+if [ -r /operator/static-supplicant ]; then
+    /operator/wpa_supplicant -Dnl80211 -iwlan0 -c/run/private/wpa.conf -q >/dev/null 2>&1 &
+else
+    /operator/lib/ld-linux-armhf.so.3 --library-path /operator/lib /operator/wpa_supplicant \
+        -Dnl80211 -iwlan0 -c/run/private/wpa.conf -q >/dev/null 2>&1 &
+fi
+wpa_pid=$!
+associated=no
+for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    if /bin/k2-network-input --status; then
+        associated=yes; break
+    fi
+    sleep 2
+done
+[ "$associated" = yes ] || { log network-association-failed; exit 1; }
+log network-association-passed
+if ! timeout -k 2 20 udhcpc -f -q -n -i wlan0 -s /network-dhcp -t 4 -T 3 >/run/private/dhcp.log 2>&1; then
+    log network-DHCP-failed; exit 1
+fi
+grep -q '^network-DHCP-configured$' /run/private/dhcp.log || { log network-DHCP-failed; exit 1; }
+log network-DHCP-passed
+if timeout -k 2 10 nslookup example.com >/run/private/dns.log 2>&1; then log network-DNS-passed; else log network-DNS-failed; fi
+# Fixed public endpoint; no printer identifiers or credentials are sent.
+# Plain HTTP checks reachability only, not TLS or authenticated internet access.
+if timeout -k 2 15 sh -c 'ulimit -f 64; exec wget -q -O /run/private/internet-response -Y off http://example.com/' >/dev/null 2>&1 &&
+    grep -q 'Example Domain' /run/private/internet-response; then
+    log network-HTTP-reachability-passed
+else
+    log network-HTTP-reachability-failed
+fi
+log network-checks-complete

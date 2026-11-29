@@ -1,0 +1,42 @@
+WARNING — EXPERIMENTAL KERNEL COMPATIBILITY CHECK
+
+Run this check at your own risk. Incorrect hardware configuration can cause
+network loss, data loss, an unbootable printer or hardware damage.
+RECOVERY IS NOT GUARANTEED.
+
+Read the recovery guide carefully before proceeding:
+{recovery_url}
+Its procedures may help with some failures but may not recover your printer.
+
+Before a trial, the tool must confirm idle state and zero heater targets,
+detect the original and inactive slots, and compare available stock hardware
+information with the candidate kernel. Missing or conflicting critical safety
+information blocks the trial; accepting this warning cannot override that block.
+These checks cannot verify every electrical connection, actual supply voltage
+or undocumented hardware behavior.
+
+If preflight passes and you accept, the tool backs up the inactive kernel and
+boot settings, verifies staging, and requests a one-time compatibility-check
+boot. Normal boot selection remains unchanged. No motion, homing, probing or
+heating is permitted. The check saves bounded logs and attempts an automatic
+reboot into the original firmware.
+
+Wait up to {reconnect_wait}. Reconnect through stock SSH and run ./kernel-test --report.
+If SSH is unavailable, switch the printer off and back on; it should return to
+the original slot. Reconnect and run --report --manual-recovery. If it remains inaccessible,
+recovery may require additional equipment or service.
+
+The report and issue ZIP include this printer's serial number and MAC address.
+We do not collect Wi-Fi passwords, Creality account details or tokens, SSH
+credentials, or other personal account information. If you share the results,
+these printer identifiers will be visible to anyone who can access the files.
+Review the files before sharing. Recovery backups are never included in the
+issue ZIP. Temporary files and backups are removed only after restoration is
+verified. Failed recovery retains its backups.
+
+Printer: {model}
+Serial number: {serial_number}
+MAC address: {mac_address}
+Kernel: {kernel_build}
+
+To authorize this check on this machine, type I ACCEPT THE RISKS.

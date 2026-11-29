@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Distribution and component ownership
+    url: https://github.com/carmanspb/k2-unlocked/blob/main/docs/development/repository-layout.md
+    about: Find the owning K2 Unlocked component for non-platform issues.

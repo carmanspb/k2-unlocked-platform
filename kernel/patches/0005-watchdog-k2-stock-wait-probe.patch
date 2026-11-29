@@ -1,0 +1,14 @@
+--- a/drivers/watchdog/sunxi_wdt.c
++++ b/drivers/watchdog/sunxi_wdt.c
+@@ -107,6 +107,11 @@
+ 	 */
+ 	writel(WDT_CTRL_RELOAD, wdt_base + regs->wdt_ctrl);
+ 
++	/* Diagnostic Plus-only comparison with the stock single-program wait. */
++	if (IS_ENABLED(CONFIG_K2_STOCK_WATCHDOG_WAIT))
++		while (1)
++			mdelay(5);
++
+ 	while (1) {
+ 		mdelay(5);
+ 		val = readl(wdt_base + regs->wdt_mode);

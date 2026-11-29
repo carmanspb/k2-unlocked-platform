@@ -1,0 +1,233 @@
+"""Exercise recovery and archive boundaries with disposable files and mocked blocks."""
+import contextlib
+import hashlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import unittest
+from unittest import mock
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class WorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.package = Path(self.temp.name)
+        self.state = self.package / 'state'
+        self.state.mkdir(mode=0o700)
+        baseline = load('workflow_baseline', ROOT / 'kernel-test/baseline.py')
+        with mock.patch.dict(sys.modules, baseline=baseline):
+            self.engine = load('workflow_test', ROOT / 'kernel-test/workflow.py')
+        self.original = {'serial_number': '00000000000001', 'network': {}, 'privacy': 'Synthetic identifiers',
+                         'boot_id': 'original-boot', 'kernel_sha256': {'bootA': 'a' * 64}}
+        self.backup = b'backup' * 20
+        self.original['kernel_sha256']['bootB'] = hashlib.sha256(self.backup).hexdigest()
+        (self.state / 'baseline.json').write_text(json.dumps(self.original))
+        (self.package / 'qualification.json').write_text(json.dumps({'kernel_build': 'fixture-kernel'}))
+        self.environment = {'boot_partition': 'bootA', 'root_partition': 'rootfsA',
+                            'boot_fastboot': 'fastboot', 'private_factory_value': 'must-not-enter-issue-zip'}
+
+    def test_block_size_request_uses_native_size_t_with_64_bit_result(self):
+        for width, request in ((4, 0x80041272), (8, 0x80081272)):
+            with self.subTest(pointer_bytes=width), mock.patch.object(self.engine.struct, 'calcsize', return_value=width), mock.patch.object(self.engine.fcntl, 'ioctl', return_value=struct.pack('Q', self.engine.SIZE)) as ioctl:
+                self.assertEqual(self.engine.block_size(7), self.engine.SIZE)
+                ioctl.assert_called_once_with(7, request, bytes(8))
+
+    def test_peripheral_preflight_uses_live_panel_selection_not_image_default(self):
+        values = {'lcd_used':1,'lcd_x':480,'lcd_y':800,'lcd_dclk_freq':25,'lcd_hbp':20,
+                  'lcd_ht':510,'lcd_hspw':10,'lcd_vbp':24,'lcd_vt':844,'lcd_vspw':4,
+                  'lcd_hv_clk_phase':2,'lcd_hv_sync_polarity':0}
+        fields = {key:struct.pack('>I',value) for key,value in values.items()}
+        fields['lcd_driver_name'] = b'gc9503cv_ue_480_800\0'
+        for n,cells in enumerate(((4,13,0),(1,11,0),(1,10,0),(1,12,1),(1,9,0))):
+            fields['lcd_gpio_'+str(n)] = struct.pack('>4I',19,*cells)
+        read = lambda path: fields[path.rsplit('/',1)[1]]
+        self.engine.check_stock_panel('stock-1.1.8.0-gc9503-rgb', read)
+        fields['lcd_driver_name'] = b'st7701_9bit_spi_tjc_480_800\0'
+        with self.assertRaises(ValueError):
+            self.engine.check_stock_panel('stock-1.1.8.0-gc9503-rgb', read)
+        with self.assertRaises(ValueError):
+            self.engine.check_stock_panel('unknown', read)
+
+    def staging(self):
+        for name in ('backup-verified', 'staging-started'):
+            (self.state / name).write_text('1')
+        for name in ('bootB.backup', 'env.backup', 'env-redund.backup'):
+            (self.state / name).write_bytes(self.backup)
+        (self.state / 'environment.json').write_text(json.dumps(self.environment))
+        (self.package / 'boot.img').write_bytes(b'x' * (self.engine.OFFSET + self.engine.PAGE))
+
+    def report(self, final='', restoration_fails=False, manual_recovery=False):
+        engine = self.engine
+        tools = mock.Mock()
+        tools.recover_record.side_effect = lambda data, final=False: (self.final if final else b'early')
+        self.final = final.encode()
+        after = (self.package / 'boot.img').read_bytes()
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(engine, 'original_stock', return_value=(self.original, dict(self.original, boot_id='returned-boot'))))
+            stack.enter_context(mock.patch.object(engine, 'slot_tools', return_value=tools))
+            stack.enter_context(mock.patch.object(engine, 'environment', side_effect=[dict(self.environment, **engine.UPDATES), self.environment]))
+            stack.enter_context(mock.patch.object(engine, 'read_block', return_value=after))
+            writes = stack.enter_context(mock.patch.object(engine, 'write_b', side_effect=ValueError('readback failed') if restoration_fails else None))
+            self.last_writes = writes
+            sets = stack.enter_context(mock.patch.object(engine, 'set_environment'))
+            stack.enter_context(mock.patch.object(engine.baseline.Stock, 'sha256', return_value='a' * 64))
+            stack.enter_context(mock.patch.object(engine, 'FLAG'))
+            engine.FLAG.read_text.return_value = '0x0'
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            code = engine.report(self.package, self.state, manual_recovery=manual_recovery)
+        return code, writes, sets
+
+    def test_start_commits_backups_before_any_inactive_kernel_write(self):
+        engine = self.engine
+        (self.package / 'boot.img').write_bytes(b'candidate')
+        events = []
+        flag = mock.Mock()
+        flag.read_text.return_value = '0x5f'
+        def write(data):
+            self.assertTrue((self.state / 'backup-verified').exists())
+            self.assertTrue((self.state / 'staging-started').exists())
+            self.assertEqual((self.state / 'bootB.backup').read_bytes(), self.backup)
+            events.append('inactive-write')
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(engine.baseline, 'capture', return_value=self.original))
+            stack.enter_context(mock.patch.object(engine, 'qualified_stock'))
+            stack.enter_context(mock.patch.object(engine, 'environment', side_effect=[self.environment, self.environment, self.environment, dict(self.environment, **engine.UPDATES)]))
+            stack.enter_context(mock.patch.object(engine, 'read_block', return_value=self.backup))
+            stack.enter_context(mock.patch.object(engine, 'write_b', side_effect=write))
+            sets = stack.enter_context(mock.patch.object(engine, 'set_environment', side_effect=lambda value: events.append('trial-handlers')))
+            stack.enter_context(mock.patch.object(engine.baseline.Stock, 'sha256', return_value='a' * 64))
+            stack.enter_context(mock.patch.object(engine, 'idle'))
+            stack.enter_context(mock.patch.object(engine, 'FLAG', flag))
+            stack.enter_context(mock.patch.object(engine.os, 'sync'))
+            reboot = stack.enter_context(mock.patch.object(engine.subprocess, 'Popen'))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            self.assertEqual(engine.start(self.package, self.state,
+                {'accepted': True, 'serial_number': self.original['serial_number']}), 0)
+        self.assertEqual(events, ['inactive-write', 'trial-handlers'])
+        self.assertTrue((self.state / 'trial-requested').exists())
+        sets.assert_called_once_with(engine.UPDATES)
+        flag.write_text.assert_called_once_with('bootloader\n')
+        self.assertEqual(reboot.call_args.args[0], ['/sbin/reboot'])
+
+    def test_missing_final_evidence_is_inconclusive_but_original_is_restored(self):
+        self.staging()
+        code, writes, sets = self.report()
+        self.assertEqual(code, 1)
+        writes.assert_called_once_with(self.backup)
+        sets.assert_called_once_with({'k2_diag_load': None, 'k2_diag_boot': None, 'boot_fastboot': 'fastboot'})
+        result = json.loads((self.package / 'report.json').read_text())
+        self.assertEqual(result['status'], 'inconclusive')
+        self.assertFalse(result['checks']['final_record'])
+        with zipfile.ZipFile(self.package / 'issue.zip') as archive:
+            self.assertFalse(any('backup' in name or 'environment' in name for name in archive.namelist()))
+            self.assertNotIn(b'must-not-enter-issue-zip', b''.join(archive.read(name) for name in archive.namelist()))
+        self.assertFalse((self.state / 'bootB.backup').exists())
+
+    def test_completed_window_passes_only_after_verified_restoration(self):
+        self.staging()
+        code, _, _ = self.report('kernel-release-fixture-kernel\nkernel-test-checks-complete\nkernel-test-reboot-requested\n')
+        self.assertEqual(code, 0)
+        self.assertFalse((self.package / 'issue.zip').exists())
+        self.assertTrue((self.state / 'restoration-verified').exists())
+
+    def test_manual_recovery_fails_overall_workflow_even_when_kernel_checks_pass(self):
+        self.staging()
+        code, _, _ = self.report('kernel-release-fixture-kernel\nkernel-test-checks-complete\nkernel-test-reboot-requested\n', manual_recovery=True)
+        result = json.loads((self.package / 'report.json').read_text())
+        self.assertEqual(code, 1)
+        self.assertEqual(result['kernel_checks_status'], 'passed')
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual(result['recovery']['automatic_return'], 'failed')
+        self.assertTrue((self.package / 'issue.zip').is_file())
+        self.assertFalse((self.state / 'bootB.backup').exists())
+
+    def test_manual_recovery_can_be_recorded_on_a_repeated_report(self):
+        self.staging()
+        self.report('kernel-release-fixture-kernel\nkernel-test-checks-complete\nkernel-test-reboot-requested\n')
+        code, writes, _ = self.report(manual_recovery=True)
+        self.assertEqual(code, 1)
+        writes.assert_not_called()
+        result = json.loads((self.package / 'report.json').read_text())
+        self.assertEqual(result['kernel_checks_status'], 'passed')
+        self.assertTrue(result['recovery']['manual_power_cycle_required'])
+        self.assertTrue((self.package / 'issue.zip').exists())
+
+    def test_failed_restoration_keeps_all_private_backups(self):
+        self.staging()
+        with self.assertRaises(ValueError):
+            self.report(restoration_fails=True)
+        for name in ('bootB.backup', 'env.backup', 'env-redund.backup', 'environment.json'):
+            self.assertTrue((self.state / name).is_file())
+        self.assertFalse((self.state / 'restoration-verified').exists())
+
+    def test_report_retry_preserves_assessment_after_environment_restore_failure(self):
+        self.staging()
+        engine = self.engine
+        candidate = (self.package / 'boot.img').read_bytes()
+        storage = [candidate]
+        final = b'kernel-release-fixture-kernel\nkernel-test-checks-complete\nkernel-test-reboot-requested\n'
+        tools = mock.Mock()
+        tools.recover_record.side_effect = lambda data, final=False: final_record if final else b'early'
+        final_record = final
+        def restore(data):
+            # The assessment must be durable before evidence is overwritten.
+            self.assertTrue((self.state / 'trial-assessment.json').is_file())
+            storage[0] = data
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(engine, 'original_stock', return_value=(self.original, dict(self.original, boot_id='returned-boot'))))
+            stack.enter_context(mock.patch.object(engine, 'slot_tools', return_value=tools))
+            stack.enter_context(mock.patch.object(engine, 'read_block', side_effect=lambda *args: storage[0]))
+            stack.enter_context(mock.patch.object(engine, 'write_b', side_effect=restore))
+            stack.enter_context(mock.patch.object(engine, 'environment', return_value=self.environment))
+            sets = stack.enter_context(mock.patch.object(engine, 'set_environment', side_effect=[OSError('transient environment failure'), None]))
+            stack.enter_context(mock.patch.object(engine.baseline.Stock, 'sha256', return_value='a' * 64))
+            stack.enter_context(mock.patch.object(engine, 'FLAG'))
+            engine.FLAG.read_text.return_value = '0x0'
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            with self.assertRaises(OSError):
+                engine.report(self.package, self.state)
+            self.assertEqual(storage[0], self.backup)
+            self.assertTrue((self.state / 'bootB.backup').is_file())
+            self.assertFalse((self.state / 'restoration-verified').exists())
+            self.assertEqual(engine.report(self.package, self.state), 0)
+        result = json.loads((self.package / 'report.json').read_text())
+        self.assertEqual(result['status'], 'passed')
+        self.assertTrue(result['checks']['outside_log_window_unchanged'])
+        self.assertTrue(result['checks']['final_record'])
+        self.assertEqual(tools.recover_record.call_count, 2)
+        self.assertEqual(sets.call_count, 2)
+        self.assertFalse((self.package / 'issue.zip').exists())
+        self.assertFalse((self.state / 'bootB.backup').exists())
+
+    def test_assessment_save_failure_refuses_restoration_writes(self):
+        self.staging()
+        with mock.patch.object(self.engine.baseline, 'save', side_effect=OSError('state disk full')):
+            with self.assertRaises(OSError):
+                self.report()
+        self.last_writes.assert_not_called()
+        self.assertTrue((self.state / 'bootB.backup').exists())
+        self.assertFalse((self.state / 'restoration-verified').exists())
+
+    def test_corrupted_backup_refuses_all_partition_writes(self):
+        self.staging()
+        (self.state / 'bootB.backup').write_bytes(b'corrupt')
+        engine = self.engine
+        with mock.patch.object(engine, 'original_stock', return_value=(self.original, self.original)), mock.patch.object(engine, 'write_b') as write:
+            with self.assertRaises(ValueError):
+                engine.report(self.package, self.state)
+        write.assert_not_called()
