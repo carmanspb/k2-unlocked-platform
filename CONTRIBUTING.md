@@ -23,7 +23,14 @@ Start with the [kernel build guide](docs/development/kernel-build.md) and [hardw
 python3 -m unittest discover -s tests -v
 ```
 
-Host checks require Python 3.12+, a native C compiler, GNU patch and OpenSSL. Kernel builds also require the documented ARM toolchain. Plan live printer validation separately and preserve the original boot path, identity, calibration and user data. Host or simulator success does not qualify hardware.
+Host checks require Python 3.12+, a native C compiler, GNU patch and OpenSSL.
+Lifecycle integration checks use host BusyBox; key-preparation checks use host
+`dropbearkey` or the binary named by `K2_TEST_DROPBEARKEY`. Those checks report a
+skip when their host tool is unavailable. CI installs BusyBox and `dropbear-bin`
+so they run there. These host tools are test dependencies, not firmware inputs.
+Kernel builds also require the documented ARM toolchain. Plan live printer
+validation separately and preserve the original boot path, identity,
+calibration and user data. Host or simulator success does not qualify hardware.
 
 ## Documentation
 

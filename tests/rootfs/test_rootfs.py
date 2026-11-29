@@ -18,6 +18,40 @@ spec.loader.exec_module(build)
 
 
 class RootfsBuild(unittest.TestCase):
+    def test_only_system_fingerprints_and_reinstalls_platform_service_sources(self):
+        diagnostic = build.inputs('kernel-test')
+        system = build.inputs('system')
+        for name in build.SERVICE_SOURCES:
+            self.assertNotIn(name, diagnostic)
+            self.assertEqual(system[name], build.digest(ROOT / name))
+        old = dict(schema=1, profile='system', source_sha256=build.SHA256, inputs=system)
+        changed = dict(system, **{build.SERVICE_SOURCES[0]: 'edited-service-source'})
+        self.assertTrue(build.reusable(old, dict(old, inputs=changed)))
+
+    def test_system_hook_installs_authoritative_services_and_removes_only_known_rcs_units(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            target = base / 'target'
+            for name in ('usr/lib', 'etc/k2-platform', 'etc/init.d'):
+                (target / name).mkdir(parents=True, exist_ok=True)
+            (target / 'etc/k2-platform/image-profile').write_text('system\n')
+            for name in ('rcS', 'S50dropbear', 'S99-owner-file'):
+                (target / 'etc/init.d' / name).write_text('preserved unless explicitly owned')
+            host = base / 'host'
+            (host / 'bin').mkdir(parents=True)
+            compiler = host / 'bin/arm-linux-gcc'
+            compiler.write_text('#!/bin/sh\nwhile [ "$#" -gt 1 ]; do shift; done\nprintf "synthetic compiler output" >"$1"\n')
+            compiler.chmod(0o755)
+            subprocess.run(['sh', str(ROOT / build.POST_BUILD), str(target)],
+                           env=dict(os.environ, HOST_DIR=str(host)), check=True)
+            for source, installed in (('k2-service', 'usr/sbin/k2-service'),
+                                      ('ssh-prepare', 'usr/libexec/k2-platform/ssh-prepare')):
+                self.assertEqual((target / installed).read_bytes(), (ROOT / 'services/platform' / source).read_bytes())
+                self.assertEqual((target / installed).stat().st_mode & 0o7777, 0o755)
+            self.assertFalse((target / 'etc/init.d/rcS').exists())
+            self.assertFalse((target / 'etc/init.d/S50dropbear').exists())
+            self.assertTrue((target / 'etc/init.d/S99-owner-file').exists())
+
     def test_native_hook_never_follows_linked_output_into_another_file(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
@@ -101,7 +135,8 @@ class RootfsBuild(unittest.TestCase):
     def test_export_rejects_cross_profile_payloads_and_private_account_material(self):
         system_files = dict.fromkeys(('usr/sbin/k2-platform-init', 'usr/bin/nano', 'usr/bin/less',
             'usr/bin/zip', 'usr/bin/unzip', 'usr/bin/curl', 'usr/bin/openssl',
-            'etc/ssl/certs/ca-certificates.crt', 'usr/libexec/k2-platform/state-check'), b'synthetic executable or certificate')
+            'etc/ssl/certs/ca-certificates.crt', 'usr/libexec/k2-platform/state-check',
+            'usr/libexec/k2-platform/ssh-prepare', 'usr/sbin/k2-service'), b'synthetic executable or certificate')
         system_files['etc/shadow'] = b'root:!:0:0:99999:7:::\nnobody:*:0:0:99999:7:::\n'
         system_files['etc/passwd'] = b'root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/false\n'
         with tempfile.TemporaryDirectory() as temporary:
@@ -116,6 +151,8 @@ class RootfsBuild(unittest.TestCase):
             build.check_profile_export(archive_path, 'system')
             for extra in ('usr/sbin/k2-minimal-trial', 'usr/sbin/k2-slotlog',
                           'etc/private/root-password.sha512',
+                          'usr/libexec/k2-platform/storage-activate',
+                          'etc/init.d/S50dropbear',
                           'etc/private/ssh_host_rsa_key', 'etc/dropbear/dropbear_ed25519_host_key'):
                 export(dict(system_files, **{extra: b'forbidden fixture'}))
                 with self.subTest(extra=extra), self.assertRaises(ValueError):

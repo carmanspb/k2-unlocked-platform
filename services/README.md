@@ -1,16 +1,18 @@
-# Service ownership
+# Platform services
 
-Keep platform-owned service definitions here when introducing the production
-service manager integration. Platform services cover OS facilities such as
-storage and networking. Application components supply their own service
-definitions and lifecycle requirements with their release artifacts.
+`platform/k2-service` owns lifecycle control and command definitions for platform
+OS daemons. `platform/ssh-prepare` validates the storage handoff and prepares
+root SSH credentials, persistent host keys and the root home binding.
 
-Maintain one authoritative definition for each service. Assembly installs the
-definitions into the rootfs; do not maintain a second editable copy in
-profile overlays. Keep integration with component services separate from the
-platform services themselves.
+The system-profile build hook installs these sources as `/usr/sbin/k2-service`
+and `/usr/libexec/k2-platform/ssh-prepare`. These are **printer filesystem paths**.
+Keep one editable source here; profile overlays contain startup wiring, not
+copies of service implementations. The kernel-test profile installs neither.
 
-The restricted minimal image uses BusyBox init files in the rootfs overlay.
-Verification-only startup, logging and return workers belong to
-[`tools/kernel-test/runtime/`](../tools/kernel-test/runtime/); they are not the
-production service lifecycle.
+Application components supply their own service requirements. The main K2
+Unlocked distribution owns application service composition, integration and
+permissions for invoking privileged platform commands. Platform services do not
+start Klipper, Moonraker, web interfaces or the touchscreen application.
+
+See the [service guide](../docs/development/platform-services.md) and
+[storage handoff contract](../docs/architecture/platform-storage.md).

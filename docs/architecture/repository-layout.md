@@ -18,7 +18,7 @@ distribution and produces installation/update images.
 | `scripts/build/` | Kernel and base-rootfs builders and source preparation. |
 | `scripts/assemble/` | Platform image preparation and private provisioning inputs. These commands do not install images. |
 | `scripts/validate/` | Platform configuration validation shared by builders and image preparation. |
-| `services/` | Platform service ownership and application-integration conventions. |
+| `services/` | Platform service sources, privileged lifecycle commands and application-integration conventions. |
 | `tools/kernel-test/host/` | Diagnostic builders, offline audits, VM checks and release-bundle preparation. |
 | `tools/kernel-test/installer/` | Stock-compatible installer distributed with kernel-test releases. |
 | `tools/kernel-test/runtime/` | Printer-side verification command, workflow/recovery modules and diagnostic payload sources. |

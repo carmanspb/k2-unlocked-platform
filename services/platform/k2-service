@@ -1,0 +1,99 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Manual, bounded lifecycle control. There is no automatic restart loop.
+set -efu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+[ "$(id -u)" = 0 ] || exit 1
+[ "$(cat /etc/k2-platform/image-profile 2>/dev/null)" = system ] || exit 1
+[ "$#" = 2 ] || exit 64
+name=$1
+operation=$2
+case "$operation" in start|stop|restart|status) ;; *) exit 64 ;; esac
+case "$name" in
+syslog) set -- /sbin/syslogd -n -s 128 -b 2 -O /run/log/messages ;;
+klog) set -- /sbin/klogd -n ;;
+ssh) set -- /usr/sbin/dropbear -F -j -k -p 22 \
+    -r /run/k2-platform/storage/secrets/dropbear_ed25519_host_key \
+    -P /run/k2-platform/services/ssh.daemon.pid ;;
+*) exit 64 ;;
+esac
+binary=$1
+shift
+folder=/run/k2-platform/services
+[ -d "$folder" ] && [ ! -L "$folder" ] || exit 1
+[ "$(stat -c '%u:%a' "$folder")" = 0:700 ] || exit 1
+pidfile=$folder/$name.pid
+birthfile=$folder/$name.birth
+lock=$folder/$name.lock
+private_file() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%u:%a:%h' "$1")" = 0:600:1 ]
+}
+[ ! -L "$lock" ] || exit 1
+if [ -e "$lock" ]; then private_file "$lock" || exit 1; fi
+exec 9>>"$lock"
+timeout -k 1 3 flock 9 || exit 1
+for file in "$pidfile" "$birthfile"; do
+    [ ! -L "$file" ] || exit 1
+    if [ -e "$file" ]; then private_file "$file" || exit 1; fi
+done
+birth() {
+    value=$(cat "/proc/$pid/stat" 2>/dev/null) || return 1
+    value=${value##*) }
+    set -- $value
+    [ "$#" -ge 20 ] || return 1
+    shift 19
+    printf '%s\n' "$1"
+}
+read_pid() {
+    private_file "$pidfile" || return 1
+    IFS= read -r pid <"$pidfile" || return 1
+    case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+    [ "${#pid}" -le 10 ] && [ "$pid" -gt 1 ]
+}
+live() {
+    read_pid && private_file "$birthfile" || return 1
+    current=$(birth) || return 1
+    [ "$(cat "$birthfile")" = "$current" ] || return 1
+    /bin/busybox start-stop-daemon -K -t -q -p "$pidfile" -x "$binary"
+}
+stop_service() {
+    if live; then
+        /bin/busybox start-stop-daemon -K -q -s TERM -p "$pidfile" -x "$binary" || return 1
+        for attempt in 1 2 3 4 5; do
+            if ! live; then break; fi
+            sleep 1
+        done
+        if live; then
+            /bin/busybox start-stop-daemon -K -q -s KILL -p "$pidfile" -x "$binary" || return 1
+            sleep 1
+        fi
+        if live; then return 1; fi
+    fi
+    rm -f "$pidfile" "$birthfile"
+}
+start_service() {
+    if live; then return 0; fi
+    case "$name" in
+    ssh) timeout -k 2 20 /usr/libexec/k2-platform/ssh-prepare || return 1 ;;
+    klog) /usr/sbin/k2-service syslog status >/dev/null || return 1 ;;
+    esac
+    rm -f "$pidfile" "$birthfile"
+    # Close the command lock in the child, so a foreground daemon cannot retain it.
+    /bin/busybox start-stop-daemon -S -b -m -p "$pidfile" -x "$binary" -O /dev/null -- "$@" 9>&- || return 1
+    for attempt in 1 2 3; do
+        if read_pid; then break; fi
+        sleep 1
+    done
+    read_pid || return 1
+    birth >"$birthfile" || return 1
+    sleep 1
+    live
+}
+case "$operation" in
+status)
+    if live; then printf '%s: running\n' "$name"; else printf '%s: stopped\n' "$name"; exit 3; fi ;;
+start) start_service "$@" ;;
+stop) stop_service ;;
+restart) stop_service && start_service "$@" ;;
+esac

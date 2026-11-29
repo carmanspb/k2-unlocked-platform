@@ -16,6 +16,7 @@ VERSION = '2025.02.20'
 SHA256 = 'fa79fa606387b3d485a6cfd30eb2302b2cc30775ffb668f2a1269ff4c9674b6b'
 URL = 'https://buildroot.org/downloads/buildroot-' + VERSION + '.tar.xz'
 PROFILES = {'kernel-test': 'k2-minimal-ssh', 'system': 'k2-base-system'}
+SERVICE_SOURCES = ('services/platform/k2-service', 'services/platform/ssh-prepare')
 
 
 def digest(path):
@@ -37,6 +38,8 @@ def inputs(profile='kernel-test'):
     if profile not in PROFILES:
         raise ValueError('Unknown rootfs build profile')
     paths = [ROOT / 'scripts/build/build-rootfs.py'] + sorted((ROOT / 'rootfs').rglob('*'))
+    if profile == 'system':
+        paths += [ROOT / name for name in SERVICE_SOURCES]
     return source_inputs(paths, profile)
 
 
@@ -61,6 +64,9 @@ DROPBEAR_OPTIONS = 'rootfs/configs/dropbear.localoptions.h'
 STATE_CHECK_SOURCE = 'rootfs/profiles/system/native/state-check.c'
 REQUIRED_APPLETS = {'CONFIG_BLOCKDEV=y', 'CONFIG_STAT=y', 'CONFIG_FEATURE_STAT_FORMAT=y', 'CONFIG_TIMEOUT=y'}
 SYSTEM_APPLETS = {'CONFIG_NTPD=y', 'CONFIG_MDEV=y', 'CONFIG_FEATURE_MDEV_CONF=y',
+    'CONFIG_AWK=y', 'CONFIG_CAT=y', 'CONFIG_CHMOD=y', 'CONFIG_CP=y', 'CONFIG_GREP=y',
+    'CONFIG_ID=y', 'CONFIG_MKDIR=y', 'CONFIG_MV=y', 'CONFIG_OD=y', 'CONFIG_RM=y',
+    'CONFIG_SLEEP=y', 'CONFIG_TR=y', 'CONFIG_UMOUNT=y', 'CONFIG_MOUNT=y', 'CONFIG_FEATURE_MOUNT_FLAGS=y',
     'CONFIG_MODPROBE=y', 'CONFIG_DEPMOD=y', 'CONFIG_IP=y', 'CONFIG_IPADDR=y',
     'CONFIG_IPLINK=y', 'CONFIG_IPROUTE=y', 'CONFIG_UDHCPC=y', 'CONFIG_FEATURE_UDHCPC_ARPING=y',
     'CONFIG_NSLOOKUP=y', 'CONFIG_NETSTAT=y', 'CONFIG_FEATURE_NETSTAT_WIDE=y',
@@ -105,7 +111,8 @@ def reusable(saved, expected):
         # Cleanup is reapplied during finalization; a changed libnl hook clears
         # that package below. The native helper is always recompiled. Other
         # package/profile inputs remain immutable.
-        return {k: v for k, v in values.items() if k not in ('scripts/build/build-rootfs.py', fragment, POST_BUILD, LIBNL_HOOK, DROPBEAR_OPTIONS, native) and not k.startswith(overlay)}
+        finalized = SERVICE_SOURCES if expected.get('profile') == 'system' else ()
+        return {k: v for k, v in values.items() if k not in ('scripts/build/build-rootfs.py', fragment, POST_BUILD, LIBNL_HOOK, DROPBEAR_OPTIONS, native, *finalized) and not k.startswith(overlay)}
     return immutable(old) == immutable(new)
 
 
@@ -141,12 +148,17 @@ def check_profile_export(path, profile):
         if required not in entries or not entries[required].isfile():
             raise ValueError('Profile startup is missing from rootfs')
         if profile == 'system':
+            if any(name.startswith('etc/init.d/') and not entry.isdir() for name, entry in entries.items()):
+                raise ValueError('Packaged rcS service definitions conflict with platform service ownership')
             forbidden = ('k2-minimal-', 'k2-slotlog', 'kernel-test', 'k2-diagnostic')
             if any(any(part.startswith(forbidden) for part in name.split('/')) for name in entries):
                 raise ValueError('Diagnostic payload leaked into system rootfs')
             tools = ('usr/bin/nano', 'usr/bin/less', 'usr/bin/zip', 'usr/bin/unzip', 'usr/bin/curl',
                      'usr/bin/openssl', 'etc/ssl/certs/ca-certificates.crt',
-                     'usr/libexec/k2-platform/state-check')
+                     'usr/libexec/k2-platform/state-check', 'usr/libexec/k2-platform/ssh-prepare',
+                     'usr/sbin/k2-service')
+            if 'usr/libexec/k2-platform/storage-activate' in entries:
+                raise ValueError('Distribution storage activation does not belong in generic platform artifacts')
             if any(name not in entries or not (entries[name].isfile() or entries[name].issym()) for name in tools):
                 raise ValueError('Base system lacks a required tool or CA bundle')
         elif 'usr/sbin/k2-platform-init' in entries:

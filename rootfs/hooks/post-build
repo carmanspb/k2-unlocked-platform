@@ -17,7 +17,7 @@ if [ -f "$target/etc/k2-platform/image-profile" ] &&
    [ "$(cat "$target/etc/k2-platform/image-profile")" = system ]; then
     platform=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
     [ -n "${HOST_DIR:-}" ] || exit 1
-    for folder in "$target/usr/libexec" "$target/usr/libexec/k2-platform"; do
+    for folder in "$target/usr/libexec" "$target/usr/libexec/k2-platform" "$target/usr/sbin"; do
         [ ! -L "$folder" ] || exit 1
         mkdir -p "$folder"
     done
@@ -31,4 +31,22 @@ if [ -f "$target/etc/k2-platform/image-profile" ] &&
         "$platform/rootfs/profiles/system/native/state-check.c" \
         -o "$helper"
     chmod 0755 "$helper"
+    for name in k2-service ssh-prepare; do
+        if [ "$name" = k2-service ]; then destination="$target/usr/sbin/$name"
+        else destination="$target/usr/libexec/k2-platform/$name"; fi
+        [ ! -L "$destination" ] || exit 1
+        if [ -e "$destination" ]; then
+            [ -f "$destination" ] && [ "$(stat -c '%h' "$destination")" = 1 ] || exit 1
+        fi
+        install -m 0755 "$platform/services/platform/$name" "$destination"
+    done
+    # BusyBox init uses the profile's explicit inittab, not packaged rcS units.
+    for name in rcS rcK S01seedrng S01syslogd S02klogd S02sysctl S40network S50crond S50dropbear; do
+        script="$target/etc/init.d/$name"
+        [ ! -L "$script" ] || exit 1
+        if [ -e "$script" ]; then
+            [ -f "$script" ] || exit 1
+            rm -- "$script"
+        fi
+    done
 fi

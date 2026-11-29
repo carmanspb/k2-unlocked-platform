@@ -47,6 +47,11 @@ disabled. Packaged service identities remain available to applications; this
 does not give them interactive SSH access. SSH must remain closed until
 private authentication and persistent host-key storage are provisioned.
 
+Normal init starts bounded RAM logging. Qualified distribution storage
+activation can then enable SSH with persistent per-printer host keys and root
+settings. Packaged rcS units are removed; the platform's explicit init and
+[service control](platform-services.md) provide the OS lifecycle.
+
 To prepare a private settings seed on the build host, put the chosen root
 password in an owned `0600` UTF-8 file outside Git, then run:
 

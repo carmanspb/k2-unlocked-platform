@@ -20,6 +20,7 @@
 - [Kernel builds and source pins](development/kernel-build.md)
 - [Minimal Linux root filesystem](development/minimal-linux.md)
 - [Base Linux system](development/base-system.md)
+- [Platform service control and SSH](development/platform-services.md)
 - [Kernel and hardware validation](development/kernel-validation.md)
 - [Boot-layout validation](development/boot-layout-validation.md)
 - [Slot-log preparation and validation](development/slot-log-validation.md)

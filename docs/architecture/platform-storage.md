@@ -46,6 +46,12 @@ The physical backing mount, activation ordering and recovery transaction need
 separate distribution qualification. Generic platform images do not provide an
 automatic storage activation hook.
 
+In a distribution image, `/usr/libexec/k2-platform/storage-activate` is the
+activation entry point. Platform init invokes it after RAM/device setup and
+logging, then requires its success and validates the handoff before starting
+SSH. The selected mounts must remain stable while any consumer is active.
+See the [service guide](../development/platform-services.md) for lifecycle bounds.
+
 Build-host seeds are described in the [base-system guide](../development/base-system.md).
 They are private input trees, not active printer storage. Their local file
 ownership must not be mistaken for the root ownership required by this runtime

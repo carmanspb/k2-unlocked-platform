@@ -23,11 +23,34 @@ start)
     mdev -s
     hostname k2-unlocked
     ip link set lo up
-    printf 'platform-base-ready\n' >/run/log/startup.log
+    /usr/sbin/k2-service syslog start
+    /usr/sbin/k2-service klog start
+    mkdir -p /run/k2-platform/storage/config /run/k2-platform/storage/state /run/k2-platform/storage/secrets
+    activate=/usr/libexec/k2-platform/storage-activate
+    activation_ok=0
+    if [ -e "$activate" ] || [ -L "$activate" ]; then
+        [ -f "$activate" ] && [ ! -L "$activate" ] || exit 1
+        [ "$(stat -c '%u:%a:%h' "$activate")" = 0:755:1 ] || exit 1
+        if timeout -k 2 10 "$activate" >/dev/null 2>&1; then
+            activation_ok=1
+        else
+            printf 'platform-storage-activation-failed\n' >>/run/log/startup.log
+        fi
+    fi
+    if [ "$activation_ok" = 1 ] && /usr/libexec/k2-platform/state-check >/dev/null 2>&1; then
+        hostname "$(cat /run/k2-platform/storage/config/hostname)"
+        /usr/sbin/k2-service ssh start
+    else
+        printf 'platform-storage-unavailable\n' >>/run/log/startup.log
+    fi
+    printf 'platform-base-ready\n' >>/run/log/startup.log
     # Services requiring credentials remain closed until storage is provisioned.
     ;;
 stop)
     # Runtime state is RAM-backed and disappears on shutdown.
+    /usr/sbin/k2-service ssh stop || true
+    /usr/sbin/k2-service klog stop || true
+    /usr/sbin/k2-service syslog stop || true
     sync
     ;;
 *) exit 64 ;;
