@@ -46,7 +46,7 @@ def build(args):
     policy = module('minimal_kernel_profile', 'scripts/validate/minimal-kernel-profile.py')
     policy.check_config((args.kernel / 'kernel.config').read_text(), prepare)
     archive = common.checked(args.rootfs, rm, 'rootfs.tar', nested=True)
-    init_name = 'rootfs/overlay/usr/sbin/k2-minimal-init'
+    init_name = 'rootfs/profiles/kernel-test/overlay/usr/sbin/k2-minimal-init'
     if rm.get('inputs', {}).get(init_name) != sha(ROOT / init_name):
         raise ValueError('Rebuild the base rootfs: startup source changed')
     compiler = {key: subprocess.check_output([args.cc] + options, timeout=10).decode().strip()

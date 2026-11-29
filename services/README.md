@@ -7,7 +7,7 @@ definitions and lifecycle requirements with their release artifacts.
 
 Maintain one authoritative definition for each service. Assembly installs the
 definitions into the rootfs; do not maintain a second editable copy in
-`rootfs/overlay/`. Keep integration with component services separate from the
+profile overlays. Keep integration with component services separate from the
 platform services themselves.
 
 The restricted minimal image uses BusyBox init files in the rootfs overlay.

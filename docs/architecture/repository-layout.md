@@ -10,8 +10,9 @@ distribution and produces installation/update images.
 | Directory | Contents |
 | --- | --- |
 | `kernel/` | Kernel configurations, patches, device trees and board-support sources. |
-| `rootfs/configs/` | Buildroot userspace profiles. |
-| `rootfs/overlay/` | Files installed into the base printer filesystem, with paths relative to `/`. |
+| `rootfs/configs/` | Shared package configuration. |
+| `rootfs/profiles/` | Separate userspace profile configurations and overlays. |
+| `rootfs/profiles/kernel-test/overlay/` | Restricted diagnostic startup, with paths relative to target `/`. |
 | `rootfs/hooks/` | Build-host cleanup and package configuration hooks. These are not printer commands. |
 | `scripts/build/` | Kernel and base-rootfs builders and source preparation. |
 | `scripts/assemble/` | Platform image preparation and private provisioning inputs. These commands do not install images. |
@@ -26,7 +27,7 @@ distribution and produces installation/update images.
 
 ## Installed paths and verification files
 
-`rootfs/overlay/usr/sbin/k2-minimal-init` installs as
+`rootfs/profiles/kernel-test/overlay/usr/sbin/k2-minimal-init` installs as
 `/usr/sbin/k2-minimal-init` on the printer. It is not a build-host utility.
 Build hooks under `rootfs/hooks/` run on the build host instead.
 

@@ -32,14 +32,28 @@ def source_filter(member, destination):
     return tarfile.tar_filter(member, destination).replace(uid=None, gid=None, uname=None, gname=None)
 
 
-def inputs():
+def inputs(profile='kernel-test'):
+    if profile not in ('kernel-test',):
+        raise ValueError('Unknown rootfs build profile')
     paths = [ROOT / 'scripts/build/build-rootfs.py'] + sorted((ROOT / 'rootfs').rglob('*'))
-    return {str(p.relative_to(ROOT)): digest(p) for p in paths
-            if p.is_file() and p != ROOT / 'rootfs/README.md'
-            and '__pycache__' not in p.parts and p.suffix != '.pyc'}
+    return source_inputs(paths, profile)
 
 
-BUSYBOX_FRAGMENT = 'rootfs/busybox.fragment'
+def source_inputs(paths, profile):
+    result = {}
+    for path in paths:
+        if not path.is_file() or '__pycache__' in path.parts or path.suffix == '.pyc':
+            continue
+        relative = path.relative_to(ROOT).as_posix()
+        if relative == 'rootfs/README.md' or path.suffix == '.md':
+            continue
+        if relative.startswith('rootfs/profiles/') and not relative.startswith('rootfs/profiles/' + profile + '/'):
+            continue
+        result[relative] = digest(path)
+    return result
+
+
+BUSYBOX_FRAGMENT = 'rootfs/profiles/kernel-test/busybox.fragment'
 POST_BUILD = 'rootfs/hooks/post-build'
 LIBNL_HOOK = 'rootfs/hooks/libnl-no-rpath.py'
 DROPBEAR_OPTIONS = 'rootfs/configs/dropbear.localoptions.h'
@@ -62,7 +76,9 @@ def reusable(saved, expected):
     # Buildroot can recopy edited existing overlay files during finalization.
     # Reject profile/package changes and overlay additions/deletions: incremental
     # package removal otherwise leaves stale target files in a reused tree.
-    overlay = 'rootfs/overlay/'
+    if saved.get('profile', 'kernel-test') != expected.get('profile', 'kernel-test'):
+        return False
+    overlay = 'rootfs/profiles/' + expected.get('profile', 'kernel-test') + '/overlay/'
     if {k for k in old if k.startswith(overlay)} != {k for k in new if k.startswith(overlay)}:
         return False
     if (BUSYBOX_FRAGMENT in old) != (BUSYBOX_FRAGMENT in new):
@@ -122,6 +138,7 @@ def check_export(path, forbidden_paths):
 
 
 def build(args):
+    profile = getattr(args, 'profile', 'kernel-test')
     if digest(args.archive) != SHA256:
         raise ValueError('Buildroot source checksum mismatch')
     check_busybox_fragment((ROOT / BUSYBOX_FRAGMENT).read_text())
@@ -135,7 +152,7 @@ def build(args):
     rebuild_libnl = False
     rebuild_dropbear = False
     marker = output / '.k2-rootfs.json'
-    expected = {'schema': 1, 'source_sha256': SHA256, 'inputs': inputs()}
+    expected = {'schema': 1, 'profile': profile, 'source_sha256': SHA256, 'inputs': inputs(profile)}
     if output.exists() and any(output.iterdir()):
         saved = json.loads(marker.read_text()) if marker.is_file() else {}
         if not args.reuse or not marker.is_file() or not reusable(saved, expected):
@@ -163,7 +180,7 @@ def build(args):
             'BR2_PACKAGE_DROPBEAR_LOCALOPTIONS_FILE=' + str(ROOT / DROPBEAR_OPTIONS),
             'LIBNL_POST_CONFIGURE_HOOKS+=K2_LIBNL_NO_RPATH',
             'K2_LIBNL_NO_RPATH=' + shlex.join(['python3', str(ROOT / LIBNL_HOOK)]) + ' "$(@D)/libtool"']
-    subprocess.run(make + ['k2_ssh_defconfig'], env=env, check=True)
+    subprocess.run(make + ['BR2_DEFCONFIG=' + str(ROOT / 'rootfs/profiles/kernel-test/defconfig'), 'defconfig'], env=env, check=True)
     check_config((obj / '.config').read_text())
     if rebuild_busybox:
         subprocess.run(make + ['busybox-dirclean'], env=env, check=True)
@@ -184,6 +201,7 @@ def build(args):
     (artifacts / 'buildroot.config').write_text(portable_config((obj / '.config').read_text()))
     manifest = dict(expected, buildroot_version=VERSION, source_url=URL,
                     profile='k2-minimal-ssh', contains_printer_identity=False,
+                    build_profile=profile,
                     hardware_qualified=False, installable=False,
                     scope='Base userspace only; private provisioning, matching kernel and trial recovery require qualification.',
                     artifacts={name: {'sha256': digest(artifacts / name), 'bytes': (artifacts / name).stat().st_size}
@@ -196,6 +214,8 @@ def build(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--archive', type=Path, required=True)
+    parser.add_argument('--profile', choices=('kernel-test',), default='kernel-test',
+                        help='Userspace build profile (default preserves the diagnostic workflow)')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--downloads', type=Path, default=ROOT / 'work/downloads/buildroot')
     parser.add_argument('--jobs', type=int, default=4)
