@@ -131,7 +131,10 @@ inconclusive even when restoration succeeds.
 The paired report covers kernel/rootfs boot and restoration. Authenticated
 physical Wi-Fi SSH and automatic return need separate observed evidence; reboot
 intent alone proves neither. On a failed check, bounded logs remain in the
-private `private-evidence` folder for review. The issue ZIP contains only the
+private `private-evidence/<run-id>/` folder for review. The report records the
+relative directory. Retries use the same run ID; another trial gets a separate
+directory and leaves earlier evidence intact. Log files publish atomically so
+an incomplete copy can be retried. The issue ZIP contains only the
 concise report, including the acknowledged serial/MAC, and excludes raw logs,
 boot-environment snapshots and recovery backups.
 
@@ -158,6 +161,11 @@ For Plus peripheral diagnostics, select the explicit `build-kernel.py --watchdog
 ## Interrupted setup or reporting
 
 Report retries discard incomplete temporary report/ZIP outputs and preserve the saved trial assessment while restoration is pending. Keep the private state directory and backups intact until restoration is verified.
+
+Transaction journals publish only after the temporary file is complete and
+fsynced, followed by an atomic rename and directory sync. Reporting discards
+only owned, private incomplete journal files before retrying; it never replaces
+an existing committed journal or follows a pending-file symlink.
 
 If the original boot is still running with this run's one-time request armed, reporting verifies the saved normal boot command and routes that request to normal stock startup. Only after the tool confirms that route, reboot or power-cycle, reconnect and run `--report` again to finish restoration. The result is cancelled, not a compatibility pass. An unowned request or unexpected boot environment blocks this path. Validate cancellation separately from a completed candidate boot; it cannot establish compatibility.
 

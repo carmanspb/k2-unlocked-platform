@@ -1,5 +1,6 @@
 """Interrupted pair staging/restoration with disposable files, never block nodes."""
 import hashlib
+import contextlib
 import importlib.util
 import json
 import os
@@ -90,6 +91,36 @@ class PairFixture:
 
 
 class PairTransaction(PairFixture, unittest.TestCase):
+    def test_interrupted_journal_write_does_not_publish_partial_json(self):
+        real_fdopen = os.fdopen
+        @contextlib.contextmanager
+        def interrupted(descriptor, mode):
+            with real_fdopen(descriptor, mode) as stream:
+                class PartialWriter:
+                    def write(self, data):
+                        stream.write(data[:1])
+                        stream.flush()
+                        raise OSError('simulated interrupted journal write')
+                yield PartialWriter()
+        with mock.patch.object(self.tx.os, 'fdopen', side_effect=interrupted), self.assertRaises(OSError):
+            self.tx.save(self.state, 'paired-assessment.json', {'checks': {'complete': True}})
+        self.assertFalse((self.state / 'paired-assessment.json').exists())
+        self.tx.save(self.state, 'paired-assessment.json', {'checks': {'complete': True}})
+        self.assertEqual(self.tx.load(self.state, 'paired-assessment.json'), {'checks': {'complete': True}})
+
+    def test_atomic_journal_preserves_existing_final_and_refuses_unsafe_pending(self):
+        self.tx.save(self.state, 'existing.json', {'original': True})
+        with self.assertRaises(FileExistsError):
+            self.tx.save(self.state, 'existing.json', {'replacement': True})
+        self.assertEqual(self.tx.load(self.state, 'existing.json'), {'original': True})
+        other = self.root / 'unrelated'
+        other.write_bytes(b'preserve')
+        (self.state / '.kernel-test-assessment.json.pending').symlink_to(other)
+        with self.assertRaises(ValueError):
+            self.tx.save(self.state, 'assessment.json', {'complete': True})
+        self.assertEqual(other.read_bytes(), b'preserve')
+        self.assertFalse((self.state / 'assessment.json').exists())
+
     def test_complete_cycle_preserves_default_a_and_original_tail(self):
         self.run_cycle()
 

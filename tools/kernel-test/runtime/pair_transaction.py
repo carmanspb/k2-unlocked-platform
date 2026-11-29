@@ -29,14 +29,49 @@ def state_directory(path):
     return path
 
 
-def save(state, name, value):
-    descriptor = os.open(state / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(descriptor, 'w') as stream:
-        json.dump(value, stream, sort_keys=True, indent=2)
-        stream.write('\n')
+def discard_pending(state, name=None):
+    state = state_directory(state)
+    require(name is None or re.fullmatch(r'[a-z][A-Za-z0-9.-]*', name), 'Invalid pending transaction name')
+    paths = [state / ('.kernel-test-' + name + '.pending')] if name else list(state.glob('.kernel-test-*.pending'))
+    for path in paths:
+        if not path.exists() and not path.is_symlink():
+            continue
+        require(re.fullmatch(r'\.kernel-test-[a-z][A-Za-z0-9.-]*\.pending', path.name), 'Invalid pending journal name')
+        info = path.lstat()
+        require(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600 and
+                info.st_uid == os.geteuid() and info.st_nlink == 1 and info.st_size <= 1024 * 1024,
+                'Unsafe pending transaction file')
+        path.unlink()
+        storage.sync_directory(state)
+
+
+def publish(state, name, data):
+    """Publish complete private bytes while the caller holds the tool lock."""
+    state = state_directory(state)
+    require(re.fullmatch(r'[a-z][A-Za-z0-9.-]*', name) and isinstance(data, bytes) and
+            len(data) <= 1024 * 1024, 'Invalid transaction file')
+    target = state / name
+    if target.exists() or target.is_symlink():
+        raise FileExistsError('Transaction file already exists: ' + name)
+    discard_pending(state, name)
+    pending = state / ('.kernel-test-' + name + '.pending')
+    descriptor = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, 'wb') as stream:
+        stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
+    # Exclusive kernel-test operation ownership prevents another publication.
+    if target.exists() or target.is_symlink():
+        raise FileExistsError('Transaction file already exists: ' + name)
+    os.replace(pending, target)
     storage.sync_directory(state)
+    storage.sync_directory(state.parent)
+
+
+def save(state, name, value):
+    data = (json.dumps(value, sort_keys=True, indent=2) + '\n').encode()
+    require(len(data) <= 16384, 'Transaction journal exceeds its bound')
+    publish(state, name, data)
 
 
 def load(state, name):

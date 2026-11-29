@@ -223,6 +223,7 @@ def report(package, state, manual_recovery=False):
         print('Recorded stock-only recovery result: ' + saved['status'])
         return 0 if saved['status'] == 'passed' else 1
     transaction.state_directory(state)
+    transaction.discard_pending(state)
     if not any(state.iterdir()) and (package / 'pair-recovery.json').is_file():
         check_proof(package, state, legacy.read_json(package / 'pair-recovery.json'))
         state.rmdir()

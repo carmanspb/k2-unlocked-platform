@@ -133,6 +133,10 @@ class PairedWorkflow(fixtures.PairFixture, unittest.TestCase):
         (self.root / name).write_text(json.dumps(value))
         (self.root / name).chmod(0o600)
 
+    def evidence_file(self, name):
+        result = json.loads((self.root / 'report.json').read_text())
+        return self.root / result['private_evidence_directory'] / name
+
     def begin(self):
         self.assertTrue(self.engine.preflight(self.package, self.state)['safe_to_trial'])
         self.tx.save(self.state, 'consent.json', self.receipt)
@@ -235,7 +239,7 @@ class PairedWorkflow(fixtures.PairFixture, unittest.TestCase):
         result = json.loads((self.root / 'report.json').read_text())
         self.assertEqual(result['status'], 'failed')
         self.assertTrue(result['restoration_verified'])
-        self.assertTrue((self.root / 'private-evidence/final.log').exists())
+        self.assertTrue(self.evidence_file('final.log').exists())
         self.assert_originals()
 
     def test_cleanup_can_resume_after_final_marker_removed_before_rmdir(self):
@@ -321,7 +325,7 @@ class PairedWorkflow(fixtures.PairFixture, unittest.TestCase):
         result = json.loads((self.root / 'report.json').read_text())
         self.assertFalse(result['checks']['read_only_rootfsB'])
         self.assertTrue(result['restoration_verified'])
-        self.assertTrue((self.root / 'private-evidence/final.log').exists())
+        self.assertTrue(self.evidence_file('final.log').exists())
         with zipfile.ZipFile(self.root / 'issue.zip') as archive:
             self.assertEqual(archive.namelist(), ['report.json'])
         self.assert_originals()
@@ -415,8 +419,66 @@ class PairedWorkflow(fixtures.PairFixture, unittest.TestCase):
         self.start_trial(); self.return_to_stock()
         self.logs['final'] += b'\xff' * 400000
         self.assertEqual(self.engine.report(self.package, self.state, manual_recovery=True), 1)
-        self.assertEqual((self.root / 'private-evidence/final.log').read_bytes(), self.logs['final'])
+        self.assertEqual(self.evidence_file('final.log').read_bytes(), self.logs['final'])
         self.assert_originals()
+
+    def test_consecutive_failed_trials_retain_distinct_evidence(self):
+        originals = []
+        for run in range(2):
+            if run:
+                self.state.mkdir(mode=0o700)
+                self.reboot.reset_mock()
+            self.logs['final'] += ('run-%d\n' % run).encode()
+            originals.append(self.logs['final'])
+            self.start_trial(); self.return_to_stock()
+            self.assertEqual(self.engine.report(self.package, self.state, manual_recovery=True), 1)
+            self.assertFalse(self.state.exists())
+            self.assert_originals()
+        retained = list((self.root / 'private-evidence').rglob('final.log'))
+        self.assertEqual(len(retained), 2)
+        self.assertEqual({p.read_bytes() for p in retained}, set(originals))
+
+    def test_pending_assessment_is_discarded_before_restoration_retry(self):
+        self.start_trial(); self.return_to_stock()
+        self.private_bytes(self.state / '.kernel-test-paired-assessment.json.pending', b'{')
+        self.assertEqual(self.engine.report(self.package, self.state), 0)
+        self.assert_originals()
+        self.assertFalse(self.state.exists())
+
+    def test_interrupted_log_extraction_can_retry_before_restoration(self):
+        self.start_trial(); self.return_to_stock()
+        publish = self.tx.publish
+        def interrupted(folder, name, data):
+            if name == 'early.log':
+                self.private_bytes(folder / '.kernel-test-early.log.pending', data[:5])
+                raise OSError('simulated log extraction interruption')
+            return publish(folder, name, data)
+        with mock.patch.object(self.tx, 'publish', side_effect=interrupted), self.assertRaises(OSError):
+            self.engine.report(self.package, self.state)
+        self.assertFalse((self.state / 'early.log').exists())
+        self.assertTrue((self.state / 'pair-backup/rootfsB.backup').exists())
+        self.assertEqual(self.engine.report(self.package, self.state), 0)
+        self.assert_originals()
+        self.assertFalse(self.state.exists())
+
+    def test_interrupted_evidence_retry_reuses_the_same_run_directory(self):
+        self.start_trial(); self.return_to_stock()
+        publish = self.tx.publish
+        def interrupted(folder, name, data):
+            if name == 'final.log' and folder.parent.name == 'private-evidence':
+                self.private_bytes(folder / '.kernel-test-final.log.pending', data[:5])
+                raise OSError('simulated evidence interruption')
+            return publish(folder, name, data)
+        with mock.patch.object(self.tx, 'publish', side_effect=interrupted), self.assertRaises(OSError):
+            self.engine.report(self.package, self.state, manual_recovery=True)
+        first_id = self.tx.load(self.state, 'evidence-run.json')['id']
+        writes = list(self.writes)
+        self.assertEqual(self.engine.report(self.package, self.state, manual_recovery=True), 1)
+        self.assertEqual(self.writes, writes)
+        self.assertEqual(self.evidence_file('final.log').parent.name, first_id)
+        self.assertEqual(self.evidence_file('final.log').read_bytes(), self.logs['final'])
+        self.assertFalse(list((self.root / 'private-evidence').rglob('*.pending')))
+        self.assertFalse(self.state.exists())
 
     def test_usb_role_check_refuses_device_mode_and_any_attached_gadget(self):
         role = self.engine.USB_ROLE

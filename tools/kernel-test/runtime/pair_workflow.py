@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import uuid
 
 import baseline
 import pair_control as control
@@ -290,7 +291,7 @@ def assessment(package, state, current):
             evidence[name] = ''
         checks[name + '_record'] = bool(evidence[name])
         if not (state / (name + '.log')).exists():
-            legacy.save_bytes(state / (name + '.log'), raw)
+            transaction.publish(state, name + '.log', raw)
     final = evidence['final']
     q = legacy.read_json(package / 'qualification.json')
     checks['expected_kernel'] = 'kernel-release-' + q['kernel_build'] in final
@@ -323,7 +324,7 @@ def cleanup(state):
                'pair-write-rootfsB.json', 'pair-restore-intent.json', 'pair-restore-verified.json',
                'paired-staged-hashes.json', 'environment-intent.json', 'trial-requested.json',
                'cancellation-intent.json', 'paired-assessment.json', 'manual-recovery.json',
-               'early.log', 'final.log', 'paired-finished.json'}
+               'early.log', 'final.log', 'paired-finished.json', 'evidence-run.json'}
     transaction.state_directory(state)
     require(set(p.name for p in state.iterdir()) <= allowed | {'pair-backup'}, 'Unknown paired recovery state; cleanup stopped')
     marker = state / 'paired-finished.json'
@@ -363,10 +364,20 @@ def retain_evidence(package, state):
     names = [name for name in ('early.log', 'final.log') if (state / name).is_file()]
     if not names:
         return False
-    folder = package / 'private-evidence'
+    root = package / 'private-evidence'
+    if not root.exists():
+        root.mkdir(mode=0o700)
+        storage.sync_directory(package)
+    transaction.state_directory(root)
+    journal = state / 'evidence-run.json'
+    if not journal.exists():
+        transaction.save(state, journal.name, {'id': uuid.uuid4().hex})
+    run_id = transaction.load(state, journal.name).get('id')
+    require(isinstance(run_id, str) and re.fullmatch('[0-9a-f]{32}', run_id), 'Invalid private evidence run')
+    folder = root / run_id
     if not folder.exists():
         folder.mkdir(mode=0o700)
-        storage.sync_directory(package)
+        storage.sync_directory(root)
     transaction.state_directory(folder)
     for name in names:
         source = state / name
@@ -382,7 +393,7 @@ def retain_evidence(package, state):
                     stat.S_IMODE(info.st_mode) == 0o600 and info.st_size <= 1024 * 1024 and target.read_bytes() == data,
                     'Private evidence changed')
         else:
-            legacy.save_bytes(target, data)
+            transaction.publish(folder, name, data)
     storage.sync_directory(folder)
     return True
 
@@ -410,6 +421,7 @@ def report(package, state, manual_recovery=False):
         print('Recorded paired check: ' + result['status'])
         return 0 if result['status'] == 'passed' else 1
     transaction.state_directory(state)
+    transaction.discard_pending(state)
     if not any(state.iterdir()) and (package / 'paired-restoration.json').is_file():
         return finish_cleanup(package, state, legacy.read_json(package / 'paired-restoration.json'))
     if (state / 'paired-finished.json').exists():
@@ -477,6 +489,8 @@ def report(package, state, manual_recovery=False):
     control.atomic_json(package, 'report.json', result)
     if result['status'] != 'passed':
         result['private_evidence_retained'] = retain_evidence(package, state)
+        if result['private_evidence_retained']:
+            result['private_evidence_directory'] = 'private-evidence/' + transaction.load(state, 'evidence-run.json')['id']
         control.atomic_json(package, 'report.json', result)
         control.issue_zip(package)
     finished = {'stock_inventory_sha256': stock_hash(original) if final_sample else None,
