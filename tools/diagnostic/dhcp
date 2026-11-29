@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+export PATH=/bin
+set -eu
+[ "$interface" = eth0 ] || exit 1
+case "$1" in
+    deconfig) ifconfig "$interface" 0.0.0.0 ;;
+    bound|renew)
+        ifconfig "$interface" "$ip" netmask "$subnet"
+        # No default route, DNS or externally supplied scripts are needed
+        # for a report fetched by another device on the same Ethernet LAN.
+        echo 'wired-address-configured' >>/run/report/progress.log
+        ;;
+esac

@@ -1,0 +1,61 @@
+name: Platform bug
+description: Report a kernel, driver, OS or boot integration defect.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        File a known component bug in its repository (Fluidd, Moonraker, camera, etc.).
+        Use this form for kernel, driver, OS and boot integration defects.
+        See CONTRIBUTING.md and the shared bug-reporting policy.
+        Remove personal data, account/device identifiers, secrets, host addresses and local PC paths.
+  - type: dropdown
+    id: ownership
+    attributes:
+      label: Ownership
+      options:
+        - Kernel, device tree or driver
+        - OS build, boot or base services
+        - Compatibility-check workflow or recovery
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Release and affected components
+      description: Include versions and relevant non-unique printer model/board/options. Do not include serials, MACs or account details.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: Give the trigger and steps, or state what prevented reproduction. Identify live-printer, simulator or code-inspection evidence.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior and impact
+      description: Include frequency and safety/print impact where relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Sanitized evidence and related reports
+      description: Include only the relevant redacted excerpt or screenshot. Do not attach raw configurations, account files or backups.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I checked the owning component's tracker for an existing report.
+          required: true
+        - label: I removed personal, account/device, credential, network and developer-PC information from this report and its attachments.
+          required: true

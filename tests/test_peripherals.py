@@ -1,0 +1,100 @@
+"""Exercise compiled framebuffer bounds and device-open restrictions without hardware."""
+import ctypes
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@unittest.skipUnless(shutil.which('cc'), 'native compiler required')
+class PeripheralBounds(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory()
+        root = Path(cls.temp.name)
+        source = root / 'harness.c'
+        source.write_text('#define main diagnostic_program_main\n#include "' +
+                          str(ROOT / 'tools/diagnostic/peripherals.c') + '"\n#undef main\n' + '''
+int bounds(unsigned x, unsigned y, unsigned stride, unsigned size, unsigned offset, unsigned bits) {
+ struct fb_var_screeninfo v={.xres=x,.yres=y,.yoffset=offset,.bits_per_pixel=bits,
+ .red={.length=8,.offset=16},.green={.length=8,.offset=8},.blue={.length=8,.offset=0}};
+ struct fb_fix_screeninfo f={.line_length=stride,.smem_len=size};
+ return framebuffer_layout(&v,&f);
+}
+int open_path(const char *path) { return device(path,O_RDONLY); }
+''')
+        library = root / 'test.so'
+        subprocess.run(['cc', '-shared', '-fPIC', '-O2', '-Wall', '-Wextra', '-Werror',
+                        str(source), '-o', str(library)], check=True)
+        cls.library = ctypes.CDLL(str(library))
+        cls.library.bounds.argtypes = [ctypes.c_uint] * 6
+        cls.library.open_path.argtypes = [ctypes.c_char_p]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def test_qualified_single_and_double_buffer_layouts(self):
+        self.assertEqual(self.library.bounds(480, 800, 1920, 1536000, 0, 32), 1)
+        self.assertEqual(self.library.bounds(480, 800, 1920, 3072000, 800, 32), 1)
+
+    def test_unqualified_modes_and_out_of_bounds_mapping_are_refused(self):
+        cases = [(800,480,3200,1536000,0,32), (480,800,1919,1536000,0,32),
+                 (480,800,1920,1535999,0,32), (480,800,1920,1536000,800,32),
+                 (480,800,1920,2**32-1,0,32), (480,800,1920,1536000,2**32-1,32),
+                 (480,800,1920,1536000,0,16)]
+        for case in cases:
+            with self.subTest(case=case):
+                self.assertEqual(self.library.bounds(*case), 0)
+
+    def test_unrelated_character_devices_are_never_opened(self):
+        for path in (b'/dev/null', b'/dev/ttyS0', b'/dev/ttyUSB0', b'/dev/mmcblk0p4'):
+            with self.subTest(path=path):
+                self.assertEqual(self.library.open_path(path), -1)
+
+
+class PeripheralTree(unittest.TestCase):
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('peripheral_prepare', ROOT / 'scripts/prepare-diagnostic.py')
+        self.prepare = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.prepare)
+
+    def properties(self):
+        import struct
+        cell = lambda *values: struct.pack('>' + 'I' * len(values), *values)
+        p = {('/panel', 'compatible'): b'creality,k2plus-panel\0',
+             ('/panel', 'creality,stock-gc9503-rgb'): b'', ('/panel', 'power-supply'): cell(7),
+             ('/regulator-3v3', 'phandle'): cell(7), ('/regulator-3v3', 'compatible'): b'regulator-fixed\0',
+             ('/regulator-3v3', 'regulator-min-microvolt'): cell(3300000),
+             ('/regulator-3v3', 'regulator-max-microvolt'): cell(3300000),
+             ('/soc/pinctrl@2000000', 'phandle'): cell(15),
+             ('/soc/pinctrl@2000000/lcd-rgb666-k2-pins', 'function'): b'lcd0\0',
+             ('/soc/pinctrl@2000000/lcd-rgb666-k2-pins', 'pins'):
+                 b''.join(('PD'+str(n)).encode()+b'\0' for n in range(22))}
+        for name, bank, pin in [('reset-gpios',4,13),('spi-scl-gpios',1,11),
+                                ('spi-sda-gpios',1,10),('spi-cs-gpios',1,12),('aux-gpios',1,9)]:
+            p['/panel',name] = cell(15,bank,pin,0)
+        return p
+
+    def test_runtime_gc9503_wiring_and_preserved_electrical_settings(self):
+        self.prepare.check_peripheral_tree(self.properties(), 'k2-plus')
+        with self.assertRaises(ValueError):
+            self.prepare.check_peripheral_tree(self.properties(), 'k2-pro')
+
+    def test_miswired_or_unqualified_electrical_profile_is_refused(self):
+        import struct
+        mutations = [('/panel','aux-gpios',struct.pack('>4I',15,3,22,0)),
+                     ('/panel','backlight',struct.pack('>I',64)),
+                     ('/panel','creality,stock-gc9503-rgb',b'wrong'),
+                     ('/regulator-3v3','regulator-max-microvolt',struct.pack('>I',5000000)),
+                     ('/regulator-3v3','gpio',struct.pack('>I',1)),
+                     ('/soc/pinctrl@2000000/lcd-rgb666-k2-pins','drive-strength',struct.pack('>I',30)),
+                     ('/soc/pinctrl@2000000/lcd-rgb666-k2-pins','pins',b'PD22\0')]
+        for path, name, value in mutations:
+            with self.subTest(property=name), self.assertRaises(ValueError):
+                p = self.properties(); p[path,name] = value
+                self.prepare.check_peripheral_tree(p, 'k2-plus')
