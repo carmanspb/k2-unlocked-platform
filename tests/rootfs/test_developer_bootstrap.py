@@ -29,7 +29,7 @@ class DeveloperBootstrap(unittest.TestCase):
         self.settings = dict(self.normal)
         self.original = {'bootA': 'a-kernel', 'rootfsA': 'a-root'}
         self.current = {'serial_number': '12345678901234'}
-        self.layout = {'layout_sha256': 'geometry'}
+        self.layout = {'layout_sha256': 'geometry', 'normal_slot': 'A'}
         self.flag = Mock()
         self.flag.read_text.return_value = '0x5f'
         self.journal = dict(environment=self.normal, original=self.original,
@@ -62,6 +62,7 @@ class DeveloperBootstrap(unittest.TestCase):
                         root='/dev/mmcblk0p6', boot_settings=self.normal,
                         kernel_sha256=hashes, partitions={'mmcblk0p8': {'label': 'UDISK'}})
         self.patch(bootstrap.baseline, 'capture', return_value=observed)
+        self.patch(bootstrap.stock, 'environment', return_value=self.normal)
         self.patch(bootstrap.storage, 'block_usage', return_value=({'179:6'}, set()))
         self.patch(bootstrap.storage, 'qualify_layout', return_value=self.layout)
         self.patch(bootstrap.transaction, 'inventory_hashes', return_value=hashes)
@@ -74,6 +75,29 @@ class DeveloperBootstrap(unittest.TestCase):
         self.assertEqual(result['udisk'], 'mmcblk0p8')
         self.assertEqual(result['payload_sha256'], hashes)
         self.flag.write_text.assert_not_called()
+
+    def test_selectors_and_running_root_must_agree_in_both_directions(self):
+        for slot, candidate in (('A', 'B'), ('B', 'A')):
+            selectors = dict(boot_partition='boot' + slot, root_partition='rootfs' + slot)
+            current = dict(boot_settings=selectors, root='/dev/mmcblk0p' + str(bootstrap.ROOT_PARTITIONS[slot]))
+            self.assertEqual(bootstrap.confirmed_slot(current, selectors), slot)
+            self.assertEqual(bootstrap.storage.pair(slot), ('boot' + candidate, 'rootfs' + candidate))
+            current['root'] = '/dev/mmcblk0p' + str(bootstrap.ROOT_PARTITIONS[candidate])
+            with self.assertRaisesRegex(ValueError, 'Running root differs'):
+                bootstrap.confirmed_slot(current, selectors)
+
+    def test_mixed_selectors_and_unqualified_reverse_route_are_rejected(self):
+        current = dict(errors=[], boot_settings=dict(boot_partition='bootB', root_partition='rootfsA'),
+                       root='/dev/mmcblk0p7')
+        with self.assertRaisesRegex(ValueError, 'do not identify the same slot'):
+            bootstrap.confirmed_slot(current)
+        current['boot_settings']['root_partition'] = 'rootfsB'
+        self.patch(bootstrap.baseline, 'capture', return_value=current)
+        self.patch(bootstrap.stock, 'environment', return_value=current['boot_settings'])
+        qualification = self.patch(bootstrap.stock, 'qualified_stock')
+        with self.assertRaisesRegex(ValueError, 'No qualified one-time boot'):
+            bootstrap.verify_stock(self.package)
+        qualification.assert_not_called()
 
     def test_bundle_check_does_not_stage_or_arm(self):
         self.mock_staging()

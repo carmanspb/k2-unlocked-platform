@@ -25,9 +25,9 @@ def boot_tools():
     return module
 
 
-def inspect_rootfs(path, release):
+def inspect_rootfs(path, release, candidate):
     trial.require(path.is_file() and not path.is_symlink() and
-                  path.stat().st_size == trial.storage.PAYLOADS['rootfsB'][1],
+                  path.stat().st_size == trial.storage.PAYLOADS['rootfs' + candidate][1],
                   'Use a complete 300 MiB offline ext4 image')
     with path.open('rb') as image:
         trial.ext4_image(image, path.stat().st_size)
@@ -78,7 +78,7 @@ def inspect_rootfs(path, release):
     trial.require(debugfs('cat /etc/inittab') == startup, 'Unexpected init commands in the developer image')
 
 
-def developer_tree(data):
+def developer_tree(data, args):
     fdt = ctypes.CDLL('libfdt.so.1')
     fdt.fdt_open_into.argtypes = (ctypes.c_char_p, ctypes.c_void_p, ctypes.c_int)
     fdt.fdt_path_offset.argtypes = (ctypes.c_void_p, ctypes.c_char_p)
@@ -93,7 +93,7 @@ def developer_tree(data):
             trial.require(offset >= 0 and fdt.fdt_setprop(buffer, offset, b'status', b'disabled', 9) == 0,
                           'Could not disable a controller UART')
     chosen = fdt.fdt_path_offset(buffer, b'/chosen')
-    args = trial.ARGS.encode()
+    args = args.encode()
     trial.require(chosen >= 0 and fdt.fdt_setprop(buffer, chosen, b'bootargs', args, len(args) + 1) == 0,
                   'Could not set the developer boot arguments')
     trial.require(fdt.fdt_pack(buffer) == 0, 'Could not pack developer device tree')
@@ -103,11 +103,16 @@ def developer_tree(data):
 def pack_kernel(folder):
     manifest = json.loads((folder / 'manifest.json').read_text())
     release = manifest.get('module_release')
+    candidate = manifest.get('developer_slot')
+    if candidate is None and manifest.get('developer_slot_b') is True:
+        candidate = 'B'  # Previously built, B-bound developer kernels.
+    trial.require(candidate in trial.ROOT_PARTITIONS, 'Expected a kernel built for a developer candidate slot')
+    args = trial.command_line(candidate)
     trial.require(manifest.get('model') == 'k2-plus' and manifest.get('profile') == 'standard' and
-                  manifest.get('developer_slot_b') is True and manifest.get('initramfs_sha256') is None and
+                  manifest.get('initramfs_sha256') is None and
                   manifest.get('contains_printer_identity') is False and
                   isinstance(release, str) and release and all(c.isalnum() or c in '-_.' for c in release),
-                  'Expected a Plus standard kernel built with --developer-slot-b')
+                  'Expected a Plus standard kernel built with --developer-slot')
     tools = boot_tools()
     for name in ('zImage', 'kernel.config', 'k2-plus.dtb'):
         trial.require(trial.sha256(folder / name) == manifest['files'][name], 'Kernel input digest differs: ' + name)
@@ -115,19 +120,20 @@ def pack_kernel(folder):
     config = (folder / 'kernel.config').read_bytes()
     trial.require(tools.embedded_config(image) == config and
                   b'CONFIG_EXT4_FS=y\n' in config and b'CONFIG_WATCHDOG_NOWAYOUT=y\n' not in config and
-                  f'CONFIG_CMDLINE="{trial.ARGS}"\n'.encode() in config and b'CONFIG_CMDLINE_FORCE=y\n' in config,
+                  f'CONFIG_CMDLINE="{args}"\n'.encode() in config and b'CONFIG_CMDLINE_FORCE=y\n' in config,
                   'Kernel configuration is incompatible with the developer boot')
     original = (folder / 'k2-plus.dtb').read_bytes()
-    data = developer_tree(original)
+    data = developer_tree(original, args)
     boot = tools.boot_image(tools.append_linux_tree(image, data), tools.pad_bootloader_tree(data),
-                            'k2-plus', command_line=trial.ARGS)
-    trial.pair_image.validate(boot, command_line=trial.ARGS)
-    return boot, release
+                            'k2-plus', command_line=args)
+    trial.pair_image.validate(boot, command_line=args)
+    return boot, release, candidate
 
 
 def prepare(args):
-    boot, release = pack_kernel(args.kernel)
-    inspect_rootfs(args.rootfs, release)
+    boot, release, candidate = pack_kernel(args.kernel)
+    confirmed = trial.storage.pair(candidate)[0][-1]
+    inspect_rootfs(args.rootfs, release, candidate)
     args.output.mkdir(mode=0o700)
     for name in trial.PROOFS:
         source = args.qualification / name
@@ -140,12 +146,12 @@ def prepare(args):
         shutil.copyfile(Path(__file__).with_name(name), args.output / name)
     (args.output / 'boot.img').write_bytes(boot)
     shutil.copyfile(args.rootfs, args.output / 'rootfs.ext4')
-    files = {name: trial.sha256(args.output / name) for name in trial.PAYLOADS.values()}
+    files = {name: trial.sha256(args.output / name) for name in trial.PAYLOAD_FILES}
     for name in files:
         (args.output / name).chmod(0o600)
     review = args.output / 'developer-image.json'
     qualification = {name: trial.sha256(args.output / name) for name in trial.PROOFS}
-    review.write_text(json.dumps(dict(schema=1, model='k2-plus', profile='developer-base', stock_slot='A',
+    review.write_text(json.dumps(dict(schema=1, model='k2-plus', profile='developer-base', stock_slot=confirmed,
                                       files=files, qualification=qualification), indent=2, sort_keys=True) + '\n')
     print('Offline bundle review SHA-256: ' + trial.sha256(review))
 

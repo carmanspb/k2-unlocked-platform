@@ -1,5 +1,10 @@
 """Boot arguments shared by the developer kernel and bundle tools."""
 # SPDX-License-Identifier: GPL-2.0-only
 
-ARGS = ('console=ttyS0,115200 root=/dev/mmcblk0p7 rootfstype=ext4 rw '
-        'init=/sbin/init rootwait panic=0')
+ROOT_PARTITIONS = {'A': 6, 'B': 7}
+
+
+def command_line(candidate_slot):
+    partition = ROOT_PARTITIONS[candidate_slot]
+    return (f'console=ttyS0,115200 root=/dev/mmcblk0p{partition} rootfstype=ext4 rw '
+            'init=/sbin/init rootwait panic=0')

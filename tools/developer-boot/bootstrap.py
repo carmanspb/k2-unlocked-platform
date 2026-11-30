@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage a reviewed developer image from original firmware on an A-default K2 Plus."""
+"""Stage a reviewed developer image from original firmware on a qualified K2 Plus."""
 # SPDX-License-Identifier: GPL-2.0-only
 import argparse
 import fcntl
@@ -27,10 +27,11 @@ import pair_storage as storage
 import pair_transaction as transaction
 import pair_workflow
 import workflow as stock
-from boot_spec import ARGS
+from boot_spec import ROOT_PARTITIONS, command_line
 
 PREFIX = Path('/mnt/UDISK/.k2-unlocked/developer-boot')
-PAYLOADS = {'bootB': 'boot.img', 'rootfsB': 'rootfs.ext4'}
+PAYLOAD_FILES = ('boot.img', 'rootfs.ext4')
+QUALIFIED_CONFIRMED_SLOT = 'A'
 PROOFS = ('qualification.json', 'pair-route.json', 'pair-route-evidence.json', 'pair-recovery.json')
 JOURNAL = 'developer-boot-intent.json'
 require = storage.require
@@ -50,29 +51,30 @@ def ext4_image(image, size):
     require(len(sb) == 1024 and sb[56:58] == b'\x53\xef', 'Expected an ext4 image')
     shift = struct.unpack_from('<I', sb, 24)[0]
     blocks = struct.unpack_from('<I', sb, 4)[0]
-    require(shift <= 2 and blocks << (10 + shift) == size, 'Ext4 image must occupy exactly the B rootfs')
+    require(shift <= 2 and blocks << (10 + shift) == size, 'Ext4 image must occupy exactly the candidate rootfs')
 
 
-def candidates(package, expected_manifest):
+def candidates(package, expected_manifest, confirmed):
     path = package / 'developer-image.json'
     require(bool(re.fullmatch('[0-9a-f]{64}', expected_manifest)) and not path.is_symlink() and
             sha256(path) == expected_manifest, 'Developer image review digest differs')
     manifest = stock.read_json(path)
     require(manifest.get('schema') == 1 and manifest.get('model') == 'k2-plus' and
-            manifest.get('profile') == 'developer-base' and manifest.get('stock_slot') == 'A',
-            'Expected a reviewed A-default Plus developer base image')
-    require(set(manifest['files']) == set(PAYLOADS.values()), 'Expected exactly the two B payloads')
+            manifest.get('profile') == 'developer-base' and manifest.get('stock_slot') == confirmed,
+            'Bundle does not match the confirmed slot')
+    require(set(manifest['files']) == set(PAYLOAD_FILES), 'Expected exactly the two candidate payloads')
     require(set(manifest['qualification']) == set(PROOFS) and all(
         not (package / name).is_symlink() and sha256(package / name) == manifest['qualification'][name]
         for name in PROOFS), 'Private qualifications differ from the reviewed bundle')
     result = {}
-    for name, filename in PAYLOADS.items():
+    boot, root = storage.pair(confirmed)
+    for name, filename in zip((boot, root), PAYLOAD_FILES):
         image = package / filename
         size = storage.PAYLOADS[name][1]
         expected = manifest['files'][filename]
         with os.fdopen(transaction.source_open(image, size, expected), 'rb') as source:
-            if name == 'bootB':
-                pair_image.validate(source.read(), command_line=ARGS)
+            if name == boot:
+                pair_image.validate(source.read(), command_line=command_line(root[-1]))
             else:
                 ext4_image(source, size)
         result[name] = (image, size, expected)
@@ -84,9 +86,31 @@ def payload_hash(name):
         return storage.stream_digest(stream, storage.PAYLOADS[name][1])
 
 
+def confirmed_slot(current, environment=None):
+    settings = current['boot_settings']
+    candidates = [slot for slot in ROOT_PARTITIONS if settings.get('boot_partition') == 'boot' + slot
+                  and settings.get('root_partition') == 'rootfs' + slot]
+    require(len(candidates) == 1, 'Confirmed kernel and root selectors do not identify the same slot')
+    slot = candidates[0]
+    if environment is not None:
+        require(all(environment.get(key) == settings[key] for key in ('boot_partition', 'root_partition')),
+                'Confirmed selectors changed during inspection')
+    require(current['root'] == '/dev/mmcblk0p' + str(ROOT_PARTITIONS[slot]),
+            'Running root differs from the confirmed slot. Reboot into the confirmed firmware before staging.')
+    return slot
+
+
+def originals(slot):
+    return ('boot' + slot, 'rootfs' + slot)
+
+
 def verify_stock(package, original_env=None, *, request_flag='0x0'):
     current = baseline.capture()
     env = stock.environment()
+    require(not current['errors'], 'Stock inventory is incomplete')
+    confirmed = confirmed_slot(current, env)
+    require(confirmed == QUALIFIED_CONFIRMED_SLOT,
+            'No qualified one-time boot and recovery route for this confirmed/candidate direction')
     if original_env is not None:
         other = {key: value for key, value in env.items() if key not in stock.UPDATES}
         require(other == {key: value for key, value in original_env.items() if key not in stock.UPDATES},
@@ -99,24 +123,25 @@ def verify_stock(package, original_env=None, *, request_flag='0x0'):
         current['boot_settings']['boot_fastboot'] = original_env['boot_fastboot']
     qualification = stock.qualified_stock(package, current, allow_inactive_changes=True, request_flag=request_flag)
     mounted, held = storage.block_usage(baseline.Stock())
-    layout = storage.qualify_layout(current['partitions'], qualification['stock']['partitions'], 'A',
+    layout = storage.qualify_layout(current['partitions'], qualification['stock']['partitions'], confirmed,
                                     current['root'], current['boot_settings'], mounted, held)
     require(all(current['partitions']['mmcblk0p' + str(storage.PAYLOADS[name][0])]['ro'] == '0'
-                for name in PAYLOADS), 'Inactive partition is read-only')
+                for name in storage.pair(confirmed)), 'Inactive partition is read-only')
     return current, env, layout
 
 
 def inventory():
-    """Describe stock A without turning observations into a recovery proof."""
+    """Describe the running and confirmed firmware without turning observations into a recovery proof."""
     current = baseline.capture()
     require(not current['errors'], 'Stock inventory is incomplete')
+    confirmed = confirmed_slot(current, stock.environment())
     flag = stock.FLAG.read_text().strip()
     require(flag == '0x0', 'A one-shot request is already pending')
     mounted, held = storage.block_usage(baseline.Stock())
     partitions = current['partitions']
     # This checks the supported slot geometry only. A reviewed partition map
     # and recovery evidence remain mandatory for the write path.
-    layout = storage.qualify_layout(partitions, partitions, 'A', current['root'],
+    layout = storage.qualify_layout(partitions, partitions, confirmed, current['root'],
                                     current['boot_settings'], mounted, held)
     udisk = [name for name, fields in partitions.items() if fields.get('label') == 'UDISK']
     require(len(udisk) == 1, 'Expected a unique UDISK partition')
@@ -127,21 +152,23 @@ def inventory():
             stock.FLAG.read_text().strip() == flag, 'Boot state changed during inventory')
     return dict(schema=1, purpose='developer-boot-observation', recovery_qualified=False,
                 model=current['model'], kernel=current['kernel'], serial_number=current['serial_number'],
-                root=current['root'], layout=layout, partitions=partitions, udisk=udisk[0],
+                root=current['root'], confirmed_slot=confirmed, candidate_slot=storage.pair(confirmed)[0][-1],
+                layout=layout, partitions=partitions, udisk=udisk[0],
                 payload_sha256=hashes, boot_environment_sha256=environment_hashes,
                 stock_tree_fingerprint=tree)
 
 
 def check_bundle(package, digest):
     require(not os.path.lexists(package / JOURNAL), 'Existing developer transaction requires cleanup')
-    images = candidates(package, digest)
     current, env, layout = verify_stock(package)
+    confirmed = layout['normal_slot']
+    images = candidates(package, digest, confirmed)
     require(not set(stock.UPDATES).difference({'boot_fastboot'}).intersection(env),
             'Existing temporary boot handlers')
     pair_workflow.route(package, env)
     proof = stock.read_json(package / 'pair-recovery.json')
     hashes = transaction.inventory_hashes()
-    sample = dict(normal_slot='A', serial_number=current['serial_number'],
+    sample = dict(normal_slot=confirmed, serial_number=current['serial_number'],
                   layout_sha256=layout['layout_sha256'], payload_sha256=hashes)
     pair_recovery.verify(proof, sample, stock.read_json(package / 'qualification.json')['stock_mac'],
                          control.env_hashes(), sha256(Path(transaction.__file__)))
@@ -150,7 +177,10 @@ def check_bundle(package, digest):
 
 def arm(package, digest):
     images, current, env, layout, hashes = check_bundle(package, digest)
-    original = {name: hashes[name] for name in ('bootA', 'rootfsA')}
+    confirmed = layout['normal_slot']
+    candidate = storage.pair(confirmed)[0][-1]
+    require(set(images) == set(storage.pair(confirmed)), 'The reviewed payloads do not match the inactive slot')
+    original = {name: hashes[name] for name in originals(confirmed)}
     transaction.save(package, JOURNAL, {'environment': env, 'original': original,
                                         'layout': layout, 'serial_number': current['serial_number']})
 
@@ -162,19 +192,20 @@ def arm(package, digest):
     for name, (image, size, expected) in images.items():
         guard(env)
         try:
-            transaction.write_payload(name, 'A', image, size, expected)
+            transaction.write_payload(name, confirmed, image, size, expected)
         except (OSError, ValueError) as error:
-            raise ValueError('Slot B staging failed. Leave B unused and retain the developer journal.') from error
+            raise ValueError(f'Slot {candidate} staging failed. Leave it unused and retain the developer journal.') from error
     for name, expected in original.items():
-        require(payload_hash(name) == expected, 'Original Slot A payload changed')
+        require(payload_hash(name) == expected, 'Confirmed-slot payload changed')
     for name, (_, _, expected) in images.items():
-        require(payload_hash(name) == expected, 'Staged Slot B readback changed')
+        require(payload_hash(name) == expected, f'Staged Slot {candidate} readback changed')
     guard(env)
     stock.set_environment(stock.UPDATES)
     guard(dict(env, **stock.UPDATES))
     stock.FLAG.write_text('bootloader\n')
     require(stock.FLAG.read_text().strip() == '0x5f', 'One-shot request readback failed')
     os.sync()
+    return candidate
 
 
 def recover_environment(package, *, cancel=False):
@@ -183,31 +214,33 @@ def recover_environment(package, *, cancel=False):
     current, environment, layout = verify_stock(package, saved['environment'], request_flag=request)
     require(current['serial_number'] == saved['serial_number'] and layout == saved['layout'],
             'Developer transaction belongs to different stock storage')
-    for name in ('bootA', 'rootfsA'):
-        require(payload_hash(name) == saved['original'][name], 'Original Slot A payload changed')
+    confirmed = layout['normal_slot']
+    for name in originals(confirmed):
+        require(payload_hash(name) == saved['original'][name], 'Confirmed-slot payload changed')
     if cancel:
         stock.set_environment({'boot_fastboot': pair_workflow.CANCEL})
         require(stock.environment() == dict(environment, boot_fastboot=pair_workflow.CANCEL),
                 'Normal-boot cancellation readback failed')
         os.sync()
-        return
+        return confirmed
     stock.set_environment({key: saved['environment'].get(key) for key in stock.UPDATES})
     require(stock.environment() == saved['environment'], 'Stock boot environment readback differs')
     (package / JOURNAL).unlink()
     storage.sync_directory(package)
     os.sync()
+    return confirmed
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
-    action.add_argument('--inventory', action='store_true', help='Print a private read-only observation from stock A')
+    action.add_argument('--inventory', action='store_true', help='Print a private read-only observation from confirmed stock firmware')
     action.add_argument('--check', metavar='REVIEWED_MANIFEST_SHA256',
                         help='Check a staged private bundle and stock recovery evidence without writing')
-    action.add_argument('--overwrite-slot-b', metavar='REVIEWED_MANIFEST_SHA256',
-                        help='Destroy existing B kernel/rootfs contents and arm one manual boot')
-    action.add_argument('--cleanup-on-a', action='store_true', help='Restore the temporary boot handlers on stock A')
-    action.add_argument('--cancel-on-a', action='store_true', help='Route an unconsumed one-shot back to A')
+    action.add_argument('--overwrite-inactive', metavar='REVIEWED_MANIFEST_SHA256',
+                        help='Destroy the inactive kernel/rootfs contents and arm one manual boot')
+    action.add_argument('--cleanup-on-confirmed', action='store_true', help='Restore the temporary boot handlers on confirmed stock firmware')
+    action.add_argument('--cancel-on-confirmed', action='store_true', help='Route an unconsumed one-shot to the confirmed slot')
     args = parser.parse_args()
     try:
         require(os.geteuid() == 0, 'Run from the original firmware as root')
@@ -228,15 +261,15 @@ def main():
             require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and
                     stat.S_IMODE(info.st_mode) == 0o600, 'Unsafe developer lock file')
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            if args.cleanup_on_a:
+            if args.cleanup_on_confirmed:
                 recover_environment(package)
-                print('Stock boot handlers restored. Slot B still holds the developer image.')
-            elif args.cancel_on_a:
-                recover_environment(package, cancel=True)
-                print('The pending boot now routes to stock A. Run /sbin/reboot when ready.')
+                print('Stock boot handlers restored. The inactive slot still holds the developer image.')
+            elif args.cancel_on_confirmed:
+                confirmed = recover_environment(package, cancel=True)
+                print(f'The pending boot now routes to stock Slot {confirmed}. Run /sbin/reboot when ready.')
             else:
-                arm(package, args.overwrite_slot_b)
-                print('Slot B is armed for one boot. Run /sbin/reboot when ready.')
+                candidate = arm(package, args.overwrite_inactive)
+                print(f'Slot {candidate} is armed for one boot. Run /sbin/reboot when ready.')
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         parser.exit(1, 'Developer bootstrap stopped: ' + str(error) + '\n')
 
