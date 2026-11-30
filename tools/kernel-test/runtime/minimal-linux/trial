@@ -33,6 +33,9 @@ snapshot() {
       if [ -f /run/private/ssh-banner ]; then
           printf '%s\n' '--- local SSH identification probe ---'; head -c 4096 /run/private/ssh-banner;
       fi
+      if [ -f /run/log/hardware.log ]; then
+          printf '%s\n' '--- optional hardware checks ---'; head -c 65536 /run/log/hardware.log;
+      fi
       printf '%s\n' '--- kernel ---'; dmesg | head -c 524288;
     } >/run/private/trial-snapshot.log
 }

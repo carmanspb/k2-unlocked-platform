@@ -65,9 +65,9 @@ def build(args):
         raise ValueError('Watchdog-first probe requires the Plus peripheral diagnostic profile without another reset experiment')
     if stock_wait and (profile != 'diagnostic' or args.model != 'k2-plus' or not peripheral):
         raise ValueError('Stock watchdog wait probe requires the Plus peripheral diagnostic profile')
-    pwm_controller = getattr(args, 'backlight_pwm_controller', False) or peripheral
-    if peripheral and (profile != 'diagnostic' or args.model != 'k2-plus'):
-        raise ValueError('Peripheral diagnostics require the K2 Plus diagnostic profile')
+    pwm_controller = getattr(args, 'backlight_pwm_controller', False) or (peripheral and not minimal)
+    if peripheral and (profile not in ('diagnostic', 'minimal-ssh') or args.model != 'k2-plus'):
+        raise ValueError('Peripheral diagnostics require a K2 Plus diagnostic or minimal profile')
     if pwm_controller and (profile != 'diagnostic' or args.model != 'k2-plus'):
         raise ValueError('Backlight PWM controller diagnostics require the K2 Plus diagnostic profile')
     archive, output = args.source_archive.resolve(), args.output.resolve()
@@ -110,6 +110,9 @@ def build(args):
                     'USB_VIDEO_CLASS_INPUT_EVDEV', 'MEDIA_SUBDRV_AUTOSELECT', 'MEDIA_PLATFORM_SUPPORT', 'MEDIA_TEST_SUPPORT',
                     'MEDIA_ANALOG_TV_SUPPORT', 'MEDIA_DIGITAL_TV_SUPPORT', 'MEDIA_RADIO_SUPPORT',
                     'MEDIA_SDR_SUPPORT', 'VIDEO_CAMERA_SENSOR', 'VIDEO_CAMERA_LENS', 'VIDEO_V4L2_SUBDEV_API', 'FB_SIMPLE', 'DRM_SIMPLEDRM')
+        if minimal:
+            enabled = tuple(name for name in enabled if name != 'INPUT_UINPUT')
+            disabled += ('INPUT_UINPUT', 'USB_ACM', 'USB_SERIAL')
         names = set(enabled + disabled)
         text = '\n'.join(line for line in (obj / '.config').read_text().splitlines()
                          if not any(line.startswith('CONFIG_' + name + '=') or
@@ -263,7 +266,7 @@ def main():
                         help='Plus diagnostic-only priority test before firmware restart handlers')
     parser.add_argument('--initramfs', type=Path, help='Userspace newc archive for diagnostic builds')
     parser.add_argument('--peripheral-drivers', action='store_true',
-                        help='Plus diagnostic batch: RGB display, evdev/uinput and USB UVC; no PWM consumers')
+                        help='Plus diagnostic or minimal batch: guarded RGB display, evdev and UVC; no PWM consumers')
     parser.add_argument('--backlight-pwm-controller', action='store_true',
                         help='Plus diagnostic only: restrict PWM to channel 5 and disable both consumers')
     parser.add_argument('--model', required=True, choices=MODELS)

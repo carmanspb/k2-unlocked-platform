@@ -1,0 +1,84 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Optional point-to-point probe. No DHCP, DNS or default-route changes.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+[ "$#" = 1 ] || exit 64
+/usr/sbin/k2-hardware-check --preflight
+printf '%s\n' "$1" | grep -Eq '^([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}$' || exit 1
+expected_mac=$1
+original_mac=$(cat /sys/class/net/eth0/address)
+printf '%s\n' "$original_mac" | grep -Eq '^([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}$' || exit 1
+[ "$(( $(cat /sys/class/net/eth0/flags) & 1 ))" -eq 0 ] || exit 1
+ip addr show dev eth0 | awk '/inet / {found=1} END {exit found}'
+# Refuse existing non-default routes covering either test address, including
+# broader networks. BusyBox awk has no portable bitwise-and builtin.
+route -n | awk '
+    function band(a,b, result,bit) {
+        result=0; bit=1
+        while(a || b) {
+            if(a%2 && b%2) result+=bit
+            a=int(a/2); b=int(b/2); bit*=2
+        }
+        return result
+    }
+    function covers(address, d,m,a,i) {
+        split($1,d,"."); split($3,m,"."); split(address,a,".")
+        for(i=1;i<=4;i++) if(band(a[i],m[i])!=d[i]) return 0
+        return 1
+    }
+    $1~/^[0-9]+[.]/ && $1!="0.0.0.0" {
+        if(covers("192.0.2.1") || covers("192.0.2.2")) found=1
+    }
+    END {exit found}'
+default_before=$(route -n | awk '$1=="0.0.0.0" {print $2,$8}')
+resolver_before=$(sha256sum /tmp/resolv.conf | awk '{print $1}')
+log=/run/log/hardware.log
+passed=no
+restore() {
+    result=$?
+    trap - EXIT HUP INT TERM
+    restored=yes
+    timeout -k 1 2 ifconfig eth0 0.0.0.0 || restored=no
+    timeout -k 1 2 ifconfig eth0 down || restored=no
+    timeout -k 1 2 ifconfig eth0 hw ether "$original_mac" || restored=no
+    [ "$(cat /sys/class/net/eth0/address)" = "$original_mac" ] || restored=no
+    [ "$(( $(cat /sys/class/net/eth0/flags) & 1 ))" -eq 0 ] || restored=no
+    ip addr show dev eth0 | awk '/inet / {found=1} END {exit found}' || restored=no
+    [ "$(route -n | awk '$1=="0.0.0.0" {print $2,$8}')" = "$default_before" ] || restored=no
+    [ "$(sha256sum /tmp/resolv.conf | awk '{print $1}')" = "$resolver_before" ] || restored=no
+    if [ "$restored" = yes ]; then
+        printf 'minimal-linux-ethernet-settings-restored\n' >>"$log"
+        if [ "$passed" = yes ] && [ "$result" -eq 0 ]; then
+            printf 'minimal-linux-ethernet-bidirectional-passed\n' >>"$log"
+        fi
+    else
+        printf 'minimal-linux-ethernet-settings-restore-failed\n' >>"$log"
+        result=1
+    fi
+    exit "$result"
+}
+trap restore EXIT
+trap 'exit 1' HUP INT TERM
+ifconfig eth0 hw ether "$expected_mac"
+[ "$(cat /sys/class/net/eth0/address)" = "$expected_mac" ]
+ifconfig eth0 192.0.2.1 netmask 255.255.255.252 up
+for attempt in 1 2 3 4 5; do
+    [ "$(cat /sys/class/net/eth0/carrier)" != 1 ] || break
+    sleep 1
+done
+[ "$(cat /sys/class/net/eth0/carrier)" = 1 ]
+printf 'minimal-linux-ethernet-stock-mac-qualified\n' >>"$log"
+rx=$(cat /sys/class/net/eth0/statistics/rx_bytes)
+tx=$(cat /sys/class/net/eth0/statistics/tx_bytes)
+timeout -k 1 5 sh -c 'ulimit -f 256; exec wget -T 3 -O /run/private/ethernet-download http://192.0.2.2:18080/probe.bin' \
+    >/run/private/ethernet-download.log 2>&1
+[ "$(sha256sum /run/private/ethernet-download | awk '{print $1}')" = 7daca2095d0438260fa849183dfc67faa459fdf4936e1bc91eec6b281b27e4c2 ]
+dd if=/dev/zero of=/run/private/ethernet-upload bs=1024 count=64 2>/dev/null
+timeout -k 1 5 sh -c 'ulimit -f 256; exec wget -T 3 --post-file=/run/private/ethernet-upload -O /run/private/ethernet-response http://192.0.2.2:18080/upload' \
+    >/run/private/ethernet-upload.log 2>&1
+[ "$(cat /run/private/ethernet-response)" = sha256=de2f256064a0af797747c2b97505dc0b9f3df0de4f489eac731c23ae9ca9cc31 ]
+[ "$(( $(cat /sys/class/net/eth0/statistics/rx_bytes) - rx ))" -ge 65536 ]
+[ "$(( $(cat /sys/class/net/eth0/statistics/tx_bytes) - tx ))" -ge 65536 ]
+passed=yes

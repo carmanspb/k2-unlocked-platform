@@ -44,7 +44,11 @@ def build(args):
     for name in ('zImage', 'kernel.config', 'modules.tar'):
         common.checked(args.kernel, km, name)
     policy = module('minimal_kernel_profile', 'scripts/validate/minimal-kernel-profile.py')
-    policy.check_config((args.kernel / 'kernel.config').read_text(), prepare)
+    config = (args.kernel / 'kernel.config').read_text()
+    policy.check_config(config, prepare)
+    peripherals = policy.peripheral_enabled(config)
+    if km.get('diagnostic_peripherals', False) is not peripherals:
+        raise ValueError('Kernel peripheral metadata differs from its configuration')
     archive = common.checked(args.rootfs, rm, 'rootfs.tar', nested=True)
     init_name = 'rootfs/profiles/kernel-test/overlay/usr/sbin/k2-minimal-init'
     if rm.get('inputs', {}).get(init_name) != sha(ROOT / init_name):
@@ -74,6 +78,21 @@ def build(args):
             subprocess.run(command, check=True, stdout=log, stderr=log,
                            env=dict(os.environ, SOURCE_DATE_EPOCH='0', LC_ALL='C', TZ='UTC'))
         prepare.check_slot_logger(logger.read_bytes())
+        if peripherals:
+            helper = common.safe_target(tree, 'usr/sbin/k2-peripherals')
+            command = [args.cc, '-static', '-O2', '-std=c11', '-Wall', '-Wextra', '-Werror',
+                       '-ffile-prefix-map=' + str(ROOT) + '=.', '-o', str(helper),
+                       str(ROOT / 'tools/kernel-test/runtime/diagnostic/peripherals.c')]
+            with (output / 'peripheral-compile.log').open('wb') as log:
+                subprocess.run(command, check=True, stdout=log, stderr=log)
+            prepare.check_static_arm(helper.read_bytes())
+            for source, name in (('hardware-check', 'k2-hardware-check'), ('ethernet-check', 'k2-ethernet-check')):
+                script = common.safe_target(tree, 'usr/sbin/' + name)
+                script.write_bytes((ROOT / 'tools/kernel-test/runtime/minimal-linux' / source).read_bytes())
+                script.chmod(0o755)
+            marker = common.safe_target(tree, 'etc/k2-unlocked/peripheral-batch')
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text('guarded-peripheral-batch-v1\n')
         trial = common.safe_target(tree, 'usr/sbin/k2-minimal-trial')
         trial.write_bytes((ROOT / 'tools/kernel-test/runtime/minimal-linux/trial').read_bytes())
         trial.chmod(0o755)
@@ -116,6 +135,10 @@ def build(args):
             console.type, console.mode, console.devmajor, console.devminor = tarfile.CHRTYPE, 0o600, 5, 1
             target.addfile(console)
         result = {'schema': 1, 'profile': 'k2-minimal-trial', 'contains_printer_identity': private is not None,
+                  'diagnostic_peripherals': peripherals,
+                  'peripheral_source_sha256': sha(ROOT / 'tools/kernel-test/runtime/diagnostic/peripherals.c') if peripherals else None,
+                  'hardware_check_source_sha256': sha(ROOT / 'tools/kernel-test/runtime/minimal-linux/hardware-check') if peripherals else None,
+                  'ethernet_check_source_sha256': sha(ROOT / 'tools/kernel-test/runtime/minimal-linux/ethernet-check') if peripherals else None,
                   'contains_credentials': private is not None, 'distributable': private is None,
                   'private_profile_sha256': sha(private / 'manifest.json') if private is not None else None,
                   'installable': False, 'hardware_qualified': False, 'compiler': compiler,

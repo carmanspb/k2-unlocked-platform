@@ -8,6 +8,17 @@ spec = importlib.util.spec_from_file_location('kernel_modules', ROOT / 'scripts/
 module_packager = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module_packager)
 MODULES = module_packager.WIRELESS_MODULES
+PERIPHERAL_REQUIRED = {'DRM', 'DRM_SUN4I', 'DRM_SUN8I_MIXER', 'DRM_PANEL', 'K2_PANEL',
+                       'DRM_FBDEV_EMULATION', 'DRM_CLIENT_DEFAULT_FBDEV', 'FB',
+                       'INPUT_EVDEV', 'MEDIA_SUPPORT', 'VIDEO_DEV', 'USB_VIDEO_CLASS'}
+PERIPHERAL_FORBIDDEN = {'DRM_SUN4I_HDMI', 'DRM_SUN4I_BACKEND', 'DRM_SUN6I_DSI', 'DRM_SUN8I_DW_HDMI',
+                        'DRM_SIMPLEDRM', 'FB_SIMPLE', 'MEDIA_SUBDRV_AUTOSELECT', 'MEDIA_PLATFORM_SUPPORT',
+                        'MEDIA_TEST_SUPPORT', 'VIDEO_CAMERA_SENSOR', 'VIDEO_CAMERA_LENS',
+                        'VIDEO_V4L2_SUBDEV_API', 'USB_VIDEO_CLASS_INPUT_EVDEV', 'INPUT_UINPUT'}
+
+
+def peripheral_enabled(text):
+    return 'CONFIG_K2_PERIPHERAL_DIAGNOSTICS=y' in text.splitlines()
 
 
 def configuration(base):
@@ -22,7 +33,12 @@ def check_config(text, diagnostic):
     settings = dict(re.findall(r'^CONFIG_(\w+)=(.*)$', text, re.M))
     forbidden = set(diagnostic.FORBIDDEN) - {'MODULES'}
     forbidden |= {'MODULE_UNLOAD', 'K2_PERIPHERAL_DIAGNOSTICS', 'K2_STOCK_WATCHDOG_WAIT', 'PWM', 'K2_PWM',
-                  'GPIO_CDEV', 'GPIO_SYSFS', 'SPI_SPIDEV', 'BLK_DEV_INITRD'}
+                  'GPIO_CDEV', 'GPIO_SYSFS', 'SPI_SPIDEV', 'BLK_DEV_INITRD', 'USB_ACM', 'USB_SERIAL'}
+    if peripheral_enabled(text):
+        forbidden -= {'K2_PERIPHERAL_DIAGNOSTICS', 'K2_PANEL', 'DRM', 'MEDIA_SUPPORT', 'INPUT_EVDEV'}
+        forbidden |= PERIPHERAL_FORBIDDEN
+        if any(settings.get(name) != 'y' for name in PERIPHERAL_REQUIRED):
+            raise ValueError('Minimal peripheral batch requires the complete guarded display/input/UVC set')
     if any(settings.get(name) in ('y', 'm') for name in forbidden):
         raise ValueError('Minimal Linux enabled a forbidden hardware interface')
     required = set(diagnostic.REQUIRED) - {'CFG80211', 'BRCMFMAC', 'INITRAMFS_COMPRESSION_NONE', 'BLK_DEV_INITRD'}

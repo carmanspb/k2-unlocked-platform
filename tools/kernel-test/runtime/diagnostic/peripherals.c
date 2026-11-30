@@ -19,6 +19,35 @@
 #include <time.h>
 #include <unistd.h>
 
+static int save_camera_frames;
+
+static int save_frame_at(const char *directory_path, unsigned video, const void *data, size_t length) {
+    struct stat directory;
+    if (video>=16 || !length || length>8*1024*1024 ||
+        lstat(directory_path,&directory) || !S_ISDIR(directory.st_mode) ||
+        directory.st_uid!=geteuid() || (directory.st_mode&0777)!=0700) return -1;
+    int dir=open(directory_path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if (dir<0) return -1;
+    struct stat opened;
+    if (fstat(dir,&opened) || opened.st_dev!=directory.st_dev || opened.st_ino!=directory.st_ino) {
+        close(dir); return -1;
+    }
+    char name[64]; snprintf(name,sizeof(name),"camera-video%u.frame",video);
+    int fd=openat(dir,name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+    if (fd<0) { close(dir); return -1; }
+    size_t offset=0;
+    while (offset<length) {
+        ssize_t count=write(fd,(const char*)data+offset,length-offset);
+        if (count<0 && errno==EINTR) continue;
+        if (count<=0) break;
+        offset+=(size_t)count;
+    }
+    int okay=offset==length;
+    if (close(fd)) okay=0;
+    if (!okay) unlinkat(dir,name,0);
+    close(dir); return okay?0:-1;
+}
+
 static int device(const char *path, int flags) {
     struct stat before, after;
     unsigned number; char extra;
@@ -224,6 +253,7 @@ static void camera(int operator) {
         uint32_t caps=(cap.capabilities&V4L2_CAP_DEVICE_CAPS)?cap.device_caps:cap.capabilities;
         if (!(caps&V4L2_CAP_VIDEO_CAPTURE) || !(caps&V4L2_CAP_STREAMING) || strcmp((char*)cap.driver,"uvcvideo")) { close(fd); continue; }
         found++;
+        printf("uvc-capture-device-video%u\n",n);
         struct v4l2_format original={.type=V4L2_BUF_TYPE_VIDEO_CAPTURE},format;
         if (query(fd,VIDIOC_G_FMT,&original)) { close(fd); continue; }
         format=original;
@@ -269,6 +299,11 @@ static void camera(int operator) {
             frames++;
             if (frames==1) printf("uvc-frame-captured-metadata-only %u %u %u %08x\n",
                 format.fmt.pix.width,format.fmt.pix.height,b.bytesused,hash);
+            if (frames==1 && save_camera_frames) {
+                if (b.flags&V4L2_BUF_FLAG_ERROR || save_frame_at("/run/private",n,data,b.bytesused))
+                    puts("uvc-private-frame-save-failed");
+                else printf("uvc-private-frame-saved-video%u\n",n);
+            }
             if (query(fd,VIDIOC_QBUF,&b)) { errors++; break; }
         }
         printf("uvc-capture-summary %u frames %u errors %u ms\n",frames,errors,(unsigned)((seconds()-begin)*1000));
@@ -360,6 +395,11 @@ static void physical_targets(void) {
     puts("LCD-optical-output-requires-operator-confirmation");
 }
 int main(int argc,char **argv) {
+    if (argc==2 && !strcmp(argv[1],"--camera")) {
+        setvbuf(stdout,NULL,_IOLBF,0);save_camera_frames=1;camera(1);return 0;
+    }
+    if (argc==2 && !strcmp(argv[1],"--touch-info")) { touch();return 0; }
+    if (argc==2 && !strcmp(argv[1],"--display")) { framebuffer();return 0; }
     int operator=argc==2 && !strcmp(argv[1],"--operator");
     if(argc!=1 && !operator)return 2;
     setvbuf(stdout,NULL,_IOLBF,0);

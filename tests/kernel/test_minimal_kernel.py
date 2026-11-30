@@ -55,8 +55,7 @@ class MinimalKernel(unittest.TestCase):
                 policy.package_modules(objects, artifacts)
             self.assertEqual(list(artifacts.iterdir()), [])
 
-    def test_external_root_policy_rejects_actuators_and_unqualified_root_paths(self):
-        policy = load('minimal-kernel-profile')
+    def profile(self):
         diagnostic = load('prepare-diagnostic')
         required = set(diagnostic.REQUIRED) - {'CFG80211', 'BRCMFMAC', 'INITRAMFS_COMPRESSION_NONE', 'BLK_DEV_INITRD'}
         required |= {'MODULES', 'K2_MINIMAL_LINUX', 'K2_MINIMAL_ROOT_GUARD', 'K2_WATCHDOG_FIRST', 'SQUASHFS', 'SQUASHFS_ZLIB',
@@ -67,6 +66,12 @@ class MinimalKernel(unittest.TestCase):
         profile += 'CONFIG_INITRAMFS_SOURCE=""\nCONFIG_EXTRA_FIRMWARE=""\n'
         profile += 'CONFIG_LOCALVERSION="-k2-unlocked-minimal"\n'
         profile += 'CONFIG_CMDLINE="init=/usr/sbin/k2-minimal-init rootwait ro panic=0 clk_ignore_unused pd_ignore_unused regulator_ignore_unused"\n'
+        return profile
+
+    def test_external_root_policy_rejects_actuators_and_unqualified_root_paths(self):
+        policy = load('minimal-kernel-profile')
+        diagnostic = load('prepare-diagnostic')
+        profile = self.profile()
         policy.check_config(profile, diagnostic)
         for setting in ('CONFIG_CPU_FREQ=y', 'CONFIG_REGULATOR_PWM=m', 'CONFIG_I2C_CHARDEV=y',
                         'CONFIG_BLK_DEV_INITRD=y', 'CONFIG_MODULE_UNLOAD=y', 'CONFIG_MTD=y', 'CONFIG_GPIO_CDEV=y', 'CONFIG_SPI_SPIDEV=m'):
@@ -77,6 +82,22 @@ class MinimalKernel(unittest.TestCase):
                 policy.check_config(profile.replace('rootwait ro ', 'rootwait ro ' + bad + ' '), diagnostic)
         with self.assertRaises(ValueError):
             policy.check_config(profile.replace('CONFIG_K2_MINIMAL_ROOT_GUARD=y\n', ''), diagnostic)
+
+    def test_peripheral_opt_in_keeps_voltage_serial_and_injection_interfaces_forbidden(self):
+        policy = load('minimal-kernel-profile')
+        diagnostic = load('prepare-diagnostic')
+        extras = ''.join('CONFIG_' + key + '=y\n' for key in sorted(policy.PERIPHERAL_REQUIRED))
+        profile = self.profile() + 'CONFIG_K2_PERIPHERAL_DIAGNOSTICS=y\n' + extras
+        policy.check_config(profile, diagnostic)
+        with self.assertRaises(ValueError):
+            policy.check_config(self.profile() + extras, diagnostic)
+        for key in policy.PERIPHERAL_REQUIRED:
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                policy.check_config(profile.replace('CONFIG_' + key + '=y\n', ''), diagnostic)
+        for key in ('PWM', 'K2_PWM', 'CPU_FREQ', 'REGULATOR_PWM', 'INPUT_UINPUT',
+                    'GPIO_CDEV', 'SPI_SPIDEV', 'USB_ACM', 'USB_SERIAL', 'MEDIA_PLATFORM_SUPPORT'):
+            with self.subTest(forbidden=key), self.assertRaises(ValueError):
+                policy.check_config(profile + 'CONFIG_' + key + '=y\n', diagnostic)
 
 
 if __name__ == '__main__':

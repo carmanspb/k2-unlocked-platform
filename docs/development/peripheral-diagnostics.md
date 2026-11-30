@@ -12,9 +12,86 @@ The batch preserves boot I/O-bias settings for PB, PD and PE, including the bank
 
 ## Prepare and validate
 
-Add `--peripheral-drivers` to both the [diagnostic userspace and kernel builds](diagnostic-image.md). The kernel option is restricted to the Plus diagnostic profile and includes the existing channel-5-only PWM restriction. Package with the usual `--slot-log --kernel-test` options. Kernel/userspace markers and source hashes must match. Stock-tree references pin every parsed property, node, boot CPU and memory reservation; they omit binary layout and unused buffer bytes. No GPIO, clock, supply or timing property is excluded. Establish a new reference only after independently verifying the original stock kernels, normal boot selection and the hardware profile; do not replace a mismatched hash without that assessment.
+For the initramfs diagnostic profile, add `--peripheral-drivers` to both the [diagnostic userspace and kernel builds](diagnostic-image.md). That variant includes the existing channel-5-only PWM restriction. Package with the usual `--slot-log --kernel-test` options. Kernel/userspace markers and source hashes must match. Stock-tree references pin every parsed property, node, boot CPU and memory reservation; they omit binary layout and unused buffer bytes. No GPIO, clock, supply or timing property is excluded. Establish a new reference only after independently verifying the original stock kernels, normal boot selection and the hardware profile; do not replace a mismatched hash without that assessment.
 
 Validate the linked pinctrl, PWM, RTC and panel drivers against the selected hardware profile. Check preserved pins, negative paths, command words, timing and GPIO handling. Software validation is separate from electrical, optical and physical-input qualification.
+
+## External-root SSH variant
+
+The [minimal Linux build](minimal-linux.md) also accepts `--peripheral-drivers`
+with `--profile minimal-ssh` on K2 Plus. This is an explicit opt-in; the default
+minimal profile still excludes display and capture interfaces. Assemble the
+matching rootfs and boot artifacts with the existing minimal assembly tools.
+The assemblers bind the peripheral marker, helper sources, kernel and modules.
+Use the reviewed `kernel-test` workflow for installation, trial and restoration.
+
+This variant keeps USB host wiring and the independent timed return. CPU
+frequency control, all PWM drivers, GPIO/I²C userspace interfaces, printer MCU
+UARTs, USB serial drivers and synthetic input injection remain disabled. USB
+serial probe itself can send configuration requests; passive enumeration is
+separate from controller or motor-driver communication.
+
+After authenticated SSH into the isolated trial, optional checks are:
+
+```sh
+k2-hardware-check --local
+k2-hardware-check --internet
+```
+
+The checks require the peripheral rootfs marker, protected read-only root and
+network-ready gates. The local check runs separate bounded camera, input-info
+and framebuffer probes; it never invokes the helper's legacy input-injection
+or operator modes. A completion marker means the commands finished, not that
+the hardware passed. Inspect the individual results in the private bounded log.
+Framebuffer readback does not prove visible output, and touch ranges do not
+prove touch accuracy. Physical confirmation remains an operator step.
+
+Camera probing lists advertised formats, sizes and frame intervals. It selects
+an advertised 1080p MJPEG or YUYV mode when available, captures a bounded series
+and saves its first valid frame under the **printer filesystem path**
+`/run/private/camera-video<N>.frame`, mode `0600`. Existing files and symlinks
+are not overwritten. Frames stay in RAM and must be retrieved before the timed
+return if needed; they are not included in slot logs or issue reports. Keep
+images private because their visual content may reveal personal surroundings.
+
+The internet check uses the trial DHCP resolver and a bounded, credential-free
+HTTP request to `example.com`. It checks DNS and public HTTP reachability,
+not TLS. It does not change persistent networking. Optional text results are
+included in the bounded trial snapshot; raw DNS/HTTP output remains private.
+
+### Optional cabled Ethernet peer
+
+Ethernet testing is a separate developer check, not a requirement of the
+regular end-user workflow. Back up the peer's interface state and scalar
+network controls first. On a Linux development PC with Python 3.12+ and
+iproute2, run the peer tool as root with an explicitly selected, initially
+down and unaddressed physical Ethernet interface:
+
+```sh
+sudo python3 tools/kernel-test/host/ethernet-peer.py --interface <WIRED_INTERFACE> --seconds 900
+```
+
+The tool temporarily moves only that interface into a dedicated network
+namespace, keeping it separate from host DHCP/network management. It serves
+fixed, non-private payloads on `192.0.2.2:18080` and restores the interface and
+network controls when its bounded lifetime expires or it receives a normal
+termination signal. It verifies the original MAC, addresses, administrative
+state, MTU and host default routes. An uncatchable kill or host failure can
+prevent cleanup; retain the backup and check the restoration result.
+
+In the isolated printer trial, run:
+
+```sh
+k2-ethernet-check <STOCK_ETHERNET_MAC>
+```
+
+Supply the Ethernet MAC from the same printer's private stock baseline. The
+check requires `eth0` to be initially down and unaddressed, rejects conflicting
+routes, temporarily uses `192.0.2.1/30`, and verifies fixed 64 KiB transfers in
+both directions plus Ethernet RX/TX counters. It restores its original MAC,
+addressless/down state and checks that the Wi-Fi default route and RAM resolver
+did not change. A pass marker is written only after restoration succeeds.
+Neither tool changes persistent network configuration or printer boot settings.
 
 Use the normal [`kernel-test` workflow](../../tools/kernel-test/README.md) for a live trial. Keep the original/default slot intact and retain the [manual recovery fallback](../recovery/kernel-test.md).
 

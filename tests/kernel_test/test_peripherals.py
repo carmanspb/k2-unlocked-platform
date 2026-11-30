@@ -25,6 +25,9 @@ int bounds(unsigned x, unsigned y, unsigned stride, unsigned size, unsigned offs
  return framebuffer_layout(&v,&f);
 }
 int open_path(const char *path) { return device(path,O_RDONLY); }
+int save_test_frame(const char *path, unsigned video, const char *data, size_t size) {
+ return save_frame_at(path,video,data,size);
+}
 ''')
         library = root / 'test.so'
         subprocess.run(['cc', '-shared', '-fPIC', '-O2', '-Wall', '-Wextra', '-Werror',
@@ -32,6 +35,7 @@ int open_path(const char *path) { return device(path,O_RDONLY); }
         cls.library = ctypes.CDLL(str(library))
         cls.library.bounds.argtypes = [ctypes.c_uint] * 6
         cls.library.open_path.argtypes = [ctypes.c_char_p]
+        cls.library.save_test_frame.argtypes = [ctypes.c_char_p, ctypes.c_uint, ctypes.c_char_p, ctypes.c_size_t]
 
     @classmethod
     def tearDownClass(cls):
@@ -54,6 +58,28 @@ int open_path(const char *path) { return device(path,O_RDONLY); }
         for path in (b'/dev/null', b'/dev/ttyS0', b'/dev/ttyUSB0', b'/dev/mmcblk0p4'):
             with self.subTest(path=path):
                 self.assertEqual(self.library.open_path(path), -1)
+
+    def test_frame_evidence_is_private_bounded_and_never_overwrites(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            save = lambda directory, number=0, size=3: self.library.save_test_frame(
+                str(directory).encode(), number, b'abc', size)
+            self.assertEqual(save(folder), 0)
+            frame = folder / 'camera-video0.frame'
+            self.assertEqual(frame.read_bytes(), b'abc')
+            self.assertEqual(frame.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(save(folder), -1)
+            victim = folder / 'unrelated'; victim.write_bytes(b'preserved')
+            (folder / 'camera-video1.frame').symlink_to(victim)
+            self.assertEqual(save(folder, 1), -1)
+            self.assertEqual(victim.read_bytes(), b'preserved')
+            self.assertEqual(save(folder, 16), -1)
+            self.assertEqual(save(folder, 2, 0), -1)
+            self.assertEqual(save(folder, 2, 8*1024*1024+1), -1)
+            alias = folder / 'alias'; alias.symlink_to(folder)
+            self.assertEqual(save(alias, 2), -1)
+            folder.chmod(0o755)
+            self.assertEqual(save(folder, 2), -1)
 
 
 class PeripheralTree(unittest.TestCase):
