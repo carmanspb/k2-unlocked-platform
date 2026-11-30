@@ -43,7 +43,7 @@ class MinimalBoot(unittest.TestCase):
             kernel, rootfs = root / 'kernel', root / 'rootfs'
             kernel.mkdir(); rootfs.mkdir()
             (kernel / 'manifest.json').write_text(json.dumps(dict(
-                model='k2-plus', profile='minimal-ssh', linux='6.18.37', contains_printer_identity=False)))
+                model='k2-plus', profile='minimal-ssh', linux='6.18.66', contains_printer_identity=False)))
             for fields in (
                 dict(contains_printer_identity=True, contains_credentials=True, distributable=False),
                 dict(contains_printer_identity=False, contains_credentials=True),
@@ -68,7 +68,7 @@ class MinimalBoot(unittest.TestCase):
             for name, data in payloads.items():
                 (kernel / name).write_bytes(data)
                 files[name] = hashlib.sha256(data).hexdigest()
-            km = dict(model='k2-plus', profile='minimal-ssh', linux='6.18.37', contains_printer_identity=False, files=files)
+            km = dict(model='k2-plus', profile='minimal-ssh', linux='6.18.66', contains_printer_identity=False, files=files)
             (kernel / 'manifest.json').write_text(json.dumps(km))
             artifacts = {}
             for name in ('rootfs.tar', 'rootfs.squashfs'):
@@ -134,7 +134,7 @@ class MinimalBoot(unittest.TestCase):
             kernel.mkdir(); rootfs.mkdir()
             (rootfs / 'manifest.json').write_text(json.dumps({'profile': 'k2-minimal-trial', 'contains_printer_identity': False}))
             for fields in ({'model': 'k2-pro'}, {'profile': 'diagnostic'}, {'contains_printer_identity': True}):
-                manifest = dict(model='k2-plus', profile='minimal-ssh', linux='6.18.37', contains_printer_identity=False)
+                manifest = dict(model='k2-plus', profile='minimal-ssh', linux='6.18.66', contains_printer_identity=False)
                 manifest.update(fields)
                 (kernel / 'manifest.json').write_text(json.dumps(manifest))
                 with self.subTest(fields=fields), self.assertRaises(ValueError):

@@ -4,7 +4,7 @@
 set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
-[ "$(uname -r)" = 6.18.37-k2-unlocked-minimal ] && [ "$(id -u)" = 0 ] || exit 1
+[ "$(uname -r)" = 6.18.66-k2-unlocked-minimal ] && [ "$(id -u)" = 0 ] || exit 1
 [ "${interface:-}" = wlan0 ] || exit 1
 valid_ip() {
     printf '%s\n' "$1" | awk -F '[.]' 'NF!=4 {exit 1} {for(i=1;i<=4;i++) if($i!~/^[0-9]+$/ || length($i)>3 || $i+0>255) exit 1}'

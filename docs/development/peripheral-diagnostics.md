@@ -16,6 +16,22 @@ For the initramfs diagnostic profile, add `--peripheral-drivers` to both the [di
 
 Validate the linked pinctrl, PWM, RTC and panel drivers against the selected hardware profile. Check preserved pins, negative paths, command words, timing and GPIO handling. Software validation is separate from electrical, optical and physical-input qualification.
 
+For a matching compiled peripheral candidate, run the RTC image-binding audit
+and the linked panel/pinctrl audit using Unicorn and ARM GNU binutils:
+
+```sh
+python3 tools/kernel-test/host/audit-rtc-probe.py --help
+python3 tools/kernel-test/host/audit-peripheral-drivers.py --help
+```
+
+The peripheral audit requires `--source` for the patched kernel tree,
+`--vmlinux`, `--image` for the paired boot-artifact directory,
+`--stock-panel-audit` for the allowlisted panel-command reference, and a fresh
+`--output`. It pins the Sunxi source/header layout and checks output-latch
+shadow behavior in addition to preserved bias banks and panel transactions.
+These instruction-level checks model locks, allocation and peripheral services;
+they do not qualify physical GPIO levels, panel output or concurrent hardware.
+
 ## External-root SSH variant
 
 The [minimal Linux build](minimal-linux.md) also accepts `--peripheral-drivers`

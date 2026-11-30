@@ -1,14 +1,21 @@
 # Experimental kernel build
 
-The build uses upstream Linux 6.18.37 with K2 board integration maintained in this repository. It produces a kernel and a separate device tree for either K2 Plus or K2 Pro. It does not depend on a stock Creality root filesystem.
+The build uses upstream Linux 6.18.66 with K2 board integration maintained in this repository. It produces a kernel and a separate device tree for either K2 Plus or K2 Pro. It does not depend on a stock Creality root filesystem.
 
 A successful build establishes that the sources compile and link. It does not establish that the kernel boots, controls CPU voltage correctly or operates the printer safely. Base K2 hardware is outside this build's scope.
+
+A kernel-version change invalidates earlier module, image and hardware
+qualification. Keep the previous build as a comparison baseline, rebuild all
+matching modules and trial artifacts, and review configuration and device-tree
+differences. Never relabel an older recovery proof or compatibility result as
+qualification for the new candidate. Host builds and emulation precede any
+separately authorized printer trial.
 
 ## Build inputs
 
 | Input | Reference |
 | --- | --- |
-| Linux source | [Linux 6.18.37 archive](https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.37.tar.xz), SHA-256 `a83cd200e6646db52866b8309e9137b9e9048b613cbda10ced2b811aae125255` |
+| Linux source | [Linux 6.18.66 archive](https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.66.tar.xz), SHA-256 `ec20b4abccab56c0656ae93aa869d650b3436edb6a88cf557b66fb44911811a9` |
 | Configuration | `kernel/configs/k2_defconfig`, normalized for the pinned upstream Linux source |
 | Board descriptions | `kernel/dts/`, standalone Plus and Pro device trees with labeled providers |
 | Board drivers | `kernel/drivers/`, panel, shared PWM and CPU-bin integration |
@@ -29,10 +36,10 @@ Download the source archive from kernel.org and verify its checksum against kern
 
 ```sh
 mkdir -p work/downloads
-curl --fail --location --output work/downloads/linux-6.18.37.tar.xz \
-  https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.37.tar.xz
+curl --fail --location --output work/downloads/linux-6.18.66.tar.xz \
+  https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.66.tar.xz
 python3 scripts/build/build-kernel.py \
-  --source-archive work/downloads/linux-6.18.37.tar.xz \
+  --source-archive work/downloads/linux-6.18.66.tar.xz \
   --model k2-plus --output work/kernel-build --jobs 4
 ```
 

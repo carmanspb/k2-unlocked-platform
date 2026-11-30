@@ -3,7 +3,7 @@
 The `kernel-test` Buildroot profile supplies an ARMv7 hard-float userspace with musl,
 BusyBox, Dropbear, iw, wpa_supplicant and the signed wireless regulatory database.
 It uses the pinned Buildroot 2025.02.20 LTS source and its checksum-verified
-Bootlin toolchain/packages. The kernel remains a separate 6.18.37 build.
+Bootlin toolchain/packages. The kernel remains a separate 6.18.66 build.
 
 ## Build
 
@@ -125,7 +125,7 @@ state before a hardware trial.
 
 ```sh
 python3 scripts/build/build-kernel.py --profile minimal-ssh --model k2-plus \
-  --source-archive work/downloads/linux-6.18.37.tar.xz \
+  --source-archive work/downloads/linux-6.18.66.tar.xz \
   --output work/minimal-kernel --jobs 4
 ```
 

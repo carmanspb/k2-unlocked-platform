@@ -19,7 +19,7 @@ class HardwareCheck(unittest.TestCase):
         (self.folder / 'private/network-ready').write_text('qualified\n')
         (self.folder / 'etc/peripheral-batch').write_text('guarded-peripheral-batch-v1\n')
         (self.folder / 'mounts').write_text('/dev/fixture / squashfs ro 0 0\n')
-        self.tool('uname', 'echo 6.18.37-k2-unlocked-minimal')
+        self.tool('uname', 'echo 6.18.66-k2-unlocked-minimal')
         self.tool('id', 'echo 0')
         self.tool('nslookup', 'exit 0')
         self.tool('wget', 'printf "Example Domain\\n" >' + shlex.quote(str(self.folder / 'private/internet-check.html')))

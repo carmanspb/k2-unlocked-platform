@@ -19,7 +19,7 @@ class ScreenStatus(unittest.TestCase):
         (self.folder / 'etc/peripheral-batch').write_text('guarded-peripheral-batch-v1\n')
         (self.folder / 'mounts').write_text('/dev/fixture / squashfs ro 0 0\n')
         (self.folder / 'framebuffer').touch()
-        for name, body in [('uname', 'echo 6.18.37-k2-unlocked-minimal'), ('id', 'echo 0'),
+        for name, body in [('uname', 'echo 6.18.66-k2-unlocked-minimal'), ('id', 'echo 0'),
                            ('peripherals', 'echo "$1" >>' + shlex.quote(str(self.folder / 'draws')))]:
             p = self.folder / 'bin' / name
             p.write_text('#!/bin/sh\n' + body + '\n')

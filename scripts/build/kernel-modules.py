@@ -36,7 +36,7 @@ def package_modules(obj, artifacts, expected_names=None):
     if expected_names is not None and {p.name for p in selected} != expected_names:
         raise ValueError('Module order differs from required inventory')
     release = (obj / 'include/config/kernel.release').read_text().strip()
-    if not re.fullmatch(r'6\.18\.37(?:[-+][A-Za-z0-9._+-]+)?', release):
+    if not re.fullmatch(r'6\.18\.66(?:[-+][A-Za-z0-9._+-]+)?', release):
         raise ValueError('Invalid module release directory')
     if not shutil.which('depmod'):
         raise ValueError('Module packaging requires the host kmod depmod tool')

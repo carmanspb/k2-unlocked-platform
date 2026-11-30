@@ -265,7 +265,7 @@ poweroff -f"""
                                     b'(password)' not in rejected.stderr):
                                 raise ValueError('VM public-key authentication disablement was not proven')
                             subprocess.run(ssh_options + [
-                                "test \"$(uname -r)\" = 6.18.37-k2-unlocked-minimal && "
+                                "test \"$(uname -r)\" = 6.18.66-k2-unlocked-minimal && "
                                 "grep -q ' / squashfs ro' /proc/mounts && "
                                 "grep -q ' /run tmpfs rw' /proc/mounts && "
                                 "grep -q ' /root tmpfs rw' /proc/mounts && "

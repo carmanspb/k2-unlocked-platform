@@ -41,7 +41,7 @@ python3 tools/kernel-test/host/build-diagnostic-userspace.py \
   --wireless-bundle "$PRIVATE_TRIAL_DIR/wireless-bundle"
 python3 scripts/build/build-kernel.py --profile diagnostic --model k2-plus \
   --initramfs "$PRIVATE_TRIAL_DIR/wireless-userspace/artifacts/initramfs.cpio" \
-  --source-archive work/downloads/linux-6.18.37.tar.xz \
+  --source-archive work/downloads/linux-6.18.66.tar.xz \
   --output "$PRIVATE_TRIAL_DIR/wireless-kernel"
 python3 tools/kernel-test/host/prepare-diagnostic.py --model k2-plus \
   --kernel "$PRIVATE_TRIAL_DIR/wireless-kernel/artifacts/k2-plus/diagnostic" \
@@ -73,7 +73,7 @@ The capability reporter runs `iw phy` after the interface address matches stock 
 
 The query-enabled image also includes a fixed regulatory reporter. It rechecks identity and interface-down state, then reads `iw reg get` and the firmware's `country` and `clmver` values through the pinned mainline brcmfmac vendor ABI. Both firmware requests use `GET_VAR` with `set=0`, bounded return lengths and fixed request files. No arbitrary command input is accepted. Each query has the same eight-second termination/two-second kill limits, an 8-KiB private output cap and a separate completion status. A response reaching its cap may be truncated. Failure of one query does not prevent the remaining queries.
 
-The upstream ABI is defined in Linux 6.18.37's [`vendor.h`](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/drivers/net/wireless/broadcom/brcm80211/brcmfmac/vendor.h?h=v6.18.37) and [`vendor.c`](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/drivers/net/wireless/broadcom/brcm80211/brcmfmac/vendor.c?h=v6.18.37). The diagnostic's request headers and their fixed getter names are checked by the regression suite. The reporter is specific to this driver ABI; do not send these requests to stock's vendor driver.
+The upstream ABI is defined in Linux 6.18.66's [`vendor.h`](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/drivers/net/wireless/broadcom/brcm80211/brcmfmac/vendor.h?h=v6.18.66) and [`vendor.c`](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tree/drivers/net/wireless/broadcom/brcm80211/brcmfmac/vendor.c?h=v6.18.66). The diagnostic's request headers and their fixed getter names are checked by the regression suite. The reporter is specific to this driver ABI; do not send these requests to stock's vendor driver.
 
 The ARM reporter smoke test covers success, command failure, timeout, oversized output and refusal to query when identity or interface-state checks fail. It uses a mock query process; it does not qualify real nl80211 or wireless hardware.
 

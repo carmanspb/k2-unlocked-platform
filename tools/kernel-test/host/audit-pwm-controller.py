@@ -20,13 +20,14 @@ from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
 ROOT = Path(__file__).resolve().parents[3]
 RAM, PWM = 0x52000000, 0x02000c00
 STOP = RAM + 0x1fff0
-SOURCES = {'drivers/clk/sunxi-ng/ccu-sun20i-d1.c': 'af113f318861b53f69aefc033594dbe6d37a676c8896fbc3e37883cfdbbd3d5b',
+# Pin the current root-guard Kconfig and the reviewed LTS latch-shadow sources.
+SOURCES = {'drivers/pinctrl/sunxi/pinctrl-sunxi.h': '78141953e61a5504770932b0de0a129aa7b29845e620f6860b3684a02019468b', 'drivers/clk/sunxi-ng/ccu-sun20i-d1.c': 'af113f318861b53f69aefc033594dbe6d37a676c8896fbc3e37883cfdbbd3d5b',
  'drivers/clk/sunxi-ng/ccu_gate.c': '16c1bdb4d35f929745b6d5caf62f3089d68a37de60483bc2e4692cc14aebbaa0',
  'drivers/clk/sunxi-ng/ccu_reset.c': 'c895dfdaf2a1af2b5aeb28cc43070f40304b51b49f71f35223274e3bf778fef6',
- 'drivers/k2/Kconfig': '99d8ad57009f749176eac71e46cd13231b87ca3b0fd2c57678837017b33ab49b',
+ 'drivers/k2/Kconfig': 'a1b0201c853516472c15e5ba3cb869bd48ce62f94fe9a31c792fbf1d8849c7a9',
  'drivers/k2/k2-pwm.c': '5feb1ef13ee64b74c0c33ccc63fcf06e662827448ab22d9673826afaaf6e2085',
  'drivers/pinctrl/sunxi/pinctrl-sun20i-d1.c': '82ad7cc293ccc3ff3dded5b05932575fc57adeafbe783e805fc4b417c6e060a2',
- 'drivers/pinctrl/sunxi/pinctrl-sunxi.c': '55a85932ce67237b03fbd022688ad60dea1f853518f4192f9e500951cfe19f69',
+ 'drivers/pinctrl/sunxi/pinctrl-sunxi.c': 'e3c1cdde590b73bb6b2adb28ab8df54ecd1c3f94417e84591122d760fd3054c4',
  'include/linux/pwm.h': 'a60a7361942c59bffbe591f2b026d5e6317cb032ec1e0986cfb4abee74af1978',
  'include/linux/reset.h': '40033cc5462d8835edf7e3b8a1f9f4cff61e10d827279ebce589d9143c88811c'}
 

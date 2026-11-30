@@ -25,7 +25,7 @@ class MinimalReturn(unittest.TestCase):
         (self.folder / 'private/return-worker.pid').write_text('123\n')
         (self.folder / 'log/startup.log').write_text('startup fixture\n')
         (self.folder / 'log/hardware.log').write_text('screen test finished\n')
-        self.tool('uname', 'echo 6.18.37-k2-unlocked-minimal')
+        self.tool('uname', 'echo 6.18.66-k2-unlocked-minimal')
         self.tool('id', 'echo 0')
         self.tool('dmesg', 'echo kernel-fixture')
         self.tool('sleep', 'echo sleep >>' + self.quote('events'))

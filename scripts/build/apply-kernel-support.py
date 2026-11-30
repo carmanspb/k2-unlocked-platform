@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage the reviewed K2 drivers in a Linux 6.18.37 source tree."""
+"""Stage the reviewed K2 drivers in a Linux 6.18.66 source tree."""
 from pathlib import Path
 import argparse
 import re
@@ -74,8 +74,8 @@ def apply(source):
     makefile = (source / "Makefile").read_text()
     fields = [re.search(rf"^{key}\s*=\s*(\d+)$", makefile, re.M)
               for key in ("VERSION", "PATCHLEVEL", "SUBLEVEL")]
-    if not all(fields) or tuple(field.group(1) for field in fields) != ("6", "18", "37"):
-        raise ValueError("The board integration targets Linux 6.18.37")
+    if not all(fields) or tuple(field.group(1) for field in fields) != ("6", "18", "66"):
+        raise ValueError("The board integration targets Linux 6.18.66")
     destination = source / "drivers/k2"
     if destination.exists() and (not (destination / ".k2-owned").is_file() or
                                  (destination / ".k2-owned").read_text() != MARKER + "\n"):

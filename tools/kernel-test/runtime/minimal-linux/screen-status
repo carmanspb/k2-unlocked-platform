@@ -4,7 +4,7 @@
 set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
-[ "$(uname -r)" = 6.18.37-k2-unlocked-minimal ] && [ "$(id -u)" = 0 ] || exit 1
+[ "$(uname -r)" = 6.18.66-k2-unlocked-minimal ] && [ "$(id -u)" = 0 ] || exit 1
 [ "$#" = 1 ] || exit 64
 case "$1" in starting|wifi|camera|ready|saving|returning|failed) : ;; *) exit 64 ;; esac
 [ "$(cat /run/private/storage-ready)" = protected ] || exit 1

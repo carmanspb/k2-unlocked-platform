@@ -21,7 +21,7 @@ class BaseStartup(unittest.TestCase):
         (self.root / 'proc/mounts').write_text('')
         self.calls = self.root / 'calls'
         for name, body in {
-            'uname': 'echo 6.18.37-k2-unlocked-minimal',
+            'uname': 'echo 6.18.66-k2-unlocked-minimal',
             'id': 'echo 0',
             'mount': ':',
             'ifconfig': '''[ "$1" = lo ] || exit 1

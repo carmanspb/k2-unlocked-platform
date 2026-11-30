@@ -33,7 +33,7 @@ REQUIRED = ('K2_BOARD_SUPPORT', 'BLK_DEV_INITRD', 'ARM_APPENDED_DTB', 'IKCONFIG'
             'NOP_USB_XCEIV', 'PHY_SUN4I_USB', 'USB_MUSB_SUNXI', 'FILE_LOCKING', 'NVMEM', 'NVMEM_SUNXI_SID',
             'CFG80211', 'BRCMFMAC', 'BRCMFMAC_SDIO', 'I2C', 'I2C_MV64XXX',
             'INPUT_TOUCHSCREEN', 'TOUCHSCREEN_GOODIX', 'THERMAL', 'THERMAL_OF', 'SUN8I_THERMAL',
-            'RTC_CLASS', 'RTC_DRV_SUN6I', 'RTC_INTF_SYSFS', 'WATCHDOG', 'SUNXI_WATCHDOG', 'WATCHDOG_SYSFS')
+            'RTC_CLASS', 'RTC_DRV_SUN6I', 'RTC_INTF_SYSFS', 'WATCHDOG', 'SUNXI_WATCHDOG', 'WATCHDOG_SYSFS', 'WATCHDOG_HANDLE_BOOT_ENABLED')
 APPLETS = ('ash', 'cat', 'dmesg', 'echo', 'grep', 'head', 'httpd', 'ifconfig', 'ln', 'mkdir',
            'mount', 'printf', 'route', 'sh', 'sleep', 'tee', 'test', 'tr', 'udhcpc', 'uname', 'timeout', 'reboot', 'rm', 'nslookup', 'wget')
 CMDLINE = 'console=ttyS0,115200 rdinit=/init init=/k2-diagnostic-no-fallback loglevel=7 panic=0'
@@ -54,6 +54,8 @@ def checked_file(folder, manifest, name):
 def check_config(data):
     text = data.decode()
     settings = dict(re.findall(r'^CONFIG_(\w+)=(.*)$', text, re.M))
+    if settings.get('WATCHDOG_OPEN_TIMEOUT') != '0':
+        raise ValueError('Diagnostic boot watchdog handling must not expire before userspace opens it')
     peripheral = settings.get('K2_PERIPHERAL_DIAGNOSTICS') == 'y'
     pwm_stage = settings.get('K2_PWM_BACKLIGHT_ONLY') == 'y'
     if peripheral:
