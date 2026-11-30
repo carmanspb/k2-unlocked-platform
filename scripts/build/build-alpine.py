@@ -224,8 +224,19 @@ def configure(target, world=None):
         '  | |        v        | |  K2 Plus\n'
         '  | |    =========    | |\n'
         '  | +-----------------+ |\n'
-        '  +---------------------+\x1b[0m\n\n'
-        'Guides: [link coming soon]\n\n',
+        '  +---------------------+\x1b[0m\n\n',
+        encoding='ascii',
+    )
+    profile = target / 'etc/profile.d'
+    profile.mkdir(exist_ok=True)
+    (profile / '50-k2-login.sh').write_text(
+        'case $- in\n'
+        '    *i*)\n'
+        '        printf "Based on Alpine Linux %s\\nLinux kernel %s\\n\\n" \\\n'
+        '            "$(cat /etc/alpine-release)" "$(uname -r)"\n'
+        '        printf "%s\\n\\n" "Guides: [link coming soon]"\n'
+        '        ;;\n'
+        'esac\n',
         encoding='ascii',
     )
     (target / 'etc/fstab').write_text(
