@@ -62,7 +62,9 @@ awk -F: 'NR==FNR {if(NR!=1) exit 1; hash=$0; next}
     END {if(roots!=1) exit 1}' "$runtime/password" /etc/shadow >"$runtime/shadow.next"
 chmod 0600 "$runtime/shadow.next"
 # An existing bind is replaced only when it is our own previous RAM shadow.
-if mountpoint -q /etc/shadow; then
+# BusyBox mountpoint only recognizes directories. findmnt also identifies the
+# file bind mount, which must be removed before its backing inode is replaced.
+if findmnt -rn --mountpoint /etc/shadow >/dev/null; then
     private_file "$shadow" || exit 1
     [ "$(stat -c '%d:%i' /etc/shadow)" = "$(stat -c '%d:%i' "$shadow")" ] || exit 1
     umount /etc/shadow
@@ -70,7 +72,7 @@ fi
 mv -T "$runtime/shadow.next" "$shadow"
 mount --bind "$shadow" /etc/shadow
 mount -o remount,bind,ro "$shadow" /etc/shadow
-if mountpoint -q /root; then
+if findmnt -rn --mountpoint /root >/dev/null; then
     [ "$(stat -c '%d:%i' /root)" = "$(stat -c '%d:%i' "$home")" ] || exit 1
 else
     mount --bind "$home" /root

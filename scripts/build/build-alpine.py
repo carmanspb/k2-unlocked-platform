@@ -211,7 +211,7 @@ def validate_target(target, expected):
         raise ValueError('Installed package inventory differs from pinned inputs')
     required = ('sbin/apk', 'sbin/openrc', 'sbin/openrc-run', 'usr/sbin/dropbear',
                 'usr/sbin/chronyd', 'sbin/ifup', 'sbin/wpa_supplicant',
-                'sbin/modprobe', 'usr/bin/nano', 'usr/bin/curl', 'usr/bin/zip',
+                'sbin/modprobe', 'bin/findmnt', 'usr/bin/nano', 'usr/bin/curl', 'usr/bin/zip',
                 'usr/bin/unzip', 'usr/bin/less', 'usr/bin/wget',
                 'etc/ssl/certs/ca-certificates.crt')
     for name in required:

@@ -38,7 +38,7 @@ import can preserve the observed Ethernet MAC; see [networking](platform-network
 
 The distribution must validate and expose the selected
 [storage handoff](../architecture/platform-storage.md) before services consume
-these settings. First authenticated startup generates a missing per-printer SSH
+these settings. First provisioned startup generates a missing per-printer SSH
 host key; image updates reuse it. Provisioning does not itself authorize an
 installation or a state migration.
 

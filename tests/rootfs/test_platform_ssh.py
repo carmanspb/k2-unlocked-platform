@@ -40,6 +40,10 @@ class PlatformSSH(unittest.TestCase):
         self.checker.chmod(0o755)
         (self.base / 'bin/mount').write_text('#!/bin/sh\nprintf "%s\\n" "$*" >>"$K2_FIXTURE_MOUNT_LOG"\n')
         (self.base / 'bin/mountpoint').write_text('#!/bin/sh\nexit 1\n')
+        (self.base / 'bin/findmnt').write_text('''#!/bin/sh
+for arg; do last=$arg; done
+[ "$last" = "$K2_FIXTURE_SHADOW" ] && [ "${K2_FIXTURE_BOUND:-0}" = 1 ]
+''')
         (self.base / 'bin/umount').write_text('#!/bin/sh\nexit 0\n')
         for path in (self.base / 'bin').iterdir():
             path.chmod(0o755)
@@ -62,7 +66,37 @@ class PlatformSSH(unittest.TestCase):
 
     def run_prepare(self, **environment):
         return subprocess.run([str(self.prepare)], capture_output=True, timeout=20,
-            env=dict(os.environ, K2_FIXTURE_MOUNT_LOG=str(self.mount_log), **environment))
+            env=dict(os.environ, K2_FIXTURE_MOUNT_LOG=str(self.mount_log),
+                     K2_FIXTURE_SHADOW=str(self.base / 'etc/shadow'), **environment))
+
+    def test_restart_unmounts_its_file_binding_before_replacing_the_shadow_inode(self):
+        self.assertEqual(self.run_prepare().returncode, 0)
+        shadow = self.runtime / 'shadow'
+        old_inode = shadow.stat().st_ino
+        real_stat = shutil.which('stat')
+        wrapper = self.base / 'bin/stat'
+        wrapper.write_text('#!/bin/sh\n'
+            'if [ "$1" = -c ] && [ "$2" = "%d:%i" ] && [ "$3" = "$K2_FIXTURE_SHADOW" ]; then\n'
+            '  exec ' + real_stat + ' -c "%d:%i" ' + str(shadow) + '\nfi\n'
+            'exec ' + real_stat + ' "$@"\n')
+        wrapper.chmod(0o755)
+        unmount = self.base / 'bin/umount'
+        unmount.write_text('#!/bin/sh\nprintf "unmount:%s\\n" "$(stat -c %i ' + str(shadow) + ')" >>"$K2_FIXTURE_MOUNT_LOG"\n')
+        self.mount_log.write_text('')
+        result = self.run_prepare(K2_FIXTURE_BOUND='1')
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        log = self.mount_log.read_text()
+        self.assertIn('unmount:' + str(old_inode), log)
+        self.assertLess(log.index('unmount:'), log.index('--bind'))
+        self.assertNotEqual(shadow.stat().st_ino, old_inode)
+
+    def test_restart_refuses_an_unrelated_existing_shadow_binding(self):
+        self.assertEqual(self.run_prepare().returncode, 0)
+        old = (self.runtime / 'shadow').read_bytes()
+        self.mount_log.write_text('')
+        self.assertNotEqual(self.run_prepare(K2_FIXTURE_BOUND='1').returncode, 0)
+        self.assertEqual((self.runtime / 'shadow').read_bytes(), old)
+        self.assertEqual(self.mount_log.read_text(), '')
 
     def test_real_key_is_reused_and_shadow_is_constructed_without_modifying_the_original(self):
         result = self.run_prepare()

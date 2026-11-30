@@ -39,6 +39,9 @@ changing the selected persistent state.
 startup preparation loads root's password into a RAM-backed shadow file, bound
 read-only over `/etc/shadow`, while preserving locked non-login service accounts.
 Root's home binds to the selected platform state's `root-home` directory.
+Preparation uses `findmnt` to identify file bind mounts and verifies their backing
+inode before unmounting them. Directory-only mount-point checks are insufficient
+when replacing the RAM shadow file during a restart.
 
 The selected secrets directory retains `dropbear_ed25519_host_key`. A missing key
 is generated locally; a published key with invalid ownership, permissions or
