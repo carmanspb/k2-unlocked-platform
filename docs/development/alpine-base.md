@@ -45,7 +45,8 @@ no developer-PC paths. Compare independent builds before claiming reproducibilit
 ## Contents and integration
 
 The package set includes Dropbear, ifupdown-ng, wpa_supplicant, wireless-regdb,
-chrony, CA certificates, administration tools and standard OpenRC services.
+chrony, CA certificates, Python and administration tools with standard OpenRC services.
+See the [Python runtime contract](python-runtime.md) for application ABI checks.
 It excludes a distribution kernel, sudo, application stacks and BusyBox's setuid
 helper. The custom K2 kernel is built separately.
 

@@ -243,6 +243,15 @@
       "version": "2.42.3-r1"
     },
     {
+      "arch": "armv7",
+      "file": "gdbm-1.26-r0.apk",
+      "license": "GPL-3.0-or-later",
+      "name": "gdbm",
+      "sha256": "17f598e635dc40a9a8d026c712a83fe03204564248b2861600a1e3c7ff71969f",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/gdbm-1.26-r0.apk",
+      "version": "1.26-r0"
+    },
+    {
       "arch": "noarch",
       "file": "hwdata-usb-0.408-r0.apk",
       "license": "GPL-2.0-or-later OR XFree86-1.1",
@@ -343,6 +352,15 @@
     },
     {
       "arch": "armv7",
+      "file": "libbz2-1.0.8-r6.apk",
+      "license": "bzip2-1.0.6",
+      "name": "libbz2",
+      "sha256": "48fca2fa2942653900a94deeac8119bdd8c404c6f97fa03be1a6eb3dbafec244",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libbz2-1.0.8-r6.apk",
+      "version": "1.0.8-r6"
+    },
+    {
+      "arch": "armv7",
       "file": "libcap2-2.78-r0.apk",
       "license": "BSD-3-Clause OR GPL-2.0-only",
       "name": "libcap2",
@@ -394,6 +412,24 @@
       "sha256": "2e95cdcc780c3edd5eb73be737291833ff8f58526526b0614ef71bb639ed5993",
       "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libelf-0.195-r0.apk",
       "version": "0.195-r0"
+    },
+    {
+      "arch": "armv7",
+      "file": "libexpat-2.11.0-r0.apk",
+      "license": "MIT",
+      "name": "libexpat",
+      "sha256": "d8403b2f3d330c284e65156d1bc57d8f562289d4d192b0dde0cc12b14044bb40",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libexpat-2.11.0-r0.apk",
+      "version": "2.11.0-r0"
+    },
+    {
+      "arch": "armv7",
+      "file": "libffi-3.8.2-r0.apk",
+      "license": "MIT",
+      "name": "libffi",
+      "sha256": "e90550be8b94480b452949c8e612a7f0aab19aea2931e50c7639db556eed3f68",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libffi-3.8.2-r0.apk",
+      "version": "3.8.2-r0"
     },
     {
       "arch": "armv7",
@@ -460,6 +496,15 @@
     },
     {
       "arch": "armv7",
+      "file": "libpanelw-6.6_p20260516-r0.apk",
+      "license": "X11",
+      "name": "libpanelw",
+      "sha256": "188ab20ed6a84c68d8d7e6e3e76d5ccc08e4ecc60e784145df2f99d6afbf1f92",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libpanelw-6.6_p20260516-r0.apk",
+      "version": "6.6_p20260516-r0"
+    },
+    {
+      "arch": "armv7",
       "file": "libproc2-4.0.6-r0.apk",
       "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
       "name": "libproc2",
@@ -502,6 +547,15 @@
       "sha256": "183119c1b5ae6c75e8a73db6742cb154bf718f637c6ba32195df9f990e8b8d14",
       "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libssl3-3.5.9-r1.apk",
       "version": "3.5.9-r1"
+    },
+    {
+      "arch": "armv7",
+      "file": "libstdc++-15.2.0-r5.apk",
+      "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+      "name": "libstdc++",
+      "sha256": "c57f103f92812e2c6c8fb81ffa61df3dcb08a49917a2284aff64bddeade6f310",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libstdc++-15.2.0-r5.apk",
+      "version": "15.2.0-r5"
     },
     {
       "arch": "armv7",
@@ -556,6 +610,15 @@
       "sha256": "0301da93d058efd1ff4367ee450f8073bee1edf7a106b71e774ccaa3beafd589",
       "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/mount-2.42.3-r1.apk",
       "version": "2.42.3-r1"
+    },
+    {
+      "arch": "armv7",
+      "file": "mpdecimal-4.0.1-r0.apk",
+      "license": "BSD-2-Clause",
+      "name": "mpdecimal",
+      "sha256": "4b7d3d42be58eec59e08bd0a3d9b17c83358d643301eb8fa55de2e4439da4241",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/mpdecimal-4.0.1-r0.apk",
+      "version": "4.0.1-r0"
     },
     {
       "arch": "armv7",
@@ -639,6 +702,60 @@
       "version": "4.0.6-r0"
     },
     {
+      "arch": "noarch",
+      "file": "pyc-3.14.10-r2.apk",
+      "license": "PSF-2.0",
+      "name": "pyc",
+      "sha256": "ddddc5f5aa64f166f2d1fdd38d87849e206c48108271ce15e7f5b75f2c493860",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/pyc-3.14.10-r2.apk",
+      "version": "3.14.10-r2"
+    },
+    {
+      "arch": "armv7",
+      "file": "python3-3.14.10-r2.apk",
+      "license": "PSF-2.0",
+      "name": "python3",
+      "sha256": "49b20efa4bc8e41c6d84db6ff08713ef58cb1b86ca20b856af1af73fe9dd8ff2",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/python3-3.14.10-r2.apk",
+      "version": "3.14.10-r2"
+    },
+    {
+      "arch": "armv7",
+      "file": "python3-ndbm-3.14.10-r3.apk",
+      "license": "PSF-2.0",
+      "name": "python3-ndbm",
+      "sha256": "3aa5c7c6cd38af946e9b4d1f81653b70dff59bdd87f27afeeec605a04e6747b7",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/python3-ndbm-3.14.10-r3.apk",
+      "version": "3.14.10-r3"
+    },
+    {
+      "arch": "noarch",
+      "file": "python3-pyc-3.14.10-r2.apk",
+      "license": "PSF-2.0",
+      "name": "python3-pyc",
+      "sha256": "9d69a214765952086c3713ddf694f90c25b77190334379da9fd44399834050e2",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/python3-pyc-3.14.10-r2.apk",
+      "version": "3.14.10-r2"
+    },
+    {
+      "arch": "armv7",
+      "file": "python3-pycache-pyc0-3.14.10-r2.apk",
+      "license": "PSF-2.0",
+      "name": "python3-pycache-pyc0",
+      "sha256": "0e38e7e2ee2478de002bb142d88a55725458ee6d8adba256418bd70adde20590",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/python3-pycache-pyc0-3.14.10-r2.apk",
+      "version": "3.14.10-r2"
+    },
+    {
+      "arch": "armv7",
+      "file": "readline-8.3.3-r1.apk",
+      "license": "GPL-3.0-or-later",
+      "name": "readline",
+      "sha256": "c74b5824b5ca5a86ba707f37346626d92bad92d807a538e12fca4d71cbb2ef1b",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/readline-8.3.3-r1.apk",
+      "version": "8.3.3-r1"
+    },
+    {
       "arch": "armv7",
       "file": "skalibs-libs-2.15.0.0-r0.apk",
       "license": "ISC",
@@ -646,6 +763,15 @@
       "sha256": "2303bad07c6ccf7524e8c313549b8e43f42f98ee7012700ee3f9f4bf7f99ce15",
       "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/skalibs-libs-2.15.0.0-r0.apk",
       "version": "2.15.0.0-r0"
+    },
+    {
+      "arch": "armv7",
+      "file": "sqlite-libs-3.53.4-r0.apk",
+      "license": "blessing",
+      "name": "sqlite-libs",
+      "sha256": "ece9026db6eb4688fc2127f86808b7c504a6307acfc6f24baac9f5d0d3745d4b",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/sqlite-libs-3.53.4-r0.apk",
+      "version": "3.53.4-r0"
     },
     {
       "arch": "armv7",
@@ -802,7 +928,8 @@
     "umount",
     "kmod",
     "e2fsprogs",
-    "procps-ng"
+    "procps-ng",
+    "python3"
   ],
   "schema": 1,
   "version": "3.24.4"

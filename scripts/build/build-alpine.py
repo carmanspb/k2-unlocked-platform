@@ -14,6 +14,27 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCK = ROOT / 'rootfs/profiles/system/alpine.lock.json'
+PYTHON_PROBE = '''import hashlib,io,json,sqlite3,ssl,struct,sys,sysconfig,threading,venv,zipfile
+data=io.BytesIO()
+with zipfile.ZipFile(data,'w',compression=zipfile.ZIP_DEFLATED) as archive:
+    item=zipfile.ZipInfo('probe',(1980,1,1,0,0,0))
+    item.compress_type=zipfile.ZIP_DEFLATED
+    archive.writestr(item,'k2-platform')
+with zipfile.ZipFile(data) as archive:
+    assert archive.read('probe')==b'k2-platform'
+with sqlite3.connect(':memory:') as database:
+    assert database.execute('select 1').fetchone()==(1,)
+completed=[]
+worker=threading.Thread(target=lambda:completed.append(True))
+worker.start();worker.join();assert completed==[True]
+context=ssl.create_default_context()
+assert context.verify_mode==ssl.CERT_REQUIRED and context.check_hostname
+assert context.cert_store_stats()['x509_ca']>0
+print(json.dumps({'version':'.'.join(map(str,sys.version_info[:3])),
+                  'abi':sysconfig.get_config_var('SOABI'),'pointer_bytes':struct.calcsize('P'),
+                  'gil_disabled':sysconfig.get_config_var('Py_GIL_DISABLED'),
+                  'openssl':ssl.OPENSSL_VERSION,'zip_sqlite_threads_tls_checked':True}))
+'''
 
 
 def source_inputs():
@@ -49,9 +70,19 @@ def read_lock(path):
         names.add(item['name'])
     if not set(lock['requested']) <= names:
         raise ValueError('Requested package missing from closure')
-    if {'sudo', 'openssh', 'linux-lts', 'linux-virt', 'systemd', 'busybox-suid'} & names:
+    if {'sudo', 'openssh', 'linux-lts', 'linux-virt', 'systemd', 'busybox-suid',
+        'gcc', 'g++', 'build-base', 'python3-dev', 'py3-pip', 'py3-virtualenv'} & names:
         raise ValueError('Unexpected privileged package, init system or distribution kernel')
     return lock
+
+
+def check_python_runtime(info, lock):
+    version = next(item['version'].split('-r')[0] for item in lock['packages'] if item['name'] == 'python3')
+    abi = 'cpython-' + ''.join(version.split('.')[:2]) + '-arm-linux-musleabihf'
+    if (info.get('version') != version or info.get('abi') != abi or
+            info.get('pointer_bytes') != 4 or info.get('gil_disabled') not in (None, 0) or
+            info.get('zip_sqlite_threads_tls_checked') is not True):
+        raise ValueError('Python runtime differs from the qualified ARMv7 ABI')
 
 
 def cached(item, cache, fetch):
@@ -133,6 +164,10 @@ def configure(target, world=None):
     (target / 'etc/network/interfaces').write_text('auto lo\niface lo inet loopback\n')
     (target / 'etc/k2-platform').mkdir(exist_ok=True)
     (target / 'etc/k2-platform/image-profile').write_text('system\n')
+    (target / 'etc/modprobe.d').mkdir(exist_ok=True)
+    (target / 'etc/modprobe.d/k2-radio.conf').write_text(
+        '# Activate board firmware, calibration and identity before explicit module load.\n'
+        'blacklist brcmfmac\n')
     (target / 'etc/k2-platform/no-authorized-keys').mkdir(mode=0o555)
     (target / 'etc/conf.d/networking').write_text(
         'rc_need="k2-storage"\ncfgfile="/run/k2-platform/interfaces"\n')
@@ -213,7 +248,7 @@ def installed_packages(target):
 def validate_target(target, expected):
     if installed_packages(target) != expected:
         raise ValueError('Installed package inventory differs from pinned inputs')
-    required = ('sbin/apk', 'sbin/openrc', 'sbin/openrc-run', 'usr/sbin/dropbear',
+    required = ('sbin/apk', 'sbin/openrc', 'sbin/openrc-run', 'usr/sbin/dropbear', 'usr/bin/python3',
                 'usr/sbin/chronyd', 'sbin/ifup', 'sbin/wpa_supplicant',
                 'sbin/modprobe', 'bin/findmnt', 'usr/bin/nano', 'usr/bin/curl', 'usr/bin/zip',
                 'usr/bin/unzip', 'usr/bin/less', 'usr/bin/wget',
@@ -289,6 +324,10 @@ def build(args):
     configure(target, base_world | set(lock['requested']))
     compiler = install_helpers(target, args.cc)
     validate_target(target, expected_packages)
+    runtime = json.loads(subprocess.check_output(
+        guest_command(proot, qemu, target, cache, ['/usr/bin/python3', '-B', '-c', PYTHON_PROBE]),
+        env=env, text=True, timeout=60))
+    check_python_runtime(runtime, lock)
     if source_inputs() != inputs:
         raise ValueError('Platform sources changed during the build')
     artifacts = output / 'artifacts'
@@ -300,6 +339,7 @@ def build(args):
                     package_lock_sha256=digest(args.lock), installable=False, hardware_qualified=False,
                     inputs=inputs,
                     compiler=compiler,
+                    python=runtime,
                     packages=expected_packages,
                     contains_credentials=False, contains_printer_identity=False,
                     artifacts={'rootfs.tar': {'sha256': digest(archive), 'bytes': archive.stat().st_size}},

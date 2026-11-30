@@ -21,6 +21,7 @@
 - [Minimal Linux root filesystem](development/minimal-linux.md)
 - [Base Linux system](development/base-system.md)
 - [Alpine base build](development/alpine-base.md)
+- [Python runtime and component compatibility](development/python-runtime.md)
 - [Platform service control and SSH](development/platform-services.md)
 - [Platform networking and time](development/platform-networking.md)
 - [Kernel and hardware validation](development/kernel-validation.md)

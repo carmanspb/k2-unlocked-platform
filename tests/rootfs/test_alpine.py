@@ -21,8 +21,19 @@ class AlpineBuild(unittest.TestCase):
         names = {item['name'] for item in lock['packages']}
         self.assertTrue({'apk-tools', 'openrc', 'dropbear', 'dropbear-openrc',
                          'ifupdown-ng', 'wpa_supplicant', 'chrony', 'nano',
-                         'zip', 'unzip', 'ca-certificates'} <= names)
+                         'zip', 'unzip', 'ca-certificates', 'python3'} <= names)
         self.assertFalse({'sudo', 'busybox-suid', 'klipper', 'moonraker', 'systemd'} & names)
+
+    def test_python_runtime_must_match_locked_version_architecture_and_normal_gil(self):
+        lock = build.read_lock(build.LOCK)
+        version = next(item['version'].split('-r')[0] for item in lock['packages'] if item['name'] == 'python3')
+        info = {'version': version, 'abi': 'cpython-' + ''.join(version.split('.')[:2]) + '-arm-linux-musleabihf',
+                'pointer_bytes': 4, 'gil_disabled': 0, 'zip_sqlite_threads_tls_checked': True}
+        build.check_python_runtime(info, lock)
+        for change in ({'version': '3.9.12'}, {'abi': 'cpython-314-x86_64-linux-gnu'},
+                       {'pointer_bytes': 8}, {'gil_disabled': 1}, {'zip_sqlite_threads_tls_checked': False}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                build.check_python_runtime(dict(info, **change), lock)
 
     def test_lock_rejects_missing_dependencies_wrong_arch_duplicates_and_paths(self):
         lock = build.read_lock(build.LOCK)

@@ -10,6 +10,8 @@ in normal system artifacts.
 
 The platform supplies Linux, device and module setup, networking, time, logging,
 Dropbear and administration tools. Use distribution packages for those services.
+The shared [Python runtime](python-runtime.md) comes from the pinned Alpine
+package set; application environments and dependencies remain component-owned.
 Root is the only interactive administrator. Retain non-login service identities,
 and grant applications only the file/device access they require. Application
 permissions and privileged helpers must be defined by their owning integration.
