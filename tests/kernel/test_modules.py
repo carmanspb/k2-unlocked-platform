@@ -20,7 +20,7 @@ class ModuleArtifacts(unittest.TestCase):
         self.base = Path(self.temporary.name)
         self.obj = self.base / 'objects'
         (self.obj / 'include/config').mkdir(parents=True)
-        (self.obj / 'include/config/kernel.release').write_text('6.18.37-fixture\n')
+        (self.obj / 'include/config/kernel.release').write_text('6.18.66-fixture\n')
         (self.obj / 'net/wireless').mkdir(parents=True)
         (self.obj / 'net/wireless/cfg80211.ko').write_bytes(b'fixture-module')
         (self.obj / 'stale-controller.ko').write_bytes(b'not-in-this-build')
@@ -44,13 +44,19 @@ class ModuleArtifacts(unittest.TestCase):
             hashes.append(hashlib.sha256(archive.read_bytes()).hexdigest())
             with tarfile.open(archive) as source:
                 names = source.getnames()
-                self.assertIn('lib/modules/6.18.37-fixture/kernel/net/wireless/cfg80211.ko', names)
+                self.assertIn('lib/modules/6.18.66-fixture/kernel/net/wireless/cfg80211.ko', names)
                 self.assertFalse(any('stale-controller' in path for path in names))
-                self.assertEqual(source.extractfile('lib/modules/6.18.37-fixture/modules.order').read(),
+                self.assertEqual(source.extractfile('lib/modules/6.18.66-fixture/modules.order').read(),
                                  b'kernel/net/wireless/cfg80211.ko\n')
                 for member in source:
                     self.assertEqual((member.uid, member.gid, member.mtime, member.mode), (0, 0, 0, 0o644))
         self.assertEqual(hashes[0], hashes[1])
+
+    def test_previous_kernel_module_release_is_rejected(self):
+        (self.obj / 'include/config/kernel.release').write_text('6.18.37-fixture\n')
+        (self.obj / 'modules.order').write_text('net/wireless/cfg80211.o\n')
+        with self.assertRaisesRegex(ValueError, 'Invalid module release'):
+            modules.package_modules(self.obj, self.base / 'artifacts')
 
     def test_restricted_inventory_still_rejects_extra_modules(self):
         output = self.base / 'output'

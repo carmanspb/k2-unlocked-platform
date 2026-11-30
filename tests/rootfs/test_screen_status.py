@@ -19,7 +19,7 @@ class ScreenStatus(unittest.TestCase):
         (self.folder / 'etc/peripheral-batch').write_text('guarded-peripheral-batch-v1\n')
         (self.folder / 'mounts').write_text('/dev/fixture / squashfs ro 0 0\n')
         (self.folder / 'framebuffer').touch()
-        for name, body in [('uname', 'echo 6.18.37-k2-unlocked-minimal'), ('id', 'echo 0'),
+        for name, body in [('uname', 'echo 6.18.66-k2-unlocked-minimal'), ('id', 'echo 0'),
                            ('peripherals', 'echo "$1" >>' + shlex.quote(str(self.folder / 'draws')))]:
             p = self.folder / 'bin' / name
             p.write_text('#!/bin/sh\n' + body + '\n')
@@ -40,10 +40,10 @@ class ScreenStatus(unittest.TestCase):
         return subprocess.run(['/bin/sh', str(self.script), stage], capture_output=True, timeout=5)
 
     def test_stages_redraw_loading_screen_without_exposing_arbitrary_text(self):
-        for stage in ('wifi', 'camera', 'saving', 'returning', 'ready', 'failed'):
+        for stage in ('wifi', 'camera', 'checking', 'internet', 'display', 'saving', 'returning', 'ready', 'failed'):
             self.assertEqual(self.run_stage(stage).returncode, 0)
             self.assertEqual((self.folder / 'private/screen-stage').read_text(), stage + '\n')
-        self.assertEqual((self.folder / 'draws').read_text().splitlines(), ['--splash'] * 6)
+        self.assertEqual((self.folder / 'draws').read_text().splitlines(), ['--splash'] * 9)
         self.assertEqual(self.run_stage('SSID or account information').returncode, 64)
         self.assertEqual((self.folder / 'private/screen-stage').read_text(), 'failed\n')
         self.assertFalse(list((self.folder / 'private').glob('.screen-stage.*')))

@@ -44,7 +44,7 @@ def build(args):
     km = json.loads((args.kernel / 'manifest.json').read_text())
     rm = json.loads((args.rootfs / 'manifest.json').read_text())
     if (km.get('model') != 'k2-plus' or km.get('profile') != 'minimal-ssh' or
-            km.get('linux') != '6.18.37' or rm.get('profile') != 'k2-minimal-trial'):
+            km.get('linux') != '6.18.66' or rm.get('profile') != 'k2-minimal-trial'):
         raise ValueError('Expected the matching Plus minimal kernel and assembled trial rootfs')
     private = rm.get('contains_printer_identity') is True
     if km.get('contains_printer_identity') is not False or type(rm.get('contains_printer_identity')) is not bool:

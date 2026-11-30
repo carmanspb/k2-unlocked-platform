@@ -4,7 +4,12 @@ The read-only [watchdog registration and restart audit](watchdog-restart.md) add
 
 For the SSH-only user workflow, see [kernel-test](../../tools/kernel-test/README.md). Its explicit `--kernel-test` image mode skips USB and shared-userdata logging, saves independent early/final B-tail checkpoints, and attempts a timed kernel restart. The remaining sections describe the lower-level development mode unless stated otherwise. The opt-in [peripheral batch](peripheral-diagnostics.md) adds guarded display, evdev/uinput and UVC checks.
 
-The diagnostic profile tests whether a K2 Plus or Pro kernel reaches a small userspace and saves boot evidence. It does not test printing, motion, heating, display, Wi-Fi or camera operation. Base K2 is outside its scope.
+The diagnostic profile builds a K2 Plus or Pro kernel with a small userspace
+for saving boot evidence. By default it does not test display, Wi-Fi or camera
+operation; optional stages are described below. It never tests printing,
+motion or heating. Base K2 is outside its scope. Model build support does not
+qualify installation or recovery; follow the
+[model-specific validation requirements](kernel-validation.md#model-specific-qualification).
 
 First validate logging with the [stock-kernel control](stock-diagnostics.md). Diagnostic init reports the running kernel release before USB setup and storage probing, so identity does not depend on retaining the kernel's initial banner.
 
@@ -80,7 +85,7 @@ Audit the exact packaged kernel before any guarded B-only trial:
 python3 tools/kernel-test/host/audit-pwm-controller.py \
   --vmlinux "$PRIVATE_TRIAL_DIR/kernel/build/vmlinux" \
   --image "$PRIVATE_TRIAL_DIR/pwm-controller-image" \
-  --source "$PRIVATE_TRIAL_DIR/kernel/linux-6.18.37" \
+  --source "$PRIVATE_TRIAL_DIR/kernel/linux-6.18.66" \
   --output "$PRIVATE_TRIAL_DIR/pwm-controller-audit.json"
 ```
 
@@ -106,7 +111,7 @@ Run the pinned-source and compiled-probe audit before staging:
 python3 tools/kernel-test/host/audit-rtc-probe.py \
   --vmlinux "$PRIVATE_TRIAL_DIR/kernel/build/vmlinux" \
   --zimage "$PRIVATE_TRIAL_DIR/rtc-image/zImage" \
-  --source "$PRIVATE_TRIAL_DIR/kernel/linux-6.18.37" \
+  --source "$PRIVATE_TRIAL_DIR/kernel/linux-6.18.66" \
   --output "$PRIVATE_TRIAL_DIR/rtc-probe-audit.json"
 python3 tools/kernel-test/host/smoke-rtc-report.py \
   --userspace "$PRIVATE_TRIAL_DIR/userspace/artifacts" \
@@ -131,7 +136,7 @@ python3 tools/kernel-test/host/build-diagnostic-userspace.py \
   --output work/diagnostic/userspace
 python3 scripts/build/build-kernel.py --profile diagnostic --model k2-plus \
   --initramfs work/diagnostic/userspace/artifacts/initramfs.cpio \
-  --source-archive work/downloads/linux-6.18.37.tar.xz \
+  --source-archive work/downloads/linux-6.18.66.tar.xz \
   --output work/diagnostic/kernel
 python3 tools/kernel-test/host/prepare-diagnostic.py --model k2-plus \
   --kernel work/diagnostic/kernel/artifacts/k2-plus/diagnostic \

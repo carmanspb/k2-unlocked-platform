@@ -19,9 +19,9 @@ ROOT = Path(__file__).resolve().parents[3]
 SOURCES = {
     'drivers/rtc/rtc-sun6i.c': '73495fc4b7f2822b70d8f546bbaaf0911d3c935d30ade0f34c1c14d0f5c94b58',
     'drivers/clk/sunxi-ng/ccu-sun6i-rtc.c': 'f62e721b66c9331658414b0ff0ac4799dd5bee7d1fbf49dd09d2c11db695cc03',
-    'drivers/rtc/class.c': 'c1d80a2d65655cb913009c3016388f6302b10061d2579d976be9e9bcd1cb7fe8',
+    'drivers/rtc/class.c': '59f6401c622e153689cd9b2e3363a984ee5787ed9c50e7c7f38280898b0a43ca',
     'drivers/rtc/interface.c': 'dc18e82cc747c47cdcef927fdec76e0b06671367db24fef8d0e2d2c2ff6c6d67',
-    'include/linux/rtc.h': '84efb4b1f42654bb360e79a6574f1cae277a4e58e8860c3f2b98ed965a50ac9e'}
+    'include/linux/rtc.h': '978684879196e789aa734a58bc2a1b15d51d64a3a7f10d93eaad441ec1179438'}
 RTC = 0x07090000
 RAM = 0x52000000
 STOP = RAM + 0x7fff0
@@ -123,14 +123,20 @@ def audit_time_conversion(data, segments, ranges, symbols, functions):
 def audit(args):
     for name, expected in SOURCES.items():
         if digest((args.source / name).read_bytes()) != expected:
-            raise ValueError('RTC source differs from the reviewed Linux 6.18.37 files')
+            raise ValueError('RTC source differs from the reviewed Linux 6.18.66 files')
     spec = importlib.util.spec_from_file_location('prepare', ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
     prepare = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(prepare)
     data = args.vmlinux.read_bytes()
     prepare.check_static_arm(data)
     config = prepare.embedded_config(data)
-    prepare.check_config(config)
+    if b'CONFIG_K2_MINIMAL_LINUX=y' in config.splitlines():
+        spec = importlib.util.spec_from_file_location('minimal_policy', ROOT / 'scripts/validate/minimal-kernel-profile.py')
+        policy = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(policy)
+        policy.check_config(config.decode(), prepare)
+    else:
+        prepare.check_config(config)
     zimage = args.zimage.read_bytes()
     with tempfile.TemporaryDirectory(prefix='k2-RTC-image-audit-') as temporary:
         flat = Path(temporary) / 'Image'

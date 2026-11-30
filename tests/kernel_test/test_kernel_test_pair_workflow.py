@@ -47,7 +47,7 @@ class PairedWorkflow(fixtures.PairFixture, unittest.TestCase):
         self.capture = capture
         before = capture()
         self.q = dict(stock=before, normal_slot='A', stock_mac='02:00:00:00:00:01',
-                      stock_tree_fingerprint={'fixture': True}, kernel_build='6.18.37-k2-unlocked-minimal',
+                      stock_tree_fingerprint={'fixture': True}, kernel_build='6.18.66-k2-unlocked-minimal',
                       required_stock_processes=['fixture-service'])
         def set_env(values):
             self.assertTrue(set(values) <= set(self.updates))
@@ -57,7 +57,7 @@ class PairedWorkflow(fixtures.PairFixture, unittest.TestCase):
                 else:
                     self.environment[key] = value
         self.logs = {'early': b'minimal-linux-rootfs-entered\n',
-                     'final': b'kernel-release-6.18.37-k2-unlocked-minimal\nminimal-linux-base-ready\n'
+                     'final': b'kernel-release-6.18.66-k2-unlocked-minimal\nminimal-linux-base-ready\n'
                               b'K2 minimal root policy accepted read-only external root\n'
                               b'Run /usr/sbin/k2-minimal-init as init process\n'
                               b'VFS: Mounted root (squashfs filesystem) readonly on device 179:7.\n'

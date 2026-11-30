@@ -18,7 +18,7 @@ class DhcpHook(unittest.TestCase):
         self.bin.mkdir()
         self.calls = self.root / 'calls'
         for name, body in {
-            'uname': 'echo 6.18.37-k2-unlocked-minimal',
+            'uname': 'echo 6.18.66-k2-unlocked-minimal',
             'id': 'echo 0',
             'ifconfig': 'echo ifconfig "$@" >>"$CALLS"',
             'route': 'echo route "$@" >>"$CALLS"',

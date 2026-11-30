@@ -8,7 +8,7 @@ umask 077
 screen_status() {
     [ ! -x /usr/sbin/k2-screen-status ] || /usr/sbin/k2-screen-status "$1" || :
 }
-[ "$(uname -r)" = 6.18.37-k2-unlocked-minimal ] && [ "$(id -u)" = 0 ] || exit 1
+[ "$(uname -r)" = 6.18.66-k2-unlocked-minimal ] && [ "$(id -u)" = 0 ] || exit 1
 [ "$#" = 0 ] || exit 64
 profile=/etc/k2-unlocked/private
 step=profile
@@ -126,7 +126,7 @@ screen_status wifi
 mkdir /run/private/network-attempt
 step=modules
 timeout -k 2 15 modprobe cfg80211 >/dev/null 2>&1
-# Linux 6.18.37: BRCMF_FEAT_FWSUP is bit 13. Keep WPA key exchange in
+# Linux 6.18.66: BRCMF_FEAT_FWSUP is bit 13. Keep WPA key exchange in
 # the maintained userspace supplicant rather than the stock radio firmware.
 ignore_country_ie=0
 [ "$country" != 00 ] || ignore_country_ie=1

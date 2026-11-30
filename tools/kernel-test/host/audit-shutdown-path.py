@@ -13,6 +13,7 @@ ROOT=Path(__file__).resolve().parents[3]
 RAM=0x52000000
 EXPECTED=['reboot-notifiers','disable-usermode-helpers','device-shutdown','restart-prepare-notifiers',
           'migrate-to-reboot-cpu','syscore-shutdown','restart-message','kmsg-dump','stop-secondary-cpus','restart-chain']
+EMERGENCY=['kmsg-dump','emergency-console-mode','console-flush','stop-secondary-cpus','restart-chain']
 
 
 def audit(path):
@@ -39,7 +40,8 @@ def audit(path):
             else:
                 mapping={'__usermodehelper_disable':'disable-usermode-helpers','device_shutdown':'device-shutdown',
                          'migrate_to_reboot_cpu':'migrate-to-reboot-cpu','syscore_shutdown':'syscore-shutdown',
-                         '_printk':'restart-message','kmsg_dump_desc':'kmsg-dump','smp_send_stop':'stop-secondary-cpus'}
+                         '_printk':'restart-message','kmsg_dump_desc':'kmsg-dump','smp_send_stop':'stop-secondary-cpus',
+                         'nbcon_cpu_emergency_enter':'emergency-console-mode','printk_trigger_flush':'console-flush'}
                 found=names&mapping.keys()
                 if len(found)!=1:raise ValueError('Unexpected reboot service: '+','.join(sorted(names)))
                 stage=mapping[found.pop()]
@@ -65,7 +67,7 @@ def audit(path):
     for entry in ('emergency_restart','sysrq_handle_reboot'):
         if entry not in available:
             continue
-        order=['kmsg-dump','stop-secondary-cpus','restart-chain']
+        order=EMERGENCY
         for stall in (None,*order[:-1]):
             m=Model(path);m.stages=[];m.state_write=False;m.stall=stall;m.dump_reason=3
             m.u.reg_write(UC_ARM_REG_R0,ord('b') if entry=='sysrq_handle_reboot' else 0)

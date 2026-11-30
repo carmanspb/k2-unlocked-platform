@@ -34,7 +34,7 @@
 +		k2_minimal_bad_init = true;
  	ramdisk_execute_command = str;
  	/* See "auto" comment in init_setup */
- 	for (i = 1; i < MAX_INIT_ARGS; i++)
+ 	for (i = 1; i <= MAX_INIT_ARGS; i++)
 @@ -1479,6 +1486,10 @@
  	 */
  	wait_for_completion(&kthreadd_done);

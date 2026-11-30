@@ -128,7 +128,7 @@ class SourceIntegration(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.source = Path(self.temp.name)
         (self.source / 'drivers/cpufreq').mkdir(parents=True)
-        (self.source / 'Makefile').write_text('VERSION = 6\nPATCHLEVEL = 18\nSUBLEVEL = 37\n')
+        (self.source / 'Makefile').write_text('VERSION = 6\nPATCHLEVEL = 18\nSUBLEVEL = 66\n')
         for name in ['Kconfig', 'Makefile']:
             (self.source / 'drivers' / name).write_text('# upstream\n')
         self.cpufreq = self.source / 'drivers/cpufreq/cpufreq-dt-platdev.c'
@@ -248,9 +248,10 @@ class SourceIntegration(unittest.TestCase):
         self.assertFalse((self.source / 'drivers/k2').exists())
 
     def test_wrong_version_rejected(self):
-        (self.source / 'Makefile').write_text('VERSION = 6\nPATCHLEVEL = 19\nSUBLEVEL = 0\n')
-        with self.assertRaises(ValueError):
-            self.support.apply(self.source)
+        for patchlevel, sublevel in ((19, 0), (18, 37), (18, 65)):
+            (self.source / 'Makefile').write_text(f'VERSION = 6\nPATCHLEVEL = {patchlevel}\nSUBLEVEL = {sublevel}\n')
+            with self.subTest(patchlevel=patchlevel, sublevel=sublevel), self.assertRaises(ValueError):
+                self.support.apply(self.source)
 
     def test_machine_match_is_required_before_modification(self):
         (self.source / 'arch/arm/mach-sunxi/sunxi.c').write_text('changed upstream')

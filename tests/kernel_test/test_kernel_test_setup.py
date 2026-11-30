@@ -176,7 +176,7 @@ class KernelTestSetup(unittest.TestCase):
                     'files': {name: hashlib.sha256(warning).hexdigest(), 'boot.img': 'a' * 64,
                               'rootfs.squashfs': 'b' * 64}}
         sample = {'safe_to_trial': True, 'model': 'Fixture K2 Plus', 'serial_number': '00000000000001',
-                  'mac_address': '02:00:00:00:00:01', 'kernel_build': '6.18.37-k2-unlocked-minimal'}
+                  'mac_address': '02:00:00:00:00:01', 'kernel_build': '6.18.66-k2-unlocked-minimal'}
         engine = SimpleNamespace(WARNING_FILE=name, PURPOSE='kernel-rootfs-compatibility-trial',
                                  preflight=mock.Mock(return_value=sample), start=mock.Mock(return_value=0),
                                  report=mock.Mock(return_value=0))

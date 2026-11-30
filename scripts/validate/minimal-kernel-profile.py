@@ -31,6 +31,8 @@ def configuration(base):
 
 def check_config(text, diagnostic):
     settings = dict(re.findall(r'^CONFIG_(\w+)=(.*)$', text, re.M))
+    if settings.get('WATCHDOG_OPEN_TIMEOUT') != '0':
+        raise ValueError('Minimal boot watchdog handling must not expire before userspace opens it')
     forbidden = set(diagnostic.FORBIDDEN) - {'MODULES'}
     forbidden |= {'MODULE_UNLOAD', 'K2_PERIPHERAL_DIAGNOSTICS', 'K2_STOCK_WATCHDOG_WAIT', 'PWM', 'K2_PWM',
                   'GPIO_CDEV', 'GPIO_SYSFS', 'SPI_SPIDEV', 'BLK_DEV_INITRD', 'USB_ACM', 'USB_SERIAL'}

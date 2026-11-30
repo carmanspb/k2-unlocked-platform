@@ -44,7 +44,7 @@ class NetworkGuards(unittest.TestCase):
         driver.mkdir(parents=True)
         (device / 'driver').symlink_to(driver, target_is_directory=True)
         for name, body in {
-            'uname': 'echo 6.18.37-k2-unlocked-minimal', 'id': 'echo 0',
+            'uname': 'echo 6.18.66-k2-unlocked-minimal', 'id': 'echo 0',
             'stat': 'printf "0:"; /usr/bin/stat -c %a "$3"',
             'modprobe': 'echo "module $*" >>"$CALLS"; exit "${MODULE_EXIT:-0}"',
             'iw': 'echo regulatory >>"$CALLS"; printf "global\\ncountry DE: DFS-ETSI\\n"',

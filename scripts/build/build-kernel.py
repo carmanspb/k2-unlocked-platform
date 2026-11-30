@@ -12,8 +12,8 @@ import subprocess
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[2]
-VERSION = '6.18.37'
-ARCHIVE_SHA256 = 'a83cd200e6646db52866b8309e9137b9e9048b613cbda10ced2b811aae125255'
+VERSION = '6.18.66'
+ARCHIVE_SHA256 = 'ec20b4abccab56c0656ae93aa869d650b3436edb6a88cf557b66fb44911811a9'
 MODELS = ('k2-plus', 'k2-pro')
 MARKER = '.k2-kernel-build'
 
@@ -145,7 +145,8 @@ def build(args):
     subprocess.run(make + ['olddefconfig'], env=env, check=True)
     config = (obj / '.config').read_text()
     for setting in ('CONFIG_K2_BOARD_SUPPORT=y', 'CONFIG_ARM_APPENDED_DTB=y',
-                    'CONFIG_EXTRA_FIRMWARE=""', 'CONFIG_MODULES=y' if minimal or profile == 'standard' else '# CONFIG_MODULES is not set'):
+                    'CONFIG_EXTRA_FIRMWARE=""', 'CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y',
+                    'CONFIG_WATCHDOG_OPEN_TIMEOUT=0', 'CONFIG_MODULES=y' if minimal or profile == 'standard' else '# CONFIG_MODULES is not set'):
         if setting not in config.splitlines():
             raise ValueError(f'Required build setting missing: {setting}')
     if profile == 'standard':

@@ -3,7 +3,7 @@
 The `kernel-test` Buildroot profile supplies an ARMv7 hard-float userspace with musl,
 BusyBox, Dropbear, iw, wpa_supplicant and the signed wireless regulatory database.
 It uses the pinned Buildroot 2025.02.20 LTS source and its checksum-verified
-Bootlin toolchain/packages. The kernel remains a separate 6.18.37 build.
+Bootlin toolchain/packages. The kernel remains a separate 6.18.66 build.
 
 ## Build
 
@@ -125,7 +125,7 @@ state before a hardware trial.
 
 ```sh
 python3 scripts/build/build-kernel.py --profile minimal-ssh --model k2-plus \
-  --source-archive work/downloads/linux-6.18.37.tar.xz \
+  --source-archive work/downloads/linux-6.18.66.tar.xz \
   --output work/minimal-kernel --jobs 4
 ```
 
@@ -133,6 +133,10 @@ Module packaging needs the host `depmod` tool from kmod. `modules.tar` includes
 the matching release directory, the wireless modules and dependency indexes.
 The profile rejects embedded firmware/initramfs, additional module families,
 an embedded root partition, writable-root arguments and actuator interfaces.
+The builder accepts only K2 Plus for `minimal-ssh`; the paired trial backend
+also requires the qualified A-default layout. Standard Pro kernel output is
+not interchangeable with this profile. See
+[model-specific qualification](kernel-validation.md#model-specific-qualification).
 It selects watchdog-first normal restart; qualify the full-OS return path
 independently for the target board and payloads through the compatibility tool.
 

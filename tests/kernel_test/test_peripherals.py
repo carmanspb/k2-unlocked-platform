@@ -101,6 +101,9 @@ int save_test_frame(const char *path, unsigned video, const char *data, size_t s
 
     def test_loading_labels_describe_fixed_stages_without_elapsed_time(self):
         labels = {b'wifi': b'Checking Wi-Fi', b'camera': b'Checking camera',
+                  b'ready': b'Starting checks automatically',
+                  b'checking': b'Checking printer hardware', b'internet': b'Checking internet access',
+                  b'display': b'Preparing screen and touch checks',
                   b'saving': b'Saving results', b'returning': b'Returning to original firmware'}
         for stage, label in labels.items():
             self.assertEqual(self.library.stage_label(stage), label)

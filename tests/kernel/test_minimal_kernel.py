@@ -62,7 +62,7 @@ class MinimalKernel(unittest.TestCase):
                      'UNIX98_PTYS', 'DEVTMPFS', 'DEVTMPFS_MOUNT', 'CFG80211_REQUIRE_SIGNED_REGDB',
                      'CFG80211_USE_KERNEL_REGDB_KEYS', 'CRYPTO_SHA256'}
         profile = '\n'.join('CONFIG_' + name + '=y' for name in sorted(required))
-        profile += '\nCONFIG_CFG80211=m\nCONFIG_BRCMFMAC=m\nCONFIG_BRCMUTIL=m\n'
+        profile += '\nCONFIG_WATCHDOG_OPEN_TIMEOUT=0\nCONFIG_CFG80211=m\nCONFIG_BRCMFMAC=m\nCONFIG_BRCMUTIL=m\n'
         profile += 'CONFIG_INITRAMFS_SOURCE=""\nCONFIG_EXTRA_FIRMWARE=""\n'
         profile += 'CONFIG_LOCALVERSION="-k2-unlocked-minimal"\n'
         profile += 'CONFIG_CMDLINE="init=/usr/sbin/k2-minimal-init rootwait ro panic=0 clk_ignore_unused pd_ignore_unused regulator_ignore_unused"\n'
@@ -82,6 +82,14 @@ class MinimalKernel(unittest.TestCase):
                 policy.check_config(profile.replace('rootwait ro ', 'rootwait ro ' + bad + ' '), diagnostic)
         with self.assertRaises(ValueError):
             policy.check_config(profile.replace('CONFIG_K2_MINIMAL_ROOT_GUARD=y\n', ''), diagnostic)
+
+    def test_inherited_watchdog_has_no_userspace_open_deadline(self):
+        policy = load('minimal-kernel-profile')
+        diagnostic = load('prepare-diagnostic')
+        for profile in (self.profile().replace('CONFIG_WATCHDOG_OPEN_TIMEOUT=0', 'CONFIG_WATCHDOG_OPEN_TIMEOUT=30'),
+                        self.profile().replace('CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y', 'CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=n')):
+            with self.assertRaises(ValueError):
+                policy.check_config(profile, diagnostic)
 
     def test_peripheral_opt_in_keeps_voltage_serial_and_injection_interfaces_forbidden(self):
         policy = load('minimal-kernel-profile')

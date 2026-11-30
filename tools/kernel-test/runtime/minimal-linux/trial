@@ -7,7 +7,7 @@ umask 077
 screen_status() {
     [ ! -x /usr/sbin/k2-screen-status ] || /usr/sbin/k2-screen-status "$1" || :
 }
-[ "$(uname -r)" = 6.18.37-k2-unlocked-minimal ] || exit 1
+[ "$(uname -r)" = 6.18.66-k2-unlocked-minimal ] || exit 1
 [ "$(id -u)" = 0 ] || exit 1
 [ "$#" = 1 ] || exit 64
 kind=$(tr '\000' '\n' </proc/device-tree/compatible | head -n 1)

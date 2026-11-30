@@ -16,7 +16,7 @@ spec.loader.exec_module(prepare)
 
 class DiagnosticPolicy(unittest.TestCase):
     def config(self):
-        return ('\n'.join('CONFIG_' + name + '=y' for name in prepare.REQUIRED) + '\nCONFIG_INITRAMFS_SOURCE="k2-diagnostic/initramfs.cpio"\nCONFIG_CMDLINE="rdinit=/init init=/k2-diagnostic-no-fallback panic=0 clk_ignore_unused pd_ignore_unused regulator_ignore_unused"\n').encode()
+        return ('\n'.join('CONFIG_' + name + '=y' for name in prepare.REQUIRED) + '\nCONFIG_WATCHDOG_OPEN_TIMEOUT=0\nCONFIG_INITRAMFS_SOURCE="k2-diagnostic/initramfs.cpio"\nCONFIG_CMDLINE="rdinit=/init init=/k2-diagnostic-no-fallback panic=0 clk_ignore_unused pd_ignore_unused regulator_ignore_unused"\n').encode()
 
     def test_applet_policy_matches_userspace_builder(self):
         spec = importlib.util.spec_from_file_location('userspace', ROOT / 'tools/kernel-test/host/build-diagnostic-userspace.py')
@@ -40,6 +40,10 @@ class DiagnosticPolicy(unittest.TestCase):
             for value in ('y', 'm'):
                 with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                     prepare.check_config(self.config() + f'CONFIG_{key}={value}\n'.encode())
+
+    def test_boot_watchdog_open_deadline_is_rejected(self):
+        with self.assertRaises(ValueError):
+            prepare.check_config(self.config().replace(b'CONFIG_WATCHDOG_OPEN_TIMEOUT=0', b'CONFIG_WATCHDOG_OPEN_TIMEOUT=30'))
 
     def test_PWM_requires_the_complete_restriction(self):
         keys = ('PWM', 'K2_PWM', 'K2_PWM_BACKLIGHT_ONLY')
