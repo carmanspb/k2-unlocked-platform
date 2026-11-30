@@ -15,7 +15,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 LOCK = ROOT / 'rootfs/profiles/system/alpine.lock.json'
 PYTHON_LOCK = ROOT / 'rootfs/profiles/system/python-inputs.lock.json'
-RUNTIME_PREFIX = 'opt/k2-platform'
+RUNTIME_PREFIX = 'usr/lib/k2-unlocked'
 PYTHON_PROBE = '''import ctypes,hashlib,io,json,sqlite3,ssl,struct,sys,sysconfig,threading,venv,zipfile
 from zoneinfo import ZoneInfo
 libraries = ('libgfortran.so.5', 'libjpeg.so.8', 'libopenblas.so.3', 'libsodium.so.26')
@@ -184,19 +184,23 @@ def configure(target, world=None):
         'tmpfs /tmp tmpfs rw,nosuid,nodev,mode=1777,size=32m 0 0\n'
         'tmpfs /var/log tmpfs rw,nosuid,nodev,noexec,mode=0755,size=8m 0 0\n')
     (target / 'etc/network/interfaces').write_text('auto lo\niface lo inet loopback\n')
-    (target / 'etc/k2-platform').mkdir(exist_ok=True)
-    (target / 'etc/k2-platform/image-profile').write_text('system\n')
+    for name in ('klipper', 'moonraker', 'touchscreen', 'camera', 'creality-bridge'):
+        (target / RUNTIME_PREFIX / name).mkdir(parents=True)
+    for name in ('fluidd', 'mainsail'):
+        (target / 'usr/share' / name).mkdir(parents=True)
+    (target / 'etc/k2-unlocked').mkdir(exist_ok=True)
+    (target / 'etc/k2-unlocked/image-profile').write_text('system\n')
     (target / 'etc/modprobe.d').mkdir(exist_ok=True)
     (target / 'etc/modprobe.d/k2-radio.conf').write_text(
         '# Activate board firmware, calibration and identity before explicit module load.\n'
         'blacklist brcmfmac\n')
-    (target / 'etc/k2-platform/no-authorized-keys').mkdir(mode=0o555)
+    (target / 'etc/k2-unlocked/no-authorized-keys').mkdir(mode=0o555)
     (target / 'etc/conf.d/networking').write_text(
-        'rc_need="k2-storage"\ncfgfile="/run/k2-platform/interfaces"\n')
+        'rc_need="k2-storage"\ncfgfile="/run/k2-unlocked/interfaces"\n')
     (target / 'etc/conf.d/wpa_supplicant').write_text(
-        'rc_need="k2-storage"\nwpa_supplicant_conf="/run/k2-platform/wpa_supplicant.conf"\n')
+        'rc_need="k2-storage"\nwpa_supplicant_conf="/run/k2-unlocked/wpa_supplicant.conf"\n')
     (target / 'etc/conf.d/chronyd').write_text(
-        'rc_need="k2-storage"\ncfgfile="/run/k2-platform/chrony.conf"\nFAST_STARTUP=yes\n')
+        'rc_need="k2-storage"\ncfgfile="/run/k2-unlocked/chrony.conf"\nFAST_STARTUP=yes\n')
     (target / 'etc/conf.d/syslog').write_text('SYSLOGD_OPTS="-t -s 128 -b 2"\n')
     shadow = target / 'etc/shadow'
     rows = []
@@ -240,7 +244,7 @@ def install_helpers(target, compiler):
     version = subprocess.check_output([executable, '--version'], text=True, timeout=10).splitlines()[0]
     if '/home/' in version or '/Users/' in version or str(ROOT) in version:
         raise ValueError('Compiler version contains a developer-PC path')
-    destination = target / 'usr/libexec/k2-platform'
+    destination = target / 'usr/libexec/k2-unlocked'
     destination.mkdir(parents=True)
     source = ROOT / 'rootfs/profiles/system/native/state-check.c'
     helper = destination / 'state-check'
@@ -282,7 +286,7 @@ def validate_target(target, expected):
             raise ValueError('Required packaged runtime file missing: ' + name)
     if any(os.path.lexists(level / 'nginx') for level in (target / 'etc/runlevels').iterdir()):
         raise ValueError('Generic system has an enabled web server')
-    if (target / 'usr/libexec/k2-platform/storage-activate').exists():
+    if (target / 'usr/libexec/k2-unlocked/storage-activate').exists():
         raise ValueError('Distribution storage activation is not a generic platform input')
     forbidden = ('k2-minimal', 'k2-diagnostic', 'k2-slotlog', 'kernel-test')
     for path in target.rglob('*'):
@@ -331,14 +335,14 @@ def package_ownership(target):
 
 
 def development_headers(target):
-    paths = (target / 'usr/include', target / 'usr/lib', target / 'opt/k2-platform/python')
+    paths = (target / 'usr/include', target / 'usr/lib', target / 'usr/lib/k2-unlocked/python')
     return sorted(path.relative_to(target).as_posix() for directory in paths
                   for path in directory.rglob('*')
                   if path.is_file() and path.suffix in {'.h', '.hpp', '.pxd'})
 
 
 def venv_build_files(target):
-    prefix = target / RUNTIME_PREFIX / 'python'
+    prefix = target / RUNTIME_PREFIX / 'venvs'
     suffixes = {'.a', '.asm', '.c', '.cpp', '.obj', '.pyc'}
     return sorted(path.relative_to(target).as_posix() for path in prefix.rglob('*')
                   if path.is_file() and (path.suffix in suffixes or path.name == 'cffi-gen-src'))

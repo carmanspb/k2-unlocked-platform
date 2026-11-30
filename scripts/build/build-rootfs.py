@@ -124,7 +124,7 @@ def check_profile_export(path, profile):
         required = 'usr/sbin/k2-minimal-init'
         if required not in entries or not entries[required].isfile():
             raise ValueError('Profile startup is missing from rootfs')
-        if 'usr/sbin/k2-platform-init' in entries or 'etc/k2-platform/image-profile' in entries:
+        if 'usr/sbin/k2-platform-init' in entries or {'etc/k2-platform/image-profile', 'etc/k2-unlocked/image-profile'} & entries.keys():
             raise ValueError('Normal system startup leaked into diagnostic rootfs')
         for name, entry in entries.items():
             leaf = name.rsplit('/', 1)[-1]

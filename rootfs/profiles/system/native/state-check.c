@@ -12,7 +12,10 @@
 #include <unistd.h>
 
 /* No mounts, partition selection or persistent writes are performed here. */
-static const char *const names[] = {"config", "state", "secrets"};
+static const char *const names[] = {"platform", "root-home", "private"};
+
+static const char *const backing[] = {"/.k2-unlocked/system/platform",
+    "/.k2-unlocked/system/root-home", "/.k2-unlocked/system/platform/private"};
 
 static int private_object(int fd, uid_t owner, mode_t type, mode_t mode)
 {
@@ -77,9 +80,12 @@ static int check_tree(const char *base, uid_t owner, int require_ext4)
             ok = !fstatfs(fd, &fs) && fs.f_type == EXT4_SUPER_MAGIC && !(fs.f_flags & ST_RDONLY);
         }
         char data[256];
-        const char *file = i == 0 ? "hostname" : i == 1 ? "schema" : "root-password.sha512";
-        if (ok) ok = read_private(fd, file, owner, data, sizeof(data)) > 0;
-        if (ok) ok = i == 0 ? hostname_text(data) : i == 1 ? !strcmp(data, "1\n") : password_hash(data);
+        if (ok && i == 0) {
+            ok = read_private(fd, "hostname", owner, data, sizeof(data)) > 0 && hostname_text(data) &&
+                read_private(fd, "schema", owner, data, sizeof(data)) > 0 && !strcmp(data, "2\n");
+        }
+        if (ok && i == 2)
+            ok = read_private(fd, "root-password.sha512", owner, data, sizeof(data)) > 0 && password_hash(data);
         close(fd);
     }
     close(root);
@@ -115,9 +121,10 @@ static int check_mounts(FILE *source, const char *base)
     while (getline(&line, &capacity, source) >= 0) {
         char *save = NULL, *token = strtok_r(line, " \n", &save);
         unsigned field = 0;
-        char *point = NULL, *options = NULL, *fstype = NULL, *super_options = NULL;
+        char *mount_root = NULL, *point = NULL, *options = NULL, *fstype = NULL, *super_options = NULL;
         while (token) {
             field++;
+            if (field == 4) mount_root = token;
             if (field == 5) point = token;
             if (field == 6) options = token;
             if (!strcmp(token, "-")) {
@@ -135,7 +142,7 @@ static int check_mounts(FILE *source, const char *base)
             if (size < 0 || (size_t)size >= sizeof(expected)) { ok = 0; break; }
             if (strcmp(expected, point)) continue;
             found[i]++;
-            if (!fstype || strcmp(fstype, "ext4") || !writable(options) || !writable(super_options)) ok = 0;
+            if (!mount_root || strcmp(mount_root, backing[i]) || !fstype || strcmp(fstype, "ext4") || !writable(options) || !writable(super_options)) ok = 0;
         }
     }
     free(line);
@@ -147,7 +154,7 @@ int main(int argc, char **argv)
 {
     (void)argv;
     if (argc != 1 || geteuid() != 0) return 64;
-    FILE *profile = fopen("/etc/k2-platform/image-profile", "re");
+    FILE *profile = fopen("/etc/k2-unlocked/image-profile", "re");
     char marker[16] = {0};
     if (!profile) return 1;
     int system = fgets(marker, sizeof(marker), profile) && !strcmp(marker, "system\n") && fgetc(profile) == EOF;
@@ -155,9 +162,9 @@ int main(int argc, char **argv)
     if (!system) return 1;
     FILE *mounts = fopen("/proc/self/mountinfo", "re");
     if (!mounts) return 1;
-    int ok = check_mounts(mounts, "/run/k2-platform/storage");
+    int ok = check_mounts(mounts, "/run/k2-unlocked/storage");
     fclose(mounts);
-    if (ok) ok = check_tree("/run/k2-platform/storage", 0, 1);
+    if (ok) ok = check_tree("/run/k2-unlocked/storage", 0, 1);
     if (!ok) { fputs("Platform storage handoff rejected.\n", stderr); return 1; }
     puts("platform-storage-checked");
     return 0;

@@ -62,8 +62,8 @@ def cross_environment(cc, target, output, env):
 
 def build(args):
     base = args.base_target.resolve()
-    if ((base / 'etc/k2-platform/image-profile').read_text().strip() != 'system' or
-            (base / 'usr/libexec/k2-platform/storage-activate').exists() or (base / 'opt/k2-platform/python').exists()):
+    if ((base / 'etc/k2-unlocked/image-profile').read_text().strip() != 'system' or
+            (base / 'usr/libexec/k2-unlocked/storage-activate').exists() or (base / 'usr/lib/k2-unlocked/venvs').exists()):
         raise ValueError('Use a fresh generic system build target without provisioned state or venvs')
     output = args.output.resolve()
     output.mkdir()

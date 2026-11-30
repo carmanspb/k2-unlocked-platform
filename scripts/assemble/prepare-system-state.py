@@ -54,11 +54,19 @@ def create(output, password, hostname='k2-unlocked', stock_baseline=None):
     hashed = private.password_hash(password)
     # This is an isolated seed. Distribution activation chooses the compatible
     # persistent state and binds only the platform-owned subdirectories.
-    files = {'config/platform/hostname': (hostname + '\n').encode(),
-             'state/platform/schema': b'1\n',
-             'secrets/platform/root-password.sha512': hashed}
+    files = {'system/platform/hostname': (hostname + '\n').encode(),
+             'system/platform/schema': b'2\n',
+             'system/platform/private/root-password.sha512': hashed,
+             'system/root-home/.profile': b'umask 077\n'}
     if ethernet is not None:
-        files['secrets/platform/eth0.mac'] = ethernet
+        files['system/platform/network/eth0.mac'] = ethernet
+    shared = {name: '/mnt/UDISK/printer_data/' + name for name in ('gcodes', 'timelapse')}
+    links = {f'printer_data/{name}': target for name, target in shared.items()}
+    links.update({f'system/root-home/{name}': target for name, target in {
+        **shared, 'system': '/mnt/UDISK/.k2-unlocked/system',
+        'printer_data': '/mnt/UDISK/.k2-unlocked/printer_data',
+    }.items()})
+    links.update({'printer_data/logs': '/var/log/k2-unlocked', 'printer_data/comms': '/run/k2-unlocked'})
     with tempfile.TemporaryDirectory(prefix='.k2-platform-seed-', dir=output.parent) as temporary:
         scratch = Path(temporary)
         for name, data in files.items():
@@ -74,10 +82,20 @@ def create(output, password, hostname='k2-unlocked', stock_baseline=None):
                 stream.write(data)
                 stream.flush()
                 os.fsync(stream.fileno())
-        manifest = {'schema': 1, 'profile': 'k2-platform-state-seed',
+        for name in ('printer_data/config/macros', 'printer_data/config/cartographer',
+                     'printer_data/database', 'system/platform/network', 'system/camera',
+                     'system/creality-bridge/private'):
+            (scratch / name).mkdir(mode=0o700, parents=True, exist_ok=True)
+        for directory in scratch.rglob('*'):
+            if directory.is_dir():
+                directory.chmod(0o700)
+        for name, target in links.items():
+            (scratch / name).symlink_to(target)
+        manifest = {'schema': 2, 'profile': 'k2-platform-state-seed',
                     'contains_credentials': True, 'distributable': False,
                     'contains_printer_identity': ethernet is not None,
                     'installable': False, 'hardware_qualified': False,
+                    'links': links,
                     'files': {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
                     'scope': 'Private platform seed only; optional explicit network-identity import, no partition mounts, activation or host keys.'}
         path = scratch / 'manifest.json'

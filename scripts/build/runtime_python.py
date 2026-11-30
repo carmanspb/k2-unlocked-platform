@@ -15,7 +15,7 @@ ENVIRONMENTS = {
                   'preprocess_cancellation', 'jinja2', 'dbus_fast', 'apprise',
                   'ldap3', 'periphery', 'importlib_metadata'),
 }
-PREFIX = '/opt/k2-platform/python'
+PREFIX = '/usr/lib/k2-unlocked/venvs'
 PIP_RUNNER = (
     'import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); '
     'runpy.run_module("pip",run_name="__main__")'

@@ -12,8 +12,9 @@ rc-service chronyd status
 ```
 
 OpenRC owns process lifecycle, dependencies and service state. Process state is
-not a network or application health check. Main K2 Unlocked supplies application
-services; Moonraker's OpenRC adapter exposes an approved subset to clients through
+not a network or application health check. Platform owns OpenRC service definitions and their restricted control interface.
+Main K2 Unlocked selects and configures the services during assembly. The
+Moonraker adapter for exposing approved service actions is tracked in
 [Moonraker #2](https://github.com/carmanspb/k2-unlocked-moonraker/issues/2).
 
 Device setup, mounts, interface configuration and the SSH login service require
@@ -26,7 +27,7 @@ and narrowly scoped privileged helpers where needed.
 ## Settings activation
 
 `k2-storage` runs after local mounts and before networking, SSH and time services.
-The distribution supplies `/usr/libexec/k2-platform/storage-activate`, an immutable
+The distribution supplies `/usr/libexec/k2-unlocked/storage-activate`, an immutable
 root-owned `0755` executable. The platform gives it ten seconds plus a two-second
 termination bound, then requires the native read-only
 [storage checker](../architecture/platform-storage.md) to succeed.
@@ -45,7 +46,7 @@ changing the selected persistent state.
 `k2-ssh` uses packaged Dropbear with OpenRC's standard process management. Its
 startup preparation loads root's password into a RAM-backed shadow file, bound
 read-only over `/etc/shadow`, while preserving locked non-login service accounts.
-Root's home binds to the selected platform state's `root-home` directory.
+Root's home binds to the selected `system/root-home` directory.
 Preparation uses `findmnt` to identify file bind mounts and verifies their backing
 inode before unmounting them. Directory-only mount-point checks are insufficient
 when replacing the RAM shadow file during a restart.

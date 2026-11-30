@@ -39,10 +39,10 @@ class SystemStorage(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.base = Path(self.temporary.name) / 'handoff'
         self.base.mkdir(mode=0o700)
-        for name in ('config', 'state', 'secrets'):
+        for name in ('platform', 'root-home', 'private'):
             (self.base / name).mkdir(mode=0o700)
-        for name, data in {'config/hostname': b'k2-unlocked\n', 'state/schema': b'1\n',
-            'secrets/root-password.sha512': b'$6$synthetic$' + b'A' * 86 + b'\n'}.items():
+        for name, data in {'platform/hostname': b'k2-unlocked\n', 'platform/schema': b'2\n',
+            'private/root-password.sha512': b'$6$synthetic$' + b'A' * 86 + b'\n'}.items():
             path = self.base / name
             path.write_bytes(data)
             path.chmod(0o600)
@@ -58,9 +58,10 @@ class SystemStorage(unittest.TestCase):
     def mount_table(self, **changes):
         settings = dict(options='rw,nosuid,nodev', filesystem='ext4', super_options='rw,errors=remount-ro')
         settings.update(changes)
-        return ''.join(f'{index+20} 1 254:2 /k2-unlocked/{name}/platform /handoff/{name} '
+        roots = {'platform': 'platform', 'root-home': 'root-home', 'private': 'platform/private'}
+        return ''.join(f'{index+20} 1 254:2 /.k2-unlocked/system/{roots[name]} /handoff/{name} '
             f'{settings["options"]} - {settings["filesystem"]} /dev/fixture {settings["super_options"]}\n'
-            for index, name in enumerate(('config', 'state', 'secrets')))
+            for index, name in enumerate(('platform', 'root-home', 'private')))
 
     def test_valid_tree_and_separate_writable_mounts(self):
         self.assertTrue(self.check_tree())
@@ -72,12 +73,12 @@ class SystemStorage(unittest.TestCase):
         for changed in ('\n'.join(text.splitlines()[:-1]), text + text.splitlines()[0] + '\n',
             self.mount_table(options='ro,nosuid'), self.mount_table(super_options='ro'),
             self.mount_table(options='rw,ro'), self.mount_table(super_options='rw,ro'),
-            self.mount_table(filesystem='tmpfs'), self.mount_table(filesystem='overlay')):
+            text.replace('/.k2-unlocked/', '/'), self.mount_table(filesystem='tmpfs'), self.mount_table(filesystem='overlay')):
             with self.subTest(table=changed):
                 self.assertFalse(self.check_mounts(changed))
 
     def test_directory_link_and_unsafe_permissions_are_rejected(self):
-        folder = self.base / 'secrets'
+        folder = self.base / 'private'
         folder.chmod(0o755)
         self.assertFalse(self.check_tree())
         folder.chmod(0o700)
@@ -87,7 +88,7 @@ class SystemStorage(unittest.TestCase):
         self.assertFalse(self.check_tree())
 
     def test_shared_secret_links_and_bad_hash_or_schema_are_rejected(self):
-        password = self.base / 'secrets/root-password.sha512'
+        password = self.base / 'private/root-password.sha512'
         original = password.read_bytes()
         for value in (b'plaintext-password\n', original + b'extra', b'$6$salt$short\n', b'x' * 300):
             password.write_bytes(value)
@@ -100,11 +101,11 @@ class SystemStorage(unittest.TestCase):
         os.link(password, password.with_name('shared-link'))
         self.assertFalse(self.check_tree())
         password.with_name('shared-link').unlink()
-        (self.base / 'state/schema').write_bytes(b'2\n')
+        (self.base / 'platform/schema').write_bytes(b'1\n')
         self.assertFalse(self.check_tree())
 
     def test_hostname_must_be_a_single_safe_dns_label(self):
-        hostname = self.base / 'config/hostname'
+        hostname = self.base / 'platform/hostname'
         for value in (b'-host\n', b'host-\n', b'host\nextra\n', b'host\x00\n', b'UPPERCASE\n'):
             hostname.write_bytes(value)
             self.assertFalse(self.check_tree())

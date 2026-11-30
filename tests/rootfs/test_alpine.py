@@ -116,6 +116,12 @@ class AlpineBuild(unittest.TestCase):
             self.assertFalse((target / 'etc/runlevels/default/dropbear').is_symlink())
             self.assertTrue((target / 'etc/runlevels/default/k2-ssh').is_symlink())
             self.assertTrue((target / 'etc/runlevels/sysinit/mdev').is_symlink())
+            self.assertEqual((target / 'etc/k2-unlocked/image-profile').read_text(), 'system\n')
+            for folder in ('usr/lib/k2-unlocked/klipper', 'usr/lib/k2-unlocked/moonraker',
+                           'usr/lib/k2-unlocked/touchscreen', 'usr/lib/k2-unlocked/camera',
+                           'usr/lib/k2-unlocked/creality-bridge', 'usr/share/fluidd', 'usr/share/mainsail'):
+                self.assertEqual(list((target / folder).iterdir()), [])
+            self.assertFalse((target / 'mnt/UDISK/.k2-unlocked').exists())
             self.assertEqual((target / 'etc/apk/world').read_text(), 'dropbear\nopenrc\n')
             self.assertFalse((target / 'var/log/apk.log').exists())
             mounts = [line.split() for line in (target / 'etc/fstab').read_text().splitlines() if not line.startswith('#')]
@@ -150,7 +156,7 @@ class AlpineBuild(unittest.TestCase):
             database = target / 'lib/apk/db/installed'
             database.parent.mkdir(parents=True)
             database.touch()
-            venv = target / 'opt/k2-platform/python/klipper'
+            venv = target / 'usr/lib/k2-unlocked/venvs/klipper'
             venv.mkdir(parents=True)
             config = venv / 'pyvenv.cfg'
             config.write_text('include-system-site-packages = true\n')

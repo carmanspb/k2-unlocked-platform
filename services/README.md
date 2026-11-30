@@ -11,7 +11,7 @@ credentials and prepares persistent host keys and root settings. These thin
 integration services do not choose partitions or install firmware.
 
 The Alpine builder installs the OpenRC sources under `/etc/init.d/` and helpers
-under `/usr/libexec/k2-platform/`. Those are target filesystem paths. Keep one
+under `/usr/libexec/k2-unlocked/`. Those are target filesystem paths. Keep one
 editable service source here. The restricted kernel-test profile installs none
 of these sources.
 

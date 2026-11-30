@@ -20,7 +20,7 @@ services during assembly. Printer profiles and macros belong in the configuratio
 repository.
 
 The application contract uses separate environments under
-`/opt/k2-platform/python/klipper` and `/opt/k2-platform/python/moonraker`.
+`/usr/lib/k2-unlocked/venvs/klipper` and `/usr/lib/k2-unlocked/venvs/moonraker`.
 Both environments use the APK-provided modules and install their own locked
 wheel versions locally. Cartographer runs inside Klipper's environment. The
 touchscreen backend uses `/usr/bin/python3`.
