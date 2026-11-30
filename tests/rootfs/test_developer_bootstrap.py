@@ -1,0 +1,122 @@
+"""Offline tests for the developer-only boot transaction."""
+import importlib.util
+import io
+from pathlib import Path
+import struct
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / 'tools/developer-boot/bootstrap.py'
+spec = importlib.util.spec_from_file_location('developer_bootstrap', SCRIPT)
+bootstrap = importlib.util.module_from_spec(spec)
+with patch.object(sys, 'path', [str(SCRIPT.parent), *sys.path]):
+    spec.loader.exec_module(bootstrap)
+
+
+class DeveloperBootstrap(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.package = Path(temporary.name)
+        self.images = {'bootB': (self.package / 'boot.img', 16, 'boot'),
+                       'rootfsB': (self.package / 'rootfs.ext4', 32, 'root')}
+        self.normal = {'boot_fastboot': 'fastboot', 'boot_partition': 'bootA',
+                       'root_partition': 'rootfsA'}
+        self.settings = dict(self.normal)
+        self.original = {'bootA': 'a-kernel', 'rootfsA': 'a-root'}
+        self.current = {'serial_number': '12345678901234'}
+        self.layout = {'layout_sha256': 'geometry'}
+        self.flag = Mock()
+        self.flag.read_text.return_value = '0x5f'
+        self.journal = dict(environment=self.normal, original=self.original,
+                            serial_number=self.current['serial_number'], layout=self.layout)
+
+    def patch(self, target, name, **kwargs):
+        patcher = patch.object(target, name, **kwargs)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def mock_staging(self):
+        self.patch(bootstrap, 'candidates', return_value=self.images)
+        self.patch(bootstrap.stock, 'read_json', return_value={'stock_mac': 'fixture'})
+        self.patch(bootstrap, 'verify_stock', side_effect=lambda *args: (self.current, dict(self.settings), self.layout))
+        self.patch(bootstrap.pair_workflow, 'route')
+        self.patch(bootstrap.control, 'env_hashes')
+        self.patch(bootstrap.stock, 'set_environment', side_effect=self.settings.update)
+        self.patch(bootstrap.stock, 'FLAG', new=self.flag)
+        self.patch(bootstrap.pair_recovery, 'verify')
+        self.patch(bootstrap.transaction, 'inventory_hashes', return_value=self.original)
+        self.write = self.patch(bootstrap.transaction, 'write_payload')
+        self.save = self.patch(bootstrap.transaction, 'save')
+        self.patch(bootstrap, 'payload_hash', side_effect={**self.original, 'bootB': 'boot', 'rootfsB': 'root'}.__getitem__)
+        self.patch(bootstrap.os, 'sync')
+        self.reboot = self.patch(bootstrap.subprocess, 'Popen')
+
+    def test_arms_after_two_inactive_writes_without_scheduling_reboot(self):
+        self.mock_staging()
+        bootstrap.arm(self.package, 'review')
+        self.assertEqual([call.args[:2] for call in self.write.call_args_list], [('bootB', 'A'), ('rootfsB', 'A')])
+        self.save.assert_called_once()
+        self.flag.write_text.assert_called_once_with('bootloader\n')
+        self.reboot.assert_not_called()
+
+    def test_failed_second_write_and_missing_proof_do_not_arm(self):
+        self.mock_staging()
+        bootstrap.pair_recovery.verify.side_effect = ValueError('No proof')
+        with self.assertRaisesRegex(ValueError, 'No proof'):
+            bootstrap.arm(self.package, 'review')
+        self.write.assert_not_called()
+        self.save.assert_not_called()
+        bootstrap.pair_recovery.verify.side_effect = None
+        self.write.side_effect = [None, OSError('Mock write failure')]
+        with self.assertRaisesRegex(ValueError, 'Slot B staging failed'):
+            bootstrap.arm(self.package, 'review')
+        bootstrap.stock.set_environment.assert_not_called()
+        self.flag.write_text.assert_not_called()
+
+    def test_changed_readback_blocks_the_one_time_request(self):
+        self.mock_staging()
+        bootstrap.payload_hash.side_effect = {**self.original, 'bootB': 'boot', 'rootfsB': 'changed'}.__getitem__
+        with self.assertRaisesRegex(ValueError, 'Slot B readback changed'):
+            bootstrap.arm(self.package, 'review')
+        bootstrap.stock.set_environment.assert_not_called()
+        self.flag.write_text.assert_not_called()
+
+    def test_cancel_routes_pending_request_to_a_without_clearing_journal(self):
+        journal = self.package / bootstrap.JOURNAL
+        journal.touch()
+        self.patch(bootstrap.transaction, 'load', return_value=self.journal)
+        self.patch(bootstrap, 'verify_stock', return_value=(self.current, self.normal, self.layout))
+        self.patch(bootstrap, 'payload_hash', side_effect=self.original.__getitem__)
+        self.patch(bootstrap.stock, 'set_environment', side_effect=self.settings.update)
+        self.patch(bootstrap.stock, 'environment', side_effect=lambda: self.settings)
+        self.patch(bootstrap.os, 'sync')
+        bootstrap.recover_environment(self.package, cancel=True)
+        bootstrap.verify_stock.assert_called_once_with(self.package, self.normal, request_flag='0x5f')
+        bootstrap.stock.set_environment.assert_called_once_with({'boot_fastboot': 'run boot_normal'})
+        self.assertTrue(journal.exists())
+
+    def test_cleanup_only_restores_handlers_and_removes_journal(self):
+        journal = self.package / bootstrap.JOURNAL
+        journal.touch()
+        self.patch(bootstrap.transaction, 'load', return_value=self.journal)
+        self.patch(bootstrap, 'verify_stock', return_value=(self.current, self.normal, self.layout))
+        self.patch(bootstrap, 'payload_hash', side_effect=self.original.__getitem__)
+        self.patch(bootstrap.stock, 'set_environment')
+        self.patch(bootstrap.stock, 'environment', return_value=self.normal)
+        self.patch(bootstrap.transaction, 'write_payload')
+        self.patch(bootstrap.os, 'sync')
+        bootstrap.recover_environment(self.package)
+        self.assertFalse(journal.exists())
+        bootstrap.transaction.write_payload.assert_not_called()
+
+    def test_ext4_geometry_checks_disk_size_and_superblock(self):
+        image = bytearray(2048)
+        image[1080:1082] = b'\x53\xef'
+        struct.pack_into('<I', image, 1028, 300 * 1024)
+        bootstrap.ext4_image(io.BytesIO(image), 300 * 1024 * 1024)
+        with self.assertRaises(ValueError):
+            bootstrap.ext4_image(io.BytesIO(image), 299 * 1024 * 1024)

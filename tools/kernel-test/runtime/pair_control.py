@@ -25,9 +25,9 @@ def require(value, message):
     storage.require(value, message)
 
 
-def check_location(package):
+def check_location(package, approved_parent=Path('/mnt/UDISK/k2-unlocked')):
     package = transaction.state_directory(package)
-    require(package.is_relative_to(Path('/mnt/UDISK/k2-unlocked')), 'Stock control must use its approved private UDISK directory')
+    require(package.is_relative_to(approved_parent), 'Stock control must use its approved private UDISK directory')
     qualification = legacy.read_json(package / 'qualification.json')
     entries = [fields for fields in qualification['stock']['partitions'].values() if fields.get('label') == 'UDISK']
     require(len(entries) == 1, 'Missing qualified shared storage device')

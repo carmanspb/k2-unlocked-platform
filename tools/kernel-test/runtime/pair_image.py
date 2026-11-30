@@ -21,7 +21,7 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def validate(image):
+def validate(image, *, command_line=COMMAND_LINE):
     """Require a Plus B-root image with identical header/appended/passed arguments.
 
     This checks format and root selection only. Callers must separately verify
@@ -34,7 +34,7 @@ def validate(image):
     require(fields[1:] == (0x40008000, 0, 0x41000000, 0, 0x40f00000, 0x40000100, PAGE, 2, 0),
             'Unexpected paired entry/header or external ramdisk')
     require(48 < length < LOG_OFFSET - PAGE, 'Paired kernel payload exceeds its bounded region')
-    require(image[64:576] == COMMAND_LINE.encode().ljust(512, b'\0') and not any(image[608:1632]),
+    require(image[64:576] == command_line.encode().ljust(512, b'\0') and not any(image[608:1632]),
             'Paired header must select exactly the read-only inactive root')
     dtbo_size, dtbo_offset, header_size, tree_size, tree_address = struct.unpack_from('<IQIIQ', image, 1632)
     require((dtbo_size, dtbo_offset, header_size, tree_address) == (0, 0, 1660, 0x42800000) and
@@ -51,7 +51,7 @@ def validate(image):
     second = baseline.tree_description(separate)
     require(first == second, 'Appended and passed hardware trees differ')
     properties = {(path, name): bytes.fromhex(value) for path, name, value in first['properties']}
-    require(properties.get(('/chosen', 'bootargs')) == COMMAND_LINE.encode() + b'\0',
+    require(properties.get(('/chosen', 'bootargs')) == command_line.encode() + b'\0',
             'Appended tree must select exactly the read-only inactive root')
     require(b'creality,k2plus' in properties.get(('/', 'compatible'), b'').split(b'\0'), 'Paired tree is not for the Plus')
     require(not any(image[tree_end:LOG_OFFSET]), 'Unexpected data between paired payload and log window')

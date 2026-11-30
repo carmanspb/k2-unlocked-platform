@@ -20,6 +20,7 @@
 - [Kernel builds and source pins](development/kernel-build.md)
 - [Minimal Linux root filesystem](development/minimal-linux.md)
 - [Base Linux system](development/base-system.md)
+- [Developer Slot B boot](development/developer-boot.md)
 - [Alpine base build](development/alpine-base.md)
 - [Python runtime and component compatibility](development/python-runtime.md)
 - [Platform service control and SSH](development/platform-services.md)
@@ -37,4 +38,5 @@
 
 ## Recovery
 
+- [Return from a developer boot](recovery/developer-boot.md)
 - [Recovering from a kernel compatibility check](recovery/kernel-test.md)

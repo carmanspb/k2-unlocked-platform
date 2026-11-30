@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import re
+import runpy
 from pathlib import Path
 import shutil
 import subprocess
@@ -56,6 +57,10 @@ def build(args):
         raise ValueError('Jobs must be positive')
     profile = getattr(args, 'profile', 'standard')
     minimal = profile == 'minimal-ssh'
+    developer = getattr(args, 'developer_slot_b', False)
+    boot_spec = ROOT / 'tools/developer-boot/boot_spec.py'
+    if developer and (args.model != 'k2-plus' or profile != 'standard' or getattr(args, 'initramfs', None)):
+        raise ValueError('Developer Slot B requires a Plus standard kernel without initramfs')
     if minimal and (args.model != 'k2-plus' or getattr(args, 'initramfs', None) is not None):
         raise ValueError('Minimal Linux requires K2 Plus and an external rootfs, without --initramfs')
     peripheral = getattr(args, 'peripheral_drivers', False)
@@ -85,6 +90,10 @@ def build(args):
         minimal_profile = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(minimal_profile)
         (obj / '.config').write_text(minimal_profile.configuration((obj / '.config').read_text()))
+    if developer:
+        command_line = runpy.run_path(str(boot_spec))['ARGS']
+        with (obj / '.config').open('a') as config:
+            config.write(f'CONFIG_CMDLINE="{command_line}"\nCONFIG_CMDLINE_FORCE=y\n')
     if stock_wait:
         with (obj / '.config').open('a') as config:
             config.write('CONFIG_K2_STOCK_WATCHDOG_WAIT=y\n')
@@ -144,6 +153,8 @@ def build(args):
             f'CROSS_COMPILE={args.cross_compile}']
     subprocess.run(make + ['olddefconfig'], env=env, check=True)
     config = (obj / '.config').read_text()
+    if developer and not {f'CONFIG_CMDLINE="{command_line}"', 'CONFIG_CMDLINE_FORCE=y'} <= set(config.splitlines()):
+        raise ValueError('Developer Slot B kernel must force its external-root arguments')
     for setting in ('CONFIG_K2_BOARD_SUPPORT=y', 'CONFIG_ARM_APPENDED_DTB=y',
                     'CONFIG_EXTRA_FIRMWARE=""', 'CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y',
                     'CONFIG_WATCHDOG_OPEN_TIMEOUT=0', 'CONFIG_MODULES=y' if minimal or profile == 'standard' else '# CONFIG_MODULES is not set'):
@@ -236,9 +247,12 @@ def build(args):
         inputs.append(ROOT / 'tools/kernel-test/host/wireless-diagnostic.py')
     if minimal:
         inputs.append(ROOT / 'scripts/validate/minimal-kernel-profile.py')
+    if developer:
+        inputs.append(boot_spec)
     manifest = {
         'schema': 1, 'model': args.model, 'profile': profile, 'linux': VERSION,
         'diagnostic_peripherals': peripheral,
+        **({'developer_slot_b': True} if developer else {}),
         'stock_watchdog_wait_probe': stock_wait,
         'watchdog_first_restart_probe': watchdog_first,
         'diagnostic_panel_profile': 'stock-1.1.8.0-gc9503-rgb' if peripheral else None,
@@ -261,6 +275,7 @@ def build(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile', choices=('standard', 'diagnostic', 'minimal-ssh'), default='standard')
+    parser.add_argument('--developer-slot-b', action='store_true', help='Force the Plus developer Slot B root and init')
     parser.add_argument('--stock-watchdog-wait-probe', action='store_true',
                         help='Plus diagnostic-only stock-style reset wait; not a production default')
     parser.add_argument('--watchdog-first-restart-probe', action='store_true',
