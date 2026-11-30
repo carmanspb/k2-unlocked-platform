@@ -16,6 +16,13 @@ not a network or application health check. Main K2 Unlocked supplies application
 services; Moonraker's OpenRC adapter exposes an approved subset to clients through
 [Moonraker #2](https://github.com/carmanspb/k2-unlocked-moonraker/issues/2).
 
+Device setup, mounts, interface configuration and the SSH login service require
+privileged operations and use the packaged root service paths. Chrony drops to
+its `chrony` account; klogd uses its service account with the logging capability.
+Those exceptions do not justify running web, camera or cloud applications as
+root. Their integration must define non-login accounts, device/data permissions
+and narrowly scoped privileged helpers where needed.
+
 ## Settings activation
 
 `k2-storage` runs after local mounts and before networking, SSH and time services.

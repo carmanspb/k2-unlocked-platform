@@ -18,7 +18,7 @@ def load(name):
 
 class MinimalKernel(unittest.TestCase):
     def test_host_wiring_checks_do_not_relax_diagnostic_usb_or_mcu_guards(self):
-        import kernel_test.test_diagnostic as test_diagnostic
+        import tests.kernel_test.test_diagnostic as test_diagnostic
         diagnostic = load('prepare-diagnostic')
         fixture = test_diagnostic.DeviceTreePolicy()
         args = dict(usb_status=b'disabled\0', host_status=b'okay\0', vbus_supply=True,

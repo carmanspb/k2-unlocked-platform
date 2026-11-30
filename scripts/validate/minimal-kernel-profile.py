@@ -1,14 +1,13 @@
 """Policy for an external, read-only K2 Plus rootfs. No printer I/O."""
 from pathlib import Path
+import importlib.util
 import re
-import shutil
-import subprocess
-import tarfile
-import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-MODULES = {'cfg80211.ko', 'brcmutil.ko', 'brcmfmac.ko',
-           'brcmfmac-wcc.ko', 'brcmfmac-cyw.ko', 'brcmfmac-bca.ko'}
+spec = importlib.util.spec_from_file_location('kernel_modules', ROOT / 'scripts/build/kernel-modules.py')
+module_packager = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module_packager)
+MODULES = module_packager.WIRELESS_MODULES
 
 
 def configuration(base):
@@ -47,33 +46,4 @@ def check_config(text, diagnostic):
 
 
 def package_modules(obj, artifacts):
-    paths = sorted(obj.rglob('*.ko'))
-    if {p.name for p in paths} != MODULES or len(paths) != len(MODULES):
-        raise ValueError('Unexpected module inventory')
-    release = (obj / 'include/config/kernel.release').read_text().strip()
-    if not re.fullmatch(r'6\.18\.37(?:[-+][A-Za-z0-9._+-]+)?', release):
-        raise ValueError('Invalid module release directory')
-    if not shutil.which('depmod'):
-        raise ValueError('Module packaging requires the host kmod depmod tool')
-    with tempfile.TemporaryDirectory(prefix='k2-modules-', dir=artifacts) as directory:
-        root = Path(directory)
-        destination = root / 'lib/modules' / release
-        for path in paths:
-            target = destination / 'kernel' / path.relative_to(obj)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, target)
-        for name in ('modules.builtin', 'modules.builtin.modinfo'):
-            shutil.copyfile(obj / name, destination / name)
-        order = (obj / 'modules.order').read_text().splitlines()
-        (destination / 'modules.order').write_text(''.join('kernel/' + line + '\n' for line in order))
-        subprocess.run(['depmod', '-b', str(root), '-a', release], check=True)
-        with tarfile.open(artifacts / 'modules.tar', 'w', format=tarfile.USTAR_FORMAT) as archive:
-            for path in sorted(root.rglob('*')):
-                if not path.is_file():
-                    continue
-                info = archive.gettarinfo(str(path), path.relative_to(root).as_posix())
-                info.uid = info.gid = info.mtime = 0
-                info.uname = info.gname = ''
-                info.mode = 0o644
-                with path.open('rb') as stream:
-                    archive.addfile(info, stream)
+    module_packager.package_modules(obj, artifacts, expected_names=MODULES)

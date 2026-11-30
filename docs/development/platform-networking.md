@@ -44,6 +44,28 @@ power setup and driver/regulatory compatibility need K2-specific qualification.
 Do not claim association or country-setting compatibility from an interfaces-file
 parse check alone. Keep wireless credentials separate from generic defaults.
 
+## Radio firmware and activation
+
+The base filesystem supplies network tools and regulatory data, not a universal
+board calibration file. The distribution must compose the selected kernel's
+`modules.tar` with approved firmware and this printer model's NVRAM before Wi-Fi
+can be accepted. Alpine firmware packages can supply compressed radio binaries;
+the standard kernel supports their Zstandard format. Do not substitute a
+Raspberry Pi or other board's NVRAM merely because the chip is BCM43456.
+
+The base modprobe configuration blacklists automatic `brcmfmac` loading. The
+distribution's reviewed activation path must prepare firmware, calibration and
+the preserved radio identity before explicitly loading that module and starting
+networking. Merely installing a firmware package does not complete that contract.
+The ordinary interface and DHCP lifecycle remains owned by ifupdown-ng.
+
+Stock global regulatory settings and firmware country/revision settings are
+distinct inputs. Preserve and verify both from the supported model's baseline;
+do not guess a location from an SSID or overwrite them with another board's
+defaults. The normal-image firmware/identity handoff and physical radio behavior
+require distribution integration and hardware qualification. Generic base images
+do not perform that activation automatically.
+
 ## Ethernet identity
 
 The private seed builder supports an explicit `--stock-baseline` import of the

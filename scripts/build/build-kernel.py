@@ -142,13 +142,15 @@ def build(args):
     subprocess.run(make + ['olddefconfig'], env=env, check=True)
     config = (obj / '.config').read_text()
     for setting in ('CONFIG_K2_BOARD_SUPPORT=y', 'CONFIG_ARM_APPENDED_DTB=y',
-                    'CONFIG_EXTRA_FIRMWARE=""', 'CONFIG_MODULES=y' if minimal else '# CONFIG_MODULES is not set'):
+                    'CONFIG_EXTRA_FIRMWARE=""', 'CONFIG_MODULES=y' if minimal or profile == 'standard' else '# CONFIG_MODULES is not set'):
         if setting not in config.splitlines():
             raise ValueError(f'Required build setting missing: {setting}')
     if profile == 'standard':
-        for setting in ('CONFIG_UEVENT_HELPER=y', 'CONFIG_UEVENT_HELPER_PATH=""'):
+        for setting in ('CONFIG_UEVENT_HELPER=y', 'CONFIG_UEVENT_HELPER_PATH=""',
+                        'CONFIG_FW_LOADER_COMPRESS=y', 'CONFIG_FW_LOADER_COMPRESS_ZSTD=y',
+                        'CONFIG_CFG80211=m', 'CONFIG_BRCMFMAC=m', 'CONFIG_BRCMUTIL=m'):
             if setting not in config.splitlines():
-                raise ValueError('Alpine mdev hotplug support missing: ' + setting)
+                raise ValueError('Alpine platform kernel support missing: ' + setting)
     if profile in ('diagnostic', 'minimal-ssh'):
         spec = importlib.util.spec_from_file_location('diagnostic', ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
         diagnostic = importlib.util.module_from_spec(spec)
@@ -167,7 +169,8 @@ def build(args):
         for symbol in ('ARCH_VIRT', 'SERIAL_AMBA_PL011_CONSOLE', 'VIRTIO_NET'):
             if f'CONFIG_{symbol}=y' not in config.splitlines():
                 raise ValueError(f'Diagnostic VM validation requires CONFIG_{symbol}')
-    subprocess.run(make + [f'-j{args.jobs}', 'zImage', 'scripts_dtc'] + (['modules'] if minimal else []), env=env, check=True)
+    subprocess.run(make + [f'-j{args.jobs}', 'zImage', 'scripts_dtc'] +
+                   (['modules'] if minimal or profile == 'standard' else []), env=env, check=True)
     artifacts = output / 'artifacts' / args.model
     if profile == 'diagnostic':
         artifacts = artifacts / 'diagnostic'
@@ -210,6 +213,11 @@ def build(args):
                               peripheral_drivers=peripheral, usb_host=minimal)
     if minimal:
         minimal_profile.package_modules(obj, artifacts)
+    elif profile == 'standard':
+        spec = importlib.util.spec_from_file_location('kernel_modules', ROOT / 'scripts/build/kernel-modules.py')
+        module_packager = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module_packager)
+        module_packager.package_modules(obj, artifacts)
     shutil.copyfile(obj / 'arch/arm/boot/zImage', artifacts / 'zImage')
     shutil.copyfile(obj / '.config', artifacts / 'kernel.config')
     with (artifacts / 'zImage-dtb').open('wb') as image:
@@ -217,6 +225,8 @@ def build(args):
             with path.open('rb') as stream:
                 shutil.copyfileobj(stream, image)
     inputs = sorted((ROOT / 'kernel').rglob('*')) + [ROOT / 'scripts/build/build-kernel.py', ROOT / 'scripts/build/apply-kernel-support.py']
+    if minimal or profile == 'standard':
+        inputs.append(ROOT / 'scripts/build/kernel-modules.py')
     if profile in ('diagnostic', 'minimal-ssh'):
         inputs.append(ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
         inputs.append(ROOT / 'tools/kernel-test/host/wireless-diagnostic.py')
@@ -230,6 +240,8 @@ def build(args):
         'diagnostic_panel_profile': 'stock-1.1.8.0-gc9503-rgb' if peripheral else None,
         'diagnostic_pwm_stage': 'controller-only' if pwm_controller else 'disabled',
         'source_archive_sha256': ARCHIVE_SHA256,
+        'module_release': (obj / 'include/config/kernel.release').read_text().strip()
+                          if minimal or profile == 'standard' else None,
         'compiler': subprocess.check_output([args.cross_compile + 'gcc', '-dumpfullversion'], text=True).strip(),
         'status': 'experimental-offline-only',
         'initramfs_sha256': initramfs_hash,
