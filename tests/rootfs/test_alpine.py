@@ -24,7 +24,8 @@ class AlpineBuild(unittest.TestCase):
                          'zip', 'unzip', 'ca-certificates', 'python3', 'nginx', 'nginx-openrc',
                          'libsodium', 'tzdata', 'libjpeg-turbo', 'openblas', 'libgfortran',
                          'py3-numpy', 'py3-scipy', 'py3-typing-extensions', 'py3-pillow',
-                         'py3-tornado', 'py3-yaml', 'py3-zeroconf', 'ffmpeg', 'wireless-tools'} <= names)
+                         'py3-tornado', 'py3-yaml', 'py3-zeroconf', 'ffmpeg', 'wireless-tools', 'util-linux-misc'} <= names)
+        self.assertIn('util-linux-misc', lock['requested'])
         self.assertFalse({'sudo', 'busybox-suid', 'klipper', 'moonraker', 'systemd'} & names)
 
     def test_python_runtime_must_match_locked_version_architecture_and_normal_gil(self):

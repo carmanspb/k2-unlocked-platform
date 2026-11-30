@@ -279,7 +279,7 @@ def validate_target(target, expected):
                 'usr/sbin/chronyd', 'sbin/ifup', 'sbin/wpa_supplicant',
                 'sbin/modprobe', 'bin/findmnt', 'usr/bin/nano', 'usr/bin/curl', 'usr/bin/zip',
                 'usr/bin/unzip', 'usr/bin/less', 'usr/bin/wget', 'usr/sbin/nginx',
-                'usr/bin/ffmpeg', 'usr/sbin/iwgetid',
+                'usr/bin/ffmpeg', 'usr/sbin/iwgetid', 'usr/bin/taskset',
                 'etc/ssl/certs/ca-certificates.crt')
     for name in required:
         path = target / name
@@ -420,6 +420,9 @@ def build(args):
             runtime_command, env, digest)
     subprocess.run(guest_command(proot, qemu, target, cache, ['/usr/sbin/nginx', '-v']),
                    env=env, check=True, timeout=30)
+    subprocess.run(guest_command(proot, qemu, target, cache, [
+        '/bin/sh', '-ec', 'test -x /usr/bin/taskset; exec /usr/bin/taskset --version']),
+        env=env, check=True, timeout=30)
     ffmpeg = ['/usr/bin/ffmpeg', '-hide_banner']
     decoders = subprocess.check_output(guest_command(proot, qemu, target, cache, [*ffmpeg, '-decoders']),
                                        env=env, text=True, timeout=60)

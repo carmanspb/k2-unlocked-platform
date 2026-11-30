@@ -712,6 +712,15 @@
     },
     {
       "arch": "armv7",
+      "file": "libfdisk-2.42.3-r1.apk",
+      "license": "LGPL-2.1-or-later",
+      "name": "libfdisk",
+      "sha256": "f6d46e8258a6625ca7bfa61264997c3329b3c4ebd35e6421c5838c3ce306c993",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libfdisk-2.42.3-r1.apk",
+      "version": "2.42.3-r1"
+    },
+    {
+      "arch": "armv7",
       "file": "libffi-3.8.2-r0.apk",
       "license": "MIT",
       "name": "libffi",
@@ -1648,6 +1657,15 @@
     },
     {
       "arch": "armv7",
+      "file": "setarch-2.42.3-r1.apk",
+      "license": "GPL-3.0-or-later AND GPL-2.0-or-later AND GPL-2.0-only AND GPL-1.0-only AND LGPL-2.1-or-later AND BSD-1-Clause AND BSD-3-Clause AND BSD-4-Clause-UC AND MIT AND Public-Domain",
+      "name": "setarch",
+      "sha256": "e0f6eb40b0671c64464fc8776a2476efb6d1ad331d9db49cd4e03e5c5044c420",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/setarch-2.42.3-r1.apk",
+      "version": "2.42.3-r1"
+    },
+    {
+      "arch": "armv7",
       "file": "shaderc-2026.1-r0.apk",
       "license": "Apache-2.0",
       "name": "shaderc",
@@ -1780,6 +1798,15 @@
       "sha256": "2ed528a559a9b7a3e4c0cb567180222fdadc45f473c54ddbfadfc6d307f4730a",
       "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/usbutils-019-r0.apk",
       "version": "019-r0"
+    },
+    {
+      "arch": "armv7",
+      "file": "util-linux-misc-2.42.3-r1.apk",
+      "license": "GPL-3.0-or-later AND GPL-2.0-or-later AND GPL-2.0-only AND GPL-1.0-only AND LGPL-2.1-or-later AND BSD-1-Clause AND BSD-3-Clause AND BSD-4-Clause-UC AND MIT AND Public-Domain",
+      "name": "util-linux-misc",
+      "sha256": "a21da914603d6854e7ec886743d883a83d12cd097450fe619ccf60175cba9a79",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/util-linux-misc-2.42.3-r1.apk",
+      "version": "2.42.3-r1"
     },
     {
       "arch": "armv7",
@@ -2023,7 +2050,8 @@
     "py3-yaml",
     "py3-zeroconf",
     "ffmpeg",
-    "wireless-tools"
+    "wireless-tools",
+    "util-linux-misc"
   ],
   "schema": 1,
   "version": "3.24.4"
