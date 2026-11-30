@@ -79,6 +79,8 @@ def build(args):
                            env=dict(os.environ, SOURCE_DATE_EPOCH='0', LC_ALL='C', TZ='UTC'))
         prepare.check_slot_logger(logger.read_bytes())
         if peripherals:
+            screen = module('screen_assets', 'scripts/assemble/screen-assets.py')
+            screen.install(tree, common)
             helper = common.safe_target(tree, 'usr/sbin/k2-peripherals')
             command = [args.cc, '-static', '-O2', '-std=c11', '-Wall', '-Wextra', '-Werror',
                        '-ffile-prefix-map=' + str(ROOT) + '=.', '-o', str(helper),
@@ -93,6 +95,8 @@ def build(args):
             marker = common.safe_target(tree, 'etc/k2-unlocked/peripheral-batch')
             marker.parent.mkdir(parents=True, exist_ok=True)
             marker.write_text('guarded-peripheral-batch-v1\n')
+            inittab = common.safe_target(tree, 'etc/inittab')
+            inittab.write_text(inittab.read_text() + '\n::once:/usr/sbin/k2-hardware-check --boot-display\n')
         trial = common.safe_target(tree, 'usr/sbin/k2-minimal-trial')
         trial.write_bytes((ROOT / 'tools/kernel-test/runtime/minimal-linux/trial').read_bytes())
         trial.chmod(0o755)
@@ -136,6 +140,7 @@ def build(args):
             target.addfile(console)
         result = {'schema': 1, 'profile': 'k2-minimal-trial', 'contains_printer_identity': private is not None,
                   'diagnostic_peripherals': peripherals,
+                  'screen_asset_inputs': {name: sha(ROOT / name) for name in screen.INPUTS} if peripherals else None,
                   'peripheral_source_sha256': sha(ROOT / 'tools/kernel-test/runtime/diagnostic/peripherals.c') if peripherals else None,
                   'hardware_check_source_sha256': sha(ROOT / 'tools/kernel-test/runtime/minimal-linux/hardware-check') if peripherals else None,
                   'ethernet_check_source_sha256': sha(ROOT / 'tools/kernel-test/runtime/minimal-linux/ethernet-check') if peripherals else None,

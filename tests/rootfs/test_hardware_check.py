@@ -45,6 +45,18 @@ class HardwareCheck(unittest.TestCase):
     def run_check(self, mode):
         return subprocess.run(['/bin/sh', str(self.script), mode], capture_output=True, timeout=8)
 
+    def test_boot_splash_needs_storage_protection_but_not_network(self):
+        (self.folder / 'private/network-ready').unlink()
+        self.assertEqual(self.run_check('--boot-display').returncode, 0)
+        self.assertEqual((self.folder / 'calls').read_text(), '--splash\n')
+        self.assertNotEqual(self.run_check('--screen-test').returncode, 0)
+        (self.folder / 'private/storage-ready').unlink()
+        self.assertNotEqual(self.run_check('--boot-display').returncode, 0)
+
+    def test_screen_test_does_not_run_camera_or_virtual_input(self):
+        self.assertEqual(self.run_check('--screen-test').returncode, 0)
+        self.assertEqual((self.folder / 'calls').read_text(), '--screen-test\n')
+
     def log(self):
         path = self.folder / 'log/hardware.log'
         return path.read_text() if path.exists() else ''

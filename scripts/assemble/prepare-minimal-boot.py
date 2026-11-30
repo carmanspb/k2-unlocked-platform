@@ -94,6 +94,11 @@ def build(args):
     if peripherals and rm.get('ethernet_check_source_sha256') != hashlib.sha256(
             (ROOT / 'tools/kernel-test/runtime/minimal-linux/ethernet-check').read_bytes()).hexdigest():
         raise ValueError('Reassemble the peripheral rootfs: ethernet-check source differs')
+    if peripherals:
+        screen = module('screen_assets', 'scripts/assemble/screen-assets.py')
+        if rm.get('screen_asset_inputs') != {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+                                           for name in screen.INPUTS}:
+            raise ValueError('Reassemble the peripheral rootfs: splash or renderer source differs')
     prepare.check_tree(tree, 'k2-plus', usb_host=True, peripheral_drivers=peripherals)
     tree = tree_with_root(tree)
     prepare.check_tree(tree, 'k2-plus', usb_host=True, peripheral_drivers=peripherals)

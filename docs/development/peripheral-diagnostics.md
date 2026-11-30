@@ -59,6 +59,39 @@ HTTP request to `example.com`. It checks DNS and public HTTP reachability,
 not TLS. It does not change persistent networking. Optional text results are
 included in the bounded trial snapshot; raw DNS/HTTP output remains private.
 
+### Bundled splash and physical touch check
+
+The peripheral minimal-rootfs assembler includes the still artwork from
+`tools/kernel-test/assets/splash.png`. Host assembly requires Pillow
+(`python3-pil`); it converts the image to fixed RGB bytes, so the trial needs
+no image decoder. Asset and renderer hashes are checked by boot assembly.
+The labels use a pre-rendered Noto Sans subset, with its license included in
+the rootfs. Regenerate that subset with `python3 scripts/assemble/screen-font.py`.
+
+After protected storage setup, the boot display job shows the artwork with
+the label “Kernel compatibility test”. Missing display hardware is bounded
+and does not block SSH. Framebuffer readback alone does not establish that
+the picture is visible.
+
+With the operator at the screen, run over trial SSH:
+
+```sh
+k2-hardware-check --screen-test
+```
+
+The sequence shows the splash for three seconds, RGB bars for four seconds,
+then five yellow targets: upper left, upper right, centre, lower left and
+lower right. Tap and release each target within eight seconds. The helper
+uses physical Goodix events, with no synthetic touch injection or camera
+capture. Only a `physical-touch-targets-passed` result qualifies all five
+press/release pairs; command completion alone does not. Confirm visible
+output, orientation and readability separately.
+
+The default rotation is clockwise. `--screen-test-ccw` selects the opposite
+rotation for an operator check. The check restores the previous image and
+does not extend the independent 90-second trial return deadline. Start it
+promptly after SSH becomes available; retain the normal recovery fallback.
+
 ### Optional cabled Ethernet peer
 
 Ethernet testing is a separate developer check, not a requirement of the
