@@ -1,14 +1,22 @@
 #!/sbin/openrc-run
 # SPDX-License-Identifier: GPL-2.0-only
 description="Play the K2 Unlocked startup animation"
-command="/usr/libexec/k2-unlocked/boot-splash"
-command_background=true
-pidfile="/run/k2-boot-splash.pid"
 
 depend() {
     after bootmisc hwdrivers
 }
 
-start_pre() {
-    rm -f /run/k2-boot-splash-ready
+start() {
+    ebegin "Launching the boot splash"
+    if ! rm -f /run/k2-boot-splash-ready || [ ! -x /usr/libexec/k2-unlocked/boot-splash ]; then
+        eend 1 "Unable to launch the boot splash"
+        return 1
+    fi
+    # The launcher is a one-shot. The bounded renderer exits when startup finishes.
+    /usr/libexec/k2-unlocked/boot-splash </dev/null >/dev/null 2>&1 &
+    eend 0
+}
+
+stop() {
+    touch /run/k2-boot-splash-ready
 }

@@ -7,5 +7,7 @@ depend() {
 }
 
 start() {
+    ebegin "Completing the boot splash"
     touch /run/k2-boot-splash-ready
+    eend $?
 }
