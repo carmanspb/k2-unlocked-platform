@@ -6,6 +6,20 @@ Slot A remains the default. The bootstrap leaves the factory partition table
 and the A kernel and root filesystem in place. It records the original boot
 environment privately before changing the temporary one-time handler.
 
+## Collect the stock inventory
+
+With separate authorization for a read-only inspection, run
+`python3 -B bootstrap.py --inventory` on idle stock A from a trusted copy of
+the bootstrap and its shared Python helpers. This works without a candidate
+image or private qualification files. It prints the current root, partition
+map, UDISK partition, and firmware and boot-environment hashes. Capture stdout
+on the build host in a private file. It contains the printer serial number.
+The inventory reads both slot pairs and can take time.
+
+Use the observation to match the actual printer to existing recovery evidence
+and to select the UDISK input for a reviewed activation hook. The observation
+does not establish that the one-time boot or physical return route works.
+
 ## Prepare offline
 
 Use these inputs:
@@ -48,7 +62,14 @@ be root-owned with mode `0700`, as must its `.k2-unlocked` and `developer-boot` 
 Keep the two payload files root-owned with mode
 `0600`. Finish any print, leave the machine idle and keep it idle through staging. Run one firmware operation at a time.
 
-From that bundle directory on stock A, run:
+From that bundle directory on stock A, run the read-only check first:
+
+```sh
+python3 -B bootstrap.py --check "$REVIEWED_DEVELOPER_IMAGE_MANIFEST_SHA256"
+```
+
+It checks the candidate, the observed stock state and the recovery evidence.
+An authorized destructive run repeats those checks immediately before staging:
 
 ```sh
 python3 bootstrap.py --overwrite-slot-b "$REVIEWED_DEVELOPER_IMAGE_MANIFEST_SHA256"

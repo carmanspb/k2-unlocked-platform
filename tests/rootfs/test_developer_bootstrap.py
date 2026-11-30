@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'tools/developer-boot/bootstrap.py'
 spec = importlib.util.spec_from_file_location('developer_bootstrap', SCRIPT)
 bootstrap = importlib.util.module_from_spec(spec)
-with patch.object(sys, 'path', [str(SCRIPT.parent), *sys.path]):
+with (patch.object(sys, 'path', [str(SCRIPT.parent), *sys.path]),
+      patch.object(sys, 'dont_write_bytecode', sys.dont_write_bytecode)):
     spec.loader.exec_module(bootstrap)
 
 
@@ -54,6 +55,33 @@ class DeveloperBootstrap(unittest.TestCase):
         self.patch(bootstrap, 'payload_hash', side_effect={**self.original, 'bootB': 'boot', 'rootfsB': 'root'}.__getitem__)
         self.patch(bootstrap.os, 'sync')
         self.reboot = self.patch(bootstrap.subprocess, 'Popen')
+
+    def test_inventory_reports_placement_without_granting_recovery_qualification(self):
+        hashes = dict(bootA='boot-a', bootB='boot-b', rootfsA='root-a', rootfsB='root-b')
+        observed = dict(errors=[], model='fixture Plus', kernel='fixture', serial_number='private',
+                        root='/dev/mmcblk0p6', boot_settings=self.normal,
+                        kernel_sha256=hashes, partitions={'mmcblk0p8': {'label': 'UDISK'}})
+        self.patch(bootstrap.baseline, 'capture', return_value=observed)
+        self.patch(bootstrap.storage, 'block_usage', return_value=({'179:6'}, set()))
+        self.patch(bootstrap.storage, 'qualify_layout', return_value=self.layout)
+        self.patch(bootstrap.transaction, 'inventory_hashes', return_value=hashes)
+        self.patch(bootstrap.control, 'env_hashes', return_value={'env': 'digest'})
+        self.patch(bootstrap.pair_workflow, 'stock_tree_fingerprint', return_value='tree')
+        self.patch(bootstrap.stock, 'FLAG', new=self.flag)
+        self.flag.read_text.return_value = '0x0'
+        result = bootstrap.inventory()
+        self.assertFalse(result['recovery_qualified'])
+        self.assertEqual(result['udisk'], 'mmcblk0p8')
+        self.assertEqual(result['payload_sha256'], hashes)
+        self.flag.write_text.assert_not_called()
+
+    def test_bundle_check_does_not_stage_or_arm(self):
+        self.mock_staging()
+        bootstrap.check_bundle(self.package, 'review')
+        self.write.assert_not_called()
+        self.save.assert_not_called()
+        bootstrap.stock.set_environment.assert_not_called()
+        self.flag.write_text.assert_not_called()
 
     def test_arms_after_two_inactive_writes_without_scheduling_reboot(self):
         self.mock_staging()

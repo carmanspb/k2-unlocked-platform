@@ -4,6 +4,7 @@
 import argparse
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -11,6 +12,8 @@ import stat
 import struct
 import subprocess
 import sys
+
+sys.dont_write_bytecode = True
 
 # The offline assembler places only the shared helpers beside this script.
 if not Path(__file__).with_name('pair_storage.py').is_file():
@@ -103,7 +106,33 @@ def verify_stock(package, original_env=None, *, request_flag='0x0'):
     return current, env, layout
 
 
-def arm(package, digest):
+def inventory():
+    """Describe stock A without turning observations into a recovery proof."""
+    current = baseline.capture()
+    require(not current['errors'], 'Stock inventory is incomplete')
+    flag = stock.FLAG.read_text().strip()
+    require(flag == '0x0', 'A one-shot request is already pending')
+    mounted, held = storage.block_usage(baseline.Stock())
+    partitions = current['partitions']
+    # This checks the supported slot geometry only. A reviewed partition map
+    # and recovery evidence remain mandatory for the write path.
+    layout = storage.qualify_layout(partitions, partitions, 'A', current['root'],
+                                    current['boot_settings'], mounted, held)
+    udisk = [name for name, fields in partitions.items() if fields.get('label') == 'UDISK']
+    require(len(udisk) == 1, 'Expected a unique UDISK partition')
+    hashes = transaction.inventory_hashes()
+    environment_hashes = control.env_hashes()
+    tree = pair_workflow.stock_tree_fingerprint()
+    require(all(hashes[name] == current['kernel_sha256'][name] for name in ('bootA', 'bootB')) and
+            stock.FLAG.read_text().strip() == flag, 'Boot state changed during inventory')
+    return dict(schema=1, purpose='developer-boot-observation', recovery_qualified=False,
+                model=current['model'], kernel=current['kernel'], serial_number=current['serial_number'],
+                root=current['root'], layout=layout, partitions=partitions, udisk=udisk[0],
+                payload_sha256=hashes, boot_environment_sha256=environment_hashes,
+                stock_tree_fingerprint=tree)
+
+
+def check_bundle(package, digest):
     require(not os.path.lexists(package / JOURNAL), 'Existing developer transaction requires cleanup')
     images = candidates(package, digest)
     current, env, layout = verify_stock(package)
@@ -116,6 +145,11 @@ def arm(package, digest):
                   layout_sha256=layout['layout_sha256'], payload_sha256=hashes)
     pair_recovery.verify(proof, sample, stock.read_json(package / 'qualification.json')['stock_mac'],
                          control.env_hashes(), sha256(Path(transaction.__file__)))
+    return images, current, env, layout, hashes
+
+
+def arm(package, digest):
+    images, current, env, layout, hashes = check_bundle(package, digest)
     original = {name: hashes[name] for name in ('bootA', 'rootfsA')}
     transaction.save(package, JOURNAL, {'environment': env, 'original': original,
                                         'layout': layout, 'serial_number': current['serial_number']})
@@ -167,6 +201,9 @@ def recover_environment(package, *, cancel=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument('--inventory', action='store_true', help='Print a private read-only observation from stock A')
+    action.add_argument('--check', metavar='REVIEWED_MANIFEST_SHA256',
+                        help='Check a staged private bundle and stock recovery evidence without writing')
     action.add_argument('--overwrite-slot-b', metavar='REVIEWED_MANIFEST_SHA256',
                         help='Destroy existing B kernel/rootfs contents and arm one manual boot')
     action.add_argument('--cleanup-on-a', action='store_true', help='Restore the temporary boot handlers on stock A')
@@ -174,10 +211,17 @@ def main():
     args = parser.parse_args()
     try:
         require(os.geteuid() == 0, 'Run from the original firmware as root')
+        if args.inventory:
+            print(json.dumps(inventory(), indent=2, sort_keys=True))
+            return
         package = Path(__file__).absolute().parent
         transaction.state_directory(PREFIX.parent)
         transaction.state_directory(PREFIX)
         control.check_location(package, PREFIX)
+        if args.check is not None:
+            check_bundle(package, args.check)
+            print('Read-only bundle and recovery checks passed. No one-time request was armed.')
+            return
         options = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
         with os.fdopen(os.open(package / 'developer-boot.lock', options, 0o600), 'rb') as lock:
             info = os.fstat(lock.fileno())
