@@ -81,9 +81,27 @@ def build(args):
             not 96 <= struct.unpack_from('<Q', image, 40)[0] <= len(image)):
         raise ValueError('Expected a fitting SquashFS v4 rootfs')
     tree = (args.kernel / 'k2-plus.dtb').read_bytes()
-    prepare.check_tree(tree, 'k2-plus', usb_host=True)
+    peripherals = policy.peripheral_enabled(config.decode())
+    if km.get('diagnostic_peripherals', False) is not peripherals:
+        raise ValueError('Kernel peripheral metadata differs from its embedded configuration')
+    if peripherals and (rm.get('diagnostic_peripherals') is not True or
+            rm.get('peripheral_source_sha256') != hashlib.sha256(
+                (ROOT / 'tools/kernel-test/runtime/diagnostic/peripherals.c').read_bytes()).hexdigest()):
+        raise ValueError('Reassemble the peripheral rootfs: helper source or profile differs')
+    if peripherals and rm.get('hardware_check_source_sha256') != hashlib.sha256(
+            (ROOT / 'tools/kernel-test/runtime/minimal-linux/hardware-check').read_bytes()).hexdigest():
+        raise ValueError('Reassemble the peripheral rootfs: hardware-check source differs')
+    if peripherals and rm.get('ethernet_check_source_sha256') != hashlib.sha256(
+            (ROOT / 'tools/kernel-test/runtime/minimal-linux/ethernet-check').read_bytes()).hexdigest():
+        raise ValueError('Reassemble the peripheral rootfs: ethernet-check source differs')
+    if peripherals:
+        screen = module('screen_assets', 'scripts/assemble/screen-assets.py')
+        if rm.get('screen_asset_inputs') != {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+                                           for name in screen.INPUTS}:
+            raise ValueError('Reassemble the peripheral rootfs: splash or renderer source differs')
+    prepare.check_tree(tree, 'k2-plus', usb_host=True, peripheral_drivers=peripherals)
     tree = tree_with_root(tree)
-    prepare.check_tree(tree, 'k2-plus', usb_host=True)
+    prepare.check_tree(tree, 'k2-plus', usb_host=True, peripheral_drivers=peripherals)
     combined = prepare.append_linux_tree(kernel, tree)
     boot = prepare.boot_image(combined, prepare.pad_bootloader_tree(tree), 'k2-plus',
                               command_line=COMMAND_LINE)
@@ -95,6 +113,7 @@ def build(args):
     for name, data in files.items():
         (output / name).write_bytes(data)
     result = {'schema': 1, 'model': 'k2-plus', 'profile': 'minimal-paired-boot',
+              'diagnostic_peripherals': peripherals,
               'linux': km['linux'], 'inactive_slot': 'B', 'root_device': '/dev/mmcblk0p7',
               'contains_printer_identity': private, 'contains_credentials': private, 'distributable': not private,
               'installable': False, 'hardware_qualified': False,

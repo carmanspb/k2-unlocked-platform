@@ -12,9 +12,144 @@ The batch preserves boot I/O-bias settings for PB, PD and PE, including the bank
 
 ## Prepare and validate
 
-Add `--peripheral-drivers` to both the [diagnostic userspace and kernel builds](diagnostic-image.md). The kernel option is restricted to the Plus diagnostic profile and includes the existing channel-5-only PWM restriction. Package with the usual `--slot-log --kernel-test` options. Kernel/userspace markers and source hashes must match. Stock-tree references pin every parsed property, node, boot CPU and memory reservation; they omit binary layout and unused buffer bytes. No GPIO, clock, supply or timing property is excluded. Establish a new reference only after independently verifying the original stock kernels, normal boot selection and the hardware profile; do not replace a mismatched hash without that assessment.
+For the initramfs diagnostic profile, add `--peripheral-drivers` to both the [diagnostic userspace and kernel builds](diagnostic-image.md). That variant includes the existing channel-5-only PWM restriction. Package with the usual `--slot-log --kernel-test` options. Kernel/userspace markers and source hashes must match. Stock-tree references pin every parsed property, node, boot CPU and memory reservation; they omit binary layout and unused buffer bytes. No GPIO, clock, supply or timing property is excluded. Establish a new reference only after independently verifying the original stock kernels, normal boot selection and the hardware profile; do not replace a mismatched hash without that assessment.
 
 Validate the linked pinctrl, PWM, RTC and panel drivers against the selected hardware profile. Check preserved pins, negative paths, command words, timing and GPIO handling. Software validation is separate from electrical, optical and physical-input qualification.
+
+## External-root SSH variant
+
+The [minimal Linux build](minimal-linux.md) also accepts `--peripheral-drivers`
+with `--profile minimal-ssh` on K2 Plus. This is an explicit opt-in; the default
+minimal profile still excludes display and capture interfaces. Assemble the
+matching rootfs and boot artifacts with the existing minimal assembly tools.
+The assemblers bind the peripheral marker, helper sources, kernel and modules.
+Use the reviewed `kernel-test` workflow for installation, trial and restoration.
+
+This variant keeps USB host wiring and the independent timed return. CPU
+frequency control, all PWM drivers, GPIO/I²C userspace interfaces, printer MCU
+UARTs, USB serial drivers and synthetic input injection remain disabled. USB
+serial probe itself can send configuration requests; passive enumeration is
+separate from controller or motor-driver communication.
+
+After authenticated SSH into the isolated trial, optional checks are:
+
+```sh
+k2-hardware-check --local
+k2-hardware-check --internet
+```
+
+The checks require the peripheral rootfs marker, protected read-only root and
+network-ready gates. The local check runs separate bounded camera, input-info
+and framebuffer probes; it never invokes the helper's legacy input-injection
+or operator modes. A completion marker means the commands finished, not that
+the hardware passed. Inspect the individual results in the private bounded log.
+Framebuffer readback does not prove visible output, and touch ranges do not
+prove touch accuracy. Physical confirmation remains an operator step.
+
+The local check also records Ethernet controller presence and the current link
+state without configuring the interface or contacting another machine. It works
+with no cable or peer. No carrier is reported separately from an unavailable
+carrier reading on an administratively down interface. A detected link proves
+neither internet access nor data transfer; traffic remains untested unless the
+optional developer peer check is explicitly selected. Run
+`k2-hardware-check --ethernet-info` for this read-only inventory alone.
+
+Camera probing lists advertised formats, sizes and frame intervals. It selects
+an advertised 1080p MJPEG or YUYV mode when available, captures a bounded series
+and saves its first valid frame under the **printer filesystem path**
+`/run/private/camera-video<N>.frame`, mode `0600`. Existing files and symlinks
+are not overwritten. Frames stay in RAM and must be retrieved before the timed
+return if needed; they are not included in slot logs or issue reports. Keep
+images private because their visual content may reveal personal surroundings.
+
+The internet check uses the trial DHCP resolver and a bounded, credential-free
+HTTP request to `example.com`. It checks DNS and public HTTP reachability,
+not TLS. It does not change persistent networking. Optional text results are
+included in the bounded trial snapshot; raw DNS/HTTP output remains private.
+
+### Bundled splash and physical touch check
+
+The peripheral minimal-rootfs assembler includes the still artwork from
+`tools/kernel-test/assets/splash.png`. Host assembly requires Pillow
+(`python3-pil`); it converts the image to fixed RGB bytes, so the trial needs
+no image decoder. Asset and renderer hashes are checked by boot assembly.
+The labels use a pre-rendered Noto Sans subset, with its license included in
+the rootfs. Regenerate that subset with `python3 scripts/assemble/screen-font.py`.
+
+After protected storage setup, the boot display job shows the artwork with
+the label “Kernel compatibility test”. Missing display hardware is bounded
+and does not block SSH. Framebuffer readback alone does not establish that
+the picture is visible.
+Before painting, the helper disables the framebuffer console's cursor blink
+and checks the setting. An unavailable cursor control is logged separately;
+it does not imply a failed display or touch sensor.
+
+The regular loading screen shows fixed stage labels for Wi-Fi, camera checks,
+saving results and returning to the original firmware. It shows no elapsed
+clock. Stage updates are paused during colour bars and touch targets; a draw
+lock also prevents an already-running update from painting over that sequence.
+Messages describe the current operation, not a passing result.
+
+With the operator at the screen, run over trial SSH:
+
+```sh
+k2-hardware-check --screen-test
+```
+
+The sequence shows the splash for three seconds, RGB bars for four seconds,
+then five yellow targets: upper left, upper right, centre, lower left and
+lower right. Tap each target within eight seconds. The helper
+uses physical Goodix events, with no synthetic touch injection or camera
+capture. Only a `physical-touch-targets-passed` result qualifies all five
+press/release pairs; command completion alone does not. Confirm visible
+output, orientation and readability separately.
+
+The default rotation is clockwise. `--screen-test-ccw` selects the opposite
+rotation for an operator check. The check restores the previous image and
+signals completion on success, failure or timeout. The return worker notices
+that signal within one second, saves bounded final logs, then attempts reboot.
+The independent 90-second deadline remains the fallback
+if the check stalls. Start promptly after SSH becomes available and retain
+the normal recovery fallback.
+
+For a batch of separate checks, its coordinator calls
+`k2-minimal-trial --complete` only after every check and any RAM evidence
+retrieval has finished. Individual `--local` and `--internet` checks do not
+end a larger batch. The boot splash never signals test completion.
+
+### Optional cabled Ethernet peer
+
+Ethernet testing is a separate developer check, not a requirement of the
+regular end-user workflow. Back up the peer's interface state and scalar
+network controls first. On a Linux development PC with Python 3.12+ and
+iproute2, run the peer tool as root with an explicitly selected, initially
+down and unaddressed physical Ethernet interface:
+
+```sh
+sudo python3 tools/kernel-test/host/ethernet-peer.py --interface <WIRED_INTERFACE> --seconds 900
+```
+
+The tool temporarily moves only that interface into a dedicated network
+namespace, keeping it separate from host DHCP/network management. It serves
+fixed, non-private payloads on `192.0.2.2:18080` and restores the interface and
+network controls when its bounded lifetime expires or it receives a normal
+termination signal. It verifies the original MAC, addresses, administrative
+state, MTU and host default routes. An uncatchable kill or host failure can
+prevent cleanup; retain the backup and check the restoration result.
+
+In the isolated printer trial, run:
+
+```sh
+k2-ethernet-check <STOCK_ETHERNET_MAC>
+```
+
+Supply the Ethernet MAC from the same printer's private stock baseline. The
+check requires `eth0` to be initially down and unaddressed, rejects conflicting
+routes, temporarily uses `192.0.2.1/30`, and verifies fixed 64 KiB transfers in
+both directions plus Ethernet RX/TX counters. It restores its original MAC,
+addressless/down state and checks that the Wi-Fi default route and RAM resolver
+did not change. A pass marker is written only after restoration succeeds.
+Neither tool changes persistent network configuration or printer boot settings.
 
 Use the normal [`kernel-test` workflow](../../tools/kernel-test/README.md) for a live trial. Keep the original/default slot intact and retain the [manual recovery fallback](../recovery/kernel-test.md).
 

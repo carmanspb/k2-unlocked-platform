@@ -40,6 +40,8 @@ case "${1:-}" in
         : >/tmp/resolv.conf
         for server in ${dns:-}; do printf 'nameserver %s\n' "$server" >>/tmp/resolv.conf; done
         chmod 0600 /tmp/resolv.conf
+        # Retained only in private bounded trial logs, never the issue report.
+        printf 'minimal-linux-ipv4-address-%s\n' "$ip" >>/run/log/startup.log
         printf 'qualified\n' >/run/private/dhcp-ready
         ;;
     *) exit 1 ;;

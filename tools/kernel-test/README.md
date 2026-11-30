@@ -66,6 +66,11 @@ Low-level kernel diagnostic assets live in [`runtime/diagnostic`](runtime/diagno
 
 ## Development backend and automatic return
 
+Private qualification may set `moonraker_port` to `7125` or `7126` for the
+reviewed local status service. The default is `7125`. All idle, motion and heater
+checks use that explicit loopback endpoint; an unavailable or unsafe response
+blocks the operation without trying another service.
+
 `workflow.py` implements the guarded development backend. It is excluded from setup-only release bundles. Packages declare `trial_kind: "kernel-only"`; the backend rejects paired kernel/rootfs trials before preflight. Kernel-only recovery evidence cannot authorize a rootfs write. The backend accepts only the K2 Plus configuration with A as the original/default slot; other active-slot arrangements are blocked. Supporting either original slot requires separate qualification, not swapping partition names in a release manifest.
 
 A private development bundle pins the stock hardware-tree hash, original kernel hashes, identity, slot geometry and selectors, and includes the same printer's private wireless inputs. It is not distributable. Local package checks cover the backend, qualification data, slot-log reader and candidate image before execution. A nonblocking lock prevents concurrent trial/report operations.

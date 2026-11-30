@@ -26,14 +26,14 @@ class DhcpHook(unittest.TestCase):
             p = self.bin / name
             p.write_text('#!/bin/sh\n' + body + '\n')
             p.chmod(0o700)
-        for name in ('run/private', 'etc', 'tmp'):
+        for name in ('run/private', 'run/log', 'etc', 'tmp'):
             (self.root / name).mkdir(parents=True)
         (self.root / 'run/private/storage-ready').write_text('protected\n')
         (self.root / 'etc/resolv.conf').symlink_to('../tmp/resolv.conf')
         source = (ROOT / 'tools/kernel-test/runtime/minimal-linux/dhcp').read_text()
         source = source.replace('export PATH=/usr/sbin:/usr/bin:/sbin:/bin',
                                 'export PATH=' + str(self.bin) + ':/usr/bin:/bin')
-        source = re.sub(r'/run/private|/etc/resolv.conf|(?<!\.)/tmp/resolv.conf',
+        source = re.sub(r'/run/private|/run/log|/etc/resolv.conf|(?<!\.)/tmp/resolv.conf',
                         lambda match: str(self.root) + match.group(), source)
         source = source.replace('../tmp/resolv.conf|' + str(self.root) + '/tmp/resolv.conf)',
                                 '../tmp/resolv.conf|/tmp/resolv.conf)')
@@ -53,6 +53,8 @@ class DhcpHook(unittest.TestCase):
         self.assertEqual((self.root / 'tmp/resolv.conf').read_text(), 'nameserver 192.0.2.1\n')
         self.assertEqual((self.root / 'tmp/resolv.conf').stat().st_mode & 0o777, 0o600)
         self.assertEqual((self.root / 'run/private/dhcp-ready').read_text(), 'qualified\n')
+        self.assertEqual((self.root / 'run/log/startup.log').read_text(),
+                         'minimal-linux-ipv4-address-192.0.2.2\n')
         self.assertIn('ifconfig wlan0 192.0.2.2 netmask 255.255.255.0 up', self.calls.read_text())
 
     def test_invalid_input_never_reaches_network_commands(self):
@@ -63,6 +65,7 @@ class DhcpHook(unittest.TestCase):
                 self.assertNotEqual(self.run_hook(**changes).returncode, 0)
                 self.assertFalse(self.calls.exists())
                 self.assertFalse((self.root / 'tmp/resolv.conf').exists())
+                self.assertFalse((self.root / 'run/log/startup.log').exists())
 
     def test_unprotected_storage_refuses_configuration(self):
         (self.root / 'run/private/storage-ready').write_text('unprotected\n')

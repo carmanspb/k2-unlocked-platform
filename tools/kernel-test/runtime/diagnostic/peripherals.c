@@ -13,11 +13,61 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <time.h>
 #include <unistd.h>
+#include "screen-ui.h"
+
+static int save_camera_frames;
+static int screen_interactive;
+static int screen_clockwise=1;
+
+static int screen_lock_at(const char *path,int wait) {
+    int fd=open(path,O_RDWR|O_CREAT|O_CLOEXEC|O_NOFOLLOW,0600);
+    if(fd<0)return -1;
+    struct stat st;
+    if(fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_uid!=geteuid() ||
+       flock(fd,LOCK_EX|(wait?0:LOCK_NB))) {close(fd);return -1;}
+    /* Held until process exit so asynchronous status updates cannot repaint targets. */
+    return fd;
+}
+
+static int save_frame_at(const char *directory_path, unsigned video, const void *data, size_t length) {
+    struct stat directory;
+    if (video>=16 || !length || length>8*1024*1024 ||
+        lstat(directory_path,&directory) || !S_ISDIR(directory.st_mode) ||
+        directory.st_uid!=geteuid() || (directory.st_mode&0777)!=0700) return -1;
+    int dir=open(directory_path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if (dir<0) return -1;
+    struct stat opened;
+    if (fstat(dir,&opened) || opened.st_dev!=directory.st_dev || opened.st_ino!=directory.st_ino) {
+        close(dir); return -1;
+    }
+    char name[64]; snprintf(name,sizeof(name),"camera-video%u.frame",video);
+    int fd=openat(dir,name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+    if (fd<0) { close(dir); return -1; }
+    size_t offset=0;
+    while (offset<length) {
+        ssize_t count=write(fd,(const char*)data+offset,length-offset);
+        if (count<0 && errno==EINTR) continue;
+        if (count<=0) break;
+        offset+=(size_t)count;
+    }
+    int okay=offset==length;
+    if (close(fd)) okay=0;
+    if (!okay) unlinkat(dir,name,0);
+    close(dir); return okay?0:-1;
+}
+
+static int save_valid_frame_at(const char *directory, unsigned video, const void *data,
+                               size_t length, unsigned flags, int *saved) {
+    if(*saved || (flags&V4L2_BUF_FLAG_ERROR))return 0;
+    if(save_frame_at(directory,video,data,length))return -1;
+    *saved=1;return 1;
+}
 
 static int device(const char *path, int flags) {
     struct stat before, after;
@@ -135,7 +185,86 @@ static int framebuffer_layout(const struct fb_var_screeninfo *v, const struct fb
         f->line_length>=480*4 && f->line_length<=8192 && v->yoffset<=1600 &&
         (uint64_t)f->line_length*(v->yoffset+v->yres)<=f->smem_len && f->smem_len<=16*1024*1024 &&
         v->red.length==8 && v->green.length==8 && v->blue.length==8 &&
-        v->red.offset<=24 && v->green.offset<=24 && v->blue.offset<=24;
+        v->red.offset<=24 && v->green.offset<=24 && v->blue.offset<=24 &&
+        abs((int)v->red.offset-(int)v->green.offset)>=8 &&
+        abs((int)v->red.offset-(int)v->blue.offset)>=8 &&
+        abs((int)v->green.offset-(int)v->blue.offset)>=8;
+}
+static int stop_cursor_blink(const char *path) {
+    int fd=open(path,O_RDWR|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    if(fd<0)return -1;
+    struct stat st;
+    int result=-1;
+    if(!fstat(fd,&st) && S_ISREG(st.st_mode) && st.st_uid==geteuid() &&
+       write(fd,"0\n",2)==2 && lseek(fd,0,SEEK_SET)==0) {
+        char value[4]={0};
+        if(read(fd,value,sizeof(value)-1)>0 && !strcmp(value,"0\n"))result=0;
+    }
+    close(fd);return result;
+}
+static int splash(void) {
+    const char *path="/usr/share/k2-unlocked/kernel-test/splash.rgb";
+    int asset=open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    struct stat st;
+    if(asset<0)return 1;
+    if(fstat(asset,&st) || !S_ISREG(st.st_mode) || st.st_size!=K2_SPLASH_BYTES || st.st_uid!=0) {
+        close(asset);return 1;
+    }
+    unsigned char *rgb=malloc(K2_SPLASH_BYTES);
+    if(!rgb){close(asset);return 1;}
+    size_t read_bytes=0;
+    while(read_bytes<K2_SPLASH_BYTES) {
+        ssize_t n=read(asset,rgb+read_bytes,K2_SPLASH_BYTES-read_bytes);
+        if(n<0 && errno==EINTR)continue;
+        if(n<=0)break;
+        read_bytes+=(size_t)n;
+    }
+    close(asset);
+    if(read_bytes!=K2_SPLASH_BYTES){free(rgb);return 1;}
+    int fd=-1;
+    for(unsigned attempt=0;attempt<6;attempt++) {
+        fd=device("/dev/fb0",O_RDWR);if(fd>=0)break;sleep(1);
+    }
+    if(fd<0){free(rgb);return 1;}
+    struct fb_var_screeninfo v;struct fb_fix_screeninfo f;
+    if(query(fd,FBIOGET_VSCREENINFO,&v) || query(fd,FBIOGET_FSCREENINFO,&f) || !framebuffer_layout(&v,&f)) {
+        close(fd);free(rgb);return 1;
+    }
+    size_t span=(size_t)f.line_length*v.yres;
+    unsigned char *expected=calloc(1,span);
+    unsigned char *map=mmap(NULL,f.smem_len,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
+    if(!expected || map==MAP_FAILED) {
+        if(map!=MAP_FAILED)munmap(map,f.smem_len);
+        free(expected);free(rgb);close(fd);return 1;
+    }
+    /* Cancel fbcon's periodic redraw before painting over any existing cursor. */
+    puts(stop_cursor_blink("/sys/class/graphics/fbcon/cursor_blink")?
+         "framebuffer-console-cursor-control-unavailable":"framebuffer-console-cursor-blink-disabled");
+    char stage[16]={0};
+    int status=open("/run/private/screen-stage",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    if(status>=0) {
+        struct stat info;
+        if(!fstat(status,&info) && S_ISREG(info.st_mode) && info.st_uid==0) {
+            ssize_t count=read(status,stage,sizeof(stage)-1);
+            if(count>0 && stage[count-1]=='\n')stage[count-1]=0;
+            else stage[0]=0;
+        }
+        close(status);
+    }
+    ui_splash(expected,&v,&f,rgb,screen_clockwise,stage);
+    unsigned char *active=map+(size_t)f.line_length*v.yoffset;
+    memcpy(active,expected,span);__sync_synchronize();
+    int result=memcmp(active,expected,span)!=0;
+    puts(result?"splash-readback-failed":"splash-readback-passed");
+    puts("splash-optical-output-requires-operator-confirmation");
+    munmap(map,f.smem_len);free(expected);free(rgb);close(fd);return result;
+}
+static uint32_t pattern_pixel(const struct fb_var_screeninfo *v,unsigned x,unsigned y) {
+    unsigned position=screen_interactive?(screen_clockwise?y:799-y):x;
+    unsigned split=screen_interactive?267:160;
+    return (position<split?255U:0U)<<v->red.offset |
+           (position>=split && position<2*split?255U:0U)<<v->green.offset |
+           (position>=2*split?255U:0U)<<v->blue.offset;
 }
 static void framebuffer(void) {
     int fd=device("/dev/fb0",O_RDWR);
@@ -152,21 +281,17 @@ static void framebuffer(void) {
     memcpy(saved,active,span);
     int okay=1;
     for (unsigned y=0;y<800;y++) for (unsigned x=0;x<480;x++) {
-        uint32_t pixel=(x<160?255U:0U)<<v.red.offset |
-                       (x>=160 && x<320?255U:0U)<<v.green.offset |
-                       (x>=320?255U:0U)<<v.blue.offset;
+        uint32_t pixel=pattern_pixel(&v,x,y);
         memcpy(active+(size_t)y*f.line_length+x*4,&pixel,4);
     }
     __sync_synchronize();
     for (unsigned y=0;y<800;y++) for (unsigned x=0;x<480;x++) {
-        uint32_t pixel, expected=(x<160?255U:0U)<<v.red.offset |
-                       (x>=160 && x<320?255U:0U)<<v.green.offset |
-                       (x>=320?255U:0U)<<v.blue.offset;
+        uint32_t pixel, expected=pattern_pixel(&v,x,y);
         memcpy(&pixel,active+(size_t)y*f.line_length+x*4,4);
         if (pixel!=expected) okay=0;
     }
     puts(okay?"framebuffer-pattern-readback-passed":"framebuffer-pattern-readback-failed");
-    usleep(250000);
+    if(screen_interactive)sleep(4);else usleep(250000);
     memcpy(active,saved,span); __sync_synchronize();
     free(saved); munmap(map,f.smem_len); close(fd);
     puts("LCD-optical-output-not-tested");
@@ -224,6 +349,7 @@ static void camera(int operator) {
         uint32_t caps=(cap.capabilities&V4L2_CAP_DEVICE_CAPS)?cap.device_caps:cap.capabilities;
         if (!(caps&V4L2_CAP_VIDEO_CAPTURE) || !(caps&V4L2_CAP_STREAMING) || strcmp((char*)cap.driver,"uvcvideo")) { close(fd); continue; }
         found++;
+        printf("uvc-capture-device-video%u\n",n);
         struct v4l2_format original={.type=V4L2_BUF_TYPE_VIDEO_CAPTURE},format;
         if (query(fd,VIDIOC_G_FMT,&original)) { close(fd); continue; }
         format=original;
@@ -246,7 +372,7 @@ static void camera(int operator) {
             actual.parm.capture.timeperframe.numerator,actual.parm.capture.timeperframe.denominator);
         struct v4l2_requestbuffers request={.count=2,.type=V4L2_BUF_TYPE_VIDEO_CAPTURE,.memory=V4L2_MEMORY_MMAP};
         void *maps[2]={MAP_FAILED,MAP_FAILED}; size_t sizes[2]={0,0}; int streaming=0;
-        unsigned frames=0, errors=0; double begin=seconds();
+        unsigned frames=0, errors=0; int frame_saved=0,metadata_reported=0; double begin=seconds();
         if (query(fd,VIDIOC_REQBUFS,&request) || request.count<2) goto finish;
         for (unsigned i=0;i<2;i++) {
             struct v4l2_buffer b={.type=request.type,.memory=request.memory,.index=i};
@@ -267,8 +393,14 @@ static void camera(int operator) {
             uint32_t hash=2166136261U; unsigned char *data=maps[b.index];
             for (unsigned i=0;i<b.bytesused;i++) hash=(hash^data[i])*16777619U;
             frames++;
-            if (frames==1) printf("uvc-frame-captured-metadata-only %u %u %u %08x\n",
-                format.fmt.pix.width,format.fmt.pix.height,b.bytesused,hash);
+            int saved=save_camera_frames?save_valid_frame_at("/run/private",n,data,b.bytesused,b.flags,&frame_saved):0;
+            if (saved==1 || (!save_camera_frames && !metadata_reported && !(b.flags&V4L2_BUF_FLAG_ERROR))) {
+                printf("uvc-frame-captured-metadata-only %u %u %u %08x\n",
+                    format.fmt.pix.width,format.fmt.pix.height,b.bytesused,hash);
+                metadata_reported=1;
+            }
+            if(saved<0)puts("uvc-private-frame-save-failed");
+            if(saved==1)printf("uvc-private-frame-saved-video%u\n",n);
             if (query(fd,VIDIOC_QBUF,&b)) { errors++; break; }
         }
         printf("uvc-capture-summary %u frames %u errors %u ms\n",frames,errors,(unsigned)((seconds()-begin)*1000));
@@ -323,12 +455,20 @@ static void physical_targets(void) {
     size_t span=(size_t)f.line_length*v.yres; unsigned char *active=map+(size_t)f.line_length*v.yoffset,*saved=malloc(span);
     if(!saved){munmap(map,f.smem_len);close(fb);close(input);return;}
     memcpy(saved,active,span);
-    const int points[5][2]={{60,60},{419,60},{240,400},{60,739},{419,739}};
+    int points[5][2]={{60,60},{419,60},{240,400},{60,739},{419,739}};
+    const unsigned landscape[5][2]={{60,60},{739,60},{400,240},{60,419},{739,419}};
+    if(screen_interactive)for(unsigned n=0;n<5;n++) {
+        unsigned x=0,y=0;ui_map((int)landscape[n][0],(int)landscape[n][1],screen_clockwise,&x,&y);
+        points[n][0]=(int)x;points[n][1]=(int)y;
+    }
     unsigned passed=0; int x=-1,y=-1,down=0,slot=0,released=1,dropped=0;
     for(unsigned n=0;n<5;n++) {
-        target(active,&v,&f,points[n][0],points[n][1],n+1);
+        if(screen_interactive) {
+            ui_target(active,&v,&f,screen_clockwise,landscape[n][0],landscape[n][1],n+1);
+            __sync_synchronize();
+        } else target(active,&v,&f,points[n][0],points[n][1],n+1);
         printf("touch-target-ready %u %d %d\n",n+1,points[n][0],points[n][1]);
-        double deadline=seconds()+35; int hit=0;
+        double deadline=seconds()+(screen_interactive?8:35); int hit=0;
         while(seconds()<deadline) {
             struct pollfd p={.fd=input,.events=POLLIN}; if(poll(&p,1,100)<=0)continue;
             struct input_event events[64];ssize_t bytes=read(input,events,sizeof(events));
@@ -360,6 +500,22 @@ static void physical_targets(void) {
     puts("LCD-optical-output-requires-operator-confirmation");
 }
 int main(int argc,char **argv) {
+    if(argc==2 && (!strcmp(argv[1],"--splash") || !strcmp(argv[1],"--splash-ccw"))) {
+        if(screen_lock_at("/run/private/screen-draw.lock",0)<0)return 1;
+        screen_clockwise=!strcmp(argv[1],"--splash");return splash();
+    }
+    if(argc==2 && (!strcmp(argv[1],"--screen-test") || !strcmp(argv[1],"--screen-test-ccw"))) {
+        if(screen_lock_at("/run/private/screen-draw.lock",1)<0)return 1;
+        setvbuf(stdout,NULL,_IOLBF,0);screen_interactive=1;
+        screen_clockwise=!strcmp(argv[1],"--screen-test");
+        if(splash())return 1;
+        sleep(3);framebuffer();physical_targets();return 0;
+    }
+    if (argc==2 && !strcmp(argv[1],"--camera")) {
+        setvbuf(stdout,NULL,_IOLBF,0);save_camera_frames=1;camera(1);return 0;
+    }
+    if (argc==2 && !strcmp(argv[1],"--touch-info")) { touch();return 0; }
+    if (argc==2 && !strcmp(argv[1],"--display")) { framebuffer();return 0; }
     int operator=argc==2 && !strcmp(argv[1],"--operator");
     if(argc!=1 && !operator)return 2;
     setvbuf(stdout,NULL,_IOLBF,0);

@@ -4,6 +4,9 @@
 set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
+screen_status() {
+    [ ! -x /usr/sbin/k2-screen-status ] || /usr/sbin/k2-screen-status "$1" || :
+}
 [ "$(uname -r)" = 6.18.37-k2-unlocked-minimal ] || exit 1
 [ "$(id -u)" = 0 ] || exit 1
 [ "$#" = 1 ] || exit 64
@@ -30,10 +33,23 @@ done
 awk '$2=="/" && $3=="squashfs" && $4~/^ro(,|$)/ {ok=1} END {exit !ok}' /proc/mounts
 snapshot() {
     { printf '%s\n' '--- startup ---'; head -c 131072 /run/log/startup.log;
+      if [ -f /run/private/ssh-banner ]; then
+          printf '%s\n' '--- local SSH identification probe ---'; head -c 4096 /run/private/ssh-banner;
+      fi
+      if [ -f /run/log/hardware.log ]; then
+          printf '%s\n' '--- optional hardware checks ---'; head -c 65536 /run/log/hardware.log;
+      fi
       printf '%s\n' '--- kernel ---'; dmesg | head -c 524288;
     } >/run/private/trial-snapshot.log
 }
 case "${1:-}" in
+    --complete)
+        # The batch coordinator calls this after its last check, even on failure.
+        [ "$(cat /run/private/storage-ready)" = protected ] || exit 1
+        [ "$(cat /run/private/log-target)" = "$target" ] || exit 1
+        [ -f /run/private/return-worker.pid ] || exit 1
+        printf 'complete\n' >/run/private/checks-complete
+        ;;
     --start)
         [ ! -e /run/private/return-worker.pid ] || exit 1
         # Arm return before optional logging or networking can stall.
@@ -54,12 +70,15 @@ case "${1:-}" in
         else
             echo minimal-linux-deadline-reached >>/run/log/startup.log
         fi
+        rm -f /run/private/screen-test-active
+        screen_status saving
         echo minimal-linux-reboot-requested >>/run/log/startup.log
         if snapshot && timeout -k 2 15 /usr/sbin/k2-slotlog final </run/private/trial-snapshot.log; then
             echo minimal-linux-final-log-committed >/dev/console
         else
             echo minimal-linux-final-log-unavailable >/dev/console
         fi
+        screen_status returning
         /sbin/reboot -f
         echo minimal-linux-reboot-returned-power-cycle-required >/dev/console
         ;;

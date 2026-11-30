@@ -23,13 +23,17 @@ Start with the [kernel build guide](docs/development/kernel-build.md) and [hardw
 python3 -m unittest discover -s tests -v
 ```
 
-Host checks require Python 3.12+, a native C compiler, GNU patch and OpenSSL.
+Host checks require Python 3.12+, a native C compiler, GNU patch, OpenSSL,
+BusyBox and Pillow (`python3-pil`). SSH readiness checks open disposable
+loopback TCP sockets.
 Key-preparation checks use host `dropbearkey` or the executable named by
 `K2_TEST_DROPBEARKEY`. They report a skip when that tool is unavailable. CI
 installs `dropbear-bin` so they run there. A wrapper around the Alpine ARM key
 tool and qemu-arm can also exercise the packaged implementation. These are test
 dependencies, not additional firmware inputs. For the normal userspace build,
 read the [Alpine base guide](docs/development/alpine-base.md).
+Ethernet protocol checks use host BusyBox or the executable named by
+`K2_TEST_BUSYBOX`, which can wrap the diagnostic ARM BusyBox under qemu-arm.
 Kernel builds also require the documented ARM toolchain. Plan live printer
 validation separately and preserve the original boot path, identity,
 calibration and user data. Host or simulator success does not qualify hardware.

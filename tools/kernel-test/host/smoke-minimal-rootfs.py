@@ -189,7 +189,11 @@ fi
 [ ! -e /run/private/ssh-home ]
 mv /run/private/storage-ready.saved /run/private/storage-ready
 echo vm-ssh-storage-gate-refused
-/usr/sbin/k2-minimal-init --ssh
+if ! /usr/sbin/k2-minimal-init --ssh; then
+    echo vm-ssh-startup-failed
+    cat /run/log/startup.log /run/log/ssh.log /run/private/ssh-banner
+    poweroff -f
+fi
 for attempt in $(seq 1 60); do
     if [ "$attempt" = 10 ]; then cat /run/log/ssh.log; fi
     if [ -f /run/private/vm-ssh-verified ]; then
@@ -266,7 +270,15 @@ poweroff -f"""
                                 "grep -q ' /run tmpfs rw' /proc/mounts && "
                                 "grep -q ' /root tmpfs rw' /proc/mounts && "
                                 "! grep -q ' /overlay ' /proc/mounts && "
-                                "! grep -q ' /mnt/UDISK ' /proc/mounts && "
+                                "! grep -q ' /mnt/UDISK ' /proc/mounts && " +
+                                ("timeout -k 1 10 /usr/sbin/k2-hardware-check --local && "
+                                 "grep -q minimal-linux-hardware-checks-complete /run/log/hardware.log && "
+                                 "grep -q uvc-camera-not-enumerated /run/log/hardware.log && "
+                                 "grep -q framebuffer-unavailable /run/log/hardware.log && "
+                                 "grep -q physical-touch-capabilities-unavailable /run/log/hardware.log && "
+                                 "! grep -q uvc-private-frame-saved /run/log/hardware.log && "
+                                 "echo vm-peripheral-refusal-paths-passed >/dev/console && "
+                                 if rootfs.get('diagnostic_peripherals') is True else '') +
                                 "touch /run/private/vm-ssh-verified"],
                                 check=True, capture_output=True, timeout=5, env=ssh_env, start_new_session=True)
                         completed = guest.wait(timeout=90) == 0
@@ -284,6 +296,8 @@ poweroff -f"""
         if args.ssh:
             checks['ssh_refused_before_storage_protection'] = 'vm-ssh-storage-gate-refused' in console
             checks['password_ssh_and_rejected_password_and_key'] = 'vm-authenticated-ssh-passed' in console
+            if rootfs.get('diagnostic_peripherals') is True:
+                checks['peripheral_absence_reported_without_false_success'] = 'vm-peripheral-refusal-paths-passed' in console
         if trial_disk:
             disk, begin, end, before, slotlog = trial_disk
             checks['only_qualified_log_window_changed'] = digest_outside_log(disk, begin, end) == before

@@ -51,7 +51,7 @@ def guard(package, state, recovering=False, env_reference=None):
     require(env_hashes() == expected_env, 'Boot environment changed; retain recovery backups')
     hashes = transaction.inventory_hashes()
     # Hashing can take time on stock hardware; sample motion/heaters again last.
-    legacy.idle()
+    legacy.idle(package)
     return dict(normal_slot=layout['normal_slot'], serial_number=current['serial_number'],
                 layout_sha256=layout['layout_sha256'], payload_sha256=hashes)
 
@@ -280,7 +280,7 @@ def report(package, state, manual_recovery=False):
     sample = samples[-1]  # Transaction's final full-payload readback, not a new scan.
     original_env = transaction.load(state, 'control-env.json')
     require(env_hashes() == original_env, 'Boot environment changed after recovery; retain backups')
-    legacy.idle()
+    legacy.idle(package)
     proof = dict(sample, schema=1, purpose=PURPOSE, qualified=(state / 'pair-stage-verified.json').is_file() and not (state / 'control-error.json').exists(),
                  mac_address=current['network']['wlan0']['address'], boot_environment_sha256=original_env,
                  transaction_source_sha256=hashlib.sha256((package / 'pair_transaction.py').read_bytes()).hexdigest())

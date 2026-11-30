@@ -393,7 +393,8 @@ class PairedWorkflow(fixtures.PairFixture, unittest.TestCase):
 
     def test_heater_change_after_staging_prevents_boot_and_can_recover(self):
         self.begin()
-        def became_busy():
+        def became_busy(package):
+            self.assertEqual(package, self.package)
             if len(self.writes) >= 2:
                 raise ValueError('nonzero heater target')
         self.legacy.idle.side_effect = became_busy

@@ -10,6 +10,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Host runtime test dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends busybox dropbear-bin
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends busybox dropbear-bin python3-pil
       - name: Host regression tests
         run: python3 -m unittest discover -s tests -v

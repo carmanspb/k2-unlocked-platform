@@ -1,5 +1,6 @@
 """Exercise compiled framebuffer bounds and device-open restrictions without hardware."""
 import ctypes
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -25,6 +26,15 @@ int bounds(unsigned x, unsigned y, unsigned stride, unsigned size, unsigned offs
  return framebuffer_layout(&v,&f);
 }
 int open_path(const char *path) { return device(path,O_RDONLY); }
+int cursor_control(const char *path) { return stop_cursor_blink(path); }
+int draw_lock(const char *path) { return screen_lock_at(path,0); }
+const char *stage_label(const char *stage) { return ui_stage_text(stage); }
+int save_valid_test_frame(const char *path, const char *data, size_t size, int bad, int *saved) {
+ return save_valid_frame_at(path,0,data,size,bad?V4L2_BUF_FLAG_ERROR:0,saved);
+}
+int save_test_frame(const char *path, unsigned video, const char *data, size_t size) {
+ return save_frame_at(path,video,data,size);
+}
 ''')
         library = root / 'test.so'
         subprocess.run(['cc', '-shared', '-fPIC', '-O2', '-Wall', '-Wextra', '-Werror',
@@ -32,6 +42,12 @@ int open_path(const char *path) { return device(path,O_RDONLY); }
         cls.library = ctypes.CDLL(str(library))
         cls.library.bounds.argtypes = [ctypes.c_uint] * 6
         cls.library.open_path.argtypes = [ctypes.c_char_p]
+        cls.library.cursor_control.argtypes = [ctypes.c_char_p]
+        cls.library.draw_lock.argtypes = [ctypes.c_char_p]
+        cls.library.stage_label.argtypes = [ctypes.c_char_p]
+        cls.library.stage_label.restype = ctypes.c_char_p
+        cls.library.save_valid_test_frame.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
+        cls.library.save_test_frame.argtypes = [ctypes.c_char_p, ctypes.c_uint, ctypes.c_char_p, ctypes.c_size_t]
 
     @classmethod
     def tearDownClass(cls):
@@ -54,6 +70,90 @@ int open_path(const char *path) { return device(path,O_RDONLY); }
         for path in (b'/dev/null', b'/dev/ttyS0', b'/dev/ttyUSB0', b'/dev/mmcblk0p4'):
             with self.subTest(path=path):
                 self.assertEqual(self.library.open_path(path), -1)
+
+    def test_cursor_control_disables_blinking_and_rejects_links_or_missing_control(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            control = folder / 'cursor_blink'
+            control.write_text('1\n')
+            self.assertEqual(self.library.cursor_control(str(control).encode()), 0)
+            self.assertEqual(control.read_text(), '0\n')
+            control.write_text('1\n')
+            alias = folder / 'alias'
+            alias.symlink_to(control)
+            self.assertEqual(self.library.cursor_control(str(alias).encode()), -1)
+            self.assertEqual(control.read_text(), '1\n')
+            self.assertEqual(self.library.cursor_control(str(folder / 'missing').encode()), -1)
+            self.assertEqual(self.library.cursor_control(str(folder).encode()), -1)
+
+    def test_loading_updates_cannot_draw_while_target_sequence_holds_lock(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = str(Path(temporary) / 'screen.lock').encode()
+            first = self.library.draw_lock(path)
+            self.assertGreaterEqual(first, 0)
+            try:
+                self.assertEqual(self.library.draw_lock(path), -1)
+            finally:
+                os.close(first)
+            second = self.library.draw_lock(path)
+            self.assertGreaterEqual(second, 0)
+            os.close(second)
+
+    def test_loading_labels_describe_fixed_stages_without_elapsed_time(self):
+        labels = {b'wifi': b'Checking Wi-Fi', b'camera': b'Checking camera',
+                  b'saving': b'Saving results', b'returning': b'Returning to original firmware'}
+        for stage, label in labels.items():
+            self.assertEqual(self.library.stage_label(stage), label)
+        self.assertEqual(self.library.stage_label(b'arbitrary text'), b'Kernel compatibility test')
+
+    def test_first_valid_camera_frame_is_saved_after_initial_errors(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            saved = ctypes.c_int(0)
+            capture = lambda data, bad=0: self.library.save_valid_test_frame(
+                str(folder).encode(), data, len(data), bad, ctypes.byref(saved))
+            for _ in range(2):
+                self.assertEqual(capture(b'bad', 1), 0)
+                self.assertEqual(saved.value, 0)
+                self.assertFalse((folder / 'camera-video0.frame').exists())
+            self.assertEqual(capture(b'first-valid'), 1)
+            self.assertEqual(saved.value, 1)
+            self.assertEqual(capture(b'later-valid'), 0)
+            self.assertEqual((folder / 'camera-video0.frame').read_bytes(), b'first-valid')
+
+    def test_failed_frame_save_does_not_consume_the_valid_frame_opportunity(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary) / 'private'
+            saved = ctypes.c_int(0)
+            capture = lambda: self.library.save_valid_test_frame(
+                str(folder).encode(), b'valid', 5, 0, ctypes.byref(saved))
+            self.assertEqual(capture(), -1)
+            self.assertEqual(saved.value, 0)
+            folder.mkdir(mode=0o700)
+            self.assertEqual(capture(), 1)
+            self.assertEqual((folder / 'camera-video0.frame').read_bytes(), b'valid')
+
+    def test_frame_evidence_is_private_bounded_and_never_overwrites(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            save = lambda directory, number=0, size=3: self.library.save_test_frame(
+                str(directory).encode(), number, b'abc', size)
+            self.assertEqual(save(folder), 0)
+            frame = folder / 'camera-video0.frame'
+            self.assertEqual(frame.read_bytes(), b'abc')
+            self.assertEqual(frame.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(save(folder), -1)
+            victim = folder / 'unrelated'; victim.write_bytes(b'preserved')
+            (folder / 'camera-video1.frame').symlink_to(victim)
+            self.assertEqual(save(folder, 1), -1)
+            self.assertEqual(victim.read_bytes(), b'preserved')
+            self.assertEqual(save(folder, 16), -1)
+            self.assertEqual(save(folder, 2, 0), -1)
+            self.assertEqual(save(folder, 2, 8*1024*1024+1), -1)
+            alias = folder / 'alias'; alias.symlink_to(folder)
+            self.assertEqual(save(alias, 2), -1)
+            folder.chmod(0o755)
+            self.assertEqual(save(folder, 2), -1)
 
 
 class PeripheralTree(unittest.TestCase):

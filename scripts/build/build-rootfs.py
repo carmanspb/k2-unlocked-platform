@@ -58,7 +58,8 @@ BUSYBOX_FRAGMENT = 'rootfs/profiles/kernel-test/busybox.fragment'
 POST_BUILD = 'rootfs/hooks/post-build'
 LIBNL_HOOK = 'rootfs/hooks/libnl-no-rpath.py'
 DROPBEAR_OPTIONS = 'rootfs/configs/dropbear.localoptions.h'
-REQUIRED_APPLETS = {'CONFIG_BLOCKDEV=y', 'CONFIG_STAT=y', 'CONFIG_FEATURE_STAT_FORMAT=y', 'CONFIG_TIMEOUT=y'}
+REQUIRED_APPLETS = {'CONFIG_BLOCKDEV=y', 'CONFIG_STAT=y', 'CONFIG_FEATURE_STAT_FORMAT=y', 'CONFIG_TIMEOUT=y',
+                    'CONFIG_TELNET=y'}
 
 
 def check_busybox_fragment(text, profile='kernel-test'):
@@ -197,8 +198,8 @@ def build(args):
     options = {line.strip() for line in (ROOT / DROPBEAR_OPTIONS).read_text().splitlines()
                if line.strip() and not line.strip().startswith('/*')}
     if options != {'#define DROPBEAR_SVR_PASSWORD_AUTH 1', '#define DROPBEAR_SVR_PUBKEY_AUTH 0',
-                   '#define DROPBEAR_SK_KEYS 0', '#define DROPBEAR_SVR_MULTIUSER 0'}:
-        raise ValueError('Dropbear must use password authentication without public-key login')
+                   '#define DROPBEAR_SK_KEYS 0', '#define DROPBEAR_SVR_MULTIUSER 1'}:
+        raise ValueError('Dropbear must support the multiuser kernel with password authentication and no public-key login')
     output = args.output.resolve()
     rebuild_busybox = False
     rebuild_libnl = False
