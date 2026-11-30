@@ -145,7 +145,14 @@ def run(name, seconds):
         server = HTTPServer(('192.0.2.2', 18080), Handler)
         server.timeout = .5
         server.download_completed = server.upload_completed = False
-        print(json.dumps({'peer_ready': True, 'temporary_only': True}), flush=True)
+        carrier = False
+        for attempt in range(6):
+            carrier = 'LOWER_UP' in json.loads(ip('-j', 'link', 'show', 'dev', name))[0]['flags']
+            if carrier:
+                break
+            time.sleep(.5)
+        print(json.dumps({'peer_ready': True, 'temporary_only': True,
+                          'peer_link_carrier': carrier}), flush=True)
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
             server.handle_request()
