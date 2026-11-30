@@ -317,6 +317,8 @@ uses Dropbear on ports 22 and 2222 with password-only root login and no TCP
 forwarding. Startup checks a bounded loopback SSH identification before marking
 the server ready; a live process alone does not establish readiness. Physical
 network access and authentication still require a pinned-host-key client check.
+The restricted base configures `127.0.0.1/8` before declaring base readiness.
+The independent trial return worker is armed before that network setup.
 The private bounded logs include the trial's DHCP IPv4 address and the local
 SSH identification probe. They contain no Wi-Fi password or SSH password and
 are excluded from the concise issue ZIP.

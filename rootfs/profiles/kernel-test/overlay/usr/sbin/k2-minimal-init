@@ -50,6 +50,11 @@ if [ "${1:-}" = --ssh ]; then
     daemon=$!
     sleep 1
     kill -0 "$daemon"
+    awk '$4=="0A" {
+        split($2, address, ":")
+        if (address[2]=="0016") print "minimal-linux-ssh-listener-22"
+        if (address[2]=="08AE") print "minimal-linux-ssh-listener-2222"
+    }' /proc/net/tcp /proc/net/tcp6 >>/run/log/startup.log 2>/dev/null || :
     if ssh_banner_ready; then
         printf 'minimal-linux-ssh-loopback-qualified\n' >>/run/log/startup.log
     else
@@ -88,6 +93,8 @@ for node in /dev/mmcblk0 /dev/mmcblk0p* /dev/vda /dev/vda[0-9]*; do
     [ "$(blockdev --getro "$node")" = 1 ] || exit 1
 done
 printf 'protected\n' >/run/private/storage-ready
+ifconfig lo 127.0.0.1 netmask 255.0.0.0 up
+printf 'minimal-linux-loopback-ready\n' >>/run/log/startup.log
 printf 'minimal-linux-base-ready\n' >>/run/log/startup.log
 if [ -f /etc/k2-unlocked/private/network-profile ] && [ -x /usr/sbin/k2-minimal-network ]; then
     timeout -k 2 70 /usr/sbin/k2-minimal-network >/dev/null 2>&1 &
