@@ -66,8 +66,9 @@ connectivity can be tested against a controlled VM network. Clock synchronizatio
 requires a reachable configured time source; inspect chrony's status separately
 from whether its process is running.
 
-Normal runtime requires writable lease, resolver, socket and log locations.
-The distribution owns their filesystem backing. A read-only base image alone
+OpenRC provides RAM-backed `/run`; the base fstab also mounts `/tmp` and `/var/log`
+in RAM. Normal runtime still requires a writable resolver/system layer, which
+the distribution owns. A read-only base image alone
 does not provide persistent package installation: apk requires a writable system
 layer owned by Unlocked, separate from the stock overlay. Qualify that integration
 without modifying stock/shared configuration.

@@ -126,6 +126,10 @@ def configure(target, world=None):
                 raise ValueError('Required packaged OpenRC service missing: ' + service)
             (folder / service).symlink_to('/etc/init.d/' + service)
     (target / 'etc/hostname').write_text('k2-unlocked\n')
+    (target / 'etc/fstab').write_text(
+        '# Runtime RAM mounts only; distribution activation owns persistent storage.\n'
+        'tmpfs /tmp tmpfs rw,nosuid,nodev,mode=1777,size=32m 0 0\n'
+        'tmpfs /var/log tmpfs rw,nosuid,nodev,noexec,mode=0755,size=8m 0 0\n')
     (target / 'etc/network/interfaces').write_text('auto lo\niface lo inet loopback\n')
     (target / 'etc/k2-platform').mkdir(exist_ok=True)
     (target / 'etc/k2-platform/image-profile').write_text('system\n')

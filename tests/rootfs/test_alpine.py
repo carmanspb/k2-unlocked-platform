@@ -104,6 +104,10 @@ class AlpineBuild(unittest.TestCase):
             self.assertTrue((target / 'etc/runlevels/sysinit/mdev').is_symlink())
             self.assertEqual((target / 'etc/apk/world').read_text(), 'dropbear\nopenrc\n')
             self.assertFalse((target / 'var/log/apk.log').exists())
+            mounts = [line.split() for line in (target / 'etc/fstab').read_text().splitlines() if not line.startswith('#')]
+            self.assertEqual([(row[0], row[1], row[2]) for row in mounts],
+                             [('tmpfs', '/tmp', 'tmpfs'), ('tmpfs', '/var/log', 'tmpfs')])
+            self.assertIn('mode=1777', mounts[0][3])
 
     def test_export_normalizes_host_identity_and_times_and_preserves_links(self):
         with tempfile.TemporaryDirectory() as temporary:

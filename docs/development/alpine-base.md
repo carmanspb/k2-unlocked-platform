@@ -21,6 +21,12 @@ PRoot requires ptrace permission. It provides unprivileged filesystem translatio
 not a security boundary for untrusted package scripts. Only use reviewed, pinned
 inputs. QEMU user-mode tests use the host kernel and do not qualify the K2 kernel.
 
+The [kernel-test build](minimal-linux.md#build) supplies a checksum-pinned Bootlin
+musl toolchain. Its `work/rootfs-build/build/host/bin/arm-linux-gcc` can be passed
+to `--cc`; only the compiler is shared, not the diagnostic filesystem or startup.
+Alternatively, provide a pinned ARM Linux musl toolchain on the host. The manifest
+records its target, version and compiler-driver hash.
+
 From the repository root:
 
 ```sh
@@ -42,6 +48,10 @@ The package set includes Dropbear, ifupdown-ng, wpa_supplicant, wireless-regdb,
 chrony, CA certificates, administration tools and standard OpenRC services.
 It excludes a distribution kernel, sudo, application stacks and BusyBox's setuid
 helper. The custom K2 kernel is built separately.
+
+OpenRC mounts `/run` in RAM. The profile's fstab supplies bounded tmpfs mounts
+for `/tmp` and `/var/log`, so temporary files and runtime logs do not survive a
+reboot or write continuously to flash. It contains no factory-device mounts.
 
 Root is the only interactive account. Packaged system accounts remain available
 with login disabled. Generic images have locked passwords, no SSH host keys and
