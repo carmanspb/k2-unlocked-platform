@@ -212,6 +212,22 @@ def configure(target, world=None):
                 raise ValueError('Required packaged OpenRC service missing: ' + service)
             (folder / service).symlink_to('/etc/init.d/' + service)
     (target / 'etc/hostname').write_text('k2-unlocked\n')
+    (target / 'etc/motd').write_text(
+        '\n\x1b[1;36mK2 Unlocked\x1b[0m\n\n'
+        '\x1b[36m'
+        '    +-----------------+\n'
+        '    |  O   O   O   O  |  CFS\n'
+        '    +-----------------+\n'
+        '  +---------------------+\n'
+        '  | +-----------------+ |\n'
+        '  | |--------+--------| |\n'
+        '  | |        v        | |  K2 Plus\n'
+        '  | |    =========    | |\n'
+        '  | +-----------------+ |\n'
+        '  +---------------------+\x1b[0m\n\n'
+        'Guides: [link coming soon]\n\n',
+        encoding='ascii',
+    )
     (target / 'etc/fstab').write_text(
         '# Runtime RAM mounts only; distribution activation owns persistent storage.\n'
         'tmpfs /tmp tmpfs rw,nosuid,nodev,mode=1777,size=32m 0 0\n'
