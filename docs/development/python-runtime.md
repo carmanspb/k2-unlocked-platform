@@ -21,8 +21,9 @@ repository.
 
 The application contract uses separate environments under
 `/opt/k2-platform/python/klipper` and `/opt/k2-platform/python/moonraker`.
-Cartographer loads into Klipper's environment because its plugin runs within
-Klippy. The touchscreen backend uses `/usr/bin/python3`.
+Both environments use the APK-provided modules and install their own locked
+wheel versions locally. Cartographer runs inside Klipper's environment. The
+touchscreen backend uses `/usr/bin/python3`.
 
 Native wheels and compiled Klipper helpers must match CPython, ARMv7 and musl.
 Prepare both before image assembly. The build environment holds pip and the
@@ -34,12 +35,15 @@ actions. Moonraker owns the backend that invokes that helper and reports results
 through its API. For disposable prerequisite checks, set `[machine]` to
 `provider: none` and leave application service control disabled.
 
-| Component | Required qualification |
+| Component | Runtime contract |
 | --- | --- |
 | Klipper | greenlet/CFFI and native helper loading; macro/Jinja behavior; selected webhooks serializer. |
 | Moonraker | Its declared Python/dependency range, native extensions and selected service provider. |
 | Cartographer | Matching private plugin wheel, NumPy, typing extensions and selected SciPy features. Qualify native CDC ACM for the Alpine image. |
-| Touchscreen | Backend imports, policy tests and API behavior. Its C display binary is a separate artifact. |
+| Touchscreen | Standard-library Python, timezone data, framebuffer and input devices. |
+| Camera | V4L2 device support, the selected crypto backend and FFmpeg for JPEG snapshots. |
+| Creality Bridge | CA certificates for outbound TLS. The ARMv7 Go build has CGO disabled. |
+| Fluidd and Mainsail | nginx for static assets and HTTP and WebSocket proxying. Node and package managers stay on the build host. |
 
 Use each component's pinned dependencies and tests. A declared minimum Python
 version, a successful dependency resolution or the presence of a wheel alone

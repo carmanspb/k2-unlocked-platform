@@ -23,7 +23,8 @@ class AlpineBuild(unittest.TestCase):
                          'ifupdown-ng', 'wpa_supplicant', 'chrony', 'nano',
                          'zip', 'unzip', 'ca-certificates', 'python3', 'nginx', 'nginx-openrc',
                          'libsodium', 'tzdata', 'libjpeg-turbo', 'openblas', 'libgfortran',
-                         'py3-numpy', 'py3-scipy', 'py3-typing-extensions'} <= names)
+                         'py3-numpy', 'py3-scipy', 'py3-typing-extensions', 'py3-pillow',
+                         'py3-tornado', 'py3-yaml', 'py3-zeroconf', 'ffmpeg', 'wireless-tools'} <= names)
         self.assertFalse({'sudo', 'busybox-suid', 'klipper', 'moonraker', 'systemd'} & names)
 
     def test_python_runtime_must_match_locked_version_architecture_and_normal_gil(self):
@@ -141,6 +142,27 @@ class AlpineBuild(unittest.TestCase):
                 for item in archive:
                     self.assertEqual((item.uid, item.gid, item.mtime, item.uname, item.gname), (0, 0, 0, '', ''))
                 self.assertEqual(archive.getmember('link').linkname, '/file')
+
+    def test_export_omits_build_inputs_and_normalizes_venv_permissions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / 'target'
+            database = target / 'lib/apk/db/installed'
+            database.parent.mkdir(parents=True)
+            database.touch()
+            venv = target / 'opt/k2-platform/python/klipper'
+            venv.mkdir(parents=True)
+            config = venv / 'pyvenv.cfg'
+            config.write_text('include-system-site-packages = true\n')
+            config.chmod(0o664)
+            for name in ('ffi.h', 'compile.c', 'cache.pyc'):
+                (venv / name).touch()
+            archive = root / 'rootfs.tar'
+            build.export_tar(target, archive, omit=build.development_headers(target) + build.venv_build_files(target))
+            with tarfile.open(archive) as tar:
+                entry = tar.getmember(config.relative_to(target).as_posix())
+                self.assertEqual((entry.uid, entry.gid, entry.mode), (0, 0, 0o644))
+                self.assertFalse(any(path.endswith(('ffi.h', 'compile.c', 'cache.pyc')) for path in tar.getnames()))
 
     def test_export_preserves_packaged_service_ownership_without_host_ids(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -50,8 +50,10 @@ The package set includes Dropbear, ifupdown-ng, wpa_supplicant, wireless-regdb,
 chrony, CA certificates, Python, timezone data and administration tools with
 standard OpenRC services. It includes nginx at `/usr/sbin/nginx` and runtime
 libraries for sodium, JPEG and OpenBLAS under `/usr/lib`. Alpine supplies NumPy,
-SciPy and typing extensions under the system Python site-packages directory. The
-export omits the scientific packages’ build headers. The generic runlevels
+SciPy, typing extensions, Pillow, Tornado, PyYAML and Zeroconf under the system
+Python site-packages directory. The export omits compiler headers from those
+packages and build files from the virtual environments. Camera snapshots use `/usr/bin/ffmpeg`. Wi-Fi status can use
+`/usr/sbin/iwgetid`. The generic runlevels
 leave nginx disabled. Distribution assembly supplies the Fluidd and Mainsail
 assets, nginx configuration and proxy routes.
 See the [Python runtime contract](python-runtime.md) for application ABI checks.
@@ -91,3 +93,28 @@ Also execute representative ARM commands and packaged service checks against the
 assembled tree, compare repeat builds, and qualify boot, writable runtime paths,
 network configuration, persistent SSH identity and shutdown in a full VM before
 hardware trials. Host/unit checks alone do not prove those behaviors.
+
+## Python dependency environments
+
+Build the APK-only system first. Keep the PyPI inputs and separate build APKs
+named in `python-inputs.lock.json` and `python-build-apks.lock.json` in local
+caches. The wheel builder copies the generic system target into a disposable
+tree, verifies the cached sources and installs the compiler there.
+
+```sh
+python3 scripts/build/build-component-wheels.py \
+  --base-target work/alpine-system/target \
+  --apk-cache work/python-build-apks --python-cache work/python-inputs \
+  --output work/python-build --proot /usr/bin/proot --qemu /usr/bin/qemu-arm
+```
+
+Use `--cross-cc` with the pinned ARM musl toolchain to cross-build CFFI and
+streaming-form-data on a host with Python 3.14, pip and setuptools 78.1.1.
+The other source wheels still build in the disposable Alpine tree.
+
+Pass `--wheelhouse work/python-build/wheels` to `build-alpine.py` with a new
+output directory. The builder checks dependency versions and imports in each
+target virtual environment before exporting. The manifest records the lock and
+wheel hashes. Omitting `--wheelhouse` yields the APK-only build used to bootstrap
+the disposable wheel builder. Compare independent wheel builds before reporting
+bit-for-bit reproducibility.

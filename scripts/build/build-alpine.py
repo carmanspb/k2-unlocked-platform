@@ -14,6 +14,8 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCK = ROOT / 'rootfs/profiles/system/alpine.lock.json'
+PYTHON_LOCK = ROOT / 'rootfs/profiles/system/python-inputs.lock.json'
+RUNTIME_PREFIX = 'opt/k2-platform'
 PYTHON_PROBE = '''import ctypes,hashlib,io,json,sqlite3,ssl,struct,sys,sysconfig,threading,venv,zipfile
 from zoneinfo import ZoneInfo
 libraries = ('libgfortran.so.5', 'libjpeg.so.8', 'libopenblas.so.3', 'libsodium.so.26')
@@ -22,8 +24,14 @@ for library in libraries:
 ZoneInfo('America/Detroit')
 import numpy
 from scipy.linalg import norm
+from PIL import Image
+import tornado.web, yaml, zeroconf
 from typing_extensions import TypeIs
 assert norm(numpy.asarray([3.0, 4.0], dtype=numpy.float64)) == 5.0
+image=io.BytesIO()
+Image.new('RGB',(1,1)).save(image,format='JPEG')
+assert Image.open(image).size == (1,1)
+assert yaml.safe_load('enabled: true') == {'enabled': True}
 data=io.BytesIO()
 with zipfile.ZipFile(data,'w',compression=zipfile.ZIP_DEFLATED) as archive:
     item=zipfile.ZipInfo('probe',(1980,1,1,0,0,0))
@@ -44,12 +52,13 @@ print(json.dumps({'version':'.'.join(map(str,sys.version_info[:3])),
                   'gil_disabled':sysconfig.get_config_var('Py_GIL_DISABLED'),
                   'openssl':ssl.OPENSSL_VERSION,'zip_sqlite_threads_tls_checked':True,
                   'native_libraries_checked':libraries,'tzdata_checked':True,
-                  'scientific_stack_checked':True}))
+                  'scientific_stack_checked':True,'moonraker_apks_checked':True}))
 '''
 
 
 def source_inputs():
-    paths = [Path(__file__).resolve(), LOCK,
+    paths = [Path(__file__).resolve(), Path(__file__).with_name('runtime_python.py'), LOCK, PYTHON_LOCK,
+             PYTHON_LOCK.with_name('python-build-apks.lock.json'),
              ROOT / 'rootfs/profiles/system/native/state-check.c',
              ROOT / 'services/platform/ssh-prepare', ROOT / 'services/platform/storage-prepare',
              *sorted((ROOT / 'services/openrc').glob('*'))]
@@ -126,11 +135,13 @@ def extract_base(archive, target):
         source.extractall(target, filter=tarfile.tar_filter)
 
 
-def guest_command(proot, qemu, target, cache, argv):
+def guest_command(proot, qemu, target, cache, argv, extra_binds=()):
     # No host network configuration, sysfs, block devices or printer paths are bound.
     return [str(proot), '-0', '-r', str(target), '-q', str(qemu),
             '-b', '/dev/null', '-b', '/dev/urandom', '-b', '/dev/random',
-            '-b', str(cache) + ':/packages', '-w', '/', *argv]
+            '-b', str(cache) + ':/packages',
+            *(part for directory, mount in extra_binds for part in ('-b', str(directory) + ':' + mount)),
+            '-w', '/', *argv]
 
 
 def finish_base_bootstrap(proot, qemu, target, cache, packages, env):
@@ -263,6 +274,7 @@ def validate_target(target, expected):
                 'usr/sbin/chronyd', 'sbin/ifup', 'sbin/wpa_supplicant',
                 'sbin/modprobe', 'bin/findmnt', 'usr/bin/nano', 'usr/bin/curl', 'usr/bin/zip',
                 'usr/bin/unzip', 'usr/bin/less', 'usr/bin/wget', 'usr/sbin/nginx',
+                'usr/bin/ffmpeg', 'usr/sbin/iwgetid',
                 'etc/ssl/certs/ca-certificates.crt')
     for name in required:
         path = target / name
@@ -318,12 +330,32 @@ def package_ownership(target):
     return owners
 
 
-def export_tar(target, destination):
+def development_headers(target):
+    paths = (target / 'usr/include', target / 'usr/lib', target / 'opt/k2-platform/python')
+    return sorted(path.relative_to(target).as_posix() for directory in paths
+                  for path in directory.rglob('*')
+                  if path.is_file() and path.suffix in {'.h', '.hpp', '.pxd'})
+
+
+def venv_build_files(target):
+    prefix = target / RUNTIME_PREFIX / 'python'
+    suffixes = {'.a', '.asm', '.c', '.cpp', '.obj', '.pyc'}
+    return sorted(path.relative_to(target).as_posix() for path in prefix.rglob('*')
+                  if path.is_file() and (path.suffix in suffixes or path.name == 'cffi-gen-src'))
+
+
+def export_tar(target, destination, omit=()):
     # Preserve packaged target IDs, never the build host's ownership. PRoot's
     # fake-root view cannot be used to stat target IDs from the host filesystem.
     owners = package_ownership(target)
+    omitted = set(omit)
+
     def normalized(info):
+        if info.name in omitted:
+            return None
         info.uid, info.gid = owners.get(info.name, (0, 0))
+        if not info.issym() and (info.name == RUNTIME_PREFIX or info.name.startswith(RUNTIME_PREFIX + '/')):
+            info.mode &= ~0o022
         info.uname = info.gname = ''
         info.mtime = 0
         info.pax_headers = {}
@@ -366,36 +398,51 @@ def build(args):
     configure(target, base_world | set(lock['requested']))
     compiler = install_helpers(target, args.cc)
     validate_target(target, expected_packages)
-    python_version = next(item['version'].split('-r')[0] for item in lock['packages'] if item['name'] == 'python3')
-    # The Alpine scientific packages bundle headers with their runtime modules.
-    # The APK inventory still records the signed packages these files came from.
-    site_packages = target / 'usr/lib' / ('python' + python_version.rsplit('.', 1)[0]) / 'site-packages'
-    removed_headers = sorted(
-        path for package in ('numpy', 'scipy')
-        for path in (site_packages / package).rglob('*')
-        if path.is_file() and path.suffix in {'.h', '.hpp', '.pxd'}
-    )
-    for path in removed_headers:
-        path.unlink()
     runtime = json.loads(subprocess.check_output(
         guest_command(proot, qemu, target, cache, ['/usr/bin/python3', '-B', '-c', PYTHON_PROBE]),
         env=env, text=True, timeout=60))
     check_python_runtime(runtime, lock)
+    runtime_dependencies = None
+    if args.wheelhouse is not None:
+        import runtime_python
+
+        def runtime_command(staging, argv):
+            return guest_command(proot, qemu, target, cache, argv,
+                                 extra_binds=((staging, '/python-install'),))
+
+        runtime_dependencies = runtime_python.install(
+            PYTHON_LOCK, args.wheelhouse.resolve(), output / 'python-install',
+            runtime_command, env, digest)
     subprocess.run(guest_command(proot, qemu, target, cache, ['/usr/sbin/nginx', '-v']),
                    env=env, check=True, timeout=30)
+    ffmpeg = ['/usr/bin/ffmpeg', '-hide_banner']
+    decoders = subprocess.check_output(guest_command(proot, qemu, target, cache, [*ffmpeg, '-decoders']),
+                                       env=env, text=True, timeout=60)
+    if not re.search(r'^\s*V\S*\s+h264\s', decoders, re.MULTILINE):
+        raise ValueError('FFmpeg lacks the camera snapshot H.264 decoder')
+    jpeg = subprocess.check_output(guest_command(proot, qemu, target, cache, [
+        *ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'color=s=16x16',
+        '-frames:v', '1', '-threads', '1', '-c:v', 'mjpeg', '-f', 'image2pipe', '-']),
+        env=env, timeout=60)
+    if not (jpeg.startswith(b'\xff\xd8') and jpeg.endswith(b'\xff\xd9')):
+        raise ValueError('FFmpeg did not produce a JPEG snapshot')
     if source_inputs() != inputs:
         raise ValueError('Platform sources changed during the build')
     artifacts = output / 'artifacts'
     artifacts.mkdir()
     archive = artifacts / 'rootfs.tar'
-    export_tar(target, archive)
+    # Preserve headers in the build tree for the disposable wheel builder only.
+    removed_headers = development_headers(target)
+    removed_build_files = venv_build_files(target)
+    export_tar(target, archive, omit=removed_headers + removed_build_files)
     manifest = dict(schema=1, profile='k2-base-system', build_profile='system',
                     distribution='alpine', distribution_version=lock['version'], arch=lock['arch'],
                     package_lock_sha256=digest(args.lock), installable=False, hardware_qualified=False,
                     inputs=inputs,
                     compiler=compiler,
-                    python=runtime,
-                    removed_development_headers=[path.relative_to(target).as_posix() for path in removed_headers],
+                    python=runtime, component_python=runtime_dependencies,
+                    removed_development_headers=removed_headers,
+                    removed_venv_build_files=removed_build_files,
                     packages=expected_packages,
                     contains_credentials=False, contains_printer_identity=False,
                     artifacts={'rootfs.tar': {'sha256': digest(archive), 'bytes': archive.stat().st_size}},
@@ -412,6 +459,8 @@ def main():
     parser.add_argument('--proot', type=Path, required=True)
     parser.add_argument('--qemu', type=Path, required=True)
     parser.add_argument('--cc', default='arm-linux-musleabihf-gcc', help='ARM musl cross compiler for the storage checker')
+    parser.add_argument('--wheelhouse', type=Path,
+                        help='Install component dependency environments from a local ARM wheelhouse')
     parser.add_argument('--fetch', action='store_true', help='Download missing checksum-pinned inputs')
     args = parser.parse_args()
     try:
