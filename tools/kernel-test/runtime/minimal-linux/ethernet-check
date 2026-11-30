@@ -36,6 +36,10 @@ default_before=$(route -n | awk '$1=="0.0.0.0" {print $2,$8}')
 resolver_before=$(sha256sum /tmp/resolv.conf | awk '{print $1}')
 log=/run/log/hardware.log
 passed=no
+upload_payload() {
+    # BusyBox wget treats POST files as C strings: embedded NULs are truncated.
+    head -c 65536 /dev/zero | tr '\000' X >/run/private/ethernet-upload
+}
 restore() {
     result=$?
     trap - EXIT HUP INT TERM
@@ -72,13 +76,15 @@ done
 printf 'minimal-linux-ethernet-stock-mac-qualified\n' >>"$log"
 rx=$(cat /sys/class/net/eth0/statistics/rx_bytes)
 tx=$(cat /sys/class/net/eth0/statistics/tx_bytes)
-timeout -k 1 5 sh -c 'ulimit -f 256; exec wget -T 3 -O /run/private/ethernet-download http://192.0.2.2:18080/probe.bin' \
+timeout -k 1 5 sh -c 'ulimit -f 256; exec wget -Y off -T 3 -O /run/private/ethernet-download http://192.0.2.2:18080/probe.bin' \
     >/run/private/ethernet-download.log 2>&1
 [ "$(sha256sum /run/private/ethernet-download | awk '{print $1}')" = 7daca2095d0438260fa849183dfc67faa459fdf4936e1bc91eec6b281b27e4c2 ]
-dd if=/dev/zero of=/run/private/ethernet-upload bs=1024 count=64 2>/dev/null
-timeout -k 1 5 sh -c 'ulimit -f 256; exec wget -T 3 --post-file=/run/private/ethernet-upload -O /run/private/ethernet-response http://192.0.2.2:18080/upload' \
+printf 'minimal-linux-ethernet-download-passed\n' >>"$log"
+upload_payload
+timeout -k 1 5 sh -c 'ulimit -f 256; exec wget -Y off -T 3 --post-file=/run/private/ethernet-upload -O /run/private/ethernet-response http://192.0.2.2:18080/upload' \
     >/run/private/ethernet-upload.log 2>&1
-[ "$(cat /run/private/ethernet-response)" = sha256=de2f256064a0af797747c2b97505dc0b9f3df0de4f489eac731c23ae9ca9cc31 ]
+[ "$(cat /run/private/ethernet-response)" = sha256=d2d5af5c0316f5c2b119635386239edc87abce035f851c3f6ee127e6c3cbf435 ]
+printf 'minimal-linux-ethernet-upload-passed\n' >>"$log"
 [ "$(( $(cat /sys/class/net/eth0/statistics/rx_bytes) - rx ))" -ge 65536 ]
 [ "$(( $(cat /sys/class/net/eth0/statistics/tx_bytes) - tx ))" -ge 65536 ]
 passed=yes

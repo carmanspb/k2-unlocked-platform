@@ -2,9 +2,13 @@
 from http.client import HTTPConnection
 import importlib.util
 import json
+import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import threading
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -39,10 +43,38 @@ class EthernetPeer(unittest.TestCase):
         self.assertEqual(result, (200, peer.PAYLOAD))
         self.assertTrue(downloaded)
         self.assertFalse(uploaded)
-        result, downloaded, uploaded = self.request('POST', '/upload', bytes(65536))
+        result, downloaded, uploaded = self.request('POST', '/upload', peer.UPLOAD)
         self.assertEqual(result, (200, ('sha256=' + peer.UPLOAD_SHA256 + '\n').encode()))
         self.assertTrue(uploaded)
         self.assertFalse(downloaded)
+
+    def test_trial_payload_survives_real_busybox_post_file(self):
+        busybox = os.environ.get('K2_TEST_BUSYBOX') or shutil.which('busybox')
+        self.assertIsNotNone(busybox, 'Install the documented BusyBox test dependency')
+        source = (ROOT / 'tools/kernel-test/runtime/minimal-linux/ethernet-check').read_text()
+        function = re.search(r'(?ms)^upload_payload\(\) \{.*?^\}', source).group()
+        with tempfile.TemporaryDirectory() as temporary:
+            payload = Path(temporary) / 'payload'
+            function = function.replace('/run/private/ethernet-upload', str(payload))
+            subprocess.run(['/bin/sh', '-c', function + '\nupload_payload'], check=True)
+            self.assertEqual(payload.read_bytes(), peer.UPLOAD)
+            server = peer.HTTPServer(('127.0.0.1', 0), peer.Handler)
+            server.upload_completed = server.download_completed = False
+            server.timeout = 4
+            worker = threading.Thread(target=server.handle_request)
+            worker.start()
+            try:
+                result = subprocess.run([busybox, 'wget', '-Y', 'off', '-T', '3', '--post-file=' + str(payload),
+                                         '-O', '-', 'http://127.0.0.1:' + str(server.server_port) + '/upload'],
+                                        capture_output=True, timeout=5,
+                                        env=dict(os.environ, http_proxy='http://127.0.0.1:9'))
+                worker.join(5)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                self.assertEqual(result.stdout.decode().strip(), 'sha256=' + peer.UPLOAD_SHA256)
+                self.assertTrue(server.upload_completed)
+            finally:
+                server.server_close()
         for data in (b'short', bytes([1])*65536):
             result, _, uploaded = self.request('POST', '/upload', data)
             self.assertEqual(result[0], 400)

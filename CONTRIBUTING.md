@@ -31,6 +31,8 @@ installs `dropbear-bin` so they run there. A wrapper around the Alpine ARM key
 tool and qemu-arm can also exercise the packaged implementation. These are test
 dependencies, not additional firmware inputs. For the normal userspace build,
 read the [Alpine base guide](docs/development/alpine-base.md).
+Ethernet protocol checks use host BusyBox or the executable named by
+`K2_TEST_BUSYBOX`, which can wrap the diagnostic ARM BusyBox under qemu-arm.
 Kernel builds also require the documented ARM toolchain. Plan live printer
 validation separately and preserve the original boot path, identity,
 calibration and user data. Host or simulator success does not qualify hardware.

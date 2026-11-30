@@ -31,7 +31,7 @@ case "$1" in
         timeout -k 1 5 nslookup example.com >/run/private/dns-check.log 2>&1
         printf 'minimal-linux-dns-query-passed\n' >>"$log"
         # Public, credential-free HTTP reachability, not TLS qualification.
-        timeout -k 1 7 sh -c 'ulimit -f 128; exec wget -T 5 -O /run/private/internet-check.html http://example.com/' \
+        timeout -k 1 7 sh -c 'ulimit -f 128; exec wget -Y off -T 5 -O /run/private/internet-check.html http://example.com/' \
             >/run/private/internet-check.log 2>&1
         grep -q 'Example Domain' /run/private/internet-check.html
         printf 'minimal-linux-internet-http-passed\n' >>"$log"

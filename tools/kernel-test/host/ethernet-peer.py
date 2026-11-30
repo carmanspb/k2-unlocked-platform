@@ -19,7 +19,8 @@ import subprocess
 import time
 
 PAYLOAD = bytes(range(256)) * 256
-UPLOAD_SHA256 = hashlib.sha256(bytes(65536)).hexdigest()
+UPLOAD = b'X' * 65536
+UPLOAD_SHA256 = hashlib.sha256(UPLOAD).hexdigest()
 NETWORK = ipaddress.ip_network('192.0.2.0/30')
 
 
@@ -146,7 +147,7 @@ def run(name, seconds):
         server.timeout = .5
         server.download_completed = server.upload_completed = False
         carrier = False
-        for attempt in range(6):
+        for attempt in range(20):
             carrier = 'LOWER_UP' in json.loads(ip('-j', 'link', 'show', 'dev', name))[0]['flags']
             if carrier:
                 break

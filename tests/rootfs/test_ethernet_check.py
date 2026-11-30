@@ -38,7 +38,7 @@ else:
         self.python_tool('wget', '''
 a=sys.argv[1:]; target=Path(a[a.index('-O')+1])
 if any(x.startswith('--post-file=') for x in a):
- target.write_text('sha256=de2f256064a0af797747c2b97505dc0b9f3df0de4f489eac731c23ae9ca9cc31\\n')
+ target.write_text('sha256=d2d5af5c0316f5c2b119635386239edc87abce035f851c3f6ee127e6c3cbf435\\n')
 else:target.write_bytes(bytes(range(256))*256)
 for name in ['rx_bytes','tx_bytes']:
  p=folder/'net/statistics'/name;p.write_text(str(int(p.read_text())+65536))
