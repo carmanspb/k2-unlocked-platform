@@ -212,32 +212,35 @@ def configure(target, world=None):
                 raise ValueError('Required packaged OpenRC service missing: ' + service)
             (folder / service).symlink_to('/etc/init.d/' + service)
     (target / 'etc/hostname').write_text('k2-unlocked\n')
+    title = (
+        '██   ██ ██████          ██    ██ ███    ██ ██       ██████   ██████ ██   ██ ███████ ██████',
+        '██  ██       ██         ██    ██ ████   ██ ██      ██    ██ ██      ██  ██  ██      ██   ██',
+        '█████    █████          ██    ██ ██ ██  ██ ██      ██    ██ ██      █████   █████   ██   ██',
+        '██  ██  ██              ██    ██ ██  ██ ██ ██      ██    ██ ██      ██  ██  ██      ██   ██',
+        '██   ██ ███████          ██████  ██   ████ ███████  ██████   ██████ ██   ██ ███████ ██████',
+    )
+    width = max(map(len, title))
+    slogan = 'Fully open • Tuned for Efficiency • Community driven'
+    guides = 'Guides: [link coming soon]'
     (target / 'etc/motd').write_text(
-        '\n\x1b[1;36mK2 Unlocked\x1b[0m\n\n'
-        '\x1b[36m'
-        '    +-----------------+\n'
-        '    |  O   O   O   O  |  CFS\n'
-        '    +-----------------+\n'
-        '  +---------------------+\n'
-        '  | +-----------------+ |\n'
-        '  | |--------+--------| |\n'
-        '  | |        v        | |  K2 Plus\n'
-        '  | |    =========    | |\n'
-        '  | +-----------------+ |\n'
-        '  +---------------------+\x1b[0m\n\n',
-        encoding='ascii',
+        '\n\x1b[1;36m' + '\n'.join(title) + '\x1b[0m\n\n'
+        + ' ' * ((width - len(slogan)) // 2) + '\x1b[1;97m' + slogan + '\x1b[0m\n\n',
+        encoding='utf-8',
     )
     profile = target / 'etc/profile.d'
     profile.mkdir(exist_ok=True)
     (profile / '50-k2-login.sh').write_text(
         'case $- in\n'
-        '    *i*)\n'
-        '        printf "Based on Alpine Linux %s\\nLinux kernel %s\\n\\n" \\\n'
-        '            "$(cat /etc/alpine-release)" "$(uname -r)"\n'
-        '        printf "%s\\n\\n" "Guides: [link coming soon]"\n'
-        '        ;;\n'
+        '    *i*) (\n'
+        '        alpine="Based on Alpine Linux $(cat /etc/alpine-release)"\n'
+        '        kernel="Linux kernel $(uname -r)"\n'
+        f'        padding=$(({width} - ${{#alpine}} - ${{#kernel}} - 5))\n'
+        '        [ "$padding" -gt 0 ] || padding=0\n'
+        '        printf "%*s%s  •  %s\\n\\n" "$((padding / 2))" "" "$alpine" "$kernel"\n'
+        f'        printf "%s\\n\\n" "{guides.center(width).rstrip()}"\n'
+        '    ) ;;\n'
         'esac\n',
-        encoding='ascii',
+        encoding='utf-8',
     )
     (target / 'etc/fstab').write_text(
         '# Runtime RAM mounts only; distribution activation owns persistent storage.\n'
