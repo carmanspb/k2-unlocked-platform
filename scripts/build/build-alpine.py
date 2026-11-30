@@ -14,7 +14,16 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCK = ROOT / 'rootfs/profiles/system/alpine.lock.json'
-PYTHON_PROBE = '''import hashlib,io,json,sqlite3,ssl,struct,sys,sysconfig,threading,venv,zipfile
+PYTHON_PROBE = '''import ctypes,hashlib,io,json,sqlite3,ssl,struct,sys,sysconfig,threading,venv,zipfile
+from zoneinfo import ZoneInfo
+libraries = ('libgfortran.so.5', 'libjpeg.so.8', 'libopenblas.so.3', 'libsodium.so.26')
+for library in libraries:
+    ctypes.CDLL(library)
+ZoneInfo('America/Detroit')
+import numpy
+from scipy.linalg import norm
+from typing_extensions import TypeIs
+assert norm(numpy.asarray([3.0, 4.0], dtype=numpy.float64)) == 5.0
 data=io.BytesIO()
 with zipfile.ZipFile(data,'w',compression=zipfile.ZIP_DEFLATED) as archive:
     item=zipfile.ZipInfo('probe',(1980,1,1,0,0,0))
@@ -33,7 +42,9 @@ assert context.cert_store_stats()['x509_ca']>0
 print(json.dumps({'version':'.'.join(map(str,sys.version_info[:3])),
                   'abi':sysconfig.get_config_var('SOABI'),'pointer_bytes':struct.calcsize('P'),
                   'gil_disabled':sysconfig.get_config_var('Py_GIL_DISABLED'),
-                  'openssl':ssl.OPENSSL_VERSION,'zip_sqlite_threads_tls_checked':True}))
+                  'openssl':ssl.OPENSSL_VERSION,'zip_sqlite_threads_tls_checked':True,
+                  'native_libraries_checked':libraries,'tzdata_checked':True,
+                  'scientific_stack_checked':True}))
 '''
 
 
@@ -251,12 +262,14 @@ def validate_target(target, expected):
     required = ('sbin/apk', 'sbin/openrc', 'sbin/openrc-run', 'usr/sbin/dropbear', 'usr/bin/python3',
                 'usr/sbin/chronyd', 'sbin/ifup', 'sbin/wpa_supplicant',
                 'sbin/modprobe', 'bin/findmnt', 'usr/bin/nano', 'usr/bin/curl', 'usr/bin/zip',
-                'usr/bin/unzip', 'usr/bin/less', 'usr/bin/wget',
+                'usr/bin/unzip', 'usr/bin/less', 'usr/bin/wget', 'usr/sbin/nginx',
                 'etc/ssl/certs/ca-certificates.crt')
     for name in required:
         path = target / name
         if not (path.is_file() or path.is_symlink()):
             raise ValueError('Required packaged runtime file missing: ' + name)
+    if any(os.path.lexists(level / 'nginx') for level in (target / 'etc/runlevels').iterdir()):
+        raise ValueError('Generic system has an enabled web server')
     if (target / 'usr/libexec/k2-platform/storage-activate').exists():
         raise ValueError('Distribution storage activation is not a generic platform input')
     forbidden = ('k2-minimal', 'k2-diagnostic', 'k2-slotlog', 'kernel-test')
@@ -340,7 +353,8 @@ def build(args):
     expected_packages = installed_packages(target)
     base_world = set((target / 'etc/apk/world').read_text().splitlines())
     expected_packages.update({item['name']: item['version'] for item in lock['packages']})
-    env = dict(os.environ, PROOT_NO_SECCOMP='1', LC_ALL='C', TZ='UTC', SOURCE_DATE_EPOCH='0')
+    env = dict(os.environ, PROOT_NO_SECCOMP='1', LC_ALL='C', TZ='UTC', SOURCE_DATE_EPOCH='0',
+               OPENBLAS_NUM_THREADS='1')
     # Use only locked local package files; package signatures are verified against
     # the keys in the checksum-verified official minirootfs. Run actual ARM package
     # scripts/triggers so accounts, links and certificates match installed packages.
@@ -352,10 +366,23 @@ def build(args):
     configure(target, base_world | set(lock['requested']))
     compiler = install_helpers(target, args.cc)
     validate_target(target, expected_packages)
+    python_version = next(item['version'].split('-r')[0] for item in lock['packages'] if item['name'] == 'python3')
+    # The Alpine scientific packages bundle headers with their runtime modules.
+    # The APK inventory still records the signed packages these files came from.
+    site_packages = target / 'usr/lib' / ('python' + python_version.rsplit('.', 1)[0]) / 'site-packages'
+    removed_headers = sorted(
+        path for package in ('numpy', 'scipy')
+        for path in (site_packages / package).rglob('*')
+        if path.is_file() and path.suffix in {'.h', '.hpp', '.pxd'}
+    )
+    for path in removed_headers:
+        path.unlink()
     runtime = json.loads(subprocess.check_output(
         guest_command(proot, qemu, target, cache, ['/usr/bin/python3', '-B', '-c', PYTHON_PROBE]),
         env=env, text=True, timeout=60))
     check_python_runtime(runtime, lock)
+    subprocess.run(guest_command(proot, qemu, target, cache, ['/usr/sbin/nginx', '-v']),
+                   env=env, check=True, timeout=30)
     if source_inputs() != inputs:
         raise ValueError('Platform sources changed during the build')
     artifacts = output / 'artifacts'
@@ -368,6 +395,7 @@ def build(args):
                     inputs=inputs,
                     compiler=compiler,
                     python=runtime,
+                    removed_development_headers=[path.relative_to(target).as_posix() for path in removed_headers],
                     packages=expected_packages,
                     contains_credentials=False, contains_printer_identity=False,
                     artifacts={'rootfs.tar': {'sha256': digest(archive), 'bytes': archive.stat().st_size}},

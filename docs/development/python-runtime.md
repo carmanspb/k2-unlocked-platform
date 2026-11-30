@@ -7,22 +7,38 @@ application stack. Do not mix edge repositories into a stable image to obtain a
 newer interpreter.
 
 The base manifest records the Python version, native ABI and pointer width.
-Its ARM build probe checks ZIP compression, SQLite, threads and default TLS
-certificate validation. It does not establish application compatibility.
+The ARM build probe checks ZIP compression, SQLite, threads, default TLS
+certificate validation, timezone data and loading of the locked native libraries.
+Component qualification also requires testing the actual application artifacts.
 
 ## Application build contract
 
-Main K2 Unlocked selects component releases and their isolated environments.
-Native wheels and compiled Klipper helpers must match the platform's CPython
-ABI, ARMv7 architecture and musl runtime. Build those artifacts before image
-assembly; do not compile them or run upstream application installers on the
-printer. The base image includes neither pip nor development compilers.
+Component repositories declare their dependencies. Platform builds the isolated
+Python environments and installs their dependency closure. Main K2 Unlocked
+selects application releases, supplies configuration and enables the applicable
+services during assembly. Printer profiles and macros belong in the configuration
+repository.
+
+The application contract uses separate environments under
+`/opt/k2-platform/python/klipper` and `/opt/k2-platform/python/moonraker`.
+Cartographer loads into Klipper's environment because its plugin runs within
+Klippy. The touchscreen backend uses `/usr/bin/python3`.
+
+Native wheels and compiled Klipper helpers must match CPython, ARMv7 and musl.
+Prepare both before image assembly. The build environment holds pip and the
+development toolchain. The printer runs prebuilt artifacts.
+
+Platform owns OpenRC service definitions, operating-system permissions and any
+restricted helper for service status and permitted start, stop and restart
+actions. Moonraker owns the backend that invokes that helper and reports results
+through its API. For disposable prerequisite checks, set `[machine]` to
+`provider: none` and leave application service control disabled.
 
 | Component | Required qualification |
 | --- | --- |
 | Klipper | greenlet/CFFI and native helper loading; macro/Jinja behavior; selected webhooks serializer. |
 | Moonraker | Its declared Python/dependency range, native extensions and selected service provider. |
-| Cartographer | Plugin integration and selected NumPy/SciPy features. |
+| Cartographer | Matching private plugin wheel, NumPy, typing extensions and selected SciPy features. Qualify native CDC ACM for the Alpine image. |
 | Touchscreen | Backend imports, policy tests and API behavior. Its C display binary is a separate artifact. |
 
 Use each component's pinned dependencies and tests. A declared minimum Python

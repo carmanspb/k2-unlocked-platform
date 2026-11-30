@@ -442,6 +442,15 @@
     },
     {
       "arch": "armv7",
+      "file": "libgfortran-15.2.0-r5.apk",
+      "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+      "name": "libgfortran",
+      "sha256": "a52eff66c37f0e2127b413701bf41f4090f0c245e130e10ac62748a262d96fd1",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libgfortran-15.2.0-r5.apk",
+      "version": "15.2.0-r5"
+    },
+    {
+      "arch": "armv7",
       "file": "libidn2-2.3.8-r0.apk",
       "license": "GPL-2.0-or-later OR LGPL-3.0-or-later",
       "name": "libidn2",
@@ -457,6 +466,15 @@
       "sha256": "b3c661a74bfefc8aa5c52782756650a5f35ba7b1b7e0b64de1393146054f0e57",
       "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libintl-1.0-r0.apk",
       "version": "1.0-r0"
+    },
+    {
+      "arch": "armv7",
+      "file": "libjpeg-turbo-3.1.3-r0.apk",
+      "license": "BSD-3-Clause AND IJG AND Zlib",
+      "name": "libjpeg-turbo",
+      "sha256": "c837896cf02a5f230273f38ee25a0f3cd63fea5af9c31901bab7752d0de33bf9",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libjpeg-turbo-3.1.3-r0.apk",
+      "version": "3.1.3-r0"
     },
     {
       "arch": "armv7",
@@ -538,6 +556,15 @@
       "sha256": "5d8fa888b972b6374064df338091f9d54827d8b6c3a626031a9cd5bce8707306",
       "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libsmartcols-2.42.3-r1.apk",
       "version": "2.42.3-r1"
+    },
+    {
+      "arch": "armv7",
+      "file": "libsodium-1.0.22-r0.apk",
+      "license": "ISC",
+      "name": "libsodium",
+      "sha256": "1d27e9bc5fc19b672b70da0a86238de6ea901d55fd5a6a7b828177a394b0c584",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libsodium-1.0.22-r0.apk",
+      "version": "1.0.22-r0"
     },
     {
       "arch": "armv7",
@@ -658,6 +685,33 @@
     },
     {
       "arch": "armv7",
+      "file": "nginx-1.30.8-r0.apk",
+      "license": "BSD-2-Clause",
+      "name": "nginx",
+      "sha256": "779acf49ea39527ae26dbb80c0d09d6836d20544b7ab5eead51149c8910a6042",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/nginx-1.30.8-r0.apk",
+      "version": "1.30.8-r0"
+    },
+    {
+      "arch": "armv7",
+      "file": "nginx-openrc-1.30.8-r0.apk",
+      "license": "BSD-2-Clause",
+      "name": "nginx-openrc",
+      "sha256": "c43fd6698419f03db6a537c9ac36d48b920b5972964f9c172390fbc59e2880ad",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/nginx-openrc-1.30.8-r0.apk",
+      "version": "1.30.8-r0"
+    },
+    {
+      "arch": "armv7",
+      "file": "openblas-0.3.30-r2.apk",
+      "license": "BSD-3-Clause",
+      "name": "openblas",
+      "sha256": "2c57b4f9ef8a58ec5041bcbb8ac0aeb2295327b60d35f5df9b0f85fafce21fb6",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/openblas-0.3.30-r2.apk",
+      "version": "0.3.30-r2"
+    },
+    {
+      "arch": "armv7",
       "file": "openrc-0.63.2-r0.apk",
       "license": "BSD-2-Clause",
       "name": "openrc",
@@ -700,6 +754,114 @@
       "sha256": "52e8186da9cf540cd652137e0ca7e3fe93330ce786a2386e48221d3b3498593b",
       "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/procps-ng-4.0.6-r0.apk",
       "version": "4.0.6-r0"
+    },
+    {
+      "arch": "armv7",
+      "file": "py3-certifi-2026.10.23-r0.apk",
+      "license": "MPL-2.0",
+      "name": "py3-certifi",
+      "sha256": "ecb149c4ab1abde8bc8e7d59b4ca4818f325e1e265f7229b300dd68ef5636851",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/py3-certifi-2026.10.23-r0.apk",
+      "version": "2026.10.23-r0"
+    },
+    {
+      "arch": "armv7",
+      "file": "py3-charset-normalizer-3.4.9-r0.apk",
+      "license": "MIT",
+      "name": "py3-charset-normalizer",
+      "sha256": "2c60e7ba02ca702d51335386d895287b134297781007c004161f874b8cb46f0a",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/py3-charset-normalizer-3.4.9-r0.apk",
+      "version": "3.4.9-r0"
+    },
+    {
+      "arch": "armv7",
+      "file": "py3-idna-3.16-r0.apk",
+      "license": "BSD-3-Clause",
+      "name": "py3-idna",
+      "sha256": "0734fcb97b47f613698899b48a11bacea0f52cda49be094c2175d022d6be3739",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/py3-idna-3.16-r0.apk",
+      "version": "3.16-r0"
+    },
+    {
+      "arch": "armv7",
+      "file": "py3-numpy-2.4.6-r0.apk",
+      "license": "BSD-3-Clause",
+      "name": "py3-numpy",
+      "sha256": "eb01b1231e3fc028403002d4a204a77c3b3e13a6e173086a7fd5e4ea747b87fe",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/py3-numpy-2.4.6-r0.apk",
+      "version": "2.4.6-r0"
+    },
+    {
+      "arch": "armv7",
+      "file": "py3-packaging-26.2-r0.apk",
+      "license": "Apache-2.0 AND BSD-2-Clause",
+      "name": "py3-packaging",
+      "sha256": "41fe6e8994b8dc91de825bb5fe9cbc3a849553b0c7d997f6a37b9c2b3516136e",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/py3-packaging-26.2-r0.apk",
+      "version": "26.2-r0"
+    },
+    {
+      "arch": "armv7",
+      "file": "py3-parsing-3.3.2-r1.apk",
+      "license": "MIT",
+      "name": "py3-parsing",
+      "sha256": "4e075e4a7213c7cd1518bb97bc16b2a366f0a6c2014babadc782d581798857fb",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/py3-parsing-3.3.2-r1.apk",
+      "version": "3.3.2-r1"
+    },
+    {
+      "arch": "armv7",
+      "file": "py3-platformdirs-4.9.6-r0.apk",
+      "license": "MIT",
+      "name": "py3-platformdirs",
+      "sha256": "81119decddd5d2daffa8109e784699458c0723d282d43ec413e2519e76a031b4",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/py3-platformdirs-4.9.6-r0.apk",
+      "version": "4.9.6-r0"
+    },
+    {
+      "arch": "armv7",
+      "file": "py3-pooch-1.9.0-r1.apk",
+      "license": "BSD-3-Clause",
+      "name": "py3-pooch",
+      "sha256": "2d2caa01c72b84ff4a3eef611c103e9354ff2660771658e27db01c68741ccc53",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/py3-pooch-1.9.0-r1.apk",
+      "version": "1.9.0-r1"
+    },
+    {
+      "arch": "armv7",
+      "file": "py3-requests-2.33.1-r0.apk",
+      "license": "Apache-2.0",
+      "name": "py3-requests",
+      "sha256": "992534789182885f39ac9fad99276f0380941b19c953517b3fc1b6c65d880c73",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/py3-requests-2.33.1-r0.apk",
+      "version": "2.33.1-r0"
+    },
+    {
+      "arch": "armv7",
+      "file": "py3-scipy-1.17.1-r1.apk",
+      "license": "BSD-3-Clause",
+      "name": "py3-scipy",
+      "sha256": "e0a3a4e2a4d8aa17e763a7a3dd35ff8974bd5a9830ed44485c8ec3bcfb77261e",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/py3-scipy-1.17.1-r1.apk",
+      "version": "1.17.1-r1"
+    },
+    {
+      "arch": "armv7",
+      "file": "py3-typing-extensions-4.15.0-r1.apk",
+      "license": "Python-2.0",
+      "name": "py3-typing-extensions",
+      "sha256": "7f2652a328757fc8616eb028a831746755dae8586908aae761d3179e98cc0f37",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/py3-typing-extensions-4.15.0-r1.apk",
+      "version": "4.15.0-r1"
+    },
+    {
+      "arch": "armv7",
+      "file": "py3-urllib3-2.7.0-r0.apk",
+      "license": "MIT",
+      "name": "py3-urllib3",
+      "sha256": "ff9c527efef6eafabd9224ad13f3f0aeb221c836cfc3f7efb54932d429abc933",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/py3-urllib3-2.7.0-r0.apk",
+      "version": "2.7.0-r0"
     },
     {
       "arch": "noarch",
@@ -781,6 +943,15 @@
       "sha256": "42e661d791c381b5ea24a44842e3cc1127793158254376212aebc26c52a0fecd",
       "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/ssl_client-1.37.0-r31.apk",
       "version": "1.37.0-r31"
+    },
+    {
+      "arch": "armv7",
+      "file": "tzdata-2026f-r0.apk",
+      "license": "Public-Domain",
+      "name": "tzdata",
+      "sha256": "807366b6050364f4568a338f16259472e3a2e7b8eb7a7bec98332dbc825d6911",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/tzdata-2026f-r0.apk",
+      "version": "2026f-r0"
     },
     {
       "arch": "armv7",
@@ -929,7 +1100,15 @@
     "kmod",
     "e2fsprogs",
     "procps-ng",
-    "python3"
+    "python3",
+    "libjpeg-turbo",
+    "libsodium",
+    "nginx",
+    "openblas",
+    "tzdata",
+    "py3-numpy",
+    "py3-scipy",
+    "py3-typing-extensions"
   ],
   "schema": 1,
   "version": "3.24.4"

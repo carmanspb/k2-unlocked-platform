@@ -21,7 +21,9 @@ class AlpineBuild(unittest.TestCase):
         names = {item['name'] for item in lock['packages']}
         self.assertTrue({'apk-tools', 'openrc', 'dropbear', 'dropbear-openrc',
                          'ifupdown-ng', 'wpa_supplicant', 'chrony', 'nano',
-                         'zip', 'unzip', 'ca-certificates', 'python3'} <= names)
+                         'zip', 'unzip', 'ca-certificates', 'python3', 'nginx', 'nginx-openrc',
+                         'libsodium', 'tzdata', 'libjpeg-turbo', 'openblas', 'libgfortran',
+                         'py3-numpy', 'py3-scipy', 'py3-typing-extensions'} <= names)
         self.assertFalse({'sudo', 'busybox-suid', 'klipper', 'moonraker', 'systemd'} & names)
 
     def test_python_runtime_must_match_locked_version_architecture_and_normal_gil(self):

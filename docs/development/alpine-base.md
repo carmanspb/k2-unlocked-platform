@@ -47,7 +47,13 @@ claiming reproducibility.
 ## Contents and integration
 
 The package set includes Dropbear, ifupdown-ng, wpa_supplicant, wireless-regdb,
-chrony, CA certificates, Python and administration tools with standard OpenRC services.
+chrony, CA certificates, Python, timezone data and administration tools with
+standard OpenRC services. It includes nginx at `/usr/sbin/nginx` and runtime
+libraries for sodium, JPEG and OpenBLAS under `/usr/lib`. Alpine supplies NumPy,
+SciPy and typing extensions under the system Python site-packages directory. The
+export omits the scientific packages’ build headers. The generic runlevels
+leave nginx disabled. Distribution assembly supplies the Fluidd and Mainsail
+assets, nginx configuration and proxy routes.
 See the [Python runtime contract](python-runtime.md) for application ABI checks.
 It excludes a distribution kernel, sudo, application stacks and BusyBox's setuid
 helper. The custom K2 kernel is built separately.
@@ -69,7 +75,8 @@ migrations, stock recovery or automatic persistent-directory selection. Do not
 boot the standalone archive as a finished distribution. A complete image needs
 the qualified runtime/storage integration and matching custom kernel.
 
-Application service definitions and full image assembly belong to main K2 Unlocked.
+Platform owns OpenRC service definitions. Main K2 Unlocked selects the application
+services, supplies configuration and assembles the finished image.
 Moonraker service-control integration is tracked in
 [Moonraker #2](https://github.com/carmanspb/k2-unlocked-moonraker/issues/2).
 The distribution owns updates; Moonraker's update manager is not used for them.
