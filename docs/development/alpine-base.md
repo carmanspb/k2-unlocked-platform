@@ -1,0 +1,71 @@
+# Alpine base filesystem
+
+The normal system uses Alpine ARMv7 packages, apk and OpenRC. The kernel-test
+profile remains a separate restricted Buildroot userspace. Neither builder
+installs firmware, accesses a printer or selects a boot slot.
+
+## Inputs and build
+
+`rootfs/profiles/system/alpine.lock.json` pins the official minirootfs and the
+additional package closure by version, architecture, download URL and SHA-256.
+The base archive also pins the packages already installed in the minirootfs.
+Alpine package signatures are checked against its bundled signing keys during
+installation. Keep the downloaded inputs in a build cache: upstream repositories
+can remove superseded package versions. Updating the lock is a deliberate source
+change, separate from rebuilding an existing image.
+
+The Linux build host needs Python 3.12+, PRoot and a static `qemu-arm` executable.
+Use host distribution packages for those tools; they do not enter the image.
+PRoot requires ptrace permission. It provides unprivileged filesystem translation,
+not a security boundary for untrusted package scripts. Only use reviewed, pinned
+inputs. QEMU user-mode tests use the host kernel and do not qualify the K2 kernel.
+
+From the repository root:
+
+```sh
+python3 scripts/build/build-alpine.py \
+  --cache work/alpine-packages --output work/alpine-system \
+  --proot /usr/bin/proot --qemu /usr/bin/qemu-arm --fetch
+```
+
+Omit `--fetch` for an offline rebuild. Use a new output directory for each build.
+The builder executes the ARM package scripts and triggers, verifies the installed
+package inventory, configures OpenRC runlevels and exports `artifacts/rootfs.tar`
+with a manifest. Target ownership and timestamps are normalized; manifests contain
+no developer-PC paths. Compare independent builds before claiming reproducibility.
+
+## Contents and integration
+
+The package set includes Dropbear, ifupdown-ng, wpa_supplicant, wireless-regdb,
+chrony, CA certificates, administration tools and standard OpenRC services.
+It excludes a distribution kernel, sudo, application stacks and BusyBox's setuid
+helper. The custom K2 kernel is built separately.
+
+Root is the only interactive account. Packaged system accounts remain available
+with login disabled. Generic images have locked passwords, no SSH host keys and
+no Wi-Fi credentials. Dropbear is installed but not enabled until persistent
+authentication and per-printer host keys have been provisioned. Generic network
+configuration enables loopback only; distribution provisioning supplies physical
+interface configuration without importing stock startup scripts.
+
+The [storage contract](../architecture/platform-storage.md) governs persistent
+state activation. Rootfs assembly does not implement partition installation,
+migrations, stock recovery or automatic persistent-directory selection. Do not
+boot the standalone archive as a finished distribution. A complete image needs
+the qualified runtime/storage integration and matching custom kernel.
+
+Application service definitions and full image assembly belong to main K2 Unlocked.
+Moonraker service-control integration is tracked in
+[Moonraker #2](https://github.com/carmanspb/k2-unlocked-moonraker/issues/2).
+The distribution owns updates; Moonraker's update manager is not used for them.
+
+## Verification
+
+```sh
+python3 -m unittest tests.rootfs.test_alpine -v
+```
+
+Also execute representative ARM commands and packaged service checks against the
+assembled tree, compare repeat builds, and qualify boot, writable runtime paths,
+network configuration, persistent SSH identity and shutdown in a full VM before
+hardware trials. Host/unit checks alone do not prove those behaviors.

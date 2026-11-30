@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""Assemble the locked Alpine ARMv7 userspace locally; never contact a printer."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tarfile
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[2]
+LOCK = ROOT / 'rootfs/profiles/system/alpine.lock.json'
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def read_lock(path):
+    lock = json.loads(path.read_text())
+    if (lock.get('schema') != 1 or lock.get('distribution') != 'alpine' or
+            lock.get('arch') != 'armv7' or not re.fullmatch(r'v3\.\d+', lock.get('branch', ''))):
+        raise ValueError('Expected an Alpine ARMv7 package lock')
+    names = set()
+    for item in [lock['base'], *lock['packages']]:
+        if (not re.fullmatch(r'[A-Za-z0-9_.+\-]+', item['file']) or
+                not re.fullmatch(r'[0-9a-f]{64}', item['sha256']) or
+                not item['url'].startswith('https://dl-cdn.alpinelinux.org/alpine/' + lock['branch'] + '/') or
+                not item['url'].endswith('/' + item['file'])):
+            raise ValueError('Invalid locked input')
+    for item in lock['packages']:
+        if item['arch'] not in ('armv7', 'noarch') or item['name'] in names:
+            raise ValueError('Duplicate package or incompatible architecture')
+        if item['file'] != item['name'] + '-' + item['version'] + '.apk':
+            raise ValueError('Package filename differs from its identity')
+        names.add(item['name'])
+    if not set(lock['requested']) <= names:
+        raise ValueError('Requested package missing from closure')
+    if {'sudo', 'openssh', 'linux-lts', 'linux-virt', 'systemd', 'busybox-suid'} & names:
+        raise ValueError('Unexpected privileged package, init system or distribution kernel')
+    return lock
+
+
+def cached(item, cache, fetch):
+    path = cache / item['file']
+    if path.is_symlink():
+        raise ValueError('Cache input must not be a symlink')
+    if not path.exists() and fetch:
+        temporary = path.with_suffix(path.suffix + '.part')
+        try:
+            with urllib.request.urlopen(item['url'], timeout=60) as response, temporary.open('xb') as out:
+                while chunk := response.read(1024 * 1024):
+                    out.write(chunk)
+            if digest(temporary) != item['sha256']:
+                raise ValueError('Downloaded input checksum mismatch')
+            temporary.rename(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+    if not path.is_file() or digest(path) != item['sha256']:
+        raise ValueError('Missing or checksum-mismatched input: ' + item['file'])
+    return path
+
+
+def extract_base(archive, target):
+    with tarfile.open(archive) as source:
+        for member in source:
+            if not (member.isfile() or member.isdir() or member.issym() or member.islnk()):
+                raise ValueError('Unexpected special file in base archive')
+        # Alpine legitimately uses absolute target symlinks. tar_filter permits
+        # those while rejecting member paths that escape through earlier links.
+        source.extractall(target, filter=tarfile.tar_filter)
+
+
+def guest_command(proot, qemu, target, cache, argv):
+    # No host network configuration, sysfs, block devices or printer paths are bound.
+    return [str(proot), '-0', '-r', str(target), '-q', str(qemu),
+            '-b', '/dev/null', '-b', '/dev/urandom', '-b', '/dev/random',
+            '-b', str(cache) + ':/packages', '-w', '/', *argv]
+
+
+def configure(target, world=None):
+    # Standard packaged OpenRC services own startup. Remote access is not enabled
+    # until the distribution supplies validated persistent settings and host keys.
+    (target / 'etc/inittab').write_text(
+        '::sysinit:/sbin/openrc sysinit\n::sysinit:/sbin/openrc boot\n'
+        '::wait:/sbin/openrc default\n::shutdown:/sbin/openrc shutdown\n')
+    levels = {
+        'sysinit': ('devfs', 'dmesg', 'mdev', 'hwdrivers'),
+        'boot': ('modules', 'sysctl', 'hostname', 'bootmisc', 'syslog'),
+        'default': ('networking',),
+        'shutdown': ('killprocs', 'mount-ro'),
+    }
+    for level, services in levels.items():
+        folder = target / 'etc/runlevels' / level
+        folder.mkdir(parents=True, exist_ok=True)
+        for service in services:
+            if not (target / 'etc/init.d' / service).is_file():
+                raise ValueError('Required packaged OpenRC service missing: ' + service)
+            (folder / service).symlink_to('/etc/init.d/' + service)
+    (target / 'etc/hostname').write_text('k2-unlocked\n')
+    (target / 'etc/network/interfaces').write_text('auto lo\niface lo inet loopback\n')
+    (target / 'etc/k2-platform').mkdir(exist_ok=True)
+    (target / 'etc/k2-platform/image-profile').write_text('system\n')
+    shadow = target / 'etc/shadow'
+    rows = []
+    for line in shadow.read_text().splitlines():
+        fields = line.split(':')
+        if len(fields) != 9:
+            raise ValueError('Invalid packaged shadow database')
+        fields[1], fields[2] = '!', '0'
+        rows.append(':'.join(fields))
+    shadow.write_text('\n'.join(rows) + '\n')
+    shadow.chmod(0o600)
+    passwd = target / 'etc/passwd'
+    rows = []
+    for line in passwd.read_text().splitlines():
+        fields = line.split(':')
+        if len(fields) != 7 or (fields[2] == '0' and fields[0] != 'root'):
+            raise ValueError('Unexpected packaged account')
+        if fields[0] != 'root':
+            fields[6] = '/sbin/nologin'
+        rows.append(':'.join(fields))
+    passwd.write_text('\n'.join(rows) + '\n')
+    # apk's build-time transaction log contains wall-clock timestamps. Runtime
+    # transactions will create their own log on the configured writable storage.
+    (target / 'var/log/apk.log').unlink(missing_ok=True)
+    if world is not None:
+        # Installing explicit APK files creates checksum constraints for every
+        # dependency. Keep a normal runtime world file while the build lock still
+        # pins and checks the complete installed dependency closure.
+        (target / 'etc/apk/world').write_text('\n'.join(sorted(world)) + '\n')
+
+
+def installed_packages(target):
+    result = {}
+    for entry in (target / 'lib/apk/db/installed').read_text().split('\n\n'):
+        fields = dict(line.split(':', 1) for line in entry.splitlines() if ':' in line)
+        if 'P' in fields:
+            if fields['P'] in result:
+                raise ValueError('Duplicate installed package')
+            result[fields['P']] = fields['V']
+    return result
+
+
+def validate_target(target, expected):
+    if installed_packages(target) != expected:
+        raise ValueError('Installed package inventory differs from pinned inputs')
+    required = ('sbin/apk', 'sbin/openrc', 'sbin/openrc-run', 'usr/sbin/dropbear',
+                'usr/sbin/chronyd', 'sbin/ifup', 'sbin/wpa_supplicant',
+                'sbin/modprobe', 'usr/bin/nano', 'usr/bin/curl', 'usr/bin/zip',
+                'usr/bin/unzip', 'usr/bin/less', 'usr/bin/wget',
+                'etc/ssl/certs/ca-certificates.crt')
+    for name in required:
+        path = target / name
+        if not (path.is_file() or path.is_symlink()):
+            raise ValueError('Required packaged runtime file missing: ' + name)
+    forbidden = ('k2-minimal', 'k2-diagnostic', 'k2-slotlog', 'kernel-test')
+    for path in target.rglob('*'):
+        name = path.name
+        relative = path.relative_to(target).as_posix()
+        if (name.startswith(forbidden) or name in ('authorized_keys', 'ssh_password_hash',
+                'root-password.sha512') or relative == 'etc/wpa_supplicant/wpa_supplicant.conf' or
+                (name.startswith('dropbear_') and name.endswith('_host_key'))):
+            raise ValueError('Private provisioning or diagnostic payload in generic system')
+    rows = [line.split(':') for line in (target / 'etc/shadow').read_text().splitlines()]
+    if any(len(row) != 9 or row[1] != '!' for row in rows):
+        raise ValueError('Generic system contains an unlocked account')
+
+
+def export_tar(target, destination):
+    # Numeric target ownership and fixed timestamps, independent of build-host UID.
+    def normalized(info):
+        info.uid = info.gid = 0
+        info.uname = info.gname = ''
+        info.mtime = 0
+        info.pax_headers = {}
+        return info
+    with tarfile.open(destination, 'w', format=tarfile.PAX_FORMAT) as archive:
+        for path in sorted(target.rglob('*')):
+            archive.add(path, arcname=path.relative_to(target).as_posix(),
+                        recursive=False, filter=normalized)
+
+
+def build(args):
+    lock = read_lock(args.lock)
+    output = args.output.resolve()
+    if output.exists():
+        raise ValueError('Use a new output directory; builds never merge target trees')
+    cache = args.cache.resolve()
+    cache.mkdir(parents=True, exist_ok=True)
+    base = cached(lock['base'], cache, args.fetch)
+    packages = [cached(item, cache, args.fetch) for item in lock['packages']]
+    proot, qemu = args.proot.resolve(), args.qemu.resolve()
+    if not proot.is_file() or not qemu.is_file():
+        raise ValueError('Provide host PRoot and qemu-arm executables')
+    target = output / 'target'
+    target.mkdir(parents=True)
+    extract_base(base, target)
+    expected_packages = installed_packages(target)
+    base_world = set((target / 'etc/apk/world').read_text().splitlines())
+    expected_packages.update({item['name']: item['version'] for item in lock['packages']})
+    env = dict(os.environ, PROOT_NO_SECCOMP='1', LC_ALL='C', TZ='UTC', SOURCE_DATE_EPOCH='0')
+    # Use only locked local package files; package signatures are verified against
+    # the keys in the checksum-verified official minirootfs. Run actual ARM package
+    # scripts/triggers so accounts, links and certificates match installed packages.
+    command = guest_command(proot, qemu, target, cache, [
+        '/sbin/apk', '--no-network', '--no-cache', '--repositories-file', '/dev/null',
+        'add', *('/packages/' + path.name for path in packages)])
+    subprocess.run(command, env=env, check=True, timeout=600)
+    configure(target, base_world | set(lock['requested']))
+    validate_target(target, expected_packages)
+    artifacts = output / 'artifacts'
+    artifacts.mkdir()
+    archive = artifacts / 'rootfs.tar'
+    export_tar(target, archive)
+    manifest = dict(schema=1, profile='k2-base-system', build_profile='system',
+                    distribution='alpine', distribution_version=lock['version'], arch=lock['arch'],
+                    package_lock_sha256=digest(args.lock), installable=False, hardware_qualified=False,
+                    packages=expected_packages,
+                    contains_credentials=False, contains_printer_identity=False,
+                    artifacts={'rootfs.tar': {'sha256': digest(archive), 'bytes': archive.stat().st_size}},
+                    scope='Base userspace; persistent activation, kernel pairing and boot qualification are separate.')
+    (artifacts / 'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
+    print('Assembled locked Alpine ARMv7 base userspace; no printer accessed.')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--lock', type=Path, default=LOCK)
+    parser.add_argument('--cache', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--proot', type=Path, required=True)
+    parser.add_argument('--qemu', type=Path, required=True)
+    parser.add_argument('--fetch', action='store_true', help='Download missing checksum-pinned inputs')
+    args = parser.parse_args()
+    try:
+        build(args)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
+        parser.exit(1, 'Alpine build failed: ' + str(error) + '\n')
+
+
+if __name__ == '__main__':
+    main()
