@@ -198,8 +198,8 @@ def build(args):
     options = {line.strip() for line in (ROOT / DROPBEAR_OPTIONS).read_text().splitlines()
                if line.strip() and not line.strip().startswith('/*')}
     if options != {'#define DROPBEAR_SVR_PASSWORD_AUTH 1', '#define DROPBEAR_SVR_PUBKEY_AUTH 0',
-                   '#define DROPBEAR_SK_KEYS 0', '#define DROPBEAR_SVR_MULTIUSER 0'}:
-        raise ValueError('Dropbear must use password authentication without public-key login')
+                   '#define DROPBEAR_SK_KEYS 0', '#define DROPBEAR_SVR_MULTIUSER 1'}:
+        raise ValueError('Dropbear must support the multiuser kernel with password authentication and no public-key login')
     output = args.output.resolve()
     rebuild_busybox = False
     rebuild_libnl = False

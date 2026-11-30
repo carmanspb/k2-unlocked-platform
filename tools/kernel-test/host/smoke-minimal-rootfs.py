@@ -189,7 +189,11 @@ fi
 [ ! -e /run/private/ssh-home ]
 mv /run/private/storage-ready.saved /run/private/storage-ready
 echo vm-ssh-storage-gate-refused
-/usr/sbin/k2-minimal-init --ssh
+if ! /usr/sbin/k2-minimal-init --ssh; then
+    echo vm-ssh-startup-failed
+    cat /run/log/startup.log /run/log/ssh.log /run/private/ssh-banner
+    poweroff -f
+fi
 for attempt in $(seq 1 60); do
     if [ "$attempt" = 10 ]; then cat /run/log/ssh.log; fi
     if [ -f /run/private/vm-ssh-verified ]; then

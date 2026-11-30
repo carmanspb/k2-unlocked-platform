@@ -324,6 +324,9 @@ SSH identification probe. They contain no Wi-Fi password or SSH password and
 are excluded from the concise issue ZIP.
 Public-key login is disabled at compile time. The private password hash is
 applied to a RAM-backed shadow-file mount; stock account files are untouched.
+Dropbear's multiuser support must remain enabled to match `CONFIG_MULTIUSER`
+in the kernel, even though root is the only interactive account. Disabling it
+causes the server to reject connections before sending its SSH identification.
 Server host keys remain necessary for SSH encryption and are copied into RAM.
 Generic builds contain neither
 private provisioning nor a listener. VM success does not qualify the printer's
