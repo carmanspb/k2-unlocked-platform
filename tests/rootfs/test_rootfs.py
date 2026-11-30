@@ -18,77 +18,43 @@ spec.loader.exec_module(build)
 
 
 class RootfsBuild(unittest.TestCase):
-    def test_only_system_fingerprints_and_reinstalls_platform_service_sources(self):
-        diagnostic = build.inputs('kernel-test')
-        system = build.inputs('system')
-        for name in build.SERVICE_SOURCES:
-            self.assertNotIn(name, diagnostic)
-            self.assertEqual(system[name], build.digest(ROOT / name))
-        old = dict(schema=1, profile='system', source_sha256=build.SHA256, inputs=system)
-        changed = dict(system, **{build.SERVICE_SOURCES[0]: 'edited-service-source'})
-        self.assertTrue(build.reusable(old, dict(old, inputs=changed)))
+    def test_normal_system_uses_a_separate_builder(self):
+        with self.assertRaises(ValueError):
+            build.inputs('system')
+        with self.assertRaises(ValueError):
+            build.check_config((ROOT / 'rootfs/profiles/kernel-test/defconfig').read_text(), 'system')
+        with self.assertRaises(ValueError):
+            build.check_busybox_fragment('', 'system')
 
-    def test_system_hook_installs_authoritative_services_and_removes_only_known_rcs_units(self):
+    def test_diagnostic_export_refuses_system_payloads_and_private_material(self):
+        files = {'usr/sbin/k2-minimal-init': b'fixture',
+                 'etc/shadow': b'root:!:0:0:99999:7:::\nnobody:*:0:0:99999:7:::\n',
+                 'etc/passwd': b'root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/false\n'}
         with tempfile.TemporaryDirectory() as temporary:
-            base = Path(temporary)
-            target = base / 'target'
-            for name in ('usr/lib', 'etc/k2-platform', 'etc/init.d'):
-                (target / name).mkdir(parents=True, exist_ok=True)
-            (target / 'etc/k2-platform/image-profile').write_text('system\n')
-            for name in ('rcS', 'S50dropbear', 'S99-owner-file'):
-                (target / 'etc/init.d' / name).write_text('preserved unless explicitly owned')
-            host = base / 'host'
-            (host / 'bin').mkdir(parents=True)
-            compiler = host / 'bin/arm-linux-gcc'
-            compiler.write_text('#!/bin/sh\nwhile [ "$#" -gt 1 ]; do shift; done\nprintf "synthetic compiler output" >"$1"\n')
-            compiler.chmod(0o755)
-            subprocess.run(['sh', str(ROOT / build.POST_BUILD), str(target)],
-                           env=dict(os.environ, HOST_DIR=str(host)), check=True)
-            for source, installed in (('k2-service', 'usr/sbin/k2-service'),
-                                      ('ssh-prepare', 'usr/libexec/k2-platform/ssh-prepare')):
-                self.assertEqual((target / installed).read_bytes(), (ROOT / 'services/platform' / source).read_bytes())
-                self.assertEqual((target / installed).stat().st_mode & 0o7777, 0o755)
-            self.assertFalse((target / 'etc/init.d/rcS').exists())
-            self.assertFalse((target / 'etc/init.d/S50dropbear').exists())
-            self.assertTrue((target / 'etc/init.d/S99-owner-file').exists())
+            path = Path(temporary) / 'rootfs.tar'
+            def export(values):
+                with tarfile.open(path, 'w') as archive:
+                    for name, data in values.items():
+                        item = tarfile.TarInfo(name)
+                        item.size = len(data)
+                        archive.addfile(item, io.BytesIO(data))
+            export(files)
+            build.check_profile_export(path, 'kernel-test')
+            for extra in ('etc/k2-platform/image-profile', 'usr/sbin/k2-platform-init',
+                          'etc/dropbear/dropbear_ed25519_host_key', 'etc/private/root-password.sha512',
+                          'etc/private/eth0.mac', 'root/.ssh/authorized_keys'):
+                export(dict(files, **{extra: b'forbidden'}))
+                with self.subTest(extra=extra), self.assertRaises(ValueError):
+                    build.check_profile_export(path, 'kernel-test')
+            for modified in ({'etc/shadow': b'root::0:0:99999:7:::\n'},
+                             {'etc/passwd': files['etc/passwd'].replace(b'/bin/false', b'/bin/sh')}):
+                export(dict(files, **modified))
+                with self.assertRaises(ValueError):
+                    build.check_profile_export(path, 'kernel-test')
 
-    def test_native_hook_never_follows_linked_output_into_another_file(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            base = Path(temporary)
-            target = base / 'target'
-            for name in ('usr/lib', 'etc/k2-platform', 'usr/libexec/k2-platform'):
-                (target / name).mkdir(parents=True, exist_ok=True)
-            (target / 'etc/k2-platform/image-profile').write_text('system\n')
-            host = base / 'host'
-            (host / 'bin').mkdir(parents=True)
-            compiler = host / 'bin/arm-linux-gcc'
-            compiler.write_text('#!/bin/sh\ntouch "$HOST_DIR/compiler-called"\nexit 0\n')
-            compiler.chmod(0o755)
-            sentinel = base / 'preserved'
-            sentinel.write_bytes(b'preserved host fixture')
-            helper = target / 'usr/libexec/k2-platform/state-check'
-            for kind in ('symlink', 'hardlink'):
-                if kind == 'symlink':
-                    helper.symlink_to(sentinel)
-                else:
-                    os.link(sentinel, helper)
-                result = subprocess.run(['sh', str(ROOT / build.POST_BUILD), str(target)],
-                    env=dict(os.environ, HOST_DIR=str(host)))
-                self.assertNotEqual(result.returncode, 0)
-                self.assertFalse((host / 'compiler-called').exists())
-                self.assertEqual(sentinel.read_bytes(), b'preserved host fixture')
-                helper.unlink()
 
-    def test_native_helper_is_recompiled_but_package_changes_cannot_reuse_the_target(self):
-        old = dict(schema=1, profile='system', source_sha256=build.SHA256,
-                   inputs={'rootfs/profiles/system/defconfig': 'unchanged'})
-        added = dict(old, inputs=dict(old['inputs'], **{build.STATE_CHECK_SOURCE: 'native-source'}))
-        self.assertTrue(build.reusable(old, added))
-        changed = dict(added, inputs=dict(added['inputs'], **{build.STATE_CHECK_SOURCE: 'new-source'}))
-        self.assertTrue(build.reusable(added, changed))
-        self.assertFalse(build.reusable(added, old))
-        changed['inputs']['rootfs/profiles/system/defconfig'] = 'changed-packages'
-        self.assertFalse(build.reusable(added, changed))
+
+
 
     def test_source_changes_during_build_cannot_publish_a_manifest(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -117,60 +83,7 @@ class RootfsBuild(unittest.TestCase):
             self.assertFalse(manifest.exists())
             self.assertFalse((output / 'artifacts/rootfs.tar').exists())
 
-    def test_both_profiles_resolve_distinct_overlays_and_system_tools(self):
-        diagnostic = (ROOT / 'rootfs/profiles/kernel-test/defconfig').read_text()
-        system = (ROOT / 'rootfs/profiles/system/defconfig').read_text()
-        build.check_config(system, 'system')
-        for text, profile in ((diagnostic, 'system'), (system, 'kernel-test')):
-            with self.subTest(profile=profile), self.assertRaises(ValueError):
-                build.check_config(text, profile)
-        with self.assertRaises(ValueError):
-            build.check_config(system.replace('BR2_PACKAGE_CA_CERTIFICATES=y', ''), 'system')
-        with self.assertRaises(ValueError):
-            build.check_config(system + '\nBR2_PACKAGE_SUDO=y\n', 'system')
-        build.check_busybox_fragment((ROOT / 'rootfs/profiles/system/busybox.fragment').read_text(), 'system')
-        with self.assertRaises(ValueError):
-            build.check_busybox_fragment((ROOT / 'rootfs/profiles/system/busybox.fragment').read_text())
 
-    def test_export_rejects_cross_profile_payloads_and_private_account_material(self):
-        system_files = dict.fromkeys(('usr/sbin/k2-platform-init', 'usr/bin/nano', 'usr/bin/less',
-            'usr/bin/zip', 'usr/bin/unzip', 'usr/bin/curl', 'usr/bin/openssl',
-            'etc/ssl/certs/ca-certificates.crt', 'usr/libexec/k2-platform/state-check',
-            'usr/libexec/k2-platform/ssh-prepare', 'usr/sbin/k2-service'), b'synthetic executable or certificate')
-        system_files['etc/shadow'] = b'root:!:0:0:99999:7:::\nnobody:*:0:0:99999:7:::\n'
-        system_files['etc/passwd'] = b'root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/false\n'
-        with tempfile.TemporaryDirectory() as temporary:
-            archive_path = Path(temporary) / 'rootfs.tar'
-            def export(files):
-                with tarfile.open(archive_path, 'w') as archive:
-                    for name, data in files.items():
-                        entry = tarfile.TarInfo('./' + name)
-                        entry.size = len(data)
-                        archive.addfile(entry, io.BytesIO(data))
-            export(system_files)
-            build.check_profile_export(archive_path, 'system')
-            for extra in ('usr/sbin/k2-minimal-trial', 'usr/sbin/k2-slotlog',
-                          'etc/private/root-password.sha512',
-                          'usr/libexec/k2-platform/storage-activate',
-                          'etc/init.d/S50dropbear',
-                          'etc/private/ssh_host_rsa_key', 'etc/dropbear/dropbear_ed25519_host_key'):
-                export(dict(system_files, **{extra: b'forbidden fixture'}))
-                with self.subTest(extra=extra), self.assertRaises(ValueError):
-                    build.check_profile_export(archive_path, 'system')
-            export(dict(system_files, **{'etc/shadow': b'root::0:0:99999:7:::\n'}))
-            with self.assertRaises(ValueError):
-                build.check_profile_export(archive_path, 'system')
-            export(dict(system_files, **{'etc/shadow': b'root:!:0:0:99999:7:::\nservice:$6$fixture:0:0:99999:7:::\n'}))
-            with self.assertRaises(ValueError):
-                build.check_profile_export(archive_path, 'system')
-            export(dict(system_files, **{'etc/passwd': system_files['etc/passwd'].replace(b'/bin/false', b'/bin/sh')}))
-            with self.assertRaises(ValueError):
-                build.check_profile_export(archive_path, 'system')
-            export({'usr/sbin/k2-minimal-init': b'fixture', 'etc/shadow': system_files['etc/shadow'],
-                    'etc/passwd': system_files['etc/passwd']})
-            build.check_profile_export(archive_path, 'kernel-test')
-            with self.assertRaises(ValueError):
-                build.check_profile_export(archive_path, 'system')
 
     def test_profile_inputs_exclude_other_profiles_but_keep_shared_package_hooks(self):
         with tempfile.TemporaryDirectory() as temporary:

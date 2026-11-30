@@ -10,15 +10,15 @@ distribution and produces installation/update images.
 | Directory | Contents |
 | --- | --- |
 | `kernel/` | Kernel configurations, patches, device trees and board-support sources. |
-| `rootfs/configs/` | Shared package configuration. |
+| `rootfs/configs/` | Restricted Buildroot package configuration. |
 | `rootfs/profiles/` | Separate userspace profile configurations and overlays. |
 | `rootfs/profiles/kernel-test/overlay/` | Restricted diagnostic startup, with paths relative to target `/`. |
-| `rootfs/profiles/system/overlay/` | Normal base-system startup, with paths relative to target `/`. |
+| `rootfs/profiles/system/` | Alpine ARMv7 package lock and native storage checker. |
 | `rootfs/hooks/` | Build-host cleanup and package configuration hooks. These are not printer commands. |
 | `scripts/build/` | Kernel and base-rootfs builders and source preparation. |
 | `scripts/assemble/` | Platform image preparation and private provisioning inputs. These commands do not install images. |
 | `scripts/validate/` | Platform configuration validation shared by builders and image preparation. |
-| `services/` | Platform service sources, privileged lifecycle commands and application-integration conventions. |
+| `services/` | OpenRC integration services, storage/SSH helpers and application-integration conventions. |
 | `tools/kernel-test/host/` | Diagnostic builders, offline audits, VM checks and release-bundle preparation. |
 | `tools/kernel-test/installer/` | Stock-compatible installer distributed with kernel-test releases. |
 | `tools/kernel-test/runtime/` | Printer-side verification command, workflow/recovery modules and diagnostic payload sources. |
@@ -45,6 +45,7 @@ Run commands from the repository root:
 
 ```sh
 python3 scripts/build/build-kernel.py --help
+python3 scripts/build/build-alpine.py --help
 python3 scripts/build/build-rootfs.py --help
 python3 scripts/assemble/prepare-minimal-rootfs.py --help
 python3 scripts/assemble/prepare-minimal-boot.py --help

@@ -14,7 +14,8 @@ installation. Keep the downloaded inputs in a build cache: upstream repositories
 can remove superseded package versions. Updating the lock is a deliberate source
 change, separate from rebuilding an existing image.
 
-The Linux build host needs Python 3.12+, PRoot and a static `qemu-arm` executable.
+The Linux build host needs Python 3.12+, PRoot, a static `qemu-arm` executable
+and an ARM musl cross compiler for the native read-only storage checker.
 Use host distribution packages for those tools; they do not enter the image.
 PRoot requires ptrace permission. It provides unprivileged filesystem translation,
 not a security boundary for untrusted package scripts. Only use reviewed, pinned
@@ -25,7 +26,8 @@ From the repository root:
 ```sh
 python3 scripts/build/build-alpine.py \
   --cache work/alpine-packages --output work/alpine-system \
-  --proot /usr/bin/proot --qemu /usr/bin/qemu-arm --fetch
+  --proot /usr/bin/proot --qemu /usr/bin/qemu-arm \
+  --cc arm-linux-musleabihf-gcc --fetch
 ```
 
 Omit `--fetch` for an offline rebuild. Use a new output directory for each build.
@@ -43,9 +45,9 @@ helper. The custom K2 kernel is built separately.
 
 Root is the only interactive account. Packaged system accounts remain available
 with login disabled. Generic images have locked passwords, no SSH host keys and
-no Wi-Fi credentials. Dropbear is installed but not enabled until persistent
-authentication and per-printer host keys have been provisioned. Generic network
-configuration enables loopback only; distribution provisioning supplies physical
+no Wi-Fi credentials. The OpenRC SSH service refuses startup until persistent
+authentication and per-printer host keys have been provisioned. Generic startup
+enables loopback only; distribution provisioning supplies physical
 interface configuration without importing stock startup scripts.
 
 The [storage contract](../architecture/platform-storage.md) governs persistent

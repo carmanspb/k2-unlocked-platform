@@ -17,6 +17,33 @@ spec.loader.exec_module(state)
 
 
 class SystemState(unittest.TestCase):
+    def test_stock_import_copies_only_the_observed_ethernet_mac(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            baseline = root / 'baseline.json'
+            baseline.write_text(json.dumps(dict(schema=2, errors=[], network={
+                'eth0': {'address': '02:00:00:00:00:01'}}, ignored_private_field='not copied')))
+            baseline.chmod(0o600)
+            output = root / 'seed'
+            state.create(output, 'synthetic-password', stock_baseline=baseline)
+            self.assertEqual((output / 'secrets/platform/eth0.mac').read_bytes(), b'02:00:00:00:00:01\n')
+            manifest = json.loads((output / 'manifest.json').read_text())
+            self.assertTrue(manifest['contains_printer_identity'])
+            for path in output.rglob('*'):
+                if path.is_file(): self.assertNotIn(b'not copied', path.read_bytes())
+
+    def test_invalid_or_incomplete_stock_identity_does_not_publish_state(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            baseline = root / 'baseline.json'
+            for mac, errors in (('03:00:00:00:00:01', []), ('00:00:00:00:00:00', []),
+                                ('02:00:00:00:00:01', ['incomplete baseline'])):
+                baseline.write_text(json.dumps(dict(schema=2, errors=errors, network={'eth0': {'address': mac}})))
+                baseline.chmod(0o600)
+                with self.assertRaises(ValueError):
+                    state.create(root / 'seed', 'synthetic-password', stock_baseline=baseline)
+                self.assertFalse((root / 'seed').exists())
+
     def test_output_appearing_at_publication_is_not_replaced_even_when_empty(self):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / 'seed'

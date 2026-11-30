@@ -6,12 +6,22 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import struct
 import subprocess
 import tarfile
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCK = ROOT / 'rootfs/profiles/system/alpine.lock.json'
+
+
+def source_inputs():
+    paths = [Path(__file__).resolve(), LOCK,
+             ROOT / 'rootfs/profiles/system/native/state-check.c',
+             ROOT / 'services/platform/ssh-prepare', ROOT / 'services/platform/storage-prepare',
+             *sorted((ROOT / 'services/openrc').glob('*'))]
+    return {path.relative_to(ROOT).as_posix(): digest(path) for path in paths if path.is_file()}
 
 
 def digest(path):
@@ -81,6 +91,18 @@ def guest_command(proot, qemu, target, cache, argv):
             '-b', str(cache) + ':/packages', '-w', '/', *argv]
 
 
+def finish_base_bootstrap(proot, qemu, target, cache, packages, env):
+    # The official container minirootfs can omit BusyBox's account-creation hook.
+    # Re-adding the identical installed APK does not rerun that hook. Execute the
+    # pinned package's own idempotent post-install script, rather than duplicating
+    # Alpine's account allocation policy here.
+    package = next(path for path in packages if re.fullmatch(r'busybox-[0-9].*\.apk', path.name))
+    with tarfile.open(package) as archive:
+        script = archive.extractfile('.post-install').read()
+    subprocess.run(guest_command(proot, qemu, target, cache, ['/bin/sh', '-s']),
+                   input=script, env=env, check=True, timeout=30)
+
+
 def configure(target, world=None):
     # Standard packaged OpenRC services own startup. Remote access is not enabled
     # until the distribution supplies validated persistent settings and host keys.
@@ -89,10 +111,13 @@ def configure(target, world=None):
         '::wait:/sbin/openrc default\n::shutdown:/sbin/openrc shutdown\n')
     levels = {
         'sysinit': ('devfs', 'dmesg', 'mdev', 'hwdrivers'),
-        'boot': ('modules', 'sysctl', 'hostname', 'bootmisc', 'syslog'),
-        'default': ('networking',),
+        'boot': ('modules', 'sysctl', 'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd'),
+        'default': ('k2-storage', 'networking', 'k2-ssh', 'chronyd'),
         'shutdown': ('killprocs', 'mount-ro'),
     }
+    for source in sorted((ROOT / 'services/openrc').iterdir()):
+        shutil.copyfile(source, target / 'etc/init.d' / source.name)
+        (target / 'etc/init.d' / source.name).chmod(0o755)
     for level, services in levels.items():
         folder = target / 'etc/runlevels' / level
         folder.mkdir(parents=True, exist_ok=True)
@@ -104,6 +129,14 @@ def configure(target, world=None):
     (target / 'etc/network/interfaces').write_text('auto lo\niface lo inet loopback\n')
     (target / 'etc/k2-platform').mkdir(exist_ok=True)
     (target / 'etc/k2-platform/image-profile').write_text('system\n')
+    (target / 'etc/k2-platform/no-authorized-keys').mkdir(mode=0o555)
+    (target / 'etc/conf.d/networking').write_text(
+        'rc_need="k2-storage"\ncfgfile="/run/k2-platform/interfaces"\n')
+    (target / 'etc/conf.d/wpa_supplicant').write_text(
+        'rc_need="k2-storage"\nwpa_supplicant_conf="/run/k2-platform/wpa_supplicant.conf"\n')
+    (target / 'etc/conf.d/chronyd').write_text(
+        'rc_need="k2-storage"\ncfgfile="/run/k2-platform/chrony.conf"\nFAST_STARTUP=yes\n')
+    (target / 'etc/conf.d/syslog').write_text('SYSLOGD_OPTS="-t -s 128 -b 2"\n')
     shadow = target / 'etc/shadow'
     rows = []
     for line in shadow.read_text().splitlines():
@@ -124,6 +157,8 @@ def configure(target, world=None):
             fields[6] = '/sbin/nologin'
         rows.append(':'.join(fields))
     passwd.write_text('\n'.join(rows) + '\n')
+    for name in ('passwd-', 'shadow-', 'group-', 'gshadow-'):
+        (target / 'etc' / name).unlink(missing_ok=True)
     # apk's build-time transaction log contains wall-clock timestamps. Runtime
     # transactions will create their own log on the configured writable storage.
     (target / 'var/log/apk.log').unlink(missing_ok=True)
@@ -132,6 +167,32 @@ def configure(target, world=None):
         # dependency. Keep a normal runtime world file while the build lock still
         # pins and checks the complete installed dependency closure.
         (target / 'etc/apk/world').write_text('\n'.join(sorted(world)) + '\n')
+
+
+def install_helpers(target, compiler):
+    executable = shutil.which(str(compiler))
+    if executable is None:
+        raise ValueError('Provide an ARM musl cross compiler with --cc')
+    machine = subprocess.check_output([executable, '-dumpmachine'], text=True, timeout=10).strip()
+    if not machine.startswith('arm') or '-linux-musl' not in machine:
+        raise ValueError('The storage checker requires an ARM Linux musl toolchain')
+    version = subprocess.check_output([executable, '--version'], text=True, timeout=10).splitlines()[0]
+    if '/home/' in version or '/Users/' in version or str(ROOT) in version:
+        raise ValueError('Compiler version contains a developer-PC path')
+    destination = target / 'usr/libexec/k2-platform'
+    destination.mkdir(parents=True)
+    source = ROOT / 'rootfs/profiles/system/native/state-check.c'
+    helper = destination / 'state-check'
+    subprocess.run([executable, '-static', '-O2', '-std=c11', '-Wall', '-Wextra', '-Werror',
+                    '-ffile-prefix-map=' + str(ROOT) + '=.', str(source), '-o', str(helper)],
+                   check=True, timeout=120)
+    data = helper.read_bytes()
+    if len(data) < 52 or data[:6] != b'\x7fELF\x01\x01' or struct.unpack_from('<H', data, 18)[0] != 40:
+        raise ValueError('Storage checker must be an ARM32 executable')
+    for name in ('ssh-prepare', 'storage-prepare'):
+        shutil.copyfile(ROOT / 'services/platform' / name, destination / name)
+        (destination / name).chmod(0o755)
+    return {'target': machine, 'version': version, 'driver_sha256': digest(Path(executable).resolve())}
 
 
 def installed_packages(target):
@@ -157,6 +218,8 @@ def validate_target(target, expected):
         path = target / name
         if not (path.is_file() or path.is_symlink()):
             raise ValueError('Required packaged runtime file missing: ' + name)
+    if (target / 'usr/libexec/k2-platform/storage-activate').exists():
+        raise ValueError('Distribution storage activation is not a generic platform input')
     forbidden = ('k2-minimal', 'k2-diagnostic', 'k2-slotlog', 'kernel-test')
     for path in target.rglob('*'):
         name = path.name
@@ -168,6 +231,13 @@ def validate_target(target, expected):
     rows = [line.split(':') for line in (target / 'etc/shadow').read_text().splitlines()]
     if any(len(row) != 9 or row[1] != '!' for row in rows):
         raise ValueError('Generic system contains an unlocked account')
+    users = [line.split(':') for line in (target / 'etc/passwd').read_text().splitlines()]
+    if (any(len(user) != 7 for user in users) or
+            [user[0] for user in users if user[2] == '0'] != ['root'] or
+            any(user[0] != 'root' and user[6] != '/sbin/nologin' for user in users)):
+        raise ValueError('Only root may have an interactive account')
+    if not any(user[0] == 'klogd' and user[2] != '0' and user[6] == '/sbin/nologin' for user in users):
+        raise ValueError('Packaged kernel logger lacks its non-login service account')
 
 
 def export_tar(target, destination):
@@ -185,6 +255,7 @@ def export_tar(target, destination):
 
 
 def build(args):
+    inputs = source_inputs()
     lock = read_lock(args.lock)
     output = args.output.resolve()
     if output.exists():
@@ -210,8 +281,12 @@ def build(args):
         '/sbin/apk', '--no-network', '--no-cache', '--repositories-file', '/dev/null',
         'add', *('/packages/' + path.name for path in packages)])
     subprocess.run(command, env=env, check=True, timeout=600)
+    finish_base_bootstrap(proot, qemu, target, cache, packages, env)
     configure(target, base_world | set(lock['requested']))
+    compiler = install_helpers(target, args.cc)
     validate_target(target, expected_packages)
+    if source_inputs() != inputs:
+        raise ValueError('Platform sources changed during the build')
     artifacts = output / 'artifacts'
     artifacts.mkdir()
     archive = artifacts / 'rootfs.tar'
@@ -219,6 +294,8 @@ def build(args):
     manifest = dict(schema=1, profile='k2-base-system', build_profile='system',
                     distribution='alpine', distribution_version=lock['version'], arch=lock['arch'],
                     package_lock_sha256=digest(args.lock), installable=False, hardware_qualified=False,
+                    inputs=inputs,
+                    compiler=compiler,
                     packages=expected_packages,
                     contains_credentials=False, contains_printer_identity=False,
                     artifacts={'rootfs.tar': {'sha256': digest(archive), 'bytes': archive.stat().st_size}},
@@ -234,6 +311,7 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--proot', type=Path, required=True)
     parser.add_argument('--qemu', type=Path, required=True)
+    parser.add_argument('--cc', default='arm-linux-musleabihf-gcc', help='ARM musl cross compiler for the storage checker')
     parser.add_argument('--fetch', action='store_true', help='Download missing checksum-pinned inputs')
     args = parser.parse_args()
     try:

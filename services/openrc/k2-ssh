@@ -1,0 +1,17 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-only
+description="Dropbear SSH with persistent printer identity and root password login"
+command="/usr/sbin/dropbear"
+command_args="-F -j -k -G root -D /etc/k2-platform/no-authorized-keys -r /run/k2-platform/storage/secrets/dropbear_ed25519_host_key"
+command_background=true
+pidfile="/run/k2-ssh.pid"
+retry="TERM/5/KILL/2"
+
+depend() {
+    need k2-storage net
+    after firewall
+}
+
+start_pre() {
+    timeout -k 2 20 /usr/libexec/k2-platform/ssh-prepare >/dev/null 2>&1
+}

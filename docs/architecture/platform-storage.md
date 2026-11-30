@@ -47,9 +47,9 @@ separate distribution qualification. Generic platform images do not provide an
 automatic storage activation hook.
 
 In a distribution image, `/usr/libexec/k2-platform/storage-activate` is the
-activation entry point. Platform init invokes it after RAM/device setup and
-logging, then requires its success and validates the handoff before starting
-SSH. The selected mounts must remain stable while any consumer is active.
+activation entry point. The OpenRC `k2-storage` service invokes it after local mount setup, then
+requires its success and validates the handoff before dependent network and SSH
+services start. The selected mounts must remain stable while any consumer is active.
 See the [service guide](../development/platform-services.md) for lifecycle bounds.
 
 Build-host seeds are described in the [base-system guide](../development/base-system.md).

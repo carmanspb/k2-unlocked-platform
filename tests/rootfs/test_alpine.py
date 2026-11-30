@@ -84,10 +84,11 @@ class AlpineBuild(unittest.TestCase):
     def test_configuration_keeps_service_accounts_but_disables_interactive_login(self):
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary)
-            for folder in ('etc/init.d', 'etc/network', 'etc/apk', 'var/log'):
+            for folder in ('etc/init.d', 'etc/network', 'etc/apk', 'etc/conf.d', 'var/log'):
                 (target / folder).mkdir(parents=True)
             services = ('devfs', 'dmesg', 'mdev', 'hwdrivers', 'modules', 'sysctl',
-                        'hostname', 'bootmisc', 'syslog', 'networking', 'killprocs', 'mount-ro')
+                        'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd', 'networking',
+                        'chronyd', 'killprocs', 'mount-ro')
             for name in services:
                 (target / 'etc/init.d' / name).write_text('packaged service\n')
             (target / 'etc/passwd').write_text('root:x:0:0:root:/root:/bin/sh\nchrony:x:100:101:NTP:/dev/null:/bin/sh\n')
@@ -99,6 +100,7 @@ class AlpineBuild(unittest.TestCase):
             self.assertTrue(all(row.split(':')[1] == '!' for row in (target / 'etc/shadow').read_text().splitlines()))
             self.assertNotIn('getty', (target / 'etc/inittab').read_text())
             self.assertFalse((target / 'etc/runlevels/default/dropbear').is_symlink())
+            self.assertTrue((target / 'etc/runlevels/default/k2-ssh').is_symlink())
             self.assertTrue((target / 'etc/runlevels/sysinit/mdev').is_symlink())
             self.assertEqual((target / 'etc/apk/world').read_text(), 'dropbear\nopenrc\n')
             self.assertFalse((target / 'var/log/apk.log').exists())

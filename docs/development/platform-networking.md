@@ -1,0 +1,73 @@
+# Platform networking and time
+
+Alpine's ifupdown-ng and DHCP integration own addresses, routing and resolver
+updates. wpa_supplicant owns Wi-Fi association. Chrony owns time synchronization.
+Applications must not run competing DHCP clients or overwrite resolver state.
+All absolute paths below are target filesystem paths.
+
+## Private configuration
+
+The validated [storage handoff](../architecture/platform-storage.md) may supply:
+
+| File | Format |
+| --- | --- |
+| `config/interfaces` | Standard ifupdown-ng interfaces configuration. |
+| `secrets/wpa_supplicant.conf` | Standard private wpa_supplicant configuration. |
+| `config/chrony.conf` | Optional standard chrony configuration. |
+
+Each imported file must be a root-owned `0600` regular file with one hard link,
+not a symlink, and at most 64 KiB. `k2-storage` copies these settings to its private
+RAM runtime directory. Do not log or include them in release artifacts. Network
+configuration is administrator-controlled: normal interfaces files can contain
+privileged hooks and must never be accepted from an untrusted client.
+
+Without an interfaces file, only loopback is configured. Without a chrony file,
+the package default is used. No wireless network or password is inferred.
+For example, the private interfaces file can contain:
+
+```text
+auto lo
+iface lo inet loopback
+
+auto eth0
+iface eth0 inet dhcp
+
+auto wlan0
+iface wlan0 inet dhcp
+    use wifi
+    wifi-config-path /run/k2-platform/wpa_supplicant.conf
+```
+
+Use the ifupdown-ng Wi-Fi executor for this configuration; do not also enable a
+separate wpa_supplicant service for the same interface. Radio firmware, board
+power setup and driver/regulatory compatibility need K2-specific qualification.
+Do not claim association or country-setting compatibility from an interfaces-file
+parse check alone. Keep wireless credentials separate from generic defaults.
+
+## Ethernet identity
+
+The private seed builder supports an explicit `--stock-baseline` import of the
+observed Ethernet MAC only. It does not copy the baseline or Creality account
+material. The distribution must establish that the baseline belongs to this
+printer. An imported MAC is private identity data.
+
+The `secrets/eth0.mac` seed field is retained as input for distribution provisioning;
+OpenRC does not apply it automatically. Put an approved address in the private
+interfaces configuration using ifupdown-ng's supported `hwaddress` option before
+bringing that interface up. Never replace a factory address with a random one.
+Physical identity preservation must be compared with the same device's baseline.
+
+## Lifecycle and verification
+
+Use `rc-service networking restart` for a deliberate network restart, accounting
+for loss of the current SSH connection. `rc-service chronyd restart` manages time.
+Internet access is not required for OS health acceptance; DHCP, DNS and local
+connectivity can be tested against a controlled VM network. Clock synchronization
+requires a reachable configured time source; inspect chrony's status separately
+from whether its process is running.
+
+Normal runtime requires writable lease, resolver, socket and log locations.
+The distribution owns their filesystem backing. A read-only base image alone
+does not provide persistent package installation: apk requires a writable system
+layer owned by Unlocked, separate from the stock overlay. Qualify that integration
+without modifying stock/shared configuration.
