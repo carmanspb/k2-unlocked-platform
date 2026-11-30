@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-only
+description="Play the K2 Unlocked startup animation"
+command="/usr/libexec/k2-unlocked/boot-splash"
+command_background=true
+pidfile="/run/k2-boot-splash.pid"
+
+depend() {
+    after bootmisc hwdrivers
+}
+
+start_pre() {
+    rm -f /run/k2-boot-splash-ready
+}

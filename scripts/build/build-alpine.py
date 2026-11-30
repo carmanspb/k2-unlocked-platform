@@ -64,6 +64,8 @@ def source_inputs():
              PYTHON_LOCK.with_name('python-build-apks.lock.json'),
              ROOT / 'rootfs/profiles/system/native/state-check.c',
              ROOT / 'services/platform/ssh-prepare', ROOT / 'services/platform/storage-prepare',
+             ROOT / 'services/platform/boot-splash',
+             ROOT / 'rootfs/profiles/system/assets/boot-splash.gif',
              *sorted((ROOT / 'services/openrc').glob('*'))]
     return {path.relative_to(ROOT).as_posix(): digest(path) for path in paths if path.is_file()}
 
@@ -197,8 +199,8 @@ def configure(target, world=None):
         '::wait:/sbin/openrc default\n::shutdown:/sbin/openrc shutdown\n')
     levels = {
         'sysinit': ('devfs', 'dmesg', 'mdev', 'hwdrivers'),
-        'boot': ('modules', 'sysctl', 'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd'),
-        'default': ('k2-storage', 'networking', 'k2-ssh', 'chronyd'),
+        'boot': ('modules', 'sysctl', 'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd', 'k2-boot-splash'),
+        'default': ('k2-storage', 'networking', 'k2-ssh', 'chronyd', 'k2-boot-splash-finish'),
         'shutdown': ('killprocs', 'mount-ro'),
     }
     for source in sorted((ROOT / 'services/openrc').iterdir()):
@@ -211,6 +213,13 @@ def configure(target, world=None):
             if not (target / 'etc/init.d' / service).is_file():
                 raise ValueError('Required packaged OpenRC service missing: ' + service)
             (folder / service).symlink_to('/etc/init.d/' + service)
+    splash = target / 'usr/libexec/k2-unlocked/boot-splash'
+    splash.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / 'services/platform/boot-splash', splash)
+    splash.chmod(0o755)
+    asset = target / 'usr/share/k2-unlocked/boot-splash.gif'
+    asset.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / 'rootfs/profiles/system/assets/boot-splash.gif', asset)
     (target / 'etc/hostname').write_text('k2-unlocked\n')
     title = (
         '██   ██ ██████          ██    ██ ███    ██ ██       ██████   ██████ ██   ██ ███████ ██████',
@@ -310,7 +319,7 @@ def install_helpers(target, compiler):
     if '/home/' in version or '/Users/' in version or str(ROOT) in version:
         raise ValueError('Compiler version contains a developer-PC path')
     destination = target / 'usr/libexec/k2-unlocked'
-    destination.mkdir(parents=True)
+    destination.mkdir(parents=True, exist_ok=True)
     source = ROOT / 'rootfs/profiles/system/native/state-check.c'
     helper = destination / 'state-check'
     subprocess.run([executable, '-static', '-O2', '-std=c11', '-Wall', '-Wextra', '-Werror',

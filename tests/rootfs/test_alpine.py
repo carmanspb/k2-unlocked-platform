@@ -133,6 +133,10 @@ class AlpineBuild(unittest.TestCase):
             self.assertLess(footer.index('Linux kernel'), footer.index('Guides: [link coming soon]'))
             self.assertFalse((target / 'etc/runlevels/default/dropbear').is_symlink())
             self.assertTrue((target / 'etc/runlevels/default/k2-ssh').is_symlink())
+            self.assertTrue((target / 'etc/runlevels/boot/k2-boot-splash').is_symlink())
+            self.assertTrue((target / 'etc/runlevels/default/k2-boot-splash-finish').is_symlink())
+            self.assertEqual((target / 'usr/libexec/k2-unlocked/boot-splash').stat().st_mode & 0o777, 0o755)
+            self.assertTrue((target / 'usr/share/k2-unlocked/boot-splash.gif').read_bytes().startswith(b'GIF89a'))
             self.assertTrue((target / 'etc/runlevels/sysinit/mdev').is_symlink())
             self.assertEqual((target / 'etc/k2-unlocked/image-profile').read_text(), 'system\n')
             for folder in ('usr/lib/k2-unlocked/klipper', 'usr/lib/k2-unlocked/moonraker',
