@@ -62,6 +62,7 @@ static int hostname_text(const char *text)
     if (text[0] == '-' || text[size - 2] == '-') return 0;
     for (size_t i = 0; i < size - 1; i++)
         if (!((text[i] >= 'a' && text[i] <= 'z') ||
+              (text[i] >= 'A' && text[i] <= 'Z') ||
               (text[i] >= '0' && text[i] <= '9') || text[i] == '-')) return 0;
     return 1;
 }

@@ -137,6 +137,7 @@ class AlpineBuild(unittest.TestCase):
             self.assertNotIn('K2 Plus', banner)
             self.assertNotIn('setup-alpine', banner)
             footer = (target / 'etc/profile.d/50-k2-login.sh').read_text()
+            self.assertIn("PS1='\\u@\\h:\\w\\$ '", footer)
             self.assertIn('Based on Alpine Linux $(cat /etc/alpine-release)', footer)
             self.assertIn('Linux kernel $(uname -r)', footer)
             self.assertLess(footer.index('Linux kernel'), footer.index('Guides: [link coming soon]'))

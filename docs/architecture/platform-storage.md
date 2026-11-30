@@ -41,7 +41,7 @@ directories into `/run/k2-unlocked/storage/`.
 
 `state-check` requires one visible writable ext4 mount per path with the
 expected mount root. The handoff and mount roots must be root-owned real
-directories with mode `0700`. The checker requires a lowercase DNS label in
+directories with mode `0700`. The checker requires a DNS label in
 `platform/hostname`, `2` in `platform/schema`, and a salted SHA-512 crypt
 hash in `private/root-password.sha512`. Each file ends in a newline and must
 be a root-owned regular file with mode `0600` and one hard link.

@@ -90,12 +90,26 @@ seed() {
     fi
     [ -f "$2" ] && [ ! -L "$2" ] && [ "$(stat -c '%u:%a:%h' "$2")" = 0:600:1 ]
 }
-seed /etc/k2-unlocked/developer/hostname "$platform/hostname"
 seed /etc/k2-unlocked/developer/schema "$platform/schema"
 seed /etc/k2-unlocked/developer/default-root.sha512 "$platform/private/root-password.sha512"
 
 wifi=$platform/wifi
 /usr/libexec/k2-unlocked/wifi-activate "$wifi"
+
+# Use the confirmed radio identity. Migrate the former generated hostname only.
+mac=$(cat "$wifi/expected_mac")
+suffix=$(printf '%s' "$mac" | cut -d: -f5,6 | tr -d : | tr 'a-f' 'A-F')
+name=$platform/hostname
+if [ -e "$name" ] || [ -L "$name" ]; then
+    [ -f "$name" ] && [ ! -L "$name" ] && [ "$(stat -c '%u:%a:%h' "$name")" = 0:600:1 ]
+fi
+if [ ! -e "$name" ] || [ "$(cat "$name")" = k2-developer ]; then
+    pending=$(mktemp "$name.XXXXXX")
+    trap 'rm -f -- "$pending"' EXIT
+    printf 'K2Plus-%s\n' "$suffix" >"$pending"
+    mv -T -- "$pending" "$name"
+    trap - EXIT
+fi
 
 runtime=/run/k2-unlocked/storage
 mount --bind "$platform" "$runtime/platform"

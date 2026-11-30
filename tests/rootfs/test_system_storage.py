@@ -106,6 +106,8 @@ class SystemStorage(unittest.TestCase):
 
     def test_hostname_must_be_a_single_safe_dns_label(self):
         hostname = self.base / 'platform/hostname'
-        for value in (b'-host\n', b'host-\n', b'host\nextra\n', b'host\x00\n', b'UPPERCASE\n'):
+        for value in (b'-host\n', b'host-\n', b'host\nextra\n', b'host\x00\n', b'host.example\n'):
             hostname.write_bytes(value)
             self.assertFalse(self.check_tree())
+        hostname.write_bytes(b'K2Plus-1A2B\n')
+        self.assertTrue(self.check_tree())

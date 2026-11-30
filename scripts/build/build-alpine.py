@@ -243,7 +243,9 @@ def configure(target, world=None):
     profile.mkdir(exist_ok=True)
     (profile / '50-k2-login.sh').write_text(
         'case $- in\n'
-        '    *i*) (\n'
+        '    *i*)\n'
+        "        PS1='\\u@\\h:\\w\\$ '\n"
+        '        (\n'
         '        alpine="Based on Alpine Linux $(cat /etc/alpine-release)"\n'
         '        kernel="Linux kernel $(uname -r)"\n'
         f'        padding=$(({width} - ${{#alpine}} - ${{#kernel}} - 5))\n'
