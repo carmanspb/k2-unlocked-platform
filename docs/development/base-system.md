@@ -12,9 +12,9 @@ The platform supplies Linux, device and module setup, networking, time, logging,
 Dropbear and administration tools. Use distribution packages for those services.
 The shared [Python runtime](python-runtime.md) comes from the pinned Alpine
 package set. Platform builds the dependency environments from the component manifests.
-Root is the only interactive administrator. Retain non-login service identities,
-and grant applications only the file/device access they require. Application
-permissions and privileged helpers must be defined by their owning integration.
+Root is the only interactive administrator. The base retains Alpine's non-login
+service identities. Distribution assembly provisions the application identities
+and permissions defined in the [service account contract](platform-services.md#application-accounts-and-permissions).
 
 Main K2 Unlocked chooses application versions, supplies application configuration, selects Platform-owned OpenRC services,
 and assembles complete firmware. It also owns storage

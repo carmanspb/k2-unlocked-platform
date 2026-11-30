@@ -11,18 +11,52 @@ rc-service networking restart
 rc-service chronyd status
 ```
 
-OpenRC owns process lifecycle, dependencies and service state. Process state is
-not a network or application health check. Platform owns OpenRC service definitions and their restricted control interface.
-Main K2 Unlocked selects and configures the services during assembly. The
-Moonraker adapter for exposing approved service actions is tracked in
+OpenRC owns process lifecycle and reports service state. Platform owns the
+service definitions. Main K2 Unlocked selects and configures them during
+distribution assembly.
+
+## Application accounts and permissions
+
+Root is the SSH administrator and performs privileged setup, including mounts,
+device permissions and networking. Keep Alpine's packaged service identities,
+including `chrony`, `klogd` and `nginx`. Use nginx's packaged account for its
+workers.
+
+When assembling the application services, provision these separate accounts
+with locked passwords and `/sbin/nologin`:
+
+| Account | Service |
+| --- | --- |
+| `klipper` | Klipper, including the Cartographer plugin inside Klippy |
+| `moonraker` | Moonraker |
+| `touchscreen` | Touchscreen UI and its local backend |
+| `camera` | Camera |
+| `creality-bridge` | Creality Bridge |
+
+Fluidd and Mainsail are static files served by nginx. Their files and the
+Cartographer plugin need no additional accounts.
+
+Use a shared group only for an identified resource and give membership only
+to the services that use it. For example, Moonraker needs access to Klipper's
+Unix socket, and the relevant services need their assigned access to shared
+G-code files. Set permissions on the socket or directory and validate access
+under each service identity. Preserve existing Creality ownership and
+permissions on shared UDISK data. Give services access only to their own
+private state, required devices and selected shared resources.
+
+## Restricted OpenRC actions
+
+Platform will own `/usr/libexec/k2-unlocked/service-control`. The helper must
+authenticate the Moonraker service identity and permit only explicitly
+approved service and action pairs. Use fixed OpenRC commands and reject
+unknown callers, service names, actions and extra arguments. The root-owned
+policy and helper must be unwritable by application accounts. Moonraker calls
+the helper and translates the result for its API. See
 [Moonraker #2](https://github.com/carmanspb/k2-unlocked-moonraker/issues/2).
 
-Device setup, mounts, interface configuration and the SSH login service require
-privileged operations and use the packaged root service paths. Chrony drops to
-its `chrony` account; klogd uses its service account with the logging capability.
-Those exceptions do not justify running web, camera or cloud applications as
-root. Their integration must define non-login accounts, device/data permissions
-and narrowly scoped privileged helpers where needed.
+The generic base supplies the packaged identities. Application accounts,
+resource permissions and the restricted helper remain assembly integration
+work. The developer base continues to run Platform services only.
 
 ## Settings activation
 
