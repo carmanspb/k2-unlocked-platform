@@ -107,11 +107,18 @@ class AlpineBuild(unittest.TestCase):
             for name in services:
                 (target / 'etc/init.d' / name).write_text('packaged service\n')
             (target / 'etc/passwd').write_text('root:x:0:0:root:/root:/bin/sh\nchrony:x:100:101:NTP:/dev/null:/bin/sh\n')
+            (target / 'etc/group').write_text('root:x:0:root\nchrony:x:101:chrony\n')
             (target / 'etc/shadow').write_text('root::20000:0:99999:7:::\nchrony:*:20000:0:99999:7:::\n')
             (target / 'var/log/apk.log').write_text('build timestamp\n')
             build.configure(target, {'openrc', 'dropbear'})
             self.assertIn('chrony:x:100:101:NTP:/dev/null:/sbin/nologin', (target / 'etc/passwd').read_text())
             self.assertIn('root:x:0:0:root:/root:/bin/sh', (target / 'etc/passwd').read_text())
+            for name, number in {'klipper': 410, 'moonraker': 411, 'touchscreen': 412,
+                                 'camera': 413, 'creality-bridge': 414}.items():
+                self.assertIn(f'{name}:x:{number}:{number}:{name}:/dev/null:/sbin/nologin',
+                              (target / 'etc/passwd').read_text().splitlines())
+                self.assertIn(f'{name}:x:{number}:', (target / 'etc/group').read_text().splitlines())
+                self.assertIn(f'{name}:!:0:0:99999:7:::', (target / 'etc/shadow').read_text().splitlines())
             self.assertTrue(all(row.split(':')[1] == '!' for row in (target / 'etc/shadow').read_text().splitlines()))
             self.assertNotIn('getty', (target / 'etc/inittab').read_text())
             self.assertFalse((target / 'etc/runlevels/default/dropbear').is_symlink())

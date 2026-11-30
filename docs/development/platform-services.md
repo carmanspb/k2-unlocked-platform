@@ -22,16 +22,17 @@ Root handles privileged setup, including mounts, device permissions and networki
 including `chrony`, `klogd` and `nginx`. Use nginx's packaged account for its
 workers.
 
-When assembling the application services, provision these separate accounts
-with locked passwords and `/sbin/nologin`:
+The base image provisions these accounts with locked passwords,
+`/sbin/nologin`, and a private primary group. The UID and GID match for
+each account.
 
-| Account | Service |
-| --- | --- |
-| `klipper` | Klipper, including the Cartographer plugin inside Klippy |
-| `moonraker` | Moonraker |
-| `touchscreen` | Touchscreen UI and its local backend |
-| `camera` | Camera |
-| `creality-bridge` | Creality Bridge |
+| Account | UID and GID | Service |
+| --- | --- | --- |
+| `klipper` | 410 | Klipper, including the Cartographer plugin inside Klippy |
+| `moonraker` | 411 | Moonraker |
+| `touchscreen` | 412 | Touchscreen UI and its local backend |
+| `camera` | 413 | Camera |
+| `creality-bridge` | 414 | Creality Bridge |
 
 Fluidd and Mainsail are static files served by nginx. Their files and the
 Cartographer plugin need no additional accounts.
@@ -54,9 +55,9 @@ policy and helper must be unwritable by application accounts. Moonraker calls
 the helper and translates the result for its API. See
 [Moonraker #2](https://github.com/carmanspb/k2-unlocked-moonraker/issues/2).
 
-The generic base supplies the packaged identities. Application accounts,
-resource permissions and the restricted helper remain assembly integration
-work. The developer base continues to run Platform services only.
+The generic base supplies both the packaged and application identities.
+Application service definitions, shared resource permissions and the restricted
+helper remain assembly work. The developer base runs Platform services only.
 
 ## Settings activation
 

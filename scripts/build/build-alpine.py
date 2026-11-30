@@ -16,6 +16,9 @@ ROOT = Path(__file__).resolve().parents[2]
 LOCK = ROOT / 'rootfs/profiles/system/alpine.lock.json'
 PYTHON_LOCK = ROOT / 'rootfs/profiles/system/python-inputs.lock.json'
 RUNTIME_PREFIX = 'usr/lib/k2-unlocked'
+# Stable IDs for image updates and distribution permission setup.
+APPLICATION_IDS = {'klipper': 410, 'moonraker': 411, 'touchscreen': 412,
+                   'camera': 413, 'creality-bridge': 414}
 PYTHON_PROBE = '''import ctypes,hashlib,io,json,sqlite3,ssl,struct,sys,sysconfig,threading,venv,zipfile
 from zoneinfo import ZoneInfo
 libraries = ('libgfortran.so.5', 'libjpeg.so.8', 'libopenblas.so.3', 'libsodium.so.26')
@@ -156,6 +159,36 @@ def finish_base_bootstrap(proot, qemu, target, cache, packages, env):
                    input=script, env=env, check=True, timeout=30)
 
 
+def application_account_entries():
+    return {
+        'passwd': [f'{name}:x:{number}:{number}:{name}:/dev/null:/sbin/nologin'
+                   for name, number in APPLICATION_IDS.items()],
+        'group': [f'{name}:x:{number}:' for name, number in APPLICATION_IDS.items()],
+        'shadow': [f'{name}:!:0:0:99999:7:::' for name in APPLICATION_IDS],
+    }
+
+
+def add_application_accounts(target):
+    databases = {}
+    reserved_ids = {str(number) for number in APPLICATION_IDS.values()}
+    lengths = {'passwd': 7, 'group': 4, 'shadow': 9}
+    for database, additions in application_account_entries().items():
+        path = target / 'etc' / database
+        lines = path.read_text().splitlines()
+        for line in lines:
+            fields = line.split(':')
+            if len(fields) != lengths[database]:
+                raise ValueError('Invalid account database: /etc/' + database)
+            if (fields[0] in APPLICATION_IDS or
+                    (database in ('passwd', 'group') and fields[2] in reserved_ids)):
+                raise ValueError('Packaged account conflicts with reserved application identity: ' + fields[0])
+            if database == 'group' and set(fields[3].split(',')) & APPLICATION_IDS.keys():
+                raise ValueError('Packaged group already grants access to an application account: ' + fields[0])
+        databases[path] = lines + additions
+    for path, lines in databases.items():
+        path.write_text('\n'.join(lines) + '\n')
+
+
 def configure(target, world=None):
     # Standard packaged OpenRC services own startup. Remote access is not enabled
     # until the distribution supplies validated persistent settings and host keys.
@@ -223,6 +256,7 @@ def configure(target, world=None):
             fields[6] = '/sbin/nologin'
         rows.append(':'.join(fields))
     passwd.write_text('\n'.join(rows) + '\n')
+    add_application_accounts(target)
     for name in ('passwd-', 'shadow-', 'group-', 'gshadow-'):
         (target / 'etc' / name).unlink(missing_ok=True)
     # apk's build-time transaction log contains wall-clock timestamps. Runtime
@@ -307,6 +341,12 @@ def validate_target(target, expected):
         raise ValueError('Only root may have an interactive account')
     if not any(user[0] == 'klogd' and user[2] != '0' and user[6] == '/sbin/nologin' for user in users):
         raise ValueError('Packaged kernel logger lacks its non-login service account')
+    for database, expected_entries in application_account_entries().items():
+        lines = (target / 'etc' / database).read_text().splitlines()
+        installed = [line for line in lines if line.partition(':')[0] in APPLICATION_IDS]
+        if sorted(installed) != sorted(expected_entries):
+            raise ValueError('Application service account contract differs in /etc/' + database)
+
 
 
 def package_ownership(target):
