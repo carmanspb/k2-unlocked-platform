@@ -124,6 +124,12 @@ class AlpineBuild(unittest.TestCase):
             banner = (target / 'etc/motd').read_text()
             self.assertIn('\x1b[1;36m██', banner)
             self.assertIn('\x1b[1;97mFully open • Tuned for Efficiency • Community driven\x1b[0m', banner)
+            lines = banner.splitlines()
+            title_width = max(len(line.removeprefix('\x1b[1;36m').removesuffix('\x1b[0m'))
+                              for line in lines[1:6])
+            divider = lines[8]
+            self.assertEqual(divider.strip(), '─' * (title_width * 3 // 4))
+            self.assertLessEqual(abs((len(divider) - len(divider.lstrip())) - (title_width - len(divider))), 1)
             self.assertNotIn('CFS', banner)
             self.assertNotIn('K2 Plus', banner)
             self.assertNotIn('setup-alpine', banner)
