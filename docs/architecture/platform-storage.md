@@ -6,8 +6,8 @@ prebuilt dependencies. K2 Unlocked reserves application directories under
 `/usr/share/mainsail`. The base supplies its venvs, platform services,
 `/etc/k2-unlocked/` metadata and `/usr/libexec/k2-unlocked/` helpers.
 Distribution assembly adds application files, service definitions and web
-routing. Root performs SSH administration and privileged setup. Application
-services use the [service account contract](../development/platform-services.md#application-accounts-and-permissions),
+routing. Root administers the system, including privileged setup. SSH provides
+remote access to root. Application services use the [service account contract](../development/platform-services.md#application-accounts-and-permissions),
 including resource-specific groups and Platform's restricted OpenRC interface.
 
 ## Shared partition

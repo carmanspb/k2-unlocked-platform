@@ -17,8 +17,8 @@ distribution assembly.
 
 ## Application accounts and permissions
 
-Root is the SSH administrator and performs privileged setup, including mounts,
-device permissions and networking. Keep Alpine's packaged service identities,
+Root is the system administrator. SSH provides remote access to that account.
+Root handles privileged setup, including mounts, device permissions and networking. Keep Alpine's packaged service identities,
 including `chrony`, `klogd` and `nginx`. Use nginx's packaged account for its
 workers.
 
