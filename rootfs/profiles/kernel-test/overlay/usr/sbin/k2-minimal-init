@@ -4,6 +4,12 @@
 set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
+ssh_banner_ready() {
+    # A live PID is insufficient: verify a bounded local SSH identification.
+    # No username, password or command is sent to the server.
+    sleep 3 | timeout -k 1 4 telnet 127.0.0.1 2222 >/run/private/ssh-banner 2>&1 || :
+    grep -q '^SSH-2.0-dropbear_' /run/private/ssh-banner
+}
 # Refuse accidental execution on the build host or an unrelated kernel.
 [ "$(uname -r)" = 6.18.37-k2-unlocked-minimal ] || exit 1
 [ "$(id -u)" = 0 ] || exit 1
@@ -38,12 +44,18 @@ if [ "${1:-}" = --ssh ]; then
     mount --bind /run/private/ssh-home /root
     # Password-only login; public-key authentication is disabled in the build.
     # Credentials, account changes and host keys remain in the trial RAM view.
-    /usr/sbin/dropbear -F -E -j -k -p 2222 \
+    /usr/sbin/dropbear -F -E -j -k -p 22 -p 2222 \
         -r /run/private/ssh-host-key -P /run/private/ssh.pid \
         >/run/log/ssh.log 2>&1 &
     daemon=$!
     sleep 1
     kill -0 "$daemon"
+    if ssh_banner_ready; then
+        printf 'minimal-linux-ssh-loopback-qualified\n' >>/run/log/startup.log
+    else
+        printf 'minimal-linux-ssh-loopback-failed\n' >>/run/log/startup.log
+        exit 1
+    fi
     printf 'minimal-linux-ssh-ready\n' >>/run/log/startup.log
     exit 0
 fi

@@ -58,7 +58,8 @@ BUSYBOX_FRAGMENT = 'rootfs/profiles/kernel-test/busybox.fragment'
 POST_BUILD = 'rootfs/hooks/post-build'
 LIBNL_HOOK = 'rootfs/hooks/libnl-no-rpath.py'
 DROPBEAR_OPTIONS = 'rootfs/configs/dropbear.localoptions.h'
-REQUIRED_APPLETS = {'CONFIG_BLOCKDEV=y', 'CONFIG_STAT=y', 'CONFIG_FEATURE_STAT_FORMAT=y', 'CONFIG_TIMEOUT=y'}
+REQUIRED_APPLETS = {'CONFIG_BLOCKDEV=y', 'CONFIG_STAT=y', 'CONFIG_FEATURE_STAT_FORMAT=y', 'CONFIG_TIMEOUT=y',
+                    'CONFIG_TELNET=y'}
 
 
 def check_busybox_fragment(text, profile='kernel-test'):

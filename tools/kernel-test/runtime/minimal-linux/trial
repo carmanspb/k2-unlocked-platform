@@ -30,6 +30,9 @@ done
 awk '$2=="/" && $3=="squashfs" && $4~/^ro(,|$)/ {ok=1} END {exit !ok}' /proc/mounts
 snapshot() {
     { printf '%s\n' '--- startup ---'; head -c 131072 /run/log/startup.log;
+      if [ -f /run/private/ssh-banner ]; then
+          printf '%s\n' '--- local SSH identification probe ---'; head -c 4096 /run/private/ssh-banner;
+      fi
       printf '%s\n' '--- kernel ---'; dmesg | head -c 524288;
     } >/run/private/trial-snapshot.log
 }

@@ -313,7 +313,13 @@ python3 tools/kernel-test/host/smoke-minimal-rootfs.py \
 
 SSH starts only after private provisioning and separate RAM storage-ready and
 network-ready gates. The storage marker is written after block protection succeeds. It
-uses Dropbear on port 2222 with password-only root login and no TCP forwarding.
+uses Dropbear on ports 22 and 2222 with password-only root login and no TCP
+forwarding. Startup checks a bounded loopback SSH identification before marking
+the server ready; a live process alone does not establish readiness. Physical
+network access and authentication still require a pinned-host-key client check.
+The private bounded logs include the trial's DHCP IPv4 address and the local
+SSH identification probe. They contain no Wi-Fi password or SSH password and
+are excluded from the concise issue ZIP.
 Public-key login is disabled at compile time. The private password hash is
 applied to a RAM-backed shadow-file mount; stock account files are untouched.
 Server host keys remain necessary for SSH encryption and are copied into RAM.

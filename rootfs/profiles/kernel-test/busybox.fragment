@@ -7,3 +7,4 @@ CONFIG_FEATURE_STAT_FORMAT=y
 
 # Bound log writers and optional trial probes.
 CONFIG_TIMEOUT=y
+CONFIG_TELNET=y
