@@ -62,6 +62,13 @@ static int save_frame_at(const char *directory_path, unsigned video, const void 
     close(dir); return okay?0:-1;
 }
 
+static int save_valid_frame_at(const char *directory, unsigned video, const void *data,
+                               size_t length, unsigned flags, int *saved) {
+    if(*saved || (flags&V4L2_BUF_FLAG_ERROR))return 0;
+    if(save_frame_at(directory,video,data,length))return -1;
+    *saved=1;return 1;
+}
+
 static int device(const char *path, int flags) {
     struct stat before, after;
     unsigned number; char extra;
@@ -365,7 +372,7 @@ static void camera(int operator) {
             actual.parm.capture.timeperframe.numerator,actual.parm.capture.timeperframe.denominator);
         struct v4l2_requestbuffers request={.count=2,.type=V4L2_BUF_TYPE_VIDEO_CAPTURE,.memory=V4L2_MEMORY_MMAP};
         void *maps[2]={MAP_FAILED,MAP_FAILED}; size_t sizes[2]={0,0}; int streaming=0;
-        unsigned frames=0, errors=0; double begin=seconds();
+        unsigned frames=0, errors=0; int frame_saved=0,metadata_reported=0; double begin=seconds();
         if (query(fd,VIDIOC_REQBUFS,&request) || request.count<2) goto finish;
         for (unsigned i=0;i<2;i++) {
             struct v4l2_buffer b={.type=request.type,.memory=request.memory,.index=i};
@@ -386,13 +393,14 @@ static void camera(int operator) {
             uint32_t hash=2166136261U; unsigned char *data=maps[b.index];
             for (unsigned i=0;i<b.bytesused;i++) hash=(hash^data[i])*16777619U;
             frames++;
-            if (frames==1) printf("uvc-frame-captured-metadata-only %u %u %u %08x\n",
-                format.fmt.pix.width,format.fmt.pix.height,b.bytesused,hash);
-            if (frames==1 && save_camera_frames) {
-                if (b.flags&V4L2_BUF_FLAG_ERROR || save_frame_at("/run/private",n,data,b.bytesused))
-                    puts("uvc-private-frame-save-failed");
-                else printf("uvc-private-frame-saved-video%u\n",n);
+            int saved=save_camera_frames?save_valid_frame_at("/run/private",n,data,b.bytesused,b.flags,&frame_saved):0;
+            if (saved==1 || (!save_camera_frames && !metadata_reported && !(b.flags&V4L2_BUF_FLAG_ERROR))) {
+                printf("uvc-frame-captured-metadata-only %u %u %u %08x\n",
+                    format.fmt.pix.width,format.fmt.pix.height,b.bytesused,hash);
+                metadata_reported=1;
             }
+            if(saved<0)puts("uvc-private-frame-save-failed");
+            if(saved==1)printf("uvc-private-frame-saved-video%u\n",n);
             if (query(fd,VIDIOC_QBUF,&b)) { errors++; break; }
         }
         printf("uvc-capture-summary %u frames %u errors %u ms\n",frames,errors,(unsigned)((seconds()-begin)*1000));

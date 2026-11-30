@@ -29,6 +29,9 @@ int open_path(const char *path) { return device(path,O_RDONLY); }
 int cursor_control(const char *path) { return stop_cursor_blink(path); }
 int draw_lock(const char *path) { return screen_lock_at(path,0); }
 const char *stage_label(const char *stage) { return ui_stage_text(stage); }
+int save_valid_test_frame(const char *path, const char *data, size_t size, int bad, int *saved) {
+ return save_valid_frame_at(path,0,data,size,bad?V4L2_BUF_FLAG_ERROR:0,saved);
+}
 int save_test_frame(const char *path, unsigned video, const char *data, size_t size) {
  return save_frame_at(path,video,data,size);
 }
@@ -43,6 +46,7 @@ int save_test_frame(const char *path, unsigned video, const char *data, size_t s
         cls.library.draw_lock.argtypes = [ctypes.c_char_p]
         cls.library.stage_label.argtypes = [ctypes.c_char_p]
         cls.library.stage_label.restype = ctypes.c_char_p
+        cls.library.save_valid_test_frame.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
         cls.library.save_test_frame.argtypes = [ctypes.c_char_p, ctypes.c_uint, ctypes.c_char_p, ctypes.c_size_t]
 
     @classmethod
@@ -101,6 +105,33 @@ int save_test_frame(const char *path, unsigned video, const char *data, size_t s
         for stage, label in labels.items():
             self.assertEqual(self.library.stage_label(stage), label)
         self.assertEqual(self.library.stage_label(b'arbitrary text'), b'Kernel compatibility test')
+
+    def test_first_valid_camera_frame_is_saved_after_initial_errors(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            saved = ctypes.c_int(0)
+            capture = lambda data, bad=0: self.library.save_valid_test_frame(
+                str(folder).encode(), data, len(data), bad, ctypes.byref(saved))
+            for _ in range(2):
+                self.assertEqual(capture(b'bad', 1), 0)
+                self.assertEqual(saved.value, 0)
+                self.assertFalse((folder / 'camera-video0.frame').exists())
+            self.assertEqual(capture(b'first-valid'), 1)
+            self.assertEqual(saved.value, 1)
+            self.assertEqual(capture(b'later-valid'), 0)
+            self.assertEqual((folder / 'camera-video0.frame').read_bytes(), b'first-valid')
+
+    def test_failed_frame_save_does_not_consume_the_valid_frame_opportunity(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary) / 'private'
+            saved = ctypes.c_int(0)
+            capture = lambda: self.library.save_valid_test_frame(
+                str(folder).encode(), b'valid', 5, 0, ctypes.byref(saved))
+            self.assertEqual(capture(), -1)
+            self.assertEqual(saved.value, 0)
+            folder.mkdir(mode=0o700)
+            self.assertEqual(capture(), 1)
+            self.assertEqual((folder / 'camera-video0.frame').read_bytes(), b'valid')
 
     def test_frame_evidence_is_private_bounded_and_never_overwrites(self):
         with tempfile.TemporaryDirectory() as temporary:
