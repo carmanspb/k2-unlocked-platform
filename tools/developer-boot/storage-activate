@@ -67,9 +67,11 @@ seed /etc/k2-unlocked/developer/hostname "$platform/hostname"
 seed /etc/k2-unlocked/developer/schema "$platform/schema"
 seed /etc/k2-unlocked/developer/default-root.sha512 "$platform/private/root-password.sha512"
 
-seed /etc/k2-unlocked/developer/interfaces "$platform/network/interfaces"
+wifi=$platform/wifi
+/usr/libexec/k2-unlocked/wifi-activate "$wifi"
 
 runtime=/run/k2-unlocked/storage
 mount --bind "$platform" "$runtime/platform"
+mount --bind "$wifi" "$runtime/platform/network"
 mount --bind "$home" "$runtime/root-home"
 mount --bind "$platform/private" "$runtime/private"

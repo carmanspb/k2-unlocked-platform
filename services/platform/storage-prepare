@@ -23,7 +23,7 @@ for folder in "$runtime/storage" "$runtime/storage/platform" \
 done
 [ -f "$activate" ] && [ ! -L "$activate" ] || exit 1
 [ "$(stat -c '%u:%a:%h' "$activate")" = 0:755:1 ] || exit 1
-timeout -k 2 10 "$activate" >/dev/null 2>&1
+timeout -k 2 30 "$activate" >/dev/null 2>&1
 /usr/libexec/k2-unlocked/state-check >/dev/null
 hostname "$(cat "$runtime/storage/platform/hostname")"
 

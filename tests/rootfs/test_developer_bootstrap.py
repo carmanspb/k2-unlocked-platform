@@ -109,7 +109,9 @@ class DeveloperBootstrap(unittest.TestCase):
 
     def test_arms_after_two_inactive_writes_without_scheduling_reboot(self):
         self.mock_staging()
-        bootstrap.arm(self.package, 'review')
+        self.patch(bootstrap.stock_wifi, 'files', return_value={})
+        self.patch(bootstrap.stock_wifi, 'provision')
+        bootstrap.arm(self.package, 'review', self.package / 'radio')
         self.assertEqual([call.args[:2] for call in self.write.call_args_list], [('bootB', 'A'), ('rootfsB', 'A')])
         self.save.assert_called_once()
         self.flag.write_text.assert_called_once_with('bootloader\n')
@@ -117,23 +119,27 @@ class DeveloperBootstrap(unittest.TestCase):
 
     def test_failed_second_write_and_missing_proof_do_not_arm(self):
         self.mock_staging()
+        self.patch(bootstrap.stock_wifi, 'files', return_value={})
+        self.patch(bootstrap.stock_wifi, 'provision')
         bootstrap.pair_recovery.verify.side_effect = ValueError('No proof')
         with self.assertRaisesRegex(ValueError, 'No proof'):
-            bootstrap.arm(self.package, 'review')
+            bootstrap.arm(self.package, 'review', self.package / 'radio')
         self.write.assert_not_called()
         self.save.assert_not_called()
         bootstrap.pair_recovery.verify.side_effect = None
         self.write.side_effect = [None, OSError('Mock write failure')]
         with self.assertRaisesRegex(ValueError, 'Slot B staging failed'):
-            bootstrap.arm(self.package, 'review')
+            bootstrap.arm(self.package, 'review', self.package / 'radio')
         bootstrap.stock.set_environment.assert_not_called()
         self.flag.write_text.assert_not_called()
 
     def test_changed_readback_blocks_the_one_time_request(self):
         self.mock_staging()
+        self.patch(bootstrap.stock_wifi, 'files', return_value={})
+        self.patch(bootstrap.stock_wifi, 'provision')
         bootstrap.payload_hash.side_effect = {**self.original, 'bootB': 'boot', 'rootfsB': 'changed'}.__getitem__
         with self.assertRaisesRegex(ValueError, 'Slot B readback changed'):
-            bootstrap.arm(self.package, 'review')
+            bootstrap.arm(self.package, 'review', self.package / 'radio')
         bootstrap.stock.set_environment.assert_not_called()
         self.flag.write_text.assert_not_called()
 
@@ -164,6 +170,18 @@ class DeveloperBootstrap(unittest.TestCase):
         bootstrap.recover_environment(self.package)
         self.assertFalse(journal.exists())
         bootstrap.transaction.write_payload.assert_not_called()
+
+    def test_selects_only_the_associated_stock_wifi_credential(self):
+        config = (b'network={\n ssid="somewhere-else"\n psk="test-passphrase"\n}\n'
+                  b'network={\n ssid="active-network"\n psk="test-passphrase"\n}\n')
+        prepared = bootstrap.stock_wifi.network_config(config, b'active-network', b'US')
+        self.assertIn(b'ssid=' + b'active-network'.hex().encode(), prepared)
+        self.assertNotIn(b'test-passphrase', prepared)
+        self.assertNotIn(b'somewhere-else', prepared)
+        with self.assertRaisesRegex(ValueError, 'one unique credential'):
+            bootstrap.stock_wifi.network_config(config, b'unknown', b'US')
+        with self.assertRaisesRegex(ValueError, 'one unique credential'):
+            bootstrap.stock_wifi.network_config(config + config, b'active-network', b'US')
 
     def test_ext4_geometry_checks_disk_size_and_superblock(self):
         image = bytearray(2048)

@@ -27,6 +27,7 @@ import pair_storage as storage
 import pair_transaction as transaction
 import pair_workflow
 import workflow as stock
+import stock_wifi
 from boot_spec import ROOT_PARTITIONS, command_line
 
 PREFIX = Path('/mnt/UDISK/.k2-unlocked/developer-boot')
@@ -175,11 +176,12 @@ def check_bundle(package, digest):
     return images, current, env, layout, hashes
 
 
-def arm(package, digest):
+def arm(package, digest, radio):
     images, current, env, layout, hashes = check_bundle(package, digest)
     confirmed = layout['normal_slot']
     candidate = storage.pair(confirmed)[0][-1]
     require(set(images) == set(storage.pair(confirmed)), 'The reviewed payloads do not match the inactive slot')
+    stock_wifi.provision(PREFIX.parent, stock_wifi.files(radio, current))
     original = {name: hashes[name] for name in originals(confirmed)}
     transaction.save(package, JOURNAL, {'environment': env, 'original': original,
                                         'layout': layout, 'serial_number': current['serial_number']})
@@ -241,6 +243,7 @@ def main():
                         help='Destroy the inactive kernel/rootfs contents and arm one manual boot')
     action.add_argument('--cleanup-on-confirmed', action='store_true', help='Restore the temporary boot handlers on confirmed stock firmware')
     action.add_argument('--cancel-on-confirmed', action='store_true', help='Route an unconsumed one-shot to the confirmed slot')
+    parser.add_argument('--wifi-radio', type=Path, help='Private qualified radio inputs on UDISK')
     args = parser.parse_args()
     try:
         require(os.geteuid() == 0, 'Run from the original firmware as root')
@@ -251,8 +254,14 @@ def main():
         transaction.state_directory(PREFIX.parent)
         transaction.state_directory(PREFIX)
         control.check_location(package, PREFIX)
+        if args.check is not None or args.overwrite_inactive is not None:
+            require(args.wifi_radio is not None, 'Provide the private qualified Wi-Fi radio inputs with --wifi-radio')
+            args.wifi_radio = transaction.state_directory(args.wifi_radio.absolute())
+            require(args.wifi_radio.parent == PREFIX.parent and
+                    args.wifi_radio.stat().st_dev == package.stat().st_dev, 'Keep private radio inputs beside the developer bundle on UDISK')
         if args.check is not None:
-            check_bundle(package, args.check)
+            _, current, _, _, _ = check_bundle(package, args.check)
+            stock_wifi.files(args.wifi_radio, current)
             print('Read-only bundle and recovery checks passed. No one-time request was armed.')
             return
         options = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -268,7 +277,7 @@ def main():
                 confirmed = recover_environment(package, cancel=True)
                 print(f'The pending boot now routes to stock Slot {confirmed}. Run /sbin/reboot when ready.')
             else:
-                candidate = arm(package, args.overwrite_inactive)
+                candidate = arm(package, args.overwrite_inactive, args.wifi_radio)
                 print(f'Slot {candidate} is armed for one boot. Run /sbin/reboot when ready.')
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         parser.exit(1, 'Developer bootstrap stopped: ' + str(error) + '\n')

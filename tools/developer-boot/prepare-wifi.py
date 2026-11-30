@@ -47,8 +47,11 @@ def profile_files(source):
     return files
 
 
-def prepare(source, target):
+def prepare(source, target, radio_only=False):
     files = profile_files(source)
+    if radio_only:
+        del files['wpa_supplicant.conf']
+        del files['network-profile']
     target.mkdir(mode=0o700)
     try:
         for name, data in files.items():
@@ -65,9 +68,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('profile', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--radio-only', action='store_true', help='Exclude Wi-Fi connection settings')
     args = parser.parse_args()
     try:
-        prepare(args.profile, args.output)
+        prepare(args.profile, args.output, args.radio_only)
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, 'Wi-Fi preparation stopped: ' + str(error) + '\n')
 

@@ -37,9 +37,8 @@ Use these inputs:
 - A 300 MiB ext4 image from the dependency-only base and the matching module
   archive. Build it with the developer storage hook and default password seed
   using the command below. The hook checks the reference UDISK geometry and
-  creates the private layout on first boot. It preserves existing settings and
-  seeds DHCP on Ethernet for a fresh installation. Wi-Fi requires separate
-  private provisioning.
+  creates the private layout on first boot and starts Wi-Fi with DHCP.
+  Connection settings remain on the printer’s UDISK.
 - A private, same-printer qualification directory containing
   `qualification.json`, `pair-route.json`, `pair-route-evidence.json` and
   `pair-recovery.json`. Recovery qualification must match the current factory
@@ -80,17 +79,28 @@ be root-owned with mode `0700`, as must its `.k2-unlocked` and `developer-boot` 
 Keep the two payload files root-owned with mode
 `0600`. Finish any print, leave the machine idle and keep it idle through staging. Run one firmware operation at a time.
 
-From that bundle directory on confirmed stock firmware, run the read-only check first:
+Keep the printer associated with its Wi-Fi network on stock firmware. Use
+`python3 tools/developer-boot/prepare-wifi.py --radio-only` with the approved
+private profile as input to prepare the radio firmware, calibration and country
+files. Stage that directory as `/mnt/UDISK/.k2-unlocked/wifi-radio` on the same
+printer with mode `0700` and root-owned mode-`0600` files. This export excludes the
+Wi-Fi credential. The bootstrap selects the active network from stock firmware
+and privately provisions its WPA-PSK settings before writing the inactive slot.
+Unsupported or ambiguous settings stop the bootstrap before staging.
+
+From the bundle directory on confirmed stock firmware, run the read-only check first:
 
 ```sh
-python3 -B bootstrap.py --check "$REVIEWED_DEVELOPER_IMAGE_MANIFEST_SHA256"
+python3 -B bootstrap.py --check "$REVIEWED_DEVELOPER_IMAGE_MANIFEST_SHA256" \
+  --wifi-radio /mnt/UDISK/.k2-unlocked/wifi-radio
 ```
 
 It checks the candidate, the observed stock state and the recovery evidence.
 An authorized destructive run repeats those checks immediately before staging:
 
 ```sh
-python3 bootstrap.py --overwrite-inactive "$REVIEWED_DEVELOPER_IMAGE_MANIFEST_SHA256"
+python3 bootstrap.py --overwrite-inactive "$REVIEWED_DEVELOPER_IMAGE_MANIFEST_SHA256" \
+  --wifi-radio /mnt/UDISK/.k2-unlocked/wifi-radio
 ```
 
 This writes both inactive payloads without a backup. The bootstrap verifies readback

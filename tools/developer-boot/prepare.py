@@ -43,7 +43,7 @@ def inspect_rootfs(path, release, candidate):
     trial.require(debugfs('cat /etc/k2-unlocked/image-profile') == 'system\n',
                   'Expected the K2 Unlocked system profile')
     for name in ('/usr/libexec/k2-unlocked/storage-activate', '/sbin/init',
-                 '/usr/sbin/dropbear', '/mnt/UDISK', '/lib/modules/' + release):
+                 '/usr/libexec/k2-unlocked/wifi-activate', '/usr/sbin/dropbear', '/mnt/UDISK', '/lib/modules/' + release):
         trial.require('Inode:' in debugfs('stat ' + name), 'Missing input for developer boot: ' + name)
     allowed = {
         'sysinit': {'devfs', 'dmesg', 'mdev', 'hwdrivers'},
@@ -142,7 +142,7 @@ def prepare(args):
         (args.output / name).chmod(0o600)
     for name in HELPERS:
         shutil.copyfile(ROOT / 'tools/kernel-test/runtime' / name, args.output / name)
-    for name in ('bootstrap.py', 'boot_spec.py'):
+    for name in ('bootstrap.py', 'boot_spec.py', 'stock_wifi.py'):
         shutil.copyfile(Path(__file__).with_name(name), args.output / name)
     (args.output / 'boot.img').write_bytes(boot)
     shutil.copyfile(args.rootfs, args.output / 'rootfs.ext4')
