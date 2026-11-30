@@ -34,18 +34,30 @@ Use these inputs:
   manifest, configuration, DTB and matching modules. This option forces the selected
   candidate root and init arguments even if the bootloader supplies different arguments.
   Use the [kernel build command](kernel-build.md#build) with the extra option and a dedicated output directory.
-- A clean 300 MiB ext4 image made from the dependency-only base. It needs the
-  matching kernel modules and a reviewed developer storage activation hook.
-  The hook must verify the existing UDISK, use the private K2 Unlocked tree
-  and provision Dropbear according to the [storage contract](../architecture/platform-storage.md).
-  Review the hook and image for application content, unexpected startup
-  commands and credentials. Keep actual settings and keys on the selected
-  persistent storage.
+- A 300 MiB ext4 image from the dependency-only base and the matching module
+  archive. Build it with the developer storage hook and default password seed
+  using the command below. The hook checks the reference UDISK geometry and
+  creates the private layout on first boot. It preserves existing settings and
+  seeds DHCP on Ethernet for a fresh installation. Wi-Fi requires separate
+  private provisioning.
 - A private, same-printer qualification directory containing
   `qualification.json`, `pair-route.json`, `pair-route-evidence.json` and
   `pair-recovery.json`. Recovery qualification must match the current factory
   geometry, boot environment and original payload hashes. Overwriting the inactive slot
   changes those hashes, so a later trial needs matching evidence again.
+
+Build the developer root filesystem with e2fsprogs that supports tar input and
+libfdt available on the build host.
+
+```sh
+tools/developer-boot/build-rootfs.sh "$BASE_ARTIFACTS" "$STANDARD_KERNEL_ARTIFACTS" "$DEVELOPER_ROOTFS_EXT4"
+```
+
+On a fresh install, sign in as `root` with password `k2unlocked`. Use an
+isolated test network because this password is public. The developer image
+carries the password hash. On first boot the hook seeds the persistent hash
+only if it is absent. Dropbear generates its device-specific host key in
+persistent storage.
 
 On the build host, with e2fsprogs and libfdt available, assemble the private bundle:
 
