@@ -55,9 +55,10 @@ k2-hardware-check --internet
 ```
 
 The checks require the peripheral rootfs marker, protected read-only root and
-network-ready gates. The local check runs separate bounded camera, input-info
-and framebuffer probes; it never invokes the helper's legacy input-injection
-or operator modes. A completion marker means the commands finished, not that
+network-ready gates. The local check runs bounded camera and input-info probes.
+It preserves the loading artwork and never invokes the helper's legacy input-injection or
+operator modes. The explicit screen test performs framebuffer readback and
+shows the colour bars. A completion marker means the commands finished, not that
 the hardware passed. Inspect the individual results in the private bounded log.
 Framebuffer readback does not prove visible output, and touch ranges do not
 prove touch accuracy. Physical confirmation remains an operator step.
@@ -100,9 +101,9 @@ Before painting, the helper disables the framebuffer console's cursor blink
 and checks the setting. An unavailable cursor control is logged separately;
 it does not imply a failed display or touch sensor.
 
-The regular loading screen shows fixed stage labels for Wi-Fi, camera checks,
-saving results and returning to the original firmware. It shows no elapsed
-clock. Stage updates are paused during colour bars and touch targets; a draw
+The regular loading screen explains that checks start automatically, then names
+Wi-Fi, internet access, camera checks, screen preparation, saving results and
+returning to the original firmware. It shows no elapsed clock. Stage updates are paused during colour bars and touch targets; a draw
 lock also prevents an already-running update from painting over that sequence.
 Messages describe the current operation, not a passing result.
 

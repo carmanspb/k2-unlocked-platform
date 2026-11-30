@@ -40,7 +40,10 @@ static void ui_text(unsigned char *out,const struct fb_var_screeninfo *v,
 static const char *ui_stage_text(const char *stage) {
     if(!strcmp(stage,"wifi"))return "Checking Wi-Fi";
     if(!strcmp(stage,"camera"))return "Checking camera";
-    if(!strcmp(stage,"ready"))return "Ready for checks";
+    if(!strcmp(stage,"ready"))return "Starting checks automatically";
+    if(!strcmp(stage,"checking"))return "Checking printer hardware";
+    if(!strcmp(stage,"internet"))return "Checking internet access";
+    if(!strcmp(stage,"display"))return "Preparing screen and touch checks";
     if(!strcmp(stage,"saving"))return "Saving results";
     if(!strcmp(stage,"returning"))return "Returning to original firmware";
     if(!strcmp(stage,"failed"))return "Check failed";

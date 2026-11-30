@@ -44,6 +44,7 @@ case "$1" in
         }
         ;;
     --screen-test|--screen-test-ccw)
+        screen_status display
         : >/run/private/screen-test-active
         trap 'rm -f /run/private/screen-test-active' EXIT
         printf 'minimal-linux-screen-test-started\n' >>"$log"
@@ -65,14 +66,13 @@ case "$1" in
             printf 'minimal-linux-camera-probe-failed-or-timed-out\n' >>"$log"
         timeout -k 1 3 /usr/sbin/k2-peripherals --touch-info >>"$log" 2>&1 ||
             printf 'minimal-linux-touch-info-failed-or-timed-out\n' >>"$log"
-        timeout -k 1 3 /usr/sbin/k2-peripherals --display >>"$log" 2>&1 ||
-            printf 'minimal-linux-display-probe-failed-or-timed-out\n' >>"$log"
+        # Colour patterns belong to the explicit operator screen check.
         # Completion is not a claim that any peripheral passed.
         printf 'minimal-linux-hardware-checks-complete\n' >>"$log"
-        screen_status ready
+        screen_status checking
         ;;
     --internet)
-        screen_status wifi
+        screen_status internet
         timeout -k 1 5 nslookup example.com >/run/private/dns-check.log 2>&1
         printf 'minimal-linux-dns-query-passed\n' >>"$log"
         # Public, credential-free HTTP reachability, not TLS qualification.
@@ -80,7 +80,7 @@ case "$1" in
             >/run/private/internet-check.log 2>&1
         grep -q 'Example Domain' /run/private/internet-check.html
         printf 'minimal-linux-internet-http-passed\n' >>"$log"
-        screen_status ready
+        screen_status checking
         ;;
     *) exit 64 ;;
 esac
