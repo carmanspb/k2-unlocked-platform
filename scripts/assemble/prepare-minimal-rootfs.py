@@ -88,7 +88,8 @@ def build(args):
             with (output / 'peripheral-compile.log').open('wb') as log:
                 subprocess.run(command, check=True, stdout=log, stderr=log)
             prepare.check_static_arm(helper.read_bytes())
-            for source, name in (('hardware-check', 'k2-hardware-check'), ('ethernet-check', 'k2-ethernet-check')):
+            for source, name in (('hardware-check', 'k2-hardware-check'), ('ethernet-check', 'k2-ethernet-check'),
+                                 ('screen-status', 'k2-screen-status')):
                 script = common.safe_target(tree, 'usr/sbin/' + name)
                 script.write_bytes((ROOT / 'tools/kernel-test/runtime/minimal-linux' / source).read_bytes())
                 script.chmod(0o755)

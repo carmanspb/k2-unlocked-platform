@@ -1,5 +1,6 @@
 """Exercise compiled framebuffer bounds and device-open restrictions without hardware."""
 import ctypes
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -26,6 +27,8 @@ int bounds(unsigned x, unsigned y, unsigned stride, unsigned size, unsigned offs
 }
 int open_path(const char *path) { return device(path,O_RDONLY); }
 int cursor_control(const char *path) { return stop_cursor_blink(path); }
+int draw_lock(const char *path) { return screen_lock_at(path,0); }
+const char *stage_label(const char *stage) { return ui_stage_text(stage); }
 int save_test_frame(const char *path, unsigned video, const char *data, size_t size) {
  return save_frame_at(path,video,data,size);
 }
@@ -37,6 +40,9 @@ int save_test_frame(const char *path, unsigned video, const char *data, size_t s
         cls.library.bounds.argtypes = [ctypes.c_uint] * 6
         cls.library.open_path.argtypes = [ctypes.c_char_p]
         cls.library.cursor_control.argtypes = [ctypes.c_char_p]
+        cls.library.draw_lock.argtypes = [ctypes.c_char_p]
+        cls.library.stage_label.argtypes = [ctypes.c_char_p]
+        cls.library.stage_label.restype = ctypes.c_char_p
         cls.library.save_test_frame.argtypes = [ctypes.c_char_p, ctypes.c_uint, ctypes.c_char_p, ctypes.c_size_t]
 
     @classmethod
@@ -75,6 +81,26 @@ int save_test_frame(const char *path, unsigned video, const char *data, size_t s
             self.assertEqual(control.read_text(), '1\n')
             self.assertEqual(self.library.cursor_control(str(folder / 'missing').encode()), -1)
             self.assertEqual(self.library.cursor_control(str(folder).encode()), -1)
+
+    def test_loading_updates_cannot_draw_while_target_sequence_holds_lock(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = str(Path(temporary) / 'screen.lock').encode()
+            first = self.library.draw_lock(path)
+            self.assertGreaterEqual(first, 0)
+            try:
+                self.assertEqual(self.library.draw_lock(path), -1)
+            finally:
+                os.close(first)
+            second = self.library.draw_lock(path)
+            self.assertGreaterEqual(second, 0)
+            os.close(second)
+
+    def test_loading_labels_describe_fixed_stages_without_elapsed_time(self):
+        labels = {b'wifi': b'Checking Wi-Fi', b'camera': b'Checking camera',
+                  b'saving': b'Saving results', b'returning': b'Returning to original firmware'}
+        for stage, label in labels.items():
+            self.assertEqual(self.library.stage_label(stage), label)
+        self.assertEqual(self.library.stage_label(b'arbitrary text'), b'Kernel compatibility test')
 
     def test_frame_evidence_is_private_bounded_and_never_overwrites(self):
         with tempfile.TemporaryDirectory() as temporary:

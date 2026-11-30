@@ -5,6 +5,9 @@ set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export LC_ALL=C
 umask 077
+screen_status() {
+    [ ! -x /usr/sbin/k2-screen-status ] || /usr/sbin/k2-screen-status "$1" || :
+}
 [ "$(uname -r)" = 6.18.37-k2-unlocked-minimal ] && [ "$(id -u)" = 0 ] || exit 1
 [ "$#" = 0 ] || exit 64
 profile=/etc/k2-unlocked/private
@@ -62,6 +65,7 @@ association_observations() {
 finish() {
     result=$?
     if [ "$result" != 0 ]; then
+        screen_status failed
         printf 'minimal-linux-network-failed-%s\n' "$step" >>/run/log/startup.log
         if [ "$step" = association ]; then association_observations; fi
         if [ "$step" = radio-regulatory ] && [ -f /run/private/radio-country.reply ]; then
@@ -118,6 +122,7 @@ grep -qx "country=$country" "$profile/wpa_supplicant.conf" || exit 1
 [ -f /run/private/return-worker.pid ] || exit 1
 kill -0 "$(cat /run/private/return-worker.pid)" || exit 1
 [ ! -e /run/private/network-ready ] || exit 1
+screen_status wifi
 mkdir /run/private/network-attempt
 step=modules
 timeout -k 2 15 modprobe cfg80211 >/dev/null 2>&1
@@ -217,5 +222,6 @@ printf 'qualified\n' >/run/private/network-ready
 step=ssh
 /usr/sbin/k2-minimal-init --ssh >/dev/null 2>&1
 printf 'minimal-linux-network-qualified\n' >>/run/log/startup.log
+screen_status ready
 # Keep supplicant and SSH alive until the already-armed return worker restarts.
 exit 0

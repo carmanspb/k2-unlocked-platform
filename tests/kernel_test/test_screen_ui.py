@@ -36,7 +36,7 @@ int check(int cw) {
  unsigned char *all=malloc(span+128),*rgb=malloc(K2_SPLASH_BYTES);
  if(!all || !rgb)return 5;
  memset(all,0xa5,span+128);memset(rgb,80,K2_SPLASH_BYTES);
- ui_splash(all+64,&v,&f,rgb,cw);
+ ui_splash(all+64,&v,&f,rgb,cw,"wifi");
  ui_map(20,20,cw,&nx,&ny);uint32_t pixel;
  memcpy(&pixel,all+64+ny*f.line_length+nx*4,4);
  if(pixel!=0x505050)return 6;

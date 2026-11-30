@@ -76,6 +76,12 @@ Before painting, the helper disables the framebuffer console's cursor blink
 and checks the setting. An unavailable cursor control is logged separately;
 it does not imply a failed display or touch sensor.
 
+The regular loading screen shows fixed stage labels for Wi-Fi, camera checks,
+saving results and returning to the original firmware. It shows no elapsed
+clock. Stage updates are paused during colour bars and touch targets; a draw
+lock also prevents an already-running update from painting over that sequence.
+Messages describe the current operation, not a passing result.
+
 With the operator at the screen, run over trial SSH:
 
 ```sh

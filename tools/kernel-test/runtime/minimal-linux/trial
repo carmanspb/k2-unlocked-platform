@@ -4,6 +4,9 @@
 set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
+screen_status() {
+    [ ! -x /usr/sbin/k2-screen-status ] || /usr/sbin/k2-screen-status "$1" || :
+}
 [ "$(uname -r)" = 6.18.37-k2-unlocked-minimal ] || exit 1
 [ "$(id -u)" = 0 ] || exit 1
 [ "$#" = 1 ] || exit 64
@@ -67,12 +70,15 @@ case "${1:-}" in
         else
             echo minimal-linux-deadline-reached >>/run/log/startup.log
         fi
+        rm -f /run/private/screen-test-active
+        screen_status saving
         echo minimal-linux-reboot-requested >>/run/log/startup.log
         if snapshot && timeout -k 2 15 /usr/sbin/k2-slotlog final </run/private/trial-snapshot.log; then
             echo minimal-linux-final-log-committed >/dev/console
         else
             echo minimal-linux-final-log-unavailable >/dev/console
         fi
+        screen_status returning
         /sbin/reboot -f
         echo minimal-linux-reboot-returned-power-cycle-required >/dev/console
         ;;

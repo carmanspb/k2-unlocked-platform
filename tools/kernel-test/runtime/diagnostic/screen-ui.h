@@ -37,15 +37,24 @@ static void ui_text(unsigned char *out,const struct fb_var_screeninfo *v,
         x+=glyph->advance;break;
     }
 }
+static const char *ui_stage_text(const char *stage) {
+    if(!strcmp(stage,"wifi"))return "Checking Wi-Fi";
+    if(!strcmp(stage,"camera"))return "Checking camera";
+    if(!strcmp(stage,"ready"))return "Ready for checks";
+    if(!strcmp(stage,"saving"))return "Saving results";
+    if(!strcmp(stage,"returning"))return "Returning to original firmware";
+    if(!strcmp(stage,"failed"))return "Check failed";
+    return "Kernel compatibility test";
+}
 static void ui_splash(unsigned char *out,const struct fb_var_screeninfo *v,
-                      const struct fb_fix_screeninfo *f,const unsigned char *rgb,int clockwise) {
+                      const struct fb_fix_screeninfo *f,const unsigned char *rgb,int clockwise,const char *stage) {
     for(unsigned y=0;y<480;y++)for(unsigned x=0;x<800;x++) {
         const unsigned char *p=rgb+((size_t)y*800+x)*3;
         /* Runtime status overlay; the supplied artwork stays unchanged. */
         if(y>=410)ui_pixel(out,v,f,clockwise,(int)x,(int)y,7,9,11);
         else ui_pixel(out,v,f,clockwise,(int)x,(int)y,p[0],p[1],p[2]);
     }
-    ui_text(out,v,f,clockwise,420,"Kernel compatibility test");
+    ui_text(out,v,f,clockwise,420,ui_stage_text(stage));
 }
 static void ui_target(unsigned char *out,const struct fb_var_screeninfo *v,
                       const struct fb_fix_screeninfo *f,int clockwise,

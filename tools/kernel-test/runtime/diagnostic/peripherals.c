@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -23,6 +24,16 @@
 static int save_camera_frames;
 static int screen_interactive;
 static int screen_clockwise=1;
+
+static int screen_lock_at(const char *path,int wait) {
+    int fd=open(path,O_RDWR|O_CREAT|O_CLOEXEC|O_NOFOLLOW,0600);
+    if(fd<0)return -1;
+    struct stat st;
+    if(fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_uid!=geteuid() ||
+       flock(fd,LOCK_EX|(wait?0:LOCK_NB))) {close(fd);return -1;}
+    /* Held until process exit so asynchronous status updates cannot repaint targets. */
+    return fd;
+}
 
 static int save_frame_at(const char *directory_path, unsigned video, const void *data, size_t length) {
     struct stat directory;
@@ -222,7 +233,18 @@ static int splash(void) {
     /* Cancel fbcon's periodic redraw before painting over any existing cursor. */
     puts(stop_cursor_blink("/sys/class/graphics/fbcon/cursor_blink")?
          "framebuffer-console-cursor-control-unavailable":"framebuffer-console-cursor-blink-disabled");
-    ui_splash(expected,&v,&f,rgb,screen_clockwise);
+    char stage[16]={0};
+    int status=open("/run/private/screen-stage",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    if(status>=0) {
+        struct stat info;
+        if(!fstat(status,&info) && S_ISREG(info.st_mode) && info.st_uid==0) {
+            ssize_t count=read(status,stage,sizeof(stage)-1);
+            if(count>0 && stage[count-1]=='\n')stage[count-1]=0;
+            else stage[0]=0;
+        }
+        close(status);
+    }
+    ui_splash(expected,&v,&f,rgb,screen_clockwise,stage);
     unsigned char *active=map+(size_t)f.line_length*v.yoffset;
     memcpy(active,expected,span);__sync_synchronize();
     int result=memcmp(active,expected,span)!=0;
@@ -471,9 +493,11 @@ static void physical_targets(void) {
 }
 int main(int argc,char **argv) {
     if(argc==2 && (!strcmp(argv[1],"--splash") || !strcmp(argv[1],"--splash-ccw"))) {
+        if(screen_lock_at("/run/private/screen-draw.lock",0)<0)return 1;
         screen_clockwise=!strcmp(argv[1],"--splash");return splash();
     }
     if(argc==2 && (!strcmp(argv[1],"--screen-test") || !strcmp(argv[1],"--screen-test-ccw"))) {
+        if(screen_lock_at("/run/private/screen-draw.lock",1)<0)return 1;
         setvbuf(stdout,NULL,_IOLBF,0);screen_interactive=1;
         screen_clockwise=!strcmp(argv[1],"--screen-test");
         if(splash())return 1;
