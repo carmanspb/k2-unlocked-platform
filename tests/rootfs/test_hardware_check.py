@@ -25,6 +25,7 @@ class HardwareCheck(unittest.TestCase):
         self.tool('wget', 'printf "Example Domain\\n" >' + shlex.quote(str(self.folder / 'private/internet-check.html')))
         self.tool('peripherals', 'echo "$1" >>' + shlex.quote(str(self.folder / 'calls')) +
                   '\necho uvc-camera-not-enumerated')
+        self.tool('trial', 'echo "$1" >>' + shlex.quote(str(self.folder / 'completion')))
         source = (ROOT / 'tools/kernel-test/runtime/minimal-linux/hardware-check').read_text()
         source = source.replace('export PATH=/usr/sbin:/usr/bin:/sbin:/bin',
                                 'export PATH=' + str(self.folder / 'bin') + ':/usr/bin:/bin')
@@ -32,7 +33,8 @@ class HardwareCheck(unittest.TestCase):
                                       ('/run/log', self.folder / 'log'),
                                       ('/etc/k2-unlocked', self.folder / 'etc'),
                                       ('/proc/mounts', self.folder / 'mounts'),
-                                      ('/usr/sbin/k2-peripherals', self.folder / 'bin/peripherals')):
+                                      ('/usr/sbin/k2-peripherals', self.folder / 'bin/peripherals'),
+                                      ('/usr/sbin/k2-minimal-trial', self.folder / 'bin/trial')):
             source = source.replace(original, str(replacement))
         self.script = self.folder / 'check'
         self.script.write_text(source)
@@ -49,6 +51,7 @@ class HardwareCheck(unittest.TestCase):
         (self.folder / 'private/network-ready').unlink()
         self.assertEqual(self.run_check('--boot-display').returncode, 0)
         self.assertEqual((self.folder / 'calls').read_text(), '--splash\n')
+        self.assertFalse((self.folder / 'completion').exists())
         self.assertNotEqual(self.run_check('--screen-test').returncode, 0)
         (self.folder / 'private/storage-ready').unlink()
         self.assertNotEqual(self.run_check('--boot-display').returncode, 0)
@@ -56,6 +59,14 @@ class HardwareCheck(unittest.TestCase):
     def test_screen_test_does_not_run_camera_or_virtual_input(self):
         self.assertEqual(self.run_check('--screen-test').returncode, 0)
         self.assertEqual((self.folder / 'calls').read_text(), '--screen-test\n')
+        self.assertEqual((self.folder / 'completion').read_text(), '--complete\n')
+
+    def test_screen_failure_or_timeout_still_requests_return_and_preserves_failure(self):
+        for status in (1, 124):
+            self.tool('peripherals', 'exit ' + str(status))
+            self.assertEqual(self.run_check('--screen-test').returncode, status)
+            self.assertIn('screen-test-complete exit=' + str(status), self.log())
+        self.assertEqual((self.folder / 'completion').read_text().splitlines(), ['--complete'] * 2)
 
     def log(self):
         path = self.folder / 'log/hardware.log'
@@ -67,6 +78,7 @@ class HardwareCheck(unittest.TestCase):
                          ['--camera', '--touch-info', '--display'])
         self.assertIn('hardware-checks-complete', self.log())
         self.assertIn('uvc-camera-not-enumerated', self.log())
+        self.assertFalse((self.folder / 'completion').exists())
         self.assertNotIn('passed', self.log())
 
     def test_unprotected_roots_or_missing_gates_never_call_peripherals(self):

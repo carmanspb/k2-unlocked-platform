@@ -172,6 +172,18 @@ static int framebuffer_layout(const struct fb_var_screeninfo *v, const struct fb
         abs((int)v->red.offset-(int)v->blue.offset)>=8 &&
         abs((int)v->green.offset-(int)v->blue.offset)>=8;
 }
+static int stop_cursor_blink(const char *path) {
+    int fd=open(path,O_RDWR|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    if(fd<0)return -1;
+    struct stat st;
+    int result=-1;
+    if(!fstat(fd,&st) && S_ISREG(st.st_mode) && st.st_uid==geteuid() &&
+       write(fd,"0\n",2)==2 && lseek(fd,0,SEEK_SET)==0) {
+        char value[4]={0};
+        if(read(fd,value,sizeof(value)-1)>0 && !strcmp(value,"0\n"))result=0;
+    }
+    close(fd);return result;
+}
 static int splash(void) {
     const char *path="/usr/share/k2-unlocked/kernel-test/splash.rgb";
     int asset=open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
@@ -207,6 +219,9 @@ static int splash(void) {
         if(map!=MAP_FAILED)munmap(map,f.smem_len);
         free(expected);free(rgb);close(fd);return 1;
     }
+    /* Cancel fbcon's periodic redraw before painting over any existing cursor. */
+    puts(stop_cursor_blink("/sys/class/graphics/fbcon/cursor_blink")?
+         "framebuffer-console-cursor-control-unavailable":"framebuffer-console-cursor-blink-disabled");
     ui_splash(expected,&v,&f,rgb,screen_clockwise);
     unsigned char *active=map+(size_t)f.line_length*v.yoffset;
     memcpy(active,expected,span);__sync_synchronize();

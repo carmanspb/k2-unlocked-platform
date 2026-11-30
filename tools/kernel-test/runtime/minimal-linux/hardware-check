@@ -22,8 +22,11 @@ case "$1" in
         ;;
     --screen-test|--screen-test-ccw)
         printf 'minimal-linux-screen-test-started\n' >>"$log"
-        timeout -k 2 55 /usr/sbin/k2-peripherals "$1" >>"$log" 2>&1
-        printf 'minimal-linux-screen-test-complete\n' >>"$log"
+        status=0
+        timeout -k 2 55 /usr/sbin/k2-peripherals "$1" >>"$log" 2>&1 || status=$?
+        printf 'minimal-linux-screen-test-complete exit=%s\n' "$status" >>"$log"
+        /usr/sbin/k2-minimal-trial --complete
+        exit "$status"
         ;;
     --preflight) : ;;
     --local)

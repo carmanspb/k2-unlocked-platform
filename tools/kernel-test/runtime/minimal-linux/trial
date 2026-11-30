@@ -40,6 +40,13 @@ snapshot() {
     } >/run/private/trial-snapshot.log
 }
 case "${1:-}" in
+    --complete)
+        # The batch coordinator calls this after its last check, even on failure.
+        [ "$(cat /run/private/storage-ready)" = protected ] || exit 1
+        [ "$(cat /run/private/log-target)" = "$target" ] || exit 1
+        [ -f /run/private/return-worker.pid ] || exit 1
+        printf 'complete\n' >/run/private/checks-complete
+        ;;
     --start)
         [ ! -e /run/private/return-worker.pid ] || exit 1
         # Arm return before optional logging or networking can stall.

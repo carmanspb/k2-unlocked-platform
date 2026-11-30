@@ -72,6 +72,9 @@ After protected storage setup, the boot display job shows the artwork with
 the label “Kernel compatibility test”. Missing display hardware is bounded
 and does not block SSH. Framebuffer readback alone does not establish that
 the picture is visible.
+Before painting, the helper disables the framebuffer console's cursor blink
+and checks the setting. An unavailable cursor control is logged separately;
+it does not imply a failed display or touch sensor.
 
 With the operator at the screen, run over trial SSH:
 
@@ -81,7 +84,7 @@ k2-hardware-check --screen-test
 
 The sequence shows the splash for three seconds, RGB bars for four seconds,
 then five yellow targets: upper left, upper right, centre, lower left and
-lower right. Tap and release each target within eight seconds. The helper
+lower right. Tap each target within eight seconds. The helper
 uses physical Goodix events, with no synthetic touch injection or camera
 capture. Only a `physical-touch-targets-passed` result qualifies all five
 press/release pairs; command completion alone does not. Confirm visible
@@ -89,8 +92,16 @@ output, orientation and readability separately.
 
 The default rotation is clockwise. `--screen-test-ccw` selects the opposite
 rotation for an operator check. The check restores the previous image and
-does not extend the independent 90-second trial return deadline. Start it
-promptly after SSH becomes available; retain the normal recovery fallback.
+signals completion on success, failure or timeout. The return worker notices
+that signal within one second, saves bounded final logs, then attempts reboot.
+The independent 90-second deadline remains the fallback
+if the check stalls. Start promptly after SSH becomes available and retain
+the normal recovery fallback.
+
+For a batch of separate checks, its coordinator calls
+`k2-minimal-trial --complete` only after every check and any RAM evidence
+retrieval has finished. Individual `--local` and `--internet` checks do not
+end a larger batch. The boot splash never signals test completion.
 
 ### Optional cabled Ethernet peer
 

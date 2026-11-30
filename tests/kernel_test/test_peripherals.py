@@ -25,6 +25,7 @@ int bounds(unsigned x, unsigned y, unsigned stride, unsigned size, unsigned offs
  return framebuffer_layout(&v,&f);
 }
 int open_path(const char *path) { return device(path,O_RDONLY); }
+int cursor_control(const char *path) { return stop_cursor_blink(path); }
 int save_test_frame(const char *path, unsigned video, const char *data, size_t size) {
  return save_frame_at(path,video,data,size);
 }
@@ -35,6 +36,7 @@ int save_test_frame(const char *path, unsigned video, const char *data, size_t s
         cls.library = ctypes.CDLL(str(library))
         cls.library.bounds.argtypes = [ctypes.c_uint] * 6
         cls.library.open_path.argtypes = [ctypes.c_char_p]
+        cls.library.cursor_control.argtypes = [ctypes.c_char_p]
         cls.library.save_test_frame.argtypes = [ctypes.c_char_p, ctypes.c_uint, ctypes.c_char_p, ctypes.c_size_t]
 
     @classmethod
@@ -58,6 +60,21 @@ int save_test_frame(const char *path, unsigned video, const char *data, size_t s
         for path in (b'/dev/null', b'/dev/ttyS0', b'/dev/ttyUSB0', b'/dev/mmcblk0p4'):
             with self.subTest(path=path):
                 self.assertEqual(self.library.open_path(path), -1)
+
+    def test_cursor_control_disables_blinking_and_rejects_links_or_missing_control(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            control = folder / 'cursor_blink'
+            control.write_text('1\n')
+            self.assertEqual(self.library.cursor_control(str(control).encode()), 0)
+            self.assertEqual(control.read_text(), '0\n')
+            control.write_text('1\n')
+            alias = folder / 'alias'
+            alias.symlink_to(control)
+            self.assertEqual(self.library.cursor_control(str(alias).encode()), -1)
+            self.assertEqual(control.read_text(), '1\n')
+            self.assertEqual(self.library.cursor_control(str(folder / 'missing').encode()), -1)
+            self.assertEqual(self.library.cursor_control(str(folder).encode()), -1)
 
     def test_frame_evidence_is_private_bounded_and_never_overwrites(self):
         with tempfile.TemporaryDirectory() as temporary:
