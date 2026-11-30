@@ -3,7 +3,8 @@
 1. While connected to the candidate, confirm that `/proc/cmdline` selects
    its root device from the previously reviewed inventory. Run `/sbin/reboot`.
    The one-time request should already have been consumed, so the default boot
-   should select the confirmed firmware.
+   should select the confirmed firmware. Allow up to five minutes for stock
+   Wi-Fi and authenticated SSH to return before using the power-cycle fallback.
 2. If the candidate hangs and cannot reboot, power-cycle the printer. Use this
    fallback after the one-time request has been consumed. Recovery is not guaranteed.
 3. Reconnect to the confirmed firmware and check that the running root matches

@@ -99,7 +99,7 @@ class AlpineBuild(unittest.TestCase):
     def test_configuration_keeps_service_accounts_but_disables_interactive_login(self):
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary)
-            for folder in ('etc/init.d', 'etc/network', 'etc/apk', 'etc/conf.d', 'var/log'):
+            for folder in ('etc/init.d', 'etc/network', 'etc/apk', 'etc/conf.d', 'etc/nginx/http.d', 'var/log'):
                 (target / folder).mkdir(parents=True)
             services = ('devfs', 'dmesg', 'mdev', 'hwdrivers', 'modules', 'sysctl',
                         'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd', 'networking',
@@ -110,7 +110,10 @@ class AlpineBuild(unittest.TestCase):
             (target / 'etc/group').write_text('root:x:0:root\nchrony:x:101:chrony\n')
             (target / 'etc/shadow').write_text('root::20000:0:99999:7:::\nchrony:*:20000:0:99999:7:::\n')
             (target / 'var/log/apk.log').write_text('build timestamp\n')
+            default_site = target / 'etc/nginx/http.d/default.conf'
+            default_site.write_text('server { listen 80 default_server; }\n')
             build.configure(target, {'openrc', 'dropbear'})
+            self.assertFalse(default_site.exists())
             self.assertIn('chrony:x:100:101:NTP:/dev/null:/sbin/nologin', (target / 'etc/passwd').read_text())
             self.assertIn('root:x:0:0:root:/root:/bin/sh', (target / 'etc/passwd').read_text())
             for name, number in {'klipper': 410, 'moonraker': 411, 'touchscreen': 412,

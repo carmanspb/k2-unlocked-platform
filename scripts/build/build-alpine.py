@@ -220,6 +220,7 @@ def configure(target, world=None):
     asset = target / 'usr/share/k2-unlocked/boot-splash.gif'
     asset.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / 'rootfs/profiles/system/assets/boot-splash.gif', asset)
+    (target / 'etc/nginx/http.d/default.conf').unlink(missing_ok=True)
     (target / 'etc/hostname').write_text('k2-unlocked\n')
     title = (
         '██   ██ ██████          ██    ██ ███    ██ ██       ██████   ██████ ██   ██ ███████ ██████',
@@ -360,6 +361,8 @@ def validate_target(target, expected):
         path = target / name
         if not (path.is_file() or path.is_symlink()):
             raise ValueError('Required packaged runtime file missing: ' + name)
+    if os.path.lexists(target / 'etc/nginx/http.d/default.conf'):
+        raise ValueError('Packaged nginx default server is present')
     if any(os.path.lexists(level / 'nginx') for level in (target / 'etc/runlevels').iterdir()):
         raise ValueError('Generic system has an enabled web server')
     if (target / 'usr/libexec/k2-unlocked/storage-activate').exists():

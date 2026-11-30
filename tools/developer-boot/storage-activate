@@ -4,6 +4,28 @@ set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
 
+# The current developer boot route is qualified only for A confirmed and B running.
+partition_matches() {
+    [ -b "/dev/mmcblk0p$1" ] &&
+        [ "$(cat "/sys/class/block/mmcblk0p$1/start")" = "$2" ] &&
+        [ "$(cat "/sys/class/block/mmcblk0p$1/size")" = "$3" ]
+}
+partition_matches 7 774144 614400
+partition_matches 4 94208 32768
+partition_matches 6 159744 614400
+active=$(cat /sys/class/block/mmcblk0p7/dev)
+boot_a=$(cat /sys/class/block/mmcblk0p4/dev)
+root_a=$(cat /sys/class/block/mmcblk0p6/dev)
+awk -v active="$active" -v boot_a="$boot_a" -v root_a="$root_a" '
+    $3 == boot_a || $3 == root_a {protected_mounted=1}
+    $5 == "/" && $3 == active {candidate_root++}
+    END {exit !(candidate_root==1 && !protected_mounted)}
+' /proc/self/mountinfo
+for original in /dev/mmcblk0p4 /dev/mmcblk0p6; do
+    blockdev --setro "$original"
+    [ "$(blockdev --getro "$original")" = 1 ] || exit 1
+done
+
 # Geometry of the qualified reference K2 Plus UDISK partition, in sectors.
 device=/dev/mmcblk0p14
 partition=/sys/class/block/mmcblk0p14
