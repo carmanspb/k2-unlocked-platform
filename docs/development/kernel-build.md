@@ -11,6 +11,9 @@ differences. Never relabel an older recovery proof or compatibility result as
 qualification for the new candidate. Host builds and emulation precede any
 separately authorized printer trial.
 
+For the release-name contract and coordinated migration away from fixed kernel
+suffixes, see [Platform versioning](platform-versioning.md).
+
 ## Build inputs
 
 | Input | Reference |

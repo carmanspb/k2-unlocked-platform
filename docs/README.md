@@ -18,6 +18,7 @@
 ## Development guides
 
 - [Kernel builds and source pins](development/kernel-build.md)
+- [Platform releases and kernel versioning](development/platform-versioning.md)
 - [Minimal Linux root filesystem](development/minimal-linux.md)
 - [Base Linux system](development/base-system.md)
 - [Alpine base build](development/alpine-base.md)
