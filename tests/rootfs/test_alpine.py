@@ -121,7 +121,7 @@ class AlpineBuild(unittest.TestCase):
                            'usr/lib/k2-unlocked/touchscreen', 'usr/lib/k2-unlocked/camera',
                            'usr/lib/k2-unlocked/creality-bridge', 'usr/share/fluidd', 'usr/share/mainsail'):
                 self.assertEqual(list((target / folder).iterdir()), [])
-            self.assertFalse((target / 'mnt/UDISK/.k2-unlocked').exists())
+            self.assertEqual(list((target / 'mnt/UDISK').iterdir()), [])
             self.assertEqual((target / 'etc/apk/world').read_text(), 'dropbear\nopenrc\n')
             self.assertFalse((target / 'var/log/apk.log').exists())
             mounts = [line.split() for line in (target / 'etc/fstab').read_text().splitlines() if not line.startswith('#')]

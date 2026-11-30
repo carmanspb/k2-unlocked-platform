@@ -188,6 +188,7 @@ def configure(target, world=None):
         (target / RUNTIME_PREFIX / name).mkdir(parents=True)
     for name in ('fluidd', 'mainsail'):
         (target / 'usr/share' / name).mkdir(parents=True)
+    (target / 'mnt/UDISK').mkdir(mode=0o755, parents=True, exist_ok=True)
     (target / 'etc/k2-unlocked').mkdir(exist_ok=True)
     (target / 'etc/k2-unlocked/image-profile').write_text('system\n')
     (target / 'etc/modprobe.d').mkdir(exist_ok=True)
@@ -335,7 +336,7 @@ def package_ownership(target):
 
 
 def development_headers(target):
-    paths = (target / 'usr/include', target / 'usr/lib', target / 'usr/lib/k2-unlocked/python')
+    paths = (target / 'usr/include', target / 'usr/lib')
     return sorted(path.relative_to(target).as_posix() for directory in paths
                   for path in directory.rglob('*')
                   if path.is_file() and path.suffix in {'.h', '.hpp', '.pxd'})
