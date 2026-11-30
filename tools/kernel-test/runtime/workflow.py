@@ -50,8 +50,10 @@ def set_environment(values):
                        check=True, timeout=20, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def idle():
-    endpoint = ('http://127.0.0.1:7125/printer/objects/query?webhooks=state&print_stats=state&idle_timeout=state'
+def idle(package=None):
+    port = read_json(package / 'qualification.json').get('moonraker_port', 7125) if package is not None else 7125
+    require(type(port) is int and port in (7125, 7126), 'Unqualified local Moonraker status port')
+    endpoint = (f'http://127.0.0.1:{port}/printer/objects/query?webhooks=state&print_stats=state&idle_timeout=state'
                 '&motion_report=live_velocity,live_extruder_velocity&extruder=target&heater_bed=target'
                 '&heater_generic%20chamber_heater=target')
     with urllib.request.urlopen(endpoint, timeout=5) as response:
@@ -184,7 +186,7 @@ def qualified_stock(package, current, allow_inactive_changes=False):
                 'Stock hardware tree differs from the qualified board')
     if qualification.get('peripheral_profile') is not None:
         check_stock_panel(qualification['peripheral_profile'])
-    idle()
+    idle(package)
     return qualification
 
 
@@ -208,7 +210,7 @@ def preflight(package, state):
         return {'safe_to_trial': False}
 
 
-def original_stock(state):
+def original_stock(state, package=None):
     original = read_json(state / 'baseline.json')
     current = baseline.capture()
     require(current['serial_number'] == original['serial_number'] and current['root'] == original['root'] and
@@ -218,7 +220,7 @@ def original_stock(state):
     owned_unconsumed = (request == '0x5f' and current['boot_id'] == original['boot_id'] and
                         (state / 'trial-requested').is_file())
     require(request == '0x0' or owned_unconsumed, 'One-shot request has not cleared')
-    idle()
+    idle(package)
     return original, current
 
 
@@ -246,7 +248,7 @@ def start(package, state, receipt):
     set_environment(UPDATES)
     require(environment() == dict(original_env, **UPDATES), 'One-shot handler readback failed')
     require(baseline.Stock().sha256(A) == current['kernel_sha256']['bootA'], 'Original kernel A changed')
-    idle()
+    idle(package)
     stage_marker(state, 'trial-requested')
     FLAG.write_text('bootloader\n')
     require(FLAG.read_text().strip() == '0x5f', 'One-shot request readback failed')
@@ -265,7 +267,7 @@ def report(package, state, manual_recovery=False):
     original = read_json(state / 'baseline.json')
     current = original
     if (state / 'staging-started').exists():
-        original, current = original_stock(state)
+        original, current = original_stock(state, package)
     result = {'schema': 1, 'status': 'inconclusive', 'serial_number': original['serial_number'],
               'network': {name: {'address': value.get('address')} for name, value in original['network'].items()},
               'privacy': original['privacy'], 'checks': {}, 'scope': 'Kernel compatibility checks and recovery; no printing or actuator qualification.'}

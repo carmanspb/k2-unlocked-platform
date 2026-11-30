@@ -60,6 +60,33 @@ class WorkflowTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'telemetry'):
                 engine.idle()
 
+    def test_qualified_status_port_preserves_heater_guard_and_never_falls_back(self):
+        engine = self.engine
+        sample = {'webhooks': {'state': 'ready'}, 'print_stats': {'state': 'standby'},
+                  'idle_timeout': {'state': 'Ready'}, 'motion_report': {'live_velocity': 0, 'live_extruder_velocity': 0},
+                  'extruder': {'target': 250}, 'heater_bed': {'target': 0}, 'heater_generic chamber_heater': {'target': 0}}
+        def response(*args, **kwargs):
+            return contextlib.closing(io.BytesIO(json.dumps({'result': {'status': sample}}).encode()))
+        qualification = self.package / 'qualification.json'
+        qualification.write_text(json.dumps({'moonraker_port': 7126}))
+        with mock.patch.object(engine.urllib.request, 'urlopen', side_effect=response) as query:
+            with self.assertRaisesRegex(ValueError, 'heater'):
+                engine.idle(self.package)
+            self.assertEqual(query.call_count, 1)
+            self.assertTrue(query.call_args.args[0].startswith('http://127.0.0.1:7126/'))
+            sample['extruder']['target'] = 0
+            engine.idle(self.package)
+        for port in (80, True, '7126', 7127):
+            qualification.write_text(json.dumps({'moonraker_port': port}))
+            with mock.patch.object(engine.urllib.request, 'urlopen') as query:
+                with self.assertRaisesRegex(ValueError, 'status port'):
+                    engine.idle(self.package)
+                query.assert_not_called()
+        with mock.patch.object(engine.urllib.request, 'urlopen', side_effect=OSError('unavailable')) as query:
+            with self.assertRaises(OSError):
+                engine.idle()
+            self.assertEqual(query.call_count, 1)
+
     def test_owned_recovery_can_relax_inactive_hash_but_never_original_hash(self):
         engine = self.engine
         tree = b'fixture-stock-tree'

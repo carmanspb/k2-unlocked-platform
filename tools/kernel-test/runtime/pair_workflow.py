@@ -175,7 +175,7 @@ def guard(package, state, recovering=False):
     if not recovering:
         stock_services(package)
         check_usb_host_role()
-    legacy.idle()
+    legacy.idle(package)
     return dict(normal_slot=layout['normal_slot'], serial_number=current['serial_number'],
                 layout_sha256=layout['layout_sha256'], payload_sha256=hashes)
 
@@ -406,7 +406,7 @@ def finish_cleanup(package, state, saved):
         require(transaction.inventory_hashes() == saved['payload_sha256'], 'Restored payloads changed before cleanup')
         stock_services(package)
         check_usb_host_role()
-        legacy.idle()
+        legacy.idle(package)
     if not any(state.iterdir()):
         state.rmdir()
         storage.sync_directory(package)
