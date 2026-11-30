@@ -279,10 +279,38 @@ def validate_target(target, expected):
         raise ValueError('Packaged kernel logger lacks its non-login service account')
 
 
+def package_ownership(target):
+    """Recover target IDs from apk's database; PRoot does not persist chown."""
+    owners = {}
+    for record in (target / 'lib/apk/db/installed').read_text().split('\n\n'):
+        folder = filename = None
+        for line in record.splitlines():
+            if line.startswith('F:'):
+                folder, filename = line[2:], None
+            elif line.startswith('R:'):
+                if folder is None:
+                    raise ValueError('Package file lacks a directory')
+                filename = folder + '/' + line[2:]
+            elif line.startswith(('M:', 'a:')):
+                name = folder if line[0] == 'M' else filename
+                fields = line[2:].split(':')
+                if (not name or name.startswith('/') or
+                        any(part in ('', '.', '..') for part in name.split('/')) or
+                        len(fields) != 3 or not all(re.fullmatch('[0-9]+', value) for value in fields[:2])):
+                    raise ValueError('Invalid packaged ownership record')
+                owner = tuple(map(int, fields[:2]))
+                if name in owners and owners[name] != owner:
+                    raise ValueError('Conflicting packaged ownership')
+                owners[name] = owner
+    return owners
+
+
 def export_tar(target, destination):
-    # Numeric target ownership and fixed timestamps, independent of build-host UID.
+    # Preserve packaged target IDs, never the build host's ownership. PRoot's
+    # fake-root view cannot be used to stat target IDs from the host filesystem.
+    owners = package_ownership(target)
     def normalized(info):
-        info.uid = info.gid = 0
+        info.uid, info.gid = owners.get(info.name, (0, 0))
         info.uname = info.gname = ''
         info.mtime = 0
         info.pax_headers = {}

@@ -39,8 +39,10 @@ python3 scripts/build/build-alpine.py \
 Omit `--fetch` for an offline rebuild. Use a new output directory for each build.
 The builder executes the ARM package scripts and triggers, verifies the installed
 package inventory, configures OpenRC runlevels and exports `artifacts/rootfs.tar`
-with a manifest. Target ownership and timestamps are normalized; manifests contain
-no developer-PC paths. Compare independent builds before claiming reproducibility.
+with a manifest. The export preserves numeric service-account ownership from
+apk's installed database and fixes timestamps without importing build-host IDs.
+Manifests contain no developer-PC paths. Compare independent builds before
+claiming reproducibility.
 
 ## Contents and integration
 

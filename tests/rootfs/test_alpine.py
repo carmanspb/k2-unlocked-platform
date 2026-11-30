@@ -125,6 +125,8 @@ class AlpineBuild(unittest.TestCase):
             base = Path(temporary)
             target = base / 'target'
             target.mkdir()
+            (target / 'lib/apk/db').mkdir(parents=True)
+            (target / 'lib/apk/db/installed').write_text('')
             source = target / 'file'
             source.write_bytes(b'repeatable content')
             (target / 'link').symlink_to('/file')
@@ -137,6 +139,31 @@ class AlpineBuild(unittest.TestCase):
                 for item in archive:
                     self.assertEqual((item.uid, item.gid, item.mtime, item.uname, item.gname), (0, 0, 0, '', ''))
                 self.assertEqual(archive.getmember('link').linkname, '/file')
+
+    def test_export_preserves_packaged_service_ownership_without_host_ids(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            target = base / 'target'
+            (target / 'lib/apk/db').mkdir(parents=True)
+            database = target / 'lib/apk/db/installed'
+            database.write_text('P:fixture\nF:var/lib/service\nM:100:101:750\nR:state\na:100:101:600\n')
+            directory = target / 'var/lib/service'
+            directory.mkdir(parents=True, mode=0o750)
+            directory.chmod(0o750)
+            (directory / 'state').write_bytes(b'fixture')
+            archive = base / 'rootfs.tar'
+            build.export_tar(target, archive)
+            with tarfile.open(archive) as source:
+                for name in ('var/lib/service', 'var/lib/service/state'):
+                    item = source.getmember(name)
+                    self.assertEqual((item.uid, item.gid, item.uname, item.gname), (100, 101, '', ''))
+                self.assertEqual(source.getmember('var/lib/service').mode, 0o750)
+                self.assertEqual(source.getmember('lib/apk/db/installed').uid, 0)
+            for data in ('F:../outside\nM:100:101:750\n',
+                         'F:var/lib/service\nM:100:101:750\nM:102:103:750\n'):
+                database.write_text(data)
+                with self.assertRaises(ValueError):
+                    build.package_ownership(target)
 
 
 if __name__ == '__main__':
