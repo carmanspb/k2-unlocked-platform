@@ -11,6 +11,12 @@ A kernel check can hang before it saves logs or requests a reboot. Recovery is n
 
 The qualified one-time boot mechanism consumes its trial request before entering the candidate kernel. The original normal boot selectors stay unchanged. A subsequent power cycle is therefore expected to select the original firmware. This depends on the bootloader and original firmware remaining functional; it is not a recovery guarantee.
 
+The paired backend is restricted to the qualified A-default K2 Plus layout.
+Do not apply its partition names or fallback expectations to Pro, base K2,
+another board revision or a B-default setup without
+[separate qualification](../development/kernel-validation.md#model-specific-qualification).
+Creality's shared normal-update procedure does not qualify this recovery route.
+
 The report stage verifies the original running firmware and kernel, restores the inactive payloads from their private backups, restores the changed trial handlers, and checks their readback. A paired kernel/rootfs trial restores both complete inactive payloads and verifies all four original payload hashes. It retains backups if restoration cannot be verified. Do not delete the tool folder, replace its files or rerun setup while recovery is pending.
 
 ## When the original firmware is unavailable

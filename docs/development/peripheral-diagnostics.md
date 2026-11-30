@@ -56,8 +56,8 @@ k2-hardware-check --internet
 
 The checks require the peripheral rootfs marker, protected read-only root and
 network-ready gates. The local check runs bounded camera and input-info probes.
-It preserves the loading artwork and never invokes the helper's legacy input-injection or
-operator modes. The explicit screen test performs framebuffer readback and
+It preserves the loading artwork and never invokes the helper's legacy
+input-injection or operator modes. The explicit screen test performs framebuffer readback and
 shows the colour bars. A completion marker means the commands finished, not that
 the hardware passed. Inspect the individual results in the private bounded log.
 Framebuffer readback does not prove visible output, and touch ranges do not
@@ -103,7 +103,8 @@ it does not imply a failed display or touch sensor.
 
 The regular loading screen explains that checks start automatically, then names
 Wi-Fi, internet access, camera checks, screen preparation, saving results and
-returning to the original firmware. It shows no elapsed clock. Stage updates are paused during colour bars and touch targets; a draw
+returning to the original firmware. It shows no elapsed clock. Stage updates
+are paused during colour bars and touch targets; a draw
 lock also prevents an already-running update from painting over that sequence.
 Messages describe the current operation, not a passing result.
 
@@ -204,7 +205,7 @@ Networking reports association, DHCP, DNS resolution and a bounded request to `h
 
 The camera job enumerates formats, discrete/ranged sizes and frame intervals with explicit limits and truncation markers. It prefers advertised discrete 1920×1080 MJPEG, then YUYV, and checks what the driver actually negotiates. A bounded run attempts 30 frames, reports frame/error counts and restores the original format after releasing buffers. Only metadata is logged. The underlying interfaces are documented in the [V4L2 format enumeration API](https://docs.kernel.org/userspace-api/media/v4l/vidioc-enum-fmt.html).
 
-The display shows one target at a time: upper left, upper right, center, lower left and lower right. Tap and release each yellow target; its number appears at the top. Each target has a 35-second window. A successful result requires five taps within 35 coordinate units of their targets, with releases between them. Missing devices, coordinate mismatches, event overflow and timeouts cannot become a passing physical-touch result. The original framebuffer contents are restored afterward. An operator must still confirm visible output, orientation and readability.
+The display shows one target at a time: upper left, upper right, center, lower left and lower right. Tap each yellow target; its number appears at the top. Each target has a 35-second window. A successful result requires five taps within 35 coordinate units of their targets, with releases between them. Missing devices, coordinate mismatches, event overflow and timeouts cannot become a passing physical-touch result. The original framebuffer contents are restored afterward. An operator must still confirm visible output, orientation and readability.
 
 A manual power cycle remains necessary if automatic return fails. Run the normal report command with `--manual-recovery` afterward; device-check success does not turn a failed automatic return into a passed workflow.
 

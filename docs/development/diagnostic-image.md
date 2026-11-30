@@ -4,7 +4,12 @@ The read-only [watchdog registration and restart audit](watchdog-restart.md) add
 
 For the SSH-only user workflow, see [kernel-test](../../tools/kernel-test/README.md). Its explicit `--kernel-test` image mode skips USB and shared-userdata logging, saves independent early/final B-tail checkpoints, and attempts a timed kernel restart. The remaining sections describe the lower-level development mode unless stated otherwise. The opt-in [peripheral batch](peripheral-diagnostics.md) adds guarded display, evdev/uinput and UVC checks.
 
-The diagnostic profile tests whether a K2 Plus or Pro kernel reaches a small userspace and saves boot evidence. It does not test printing, motion, heating, display, Wi-Fi or camera operation. Base K2 is outside its scope.
+The diagnostic profile builds a K2 Plus or Pro kernel with a small userspace
+for saving boot evidence. By default it does not test display, Wi-Fi or camera
+operation; optional stages are described below. It never tests printing,
+motion or heating. Base K2 is outside its scope. Model build support does not
+qualify installation or recovery; follow the
+[model-specific validation requirements](kernel-validation.md#model-specific-qualification).
 
 First validate logging with the [stock-kernel control](stock-diagnostics.md). Diagnostic init reports the running kernel release before USB setup and storage probing, so identity does not depend on retaining the kernel's initial banner.
 

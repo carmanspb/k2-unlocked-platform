@@ -24,7 +24,7 @@
 - [Python runtime and component compatibility](development/python-runtime.md)
 - [Platform service control and SSH](development/platform-services.md)
 - [Platform networking and time](development/platform-networking.md)
-- [Kernel and hardware validation](development/kernel-validation.md)
+- [Kernel, model-specific qualification and hardware validation](development/kernel-validation.md)
 - [Boot-layout validation](development/boot-layout-validation.md)
 - [Slot-log preparation and validation](development/slot-log-validation.md)
 - [Diagnostic images](development/diagnostic-image.md)

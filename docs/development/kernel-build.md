@@ -22,6 +22,22 @@ separately authorized printer trial.
 
 Build-time model selection chooses the standalone Plus or Pro device tree. Numeric phandles have labels so the trees compile without unresolved provider warnings. Automatic board detection is not implemented.
 
+The standard Plus and Pro profiles use the same kernel configuration and
+board-support implementation. With the same build inputs, their `zImage` and
+module package can be shared; their DTBs and combined `zImage-dtb` files cannot.
+The model-specific tree selects hardware such as the RGB Plus panel or DSI Pro
+panel. Keep the model and hashes in each artifact manifest.
+
+| Build profile | Accepted models | Trial scope |
+| --- | --- | --- |
+| `standard` | K2 Plus, K2 Pro | Platform build input; not an installable firmware or recovery qualification. |
+| `diagnostic` | K2 Plus, K2 Pro | Restricted initramfs; qualify board support and recovery separately. |
+| `minimal-ssh` | K2 Plus | External-root trial; the paired backend requires the qualified A-default layout. |
+| `--peripheral-drivers` | K2 Plus diagnostic/minimal profiles | Explicit opt-in for display, input and camera checks. |
+
+See [model-specific qualification](kernel-validation.md#model-specific-qualification)
+before extending a trial backend to another model or board revision.
+
 Panel command data includes 39 Plus rows and 49 Pro transactions, including delays. Tests verify serialized counts, little-endian 16-bit delays and payloads against pinned hashes. Shutdown follows the DRM panel lifecycle and requires hardware validation for each profile.
 
 The kernel integration files carry GPL-2.0-only SPDX identifiers. Retain license notices and the project acknowledgments when distributing sources.

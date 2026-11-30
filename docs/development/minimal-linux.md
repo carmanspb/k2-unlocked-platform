@@ -133,6 +133,10 @@ Module packaging needs the host `depmod` tool from kmod. `modules.tar` includes
 the matching release directory, the wireless modules and dependency indexes.
 The profile rejects embedded firmware/initramfs, additional module families,
 an embedded root partition, writable-root arguments and actuator interfaces.
+The builder accepts only K2 Plus for `minimal-ssh`; the paired trial backend
+also requires the qualified A-default layout. Standard Pro kernel output is
+not interchangeable with this profile. See
+[model-specific qualification](kernel-validation.md#model-specific-qualification).
 It selects watchdog-first normal restart; qualify the full-OS return path
 independently for the target board and payloads through the compatibility tool.
 

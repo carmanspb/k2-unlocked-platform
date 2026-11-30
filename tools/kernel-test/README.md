@@ -50,6 +50,13 @@ A qualified release adds a checksum-listed `workflow.py`. The entry point checks
 
 A trial uses one batched set of compatible checks. Normal operation needs no USB connection. If stock SSH has not returned within the displayed limit (set by the installed release manifest), the user power-cycles the printer, reconnects and runs `--report --manual-recovery`. This records the fallback and makes the overall workflow fail even if the kernel checks passed; it produces an issue ZIP.
 
+Regular Ethernet checks only inventory the controller, driver and available
+link state. They need no connected cable, internet connection or second machine.
+Traffic stays untested unless a developer explicitly configures the separate
+[cabled peer check](../../docs/development/peripheral-diagnostics.md#optional-cabled-ethernet-peer).
+Wi-Fi connectivity checks have their own requirements; Ethernet inventory
+does not replace them.
+
 The consent receipt records full serial number, MAC address, kernel/build, release, UTC acceptance time, warning version/hash and the typed acknowledgment. The report and issue ZIP retain the machine identifiers and warn users before sharing them. No Wi-Fi passwords, Creality account details/tokens, SSH credentials or other personal account information may be collected. Do not copy account files, raw configuration dumps or private recovery backups into a report archive.
 
 ## Preparing setup assets
