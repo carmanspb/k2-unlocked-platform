@@ -1,0 +1,170 @@
+"""Boundaries for the package-based normal system builder."""
+import copy
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location('alpine_build', ROOT / 'scripts/build/build-alpine.py')
+build = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(build)
+
+
+class AlpineBuild(unittest.TestCase):
+    def test_lock_has_required_runtime_and_no_privileged_or_application_packages(self):
+        lock = build.read_lock(build.LOCK)
+        names = {item['name'] for item in lock['packages']}
+        self.assertTrue({'apk-tools', 'openrc', 'dropbear', 'dropbear-openrc',
+                         'ifupdown-ng', 'wpa_supplicant', 'chrony', 'nano',
+                         'zip', 'unzip', 'ca-certificates', 'python3'} <= names)
+        self.assertFalse({'sudo', 'busybox-suid', 'klipper', 'moonraker', 'systemd'} & names)
+
+    def test_python_runtime_must_match_locked_version_architecture_and_normal_gil(self):
+        lock = build.read_lock(build.LOCK)
+        version = next(item['version'].split('-r')[0] for item in lock['packages'] if item['name'] == 'python3')
+        info = {'version': version, 'abi': 'cpython-' + ''.join(version.split('.')[:2]) + '-arm-linux-musleabihf',
+                'pointer_bytes': 4, 'gil_disabled': 0, 'zip_sqlite_threads_tls_checked': True}
+        build.check_python_runtime(info, lock)
+        for change in ({'version': '3.9.12'}, {'abi': 'cpython-314-x86_64-linux-gnu'},
+                       {'pointer_bytes': 8}, {'gil_disabled': 1}, {'zip_sqlite_threads_tls_checked': False}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                build.check_python_runtime(dict(info, **change), lock)
+
+    def test_lock_rejects_missing_dependencies_wrong_arch_duplicates_and_paths(self):
+        lock = build.read_lock(build.LOCK)
+        variants = []
+        value = copy.deepcopy(lock)
+        value['packages'][0]['arch'] = 'aarch64'
+        variants.append(value)
+        value = copy.deepcopy(lock)
+        value['packages'].append(value['packages'][0])
+        variants.append(value)
+        value = copy.deepcopy(lock)
+        value['requested'].append('missing-package')
+        variants.append(value)
+        value = copy.deepcopy(lock)
+        value['base']['file'] = '../outside'
+        variants.append(value)
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'lock.json'
+            for value in variants:
+                path.write_text(json.dumps(value))
+                with self.assertRaises(ValueError):
+                    build.read_lock(path)
+
+    def test_cache_rejects_corrupt_inputs_and_symlinks_without_network(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = Path(temporary)
+            file = cache / 'input.apk'
+            file.write_bytes(b'locked input')
+            item = dict(file=file.name, sha256=build.digest(file), url='https://invalid.example/input.apk')
+            self.assertEqual(build.cached(item, cache, False), file)
+            file.write_bytes(b'corruption')
+            with self.assertRaisesRegex(ValueError, 'checksum'):
+                build.cached(item, cache, False)
+            file.unlink()
+            file.symlink_to(cache / 'elsewhere')
+            with self.assertRaisesRegex(ValueError, 'symlink'):
+                build.cached(item, cache, False)
+
+    def test_extract_accepts_target_links_but_refuses_traversal(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            archive = base / 'rootfs.tar'
+            with tarfile.open(archive, 'w') as out:
+                link = tarfile.TarInfo('bin/sh')
+                link.type, link.linkname = tarfile.SYMTYPE, '/bin/busybox'
+                out.addfile(link)
+            target = base / 'target'
+            target.mkdir()
+            build.extract_base(archive, target)
+            self.assertEqual(os.readlink(target / 'bin/sh'), '/bin/busybox')
+            with tarfile.open(archive, 'w') as out:
+                item = tarfile.TarInfo('../escaped')
+                item.size = 1
+                out.addfile(item, io.BytesIO(b'x'))
+            with self.assertRaises(tarfile.FilterError):
+                build.extract_base(archive, target)
+            self.assertFalse((base / 'escaped').exists())
+
+    def test_configuration_keeps_service_accounts_but_disables_interactive_login(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            for folder in ('etc/init.d', 'etc/network', 'etc/apk', 'etc/conf.d', 'var/log'):
+                (target / folder).mkdir(parents=True)
+            services = ('devfs', 'dmesg', 'mdev', 'hwdrivers', 'modules', 'sysctl',
+                        'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd', 'networking',
+                        'chronyd', 'killprocs', 'mount-ro')
+            for name in services:
+                (target / 'etc/init.d' / name).write_text('packaged service\n')
+            (target / 'etc/passwd').write_text('root:x:0:0:root:/root:/bin/sh\nchrony:x:100:101:NTP:/dev/null:/bin/sh\n')
+            (target / 'etc/shadow').write_text('root::20000:0:99999:7:::\nchrony:*:20000:0:99999:7:::\n')
+            (target / 'var/log/apk.log').write_text('build timestamp\n')
+            build.configure(target, {'openrc', 'dropbear'})
+            self.assertIn('chrony:x:100:101:NTP:/dev/null:/sbin/nologin', (target / 'etc/passwd').read_text())
+            self.assertIn('root:x:0:0:root:/root:/bin/sh', (target / 'etc/passwd').read_text())
+            self.assertTrue(all(row.split(':')[1] == '!' for row in (target / 'etc/shadow').read_text().splitlines()))
+            self.assertNotIn('getty', (target / 'etc/inittab').read_text())
+            self.assertFalse((target / 'etc/runlevels/default/dropbear').is_symlink())
+            self.assertTrue((target / 'etc/runlevels/default/k2-ssh').is_symlink())
+            self.assertTrue((target / 'etc/runlevels/sysinit/mdev').is_symlink())
+            self.assertEqual((target / 'etc/apk/world').read_text(), 'dropbear\nopenrc\n')
+            self.assertFalse((target / 'var/log/apk.log').exists())
+            mounts = [line.split() for line in (target / 'etc/fstab').read_text().splitlines() if not line.startswith('#')]
+            self.assertEqual([(row[0], row[1], row[2]) for row in mounts],
+                             [('tmpfs', '/tmp', 'tmpfs'), ('tmpfs', '/var/log', 'tmpfs')])
+            self.assertIn('mode=1777', mounts[0][3])
+
+    def test_export_normalizes_host_identity_and_times_and_preserves_links(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            target = base / 'target'
+            target.mkdir()
+            (target / 'lib/apk/db').mkdir(parents=True)
+            (target / 'lib/apk/db/installed').write_text('')
+            source = target / 'file'
+            source.write_bytes(b'repeatable content')
+            (target / 'link').symlink_to('/file')
+            first, second = base / 'first.tar', base / 'second.tar'
+            build.export_tar(target, first)
+            os.utime(source, (123456, 123456))
+            build.export_tar(target, second)
+            self.assertEqual(build.digest(first), build.digest(second))
+            with tarfile.open(first) as archive:
+                for item in archive:
+                    self.assertEqual((item.uid, item.gid, item.mtime, item.uname, item.gname), (0, 0, 0, '', ''))
+                self.assertEqual(archive.getmember('link').linkname, '/file')
+
+    def test_export_preserves_packaged_service_ownership_without_host_ids(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            target = base / 'target'
+            (target / 'lib/apk/db').mkdir(parents=True)
+            database = target / 'lib/apk/db/installed'
+            database.write_text('P:fixture\nF:var/lib/service\nM:100:101:750\nR:state\na:100:101:600\n')
+            directory = target / 'var/lib/service'
+            directory.mkdir(parents=True, mode=0o750)
+            directory.chmod(0o750)
+            (directory / 'state').write_bytes(b'fixture')
+            archive = base / 'rootfs.tar'
+            build.export_tar(target, archive)
+            with tarfile.open(archive) as source:
+                for name in ('var/lib/service', 'var/lib/service/state'):
+                    item = source.getmember(name)
+                    self.assertEqual((item.uid, item.gid, item.uname, item.gname), (100, 101, '', ''))
+                self.assertEqual(source.getmember('var/lib/service').mode, 0o750)
+                self.assertEqual(source.getmember('lib/apk/db/installed').uid, 0)
+            for data in ('F:../outside\nM:100:101:750\n',
+                         'F:var/lib/service\nM:100:101:750\nM:102:103:750\n'):
+                database.write_text(data)
+                with self.assertRaises(ValueError):
+                    build.package_ownership(target)
+
+
+if __name__ == '__main__':
+    unittest.main()

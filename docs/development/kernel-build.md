@@ -23,7 +23,7 @@ For the initial boot profile with persistent logging, see the [diagnostic image 
 
 ## Build
 
-Use a Linux host with Python 3.12 or newer, GNU make, GNU patch, an ARM hard-float cross compiler, binutils, a host C compiler, flex, bison, bc, OpenSSL development headers and libelf development headers. Pin the ARM toolchain version when comparing binary hashes; the script records the compiler version and fixes kernel build user, host and timestamp.
+Use a Linux host with Python 3.12 or newer, GNU make, GNU patch, an ARM hard-float cross compiler, binutils, a host C compiler, flex, bison, bc, OpenSSL development headers, libelf development headers and the host kmod `depmod` tool. Pin the ARM toolchain version when comparing binary hashes; the script records the compiler version and fixes kernel build user, host and timestamp.
 
 Download the source archive from kernel.org and verify its checksum against kernel.org's signed checksum list. The build command also checks the pinned archive digest before extracting or modifying anything:
 
@@ -49,6 +49,7 @@ Artifacts are written under `work/kernel-build/artifacts/<model>/`:
 | `zImage-dtb` | Kernel with that single DTB appended |
 | `kernel.config` | Resolved build configuration |
 | `manifest.json` | Model, source digest, compiler version, source-input hashes and artifact hashes |
+| `modules.tar` | Normal-profile modules and depmod metadata under the exact kernel release directory |
 
 These files are **not an installable Creality update**. Android boot-image wrapping, bootloader handoff, model checks, partition layout, signing and distribution OTA assembly need separate integration and validation. The script performs no installation or printer I/O.
 
@@ -62,7 +63,26 @@ The baseline retains broad reference-kernel options to reduce unrelated changes.
 
 ## Firmware and root filesystem contract
 
-Load firmware from the K2 Unlocked root filesystem. The standard profile embeds no wireless firmware and builds drivers into the kernel; the minimal SSH profile packages its wireless modules separately. The root filesystem must supply compatible Broadcom firmware/NVRAM and regulatory database files for BCM43456 variants. Use redistributable board defaults without per-device MAC addresses, credentials or account data. Runtime identity must come from the individual printer's preserved storage.
+Load firmware from the K2 Unlocked root filesystem. The standard and minimal SSH
+profiles package the Broadcom wireless stack as modules, so firmware and board
+settings can be prepared before radio probing. Install the matching `modules.tar`
+and preserve its release directory and depmod metadata. Module artifacts from a
+different kernel build are not interchangeable.
+
+The standard profile supports Zstandard-compressed firmware, as used by Alpine's
+firmware packages. The composed root filesystem must supply compatible Broadcom
+firmware, K2-specific NVRAM and regulatory data for BCM43456 variants. A matching
+chip number does not establish that another board's NVRAM is safe to use. Retain
+firmware license notices and provenance; keep per-printer MAC addresses,
+credentials and account data out of generic images. Runtime identity must come
+from the individual printer's preserved storage. See the
+[network integration contract](platform-networking.md).
+
+The normal Alpine profile uses its packaged mdev OpenRC service. The standard
+kernel enables `CONFIG_UEVENT_HELPER` with an empty initial helper path so that
+service can register `/sbin/mdev` for hotplug events. Do not assume devtmpfs alone
+provides mdev's device permissions or firmware/event handling. The restricted
+kernel-test userspace retains its separate startup contract.
 
 The reference configuration also enabled an out-of-tree AIC8800 stack that upstream Linux does not provide. This integration does not include that stack or its firmware. An AIC-equipped board therefore requires a separate driver/firmware work item before networking can be considered supported. Do not assume a Broadcom result covers every hardware revision.
 

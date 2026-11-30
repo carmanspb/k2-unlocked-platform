@@ -1,12 +1,14 @@
-# Base Linux userspace
+# Platform userspace profiles
 
-- `configs/` selects the pinned Buildroot profile and runtime dependencies.
-- `overlay/` mirrors the paths installed on the printer.
-- `hooks/` contains build-host finalization and package configuration hooks.
-- `Config.in`, `external.desc` and `external.mk` define the Buildroot external tree.
-- `busybox.fragment` enables the reviewed storage and startup utilities.
+- `profiles/system/` owns the Alpine package lock and native storage checker for
+  the normal base system. Build it with `scripts/build/build-alpine.py`; see the
+  [Alpine build guide](../docs/development/alpine-base.md).
+- `profiles/kernel-test/` owns the restricted Buildroot defconfig, BusyBox fragment
+  and diagnostic overlay. Build it with `scripts/build/build-rootfs.py`; see the
+  [diagnostic userspace guide](../docs/development/minimal-linux.md).
+- `configs/` and `hooks/` configure the restricted Buildroot packages only.
+- `Config.in`, `external.desc` and `external.mk` define its Buildroot external tree.
 
-The builder is [`scripts/build/build-rootfs.py`](../scripts/build/build-rootfs.py).
-Read the [userspace guide](../docs/development/minimal-linux.md) for build inputs,
-private provisioning and qualification boundaries. Application release assembly
-belongs to the main K2 Unlocked distribution, not this overlay.
+Both produce credential-free userspace artifacts, not complete installation
+packages. Normal OpenRC service sources live in `services/`. Application
+selection, configuration and full firmware assembly belong to main K2 Unlocked.

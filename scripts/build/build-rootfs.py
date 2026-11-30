@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 VERSION = '2025.02.20'
 SHA256 = 'fa79fa606387b3d485a6cfd30eb2302b2cc30775ffb668f2a1269ff4c9674b6b'
 URL = 'https://buildroot.org/downloads/buildroot-' + VERSION + '.tar.xz'
+PROFILES = {'kernel-test': 'k2-minimal-ssh'}
 
 
 def digest(path):
@@ -32,23 +33,40 @@ def source_filter(member, destination):
     return tarfile.tar_filter(member, destination).replace(uid=None, gid=None, uname=None, gname=None)
 
 
-def inputs():
+def inputs(profile='kernel-test'):
+    if profile not in PROFILES:
+        raise ValueError('Unknown rootfs build profile')
     paths = [ROOT / 'scripts/build/build-rootfs.py'] + sorted((ROOT / 'rootfs').rglob('*'))
-    return {str(p.relative_to(ROOT)): digest(p) for p in paths
-            if p.is_file() and p != ROOT / 'rootfs/README.md'
-            and '__pycache__' not in p.parts and p.suffix != '.pyc'}
+    return source_inputs(paths, profile)
 
 
-BUSYBOX_FRAGMENT = 'rootfs/busybox.fragment'
+def source_inputs(paths, profile):
+    result = {}
+    for path in paths:
+        if not path.is_file() or '__pycache__' in path.parts or path.suffix == '.pyc':
+            continue
+        relative = path.relative_to(ROOT).as_posix()
+        if relative == 'rootfs/README.md' or path.suffix == '.md':
+            continue
+        if relative.startswith('rootfs/profiles/') and not relative.startswith('rootfs/profiles/' + profile + '/'):
+            continue
+        result[relative] = digest(path)
+    return result
+
+
+BUSYBOX_FRAGMENT = 'rootfs/profiles/kernel-test/busybox.fragment'
 POST_BUILD = 'rootfs/hooks/post-build'
 LIBNL_HOOK = 'rootfs/hooks/libnl-no-rpath.py'
 DROPBEAR_OPTIONS = 'rootfs/configs/dropbear.localoptions.h'
 REQUIRED_APPLETS = {'CONFIG_BLOCKDEV=y', 'CONFIG_STAT=y', 'CONFIG_FEATURE_STAT_FORMAT=y', 'CONFIG_TIMEOUT=y'}
 
 
-def check_busybox_fragment(text):
+def check_busybox_fragment(text, profile='kernel-test'):
     settings = {line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith('#')}
-    if settings != REQUIRED_APPLETS:
+    if profile != 'kernel-test':
+        raise ValueError('Normal systems use build-alpine.py')
+    required = REQUIRED_APPLETS
+    if settings != required:
         raise ValueError('BusyBox fragment may only enable the reviewed required applets')
 
 
@@ -62,28 +80,75 @@ def reusable(saved, expected):
     # Buildroot can recopy edited existing overlay files during finalization.
     # Reject profile/package changes and overlay additions/deletions: incremental
     # package removal otherwise leaves stale target files in a reused tree.
-    overlay = 'rootfs/overlay/'
+    if saved.get('profile', 'kernel-test') != expected.get('profile', 'kernel-test'):
+        return False
+    overlay = 'rootfs/profiles/' + expected.get('profile', 'kernel-test') + '/overlay/'
     if {k for k in old if k.startswith(overlay)} != {k for k in new if k.startswith(overlay)}:
         return False
-    if (BUSYBOX_FRAGMENT in old) != (BUSYBOX_FRAGMENT in new):
+    fragment = 'rootfs/profiles/' + expected.get('profile', 'kernel-test') + '/busybox.fragment'
+    if (fragment in old) != (fragment in new):
         return False
     def immutable(values):
-        # Cleanup is reapplied during finalization; a changed libnl hook clears
-        # that package below. Other package/profile inputs remain immutable.
-        return {k: v for k, v in values.items() if k not in ('scripts/build/build-rootfs.py', BUSYBOX_FRAGMENT, POST_BUILD, LIBNL_HOOK, DROPBEAR_OPTIONS) and not k.startswith(overlay)}
+        return {k: v for k, v in values.items()
+                if k not in ('scripts/build/build-rootfs.py', fragment, POST_BUILD,
+                             LIBNL_HOOK, DROPBEAR_OPTIONS) and not k.startswith(overlay)}
     return immutable(old) == immutable(new)
 
 
-def check_config(text):
+def check_config(text, profile='kernel-test'):
+    if profile not in PROFILES:
+        raise ValueError('Unknown rootfs build profile')
     enabled = {line.split('=', 1)[0] for line in text.splitlines() if line.endswith('=y')}
     required = {'BR2_arm', 'BR2_cortex_a7', 'BR2_ARM_EABIHF', 'BR2_REPRODUCIBLE',
                 'BR2_DOWNLOAD_FORCE_CHECK_HASHES', 'BR2_PACKAGE_DROPBEAR',
+                'BR2_INIT_BUSYBOX', 'BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_DEVTMPFS',
                 'BR2_PACKAGE_IW', 'BR2_PACKAGE_WIRELESS_REGDB', 'BR2_PACKAGE_WPA_SUPPLICANT',
                 'BR2_PACKAGE_WPA_SUPPLICANT_NL80211', 'BR2_TARGET_ROOTFS_SQUASHFS4_GZIP'}
     forbidden = {'BR2_LINUX_KERNEL', 'BR2_TARGET_UBOOT', 'BR2_TARGET_ENABLE_ROOT_LOGIN',
-                 'BR2_TARGET_GENERIC_GETTY', 'BR2_INIT_SYSTEMD'}
+                 'BR2_TARGET_GENERIC_GETTY', 'BR2_INIT_SYSTEMD', 'BR2_PACKAGE_SUDO',
+                 'BR2_PACKAGE_OPENSSH', 'BR2_PACKAGE_LINUX_PAM'}
+    expected_overlay = '/profiles/' + profile + '/overlay"'
+    if expected_overlay not in text:
+        raise ValueError('Rootfs overlay does not match the selected profile')
     if not required <= enabled or forbidden & enabled:
         raise ValueError('Resolved rootfs configuration violates the minimal profile')
+
+
+def check_profile_export(path, profile):
+    """Check actual exported contents, rather than relying on package settings."""
+    with tarfile.open(path) as archive:
+        entries = {item.name.removeprefix('./'): item for item in archive}
+        if profile != 'kernel-test':
+            raise ValueError('Normal systems use build-alpine.py')
+        required = 'usr/sbin/k2-minimal-init'
+        if required not in entries or not entries[required].isfile():
+            raise ValueError('Profile startup is missing from rootfs')
+        if 'usr/sbin/k2-platform-init' in entries or 'etc/k2-platform/image-profile' in entries:
+            raise ValueError('Normal system startup leaked into diagnostic rootfs')
+        for name, entry in entries.items():
+            leaf = name.rsplit('/', 1)[-1]
+            if (leaf in ('authorized_keys', 'ssh_password_hash', 'root-password.sha512', 'eth0.mac', 'wlan0.mac') or
+                    (leaf.startswith('ssh_host_') and leaf.endswith('_key')) or
+                    (leaf.startswith('dropbear_') and leaf.endswith('_host_key'))):
+                raise ValueError('Generic rootfs contains private SSH provisioning')
+        shadow = entries.get('etc/shadow')
+        if shadow is None or not shadow.isfile():
+            raise ValueError('Generic rootfs lacks its locked shadow database')
+        accounts = [line.split(':') for line in archive.extractfile(shadow).read().decode().splitlines()]
+        if any(len(fields) != 9 or not fields[1].startswith(('!', '*')) for fields in accounts):
+            raise ValueError('Generic rootfs must not contain usable account passwords')
+        roots = [fields[1] for fields in accounts if fields[0] == 'root']
+        if len(roots) != 1 or not roots[0].startswith(('!', '*')):
+            raise ValueError('Generic root login must remain locked until private provisioning')
+        passwd = entries.get('etc/passwd')
+        if passwd is None or not passwd.isfile():
+            raise ValueError('Generic rootfs lacks its account database')
+        users = [line.split(':') for line in archive.extractfile(passwd).read().decode().splitlines()]
+        if (any(len(fields) != 7 for fields in users) or
+                [fields[0] for fields in users if fields[2] == '0'] != ['root'] or
+                any(fields[0] != 'root' and fields[6] not in
+                    ('/bin/false', '/usr/bin/false', '/sbin/nologin', '/usr/sbin/nologin', '/bin/sync') for fields in users)):
+            raise ValueError('Only root may have an interactive account; service identities must be noninteractive')
 
 
 def check_arm(path):
@@ -122,25 +187,29 @@ def check_export(path, forbidden_paths):
 
 
 def build(args):
+    profile = getattr(args, 'profile', 'kernel-test')
+    if profile not in PROFILES:
+        raise ValueError('Unknown rootfs build profile')
     if digest(args.archive) != SHA256:
         raise ValueError('Buildroot source checksum mismatch')
-    check_busybox_fragment((ROOT / BUSYBOX_FRAGMENT).read_text())
+    fragment = 'rootfs/profiles/' + profile + '/busybox.fragment'
+    check_busybox_fragment((ROOT / fragment).read_text(), profile)
     options = {line.strip() for line in (ROOT / DROPBEAR_OPTIONS).read_text().splitlines()
                if line.strip() and not line.strip().startswith('/*')}
     if options != {'#define DROPBEAR_SVR_PASSWORD_AUTH 1', '#define DROPBEAR_SVR_PUBKEY_AUTH 0',
-                   '#define DROPBEAR_SK_KEYS 0'}:
+                   '#define DROPBEAR_SK_KEYS 0', '#define DROPBEAR_SVR_MULTIUSER 0'}:
         raise ValueError('Dropbear must use password authentication without public-key login')
     output = args.output.resolve()
     rebuild_busybox = False
     rebuild_libnl = False
     rebuild_dropbear = False
     marker = output / '.k2-rootfs.json'
-    expected = {'schema': 1, 'source_sha256': SHA256, 'inputs': inputs()}
+    expected = {'schema': 1, 'profile': profile, 'source_sha256': SHA256, 'inputs': inputs(profile)}
     if output.exists() and any(output.iterdir()):
         saved = json.loads(marker.read_text()) if marker.is_file() else {}
         if not args.reuse or not marker.is_file() or not reusable(saved, expected):
             raise ValueError('Use a fresh directory or a compatible marked build with --reuse')
-        rebuild_busybox = saved['inputs'].get(BUSYBOX_FRAGMENT) != expected['inputs'].get(BUSYBOX_FRAGMENT)
+        rebuild_busybox = saved['inputs'].get(fragment) != expected['inputs'].get(fragment)
         previous_hook = saved['inputs'].get(LIBNL_HOOK, saved['inputs'].get('scripts/libnl-no-rpath.py'))
         rebuild_libnl = previous_hook != expected['inputs'].get(LIBNL_HOOK)
         rebuild_dropbear = saved['inputs'].get(DROPBEAR_OPTIONS) != expected['inputs'].get(DROPBEAR_OPTIONS)
@@ -163,8 +232,8 @@ def build(args):
             'BR2_PACKAGE_DROPBEAR_LOCALOPTIONS_FILE=' + str(ROOT / DROPBEAR_OPTIONS),
             'LIBNL_POST_CONFIGURE_HOOKS+=K2_LIBNL_NO_RPATH',
             'K2_LIBNL_NO_RPATH=' + shlex.join(['python3', str(ROOT / LIBNL_HOOK)]) + ' "$(@D)/libtool"']
-    subprocess.run(make + ['k2_ssh_defconfig'], env=env, check=True)
-    check_config((obj / '.config').read_text())
+    subprocess.run(make + ['BR2_DEFCONFIG=' + str(ROOT / 'rootfs/profiles' / profile / 'defconfig'), 'defconfig'], env=env, check=True)
+    check_config((obj / '.config').read_text(), profile)
     if rebuild_busybox:
         subprocess.run(make + ['busybox-dirclean'], env=env, check=True)
     if rebuild_libnl:
@@ -173,9 +242,14 @@ def build(args):
         subprocess.run(make + ['dropbear-dirclean'], env=env, check=True)
     subprocess.run(make + ['all'], env=env, check=True)
     check_arm(obj / 'target/usr/sbin/dropbear')
-    if not REQUIRED_APPLETS <= set((obj / 'build/busybox-1.37.0/.config').read_text().splitlines()):
+    applets = REQUIRED_APPLETS
+    busybox = set((obj / 'build/busybox-1.37.0/.config').read_text().splitlines())
+    if not applets <= busybox:
         raise ValueError('BusyBox lacks required storage or SSH permission guards')
     check_export(obj / 'images/rootfs.tar', (ROOT, output))
+    check_profile_export(obj / 'images/rootfs.tar', profile)
+    if inputs(profile) != expected['inputs']:
+        raise ValueError('Platform sources changed during the build; no artifacts were published')
     artifacts = output / 'artifacts'
     artifacts.mkdir(exist_ok=True)
     names = ['rootfs.squashfs', 'rootfs.tar']
@@ -183,19 +257,23 @@ def build(args):
         shutil.copyfile(obj / 'images' / name, artifacts / name)
     (artifacts / 'buildroot.config').write_text(portable_config((obj / '.config').read_text()))
     manifest = dict(expected, buildroot_version=VERSION, source_url=URL,
-                    profile='k2-minimal-ssh', contains_printer_identity=False,
+                    profile=PROFILES[profile], contains_printer_identity=False,
+                    contains_credentials=False,
+                    build_profile=profile,
                     hardware_qualified=False, installable=False,
-                    scope='Base userspace only; private provisioning, matching kernel and trial recovery require qualification.',
+                    scope='Restricted diagnostic userspace; private provisioning, matching kernel and trial recovery require qualification.',
                     artifacts={name: {'sha256': digest(artifacts / name), 'bytes': (artifacts / name).stat().st_size}
                                for name in names + ['buildroot.config']})
     (artifacts / 'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
     marker.write_text(json.dumps(expected, indent=2, sort_keys=True) + '\n')
-    print('Built minimal ARM rootfs; no printer contacted or firmware installed.')
+    print('Built ' + profile + ' ARM rootfs; no printer contacted or firmware installed.')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--archive', type=Path, required=True)
+    parser.add_argument('--profile', choices=tuple(PROFILES), default='kernel-test',
+                        help='Userspace build profile (default preserves the diagnostic workflow)')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--downloads', type=Path, default=ROOT / 'work/downloads/buildroot')
     parser.add_argument('--jobs', type=int, default=4)

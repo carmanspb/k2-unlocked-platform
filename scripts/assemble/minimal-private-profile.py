@@ -32,42 +32,14 @@ def radio_country_files(observed):
     return {'radio-country.get': request, 'radio-country.expected': expected}
 
 
-def require(value, message):
-    if not value:
-        raise ValueError(message)
-
-
-def private_output(path):
-    path = Path(path).absolute()
-    require(not path.is_symlink() and not any(p.is_symlink() for p in path.parents), 'Private output cannot use symlink parents')
-    # An empty mount-point placeholder is not Git metadata. Files (including
-    # worktree gitdir pointers), links and populated metadata remain excluded.
-    def git_metadata(parent):
-        marker = parent / '.git'
-        return marker.is_symlink() or marker.is_file() or (marker.is_dir() and any(marker.iterdir()))
-    require(not path.resolve().is_relative_to(ROOT) and not any(git_metadata(p) for p in (path, *path.parents)),
-            'Private credentials and images must remain outside Git checkouts')
-    return path
-
-
-def private_read(path, limit):
-    info = path.lstat()
-    require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and
-            stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1, 'Private input must be an owned 0600 regular file')
-    return wireless.read_regular(path, limit)
-
-
-def password_hash(password):
-    require(isinstance(password, str) and 8 <= len(password.encode()) <= 128 and
-            not any(char in password for char in '\x00\r\n'), 'Provide an SSH password of 8 to 128 UTF-8 bytes')
-    result = subprocess.run(['openssl', 'passwd', '-6', '-stdin'], input=password.encode() + b'\n',
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=10).stdout
-    require(valid_password_hash(result), 'Invalid generated SSH password hash')
-    return result
-
-
-def valid_password_hash(data):
-    return re.fullmatch(rb'\$6\$[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{86}\n', data) is not None
+spec = importlib.util.spec_from_file_location('platform_private_inputs', ROOT / 'scripts/assemble/private-inputs.py')
+private_inputs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(private_inputs)
+require = private_inputs.require
+private_output = private_inputs.private_output
+private_read = private_inputs.private_read
+password_hash = private_inputs.password_hash
+valid_password_hash = private_inputs.valid_password_hash
 
 
 def encoded_wpa(country, ssid_hex, psk):

@@ -11,6 +11,7 @@
 ## Architecture
 
 - [Repository layout and source ownership](architecture/repository-layout.md)
+- [Platform persistent-storage handoff](architecture/platform-storage.md)
 - [Boot-image memory layout](architecture/boot-layout.md)
 - [Reserved-slot log format](architecture/slot-log.md)
 
@@ -18,6 +19,11 @@
 
 - [Kernel builds and source pins](development/kernel-build.md)
 - [Minimal Linux root filesystem](development/minimal-linux.md)
+- [Base Linux system](development/base-system.md)
+- [Alpine base build](development/alpine-base.md)
+- [Python runtime and component compatibility](development/python-runtime.md)
+- [Platform service control and SSH](development/platform-services.md)
+- [Platform networking and time](development/platform-networking.md)
 - [Kernel and hardware validation](development/kernel-validation.md)
 - [Boot-layout validation](development/boot-layout-validation.md)
 - [Slot-log preparation and validation](development/slot-log-validation.md)

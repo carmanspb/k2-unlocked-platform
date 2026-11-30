@@ -1,6 +1,6 @@
 # Minimal Linux root filesystem
 
-The `k2_ssh` Buildroot profile supplies an ARMv7 hard-float userspace with musl,
+The `kernel-test` Buildroot profile supplies an ARMv7 hard-float userspace with musl,
 BusyBox, Dropbear, iw, wpa_supplicant and the signed wireless regulatory database.
 It uses the pinned Buildroot 2025.02.20 LTS source and its checksum-verified
 Bootlin toolchain/packages. The kernel remains a separate 6.18.37 build.
@@ -16,6 +16,7 @@ mkdir -p work/downloads
 curl --fail --location --output work/downloads/buildroot-2025.02.20.tar.xz \
   https://buildroot.org/downloads/buildroot-2025.02.20.tar.xz
 python3 scripts/build/build-rootfs.py \
+  --profile kernel-test \
   --archive work/downloads/buildroot-2025.02.20.tar.xz \
   --output work/rootfs-build --jobs 4
 ```
@@ -29,6 +30,13 @@ are `artifacts/rootfs.squashfs`, `rootfs.tar`, the
 resolved configuration and a manifest. Fixed source epoch and Buildroot's
 reproducible-build settings reduce incidental build differences; compare fresh
 build hashes before claiming byte-for-byte reproducibility.
+
+Profile sources live in `rootfs/profiles/kernel-test/`. The command defaults to
+`kernel-test` for existing callers; its artifact identifier remains
+`k2-minimal-ssh` so trial assembly still requires the diagnostic rootfs. Moving
+from the former `rootfs/overlay` layout requires a fresh output directory;
+an old target tree must not be repurposed for a different profile. Shared
+package options and build hooks stay outside the profile directory.
 
 The exported configuration replaces the local project path with
 `${PLATFORM_ROOT}`. It is a portable reference; rerun the builder to generate
