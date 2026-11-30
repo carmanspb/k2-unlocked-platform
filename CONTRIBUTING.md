@@ -23,8 +23,9 @@ Start with the [kernel build guide](docs/development/kernel-build.md) and [hardw
 python3 -m unittest discover -s tests -v
 ```
 
-Host checks require Python 3.12+, a native C compiler, GNU patch, OpenSSL and
-BusyBox. SSH readiness checks open disposable loopback TCP sockets.
+Host checks require Python 3.12+, a native C compiler, GNU patch, OpenSSL,
+BusyBox and Pillow (`python3-pil`). SSH readiness checks open disposable
+loopback TCP sockets.
 Key-preparation checks use host `dropbearkey` or the executable named by
 `K2_TEST_DROPBEARKEY`. They report a skip when that tool is unavailable. CI
 installs `dropbear-bin` so they run there. A wrapper around the Alpine ARM key
