@@ -64,6 +64,12 @@ The baseline retains broad reference-kernel options to reduce unrelated changes.
 
 Load firmware from the K2 Unlocked root filesystem. The standard profile embeds no wireless firmware and builds drivers into the kernel; the minimal SSH profile packages its wireless modules separately. The root filesystem must supply compatible Broadcom firmware/NVRAM and regulatory database files for BCM43456 variants. Use redistributable board defaults without per-device MAC addresses, credentials or account data. Runtime identity must come from the individual printer's preserved storage.
 
+The normal Alpine profile uses its packaged mdev OpenRC service. The standard
+kernel enables `CONFIG_UEVENT_HELPER` with an empty initial helper path so that
+service can register `/sbin/mdev` for hotplug events. Do not assume devtmpfs alone
+provides mdev's device permissions or firmware/event handling. The restricted
+kernel-test userspace retains its separate startup contract.
+
 The reference configuration also enabled an out-of-tree AIC8800 stack that upstream Linux does not provide. This integration does not include that stack or its firmware. An AIC-equipped board therefore requires a separate driver/firmware work item before networking can be considered supported. Do not assume a Broadcom result covers every hardware revision.
 
 ## Validation and recovery

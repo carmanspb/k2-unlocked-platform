@@ -145,6 +145,10 @@ def build(args):
                     'CONFIG_EXTRA_FIRMWARE=""', 'CONFIG_MODULES=y' if minimal else '# CONFIG_MODULES is not set'):
         if setting not in config.splitlines():
             raise ValueError(f'Required build setting missing: {setting}')
+    if profile == 'standard':
+        for setting in ('CONFIG_UEVENT_HELPER=y', 'CONFIG_UEVENT_HELPER_PATH=""'):
+            if setting not in config.splitlines():
+                raise ValueError('Alpine mdev hotplug support missing: ' + setting)
     if profile in ('diagnostic', 'minimal-ssh'):
         spec = importlib.util.spec_from_file_location('diagnostic', ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
         diagnostic = importlib.util.module_from_spec(spec)
