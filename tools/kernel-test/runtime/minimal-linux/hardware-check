@@ -7,6 +7,26 @@ umask 077
 screen_status() {
     [ ! -x /usr/sbin/k2-screen-status ] || /usr/sbin/k2-screen-status "$1" || :
 }
+ethernet_inventory() {
+    interface=/sys/class/net/eth0
+    if [ ! -d "$interface" ]; then
+        printf 'minimal-linux-ethernet-controller-not-enumerated\n' >>"$log"
+        return 0
+    fi
+    printf 'minimal-linux-ethernet-controller-present\n' >>"$log"
+    if [ -L "$interface/device/driver" ]; then
+        printf 'minimal-linux-ethernet-driver-bound\n' >>"$log"
+    fi
+    state=$(cat "$interface/operstate" 2>/dev/null || :)
+    carrier=$(cat "$interface/carrier" 2>/dev/null || :)
+    case "$state:$carrier" in
+        up:1) printf 'minimal-linux-ethernet-link-present\n' >>"$log" ;;
+        *:0) printf 'minimal-linux-ethernet-no-carrier\n' >>"$log" ;;
+        down:*) printf 'minimal-linux-ethernet-link-unknown-interface-down\n' >>"$log" ;;
+        *) printf 'minimal-linux-ethernet-link-unknown\n' >>"$log" ;;
+    esac
+    printf 'minimal-linux-ethernet-traffic-not-tested-no-configured-peer\n' >>"$log"
+}
 [ "$(uname -r)" = 6.18.37-k2-unlocked-minimal ] && [ "$(id -u)" = 0 ] || exit 1
 [ "$#" = 1 ] || exit 64
 [ "$(cat /etc/k2-unlocked/peripheral-batch)" = guarded-peripheral-batch-v1 ] || exit 1
@@ -35,8 +55,10 @@ case "$1" in
         exit "$status"
         ;;
     --preflight) : ;;
+    --ethernet-info) ethernet_inventory ;;
     --local)
         printf 'minimal-linux-hardware-checks-started\n' >>"$log"
+        ethernet_inventory
         # Separate modes never inject input or open serial/controller devices.
         screen_status camera
         timeout -k 2 25 /usr/sbin/k2-peripherals --camera >>"$log" 2>&1 ||

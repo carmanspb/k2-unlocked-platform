@@ -46,6 +46,14 @@ the hardware passed. Inspect the individual results in the private bounded log.
 Framebuffer readback does not prove visible output, and touch ranges do not
 prove touch accuracy. Physical confirmation remains an operator step.
 
+The local check also records Ethernet controller presence and the current link
+state without configuring the interface or contacting another machine. It works
+with no cable or peer. No carrier is reported separately from an unavailable
+carrier reading on an administratively down interface. A detected link proves
+neither internet access nor data transfer; traffic remains untested unless the
+optional developer peer check is explicitly selected. Run
+`k2-hardware-check --ethernet-info` for this read-only inventory alone.
+
 Camera probing lists advertised formats, sizes and frame intervals. It selects
 an advertised 1080p MJPEG or YUYV mode when available, captures a bounded series
 and saves its first valid frame under the **printer filesystem path**

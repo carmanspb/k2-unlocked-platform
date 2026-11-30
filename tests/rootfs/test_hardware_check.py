@@ -34,7 +34,8 @@ class HardwareCheck(unittest.TestCase):
                                       ('/etc/k2-unlocked', self.folder / 'etc'),
                                       ('/proc/mounts', self.folder / 'mounts'),
                                       ('/usr/sbin/k2-peripherals', self.folder / 'bin/peripherals'),
-                                      ('/usr/sbin/k2-minimal-trial', self.folder / 'bin/trial')):
+                                      ('/usr/sbin/k2-minimal-trial', self.folder / 'bin/trial'),
+                                      ('/sys/class/net/eth0', self.folder / 'ethernet')):
             source = source.replace(original, str(replacement))
         self.script = self.folder / 'check'
         self.script.write_text(source)
@@ -67,6 +68,35 @@ class HardwareCheck(unittest.TestCase):
             self.assertEqual(self.run_check('--screen-test').returncode, status)
             self.assertIn('screen-test-complete exit=' + str(status), self.log())
         self.assertEqual((self.folder / 'completion').read_text().splitlines(), ['--complete'] * 2)
+
+    def test_optional_ethernet_inventory_handles_cable_and_no_peer_without_network_changes(self):
+        interface = self.folder / 'ethernet'
+        interface.mkdir()
+        self.tool('ifconfig', 'echo changed >' + shlex.quote(str(self.folder / 'network-changed')) + '\nexit 88')
+        self.tool('ip', 'echo changed >' + shlex.quote(str(self.folder / 'network-changed')) + '\nexit 88')
+        for state, carrier, marker in [('up', '1', 'link-present'),
+                                       ('down', '0', 'no-carrier'),
+                                       ('down', None, 'link-unknown-interface-down'),
+                                       ('unknown', None, 'link-unknown')]:
+            (interface / 'operstate').write_text(state + '\n')
+            if carrier is None:
+                (interface / 'carrier').unlink(missing_ok=True)
+            else:
+                (interface / 'carrier').write_text(carrier + '\n')
+            before = {p.name: p.read_bytes() for p in interface.iterdir()}
+            (self.folder / 'log/hardware.log').unlink(missing_ok=True)
+            self.assertEqual(self.run_check('--ethernet-info').returncode, 0)
+            self.assertIn('minimal-linux-ethernet-' + marker + '\n', self.log())
+            self.assertIn('traffic-not-tested-no-configured-peer', self.log())
+            self.assertNotIn('passed', self.log())
+            self.assertFalse((self.folder / 'network-changed').exists())
+            self.assertEqual(before, {p.name: p.read_bytes() for p in interface.iterdir()})
+
+    def test_absent_ethernet_adapter_is_reported_without_false_pass_or_peer_dependency(self):
+        self.assertEqual(self.run_check('--ethernet-info').returncode, 0)
+        self.assertIn('controller-not-enumerated', self.log())
+        self.assertFalse((self.folder / 'calls').exists())
+        self.assertNotIn('passed', self.log())
 
     def log(self):
         path = self.folder / 'log/hardware.log'
