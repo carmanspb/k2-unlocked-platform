@@ -1,9 +1,13 @@
 # Platform repository layout
 
-This repository owns the kernel, base Linux userspace, hardware integration and
-kernel compatibility tools. Component repositories own application releases.
-The main K2 Unlocked repository selects pinned releases, assembles the complete
-distribution and produces installation/update images.
+Use this map to find the source, build command or test responsible for a platform
+change. Platform contains the kernel, base Linux userspace, hardware integration and
+kernel compatibility tools. Component repositories contain application code and
+requirements; the main K2 Unlocked project selects releases and assembles
+installation/update images.
+
+Build-host scripts and printer runtime files have different lifecycles. A file's
+location in this repository does not imply that it runs on the printer.
 
 ## Source ownership
 
@@ -29,15 +33,15 @@ distribution and produces installation/update images.
 ## Installed paths and verification files
 
 `rootfs/profiles/kernel-test/overlay/usr/sbin/k2-minimal-init` installs as
-`/usr/sbin/k2-minimal-init` on the printer. It is not a build-host utility.
-Build hooks under `rootfs/hooks/` run on the build host instead.
+`/usr/sbin/k2-minimal-init` on the printer. It is not a build-host utility. Build hooks
+under `rootfs/hooks/` run on the build host instead.
 
-The minimal SSH profile is a restricted platform qualification image. Its init
-supports guarded trials; it is not the finished distribution startup contract.
-Verification payloads under `tools/kernel-test/runtime/diagnostic/` and
-`runtime/minimal-linux/` are added by image preparation as needed, rather than
-treated as normal production applications. Compatibility trials retain their
-storage, logging and recovery restrictions.
+The minimal SSH profile is a restricted platform qualification image. Its init supports
+guarded trials; it is not the finished distribution startup contract. Verification
+payloads under `tools/kernel-test/runtime/diagnostic/` and `runtime/minimal-linux/` are
+added by image preparation as needed, rather than treated as normal production
+applications. Compatibility trials retain their storage, logging and recovery
+restrictions.
 
 ## Entry points
 
@@ -53,11 +57,12 @@ python3 tools/kernel-test/host/release-package.py --help
 python3 -m unittest discover -s tests -v
 ```
 
-Source organization is separate from the downloaded kernel-test bundle layout.
-Release preparation keeps the bundle flat, so users still run `./kernel-test`
-after installation. Installed bundles remain self-contained, including the
-files needed to finish a pending trial and recovery. Previously prepared image
-manifests must be regenerated and revalidated against their source paths.
+Source organization is separate from the downloaded kernel-test bundle layout. Release
+preparation keeps the bundle flat, so users still run `./kernel-test` after
+installation. Installed bundles remain self-contained, including the files needed to
+finish a pending trial and recovery. Previously prepared image manifests must be
+regenerated and revalidated against their source paths.
 
-See the [development index](../README.md), [base userspace guide](../development/minimal-linux.md)
-and [kernel-test workflow](../../tools/kernel-test/README.md).
+See the [development index](../README.md), [base userspace
+guide](../development/minimal-linux.md) and [kernel-test
+workflow](../../tools/kernel-test/README.md).

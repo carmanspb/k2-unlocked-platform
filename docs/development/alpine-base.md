@@ -1,31 +1,36 @@
-# Alpine base filesystem
+# Building the Alpine base filesystem
 
-The normal system uses Alpine ARMv7 packages, apk and OpenRC. The kernel-test
-profile remains a separate restricted Buildroot userspace. Neither builder
-installs firmware, accesses a printer or selects a boot slot.
+Use this guide to build the normal ARMv7 base userspace on a Linux development machine.
+The result is a rootfs archive and manifest for distribution assembly, not a
+ready-to-flash update. The custom K2 kernel is built separately.
 
-## Inputs and build
+The [kernel-test profile](minimal-linux.md) uses restricted Buildroot userspace instead.
+Choose that guide when preparing an isolated compatibility test rather than the normal
+operating system.
+
+## Prerequisites and build inputs
 
 `rootfs/profiles/system/alpine.lock.json` pins the official minirootfs and the
-additional package closure by version, architecture, download URL and SHA-256.
-The base archive also pins the packages already installed in the minirootfs.
-Alpine package signatures are checked against its bundled signing keys during
-installation. Keep the downloaded inputs in a build cache: upstream repositories
-can remove superseded package versions. Updating the lock is a deliberate source
-change, separate from rebuilding an existing image.
+additional package closure by version, architecture, download URL and SHA-256. The base
+archive also pins the packages already installed in the minirootfs. Alpine package
+signatures are checked against its bundled signing keys during installation. Keep the
+downloaded inputs in a build cache: upstream repositories can remove superseded package
+versions. Updating the lock is a deliberate source change, separate from rebuilding an
+existing image.
 
-The Linux build host needs Python 3.12+, PRoot, a static `qemu-arm` executable
-and an ARM musl cross compiler for the native read-only storage checker.
-Use host distribution packages for those tools; they do not enter the image.
-PRoot requires ptrace permission. It provides unprivileged filesystem translation,
-not a security boundary for untrusted package scripts. Only use reviewed, pinned
-inputs. QEMU user-mode tests use the host kernel and do not qualify the K2 kernel.
+The Linux build host needs Python 3.12+, PRoot, a static `qemu-arm` executable and an
+ARM musl cross compiler for the native read-only storage checker. Use host distribution
+packages for those tools; they do not enter the image. PRoot requires ptrace permission.
+It provides unprivileged filesystem translation, not a security boundary for untrusted
+package scripts. Only use reviewed, pinned inputs. QEMU user-mode tests use the host
+kernel and do not qualify the K2 kernel.
 
-The [kernel-test build](minimal-linux.md#build) supplies a checksum-pinned Bootlin
-musl toolchain. Its `work/rootfs-build/build/host/bin/arm-linux-gcc` can be passed
-to `--cc`; only the compiler is shared, not the diagnostic filesystem or startup.
-Alternatively, provide a pinned ARM Linux musl toolchain on the host. The manifest
-records its target, version and compiler-driver hash.
+The [kernel-test build](minimal-linux.md#host-prerequisites-and-userspace-build)
+supplies a checksum-pinned Bootlin musl toolchain. Its
+`work/rootfs-build/build/host/bin/arm-linux-gcc` can be passed to `--cc`; only the
+compiler is shared, not the diagnostic filesystem or startup. Alternatively, provide a
+pinned ARM Linux musl toolchain on the host. The manifest records its target, version
+and compiler-driver hash.
 
 From the repository root:
 
@@ -36,51 +41,51 @@ python3 scripts/build/build-alpine.py \
   --cc arm-linux-musleabihf-gcc --fetch
 ```
 
-Omit `--fetch` for an offline rebuild. Use a new output directory for each build.
-The builder executes the ARM package scripts and triggers, verifies the installed
-package inventory, configures OpenRC runlevels and exports `artifacts/rootfs.tar`
-with a manifest. The export preserves numeric service-account ownership from
-apk's installed database and fixes timestamps without importing build-host IDs.
-Manifests contain no developer-PC paths. Compare independent builds before
-claiming reproducibility.
+Omit `--fetch` for an offline rebuild. Use a new output directory for each build. The
+builder executes the ARM package scripts and triggers, verifies the installed package
+inventory, configures OpenRC runlevels and exports `artifacts/rootfs.tar` with a
+manifest. The export preserves numeric service-account ownership from apk's installed
+database and fixes timestamps without importing build-host IDs. Manifests contain no
+developer-PC paths. Compare independent builds before claiming reproducibility.
 
-## Contents and integration
+## What the archive contains
 
-The package set includes Dropbear, ifupdown-ng, wpa_supplicant, wireless-regdb,
-chrony, CA certificates, Python and administration tools with standard OpenRC services.
-See the [Python runtime contract](python-runtime.md) for application ABI checks.
-It excludes a distribution kernel, sudo, application stacks and BusyBox's setuid
-helper. The custom K2 kernel is built separately.
+The package set includes Dropbear, ifupdown-ng, wpa_supplicant, wireless-regdb, chrony,
+CA certificates, Python and administration tools with standard OpenRC services. See the
+[Python runtime contract](python-runtime.md) for application ABI checks. It excludes a
+distribution kernel, sudo, application stacks and BusyBox's setuid helper. The custom K2
+kernel is built separately.
 
-OpenRC mounts `/run` in RAM. The profile's fstab supplies bounded tmpfs mounts
-for `/tmp` and `/var/log`, so temporary files and runtime logs do not survive a
-reboot or write continuously to flash. It contains no factory-device mounts.
+OpenRC mounts `/run` in RAM. The profile's fstab supplies bounded tmpfs mounts for
+`/tmp` and `/var/log`, so temporary files and runtime logs do not survive a reboot or
+write continuously to flash. It contains no factory-device mounts.
 
-Root is the only interactive account. Packaged system accounts remain available
-with login disabled. Generic images have locked passwords, no SSH host keys and
-no Wi-Fi credentials. The OpenRC SSH service refuses startup until persistent
-authentication and per-printer host keys have been provisioned. Generic startup
-enables loopback only; distribution provisioning supplies physical
-interface configuration without importing stock startup scripts.
+Root is the only interactive account. Packaged system accounts remain available with
+login disabled. Generic images have locked passwords, no SSH host keys and no Wi-Fi
+credentials. The OpenRC SSH service refuses startup until persistent authentication and
+per-printer host keys have been provisioned. Generic startup enables loopback only;
+distribution provisioning supplies physical interface configuration without importing
+stock startup scripts.
 
-The [storage contract](../architecture/platform-storage.md) governs persistent
-state activation. Rootfs assembly does not implement partition installation,
-migrations, stock recovery or automatic persistent-directory selection. Do not
-boot the standalone archive as a finished distribution. A complete image needs
-the qualified runtime/storage integration and matching custom kernel.
+The [storage contract](../architecture/platform-storage.md) governs persistent state
+activation. Rootfs assembly does not implement partition installation, migrations, stock
+recovery or automatic persistent-directory selection. Do not boot the standalone archive
+as a finished distribution. A complete image needs the qualified runtime/storage
+integration and matching custom kernel.
 
-Application service definitions and full image assembly belong to main K2 Unlocked.
-Moonraker service-control integration is tracked in
-[Moonraker #2](https://github.com/carmanspb/k2-unlocked-moonraker/issues/2).
-The distribution owns updates; Moonraker's update manager is not used for them.
+Platform supplies OpenRC service integration. Main K2 Unlocked selects the application
+artifacts, configuration and enabled services for full image assembly. Moonraker
+service-control integration is tracked in [Moonraker
+#2](https://github.com/carmanspb/k2-unlocked-moonraker/issues/2). The distribution owns
+updates; Moonraker's update manager is not used for them.
 
-## Verification
+## Checking the result
 
 ```sh
 python3 -m unittest tests.rootfs.test_alpine -v
 ```
 
 Also execute representative ARM commands and packaged service checks against the
-assembled tree, compare repeat builds, and qualify boot, writable runtime paths,
-network configuration, persistent SSH identity and shutdown in a full VM before
-hardware trials. Host/unit checks alone do not prove those behaviors.
+assembled tree, compare repeat builds, and qualify boot, writable runtime paths, network
+configuration, persistent SSH identity and shutdown in a full VM before hardware trials.
+Host/unit checks alone do not prove those behaviors.
