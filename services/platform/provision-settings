@@ -93,6 +93,27 @@ def link(path, target):
             f'Conflicting navigation path: {path.name}')
 
 
+def first_boot_tree(base):
+    # The stock-side developer bootstrap stages the image and Wi-Fi profile
+    # before Platform has created its persistent state.
+    staging = {
+        'developer-boot': None,
+        'wifi-radio': None,
+        'system': {'platform': {'wifi': None}},
+    }
+
+    def matches(path, allowed):
+        for child in path.iterdir():
+            if child.name not in allowed or not stat.S_ISDIR(child.lstat().st_mode):
+                return False
+            children = allowed[child.name]
+            if children is not None and not matches(child, children):
+                return False
+        return True
+
+    return matches(base, staging)
+
+
 def storage(udisk, image, runtime):
     base = udisk / '.k2-unlocked'
     if not exists(base):
@@ -101,17 +122,21 @@ def storage(udisk, image, runtime):
     require(base.stat().st_uid == ROOT_UID and not base.stat().st_mode & 0o022,
             'Invalid K2 Unlocked storage ownership')
     fresh = base / '.provisioning-new'
-    if not any(base.iterdir()):
+    if not exists(fresh) and first_boot_tree(base):
         publish(fresh, b'first-boot\n')
     initializing = exists(fresh)
     if initializing:
         require(regular(fresh, private=True) == b'first-boot\n', 'Invalid first-boot state')
     system = base / 'system'
     platform = system / 'platform'
-    if initializing:
-        directory(system, 0o711)
-    else:
+    if initializing and exists(system):
         directory(system)
+        info = system.stat()
+        require((info.st_uid, info.st_gid) == (ROOT_UID, ROOT_GID) and
+                stat.S_IMODE(info.st_mode) in (0o700, 0o711),
+                'Invalid first-boot system directory ownership or mode')
+        system.chmod(0o711)
+    directory(system, 0o711 if initializing else None)
     for path in (platform, platform / 'network', platform / 'private'):
         directory(path, 0o700)
     # Only these per-device seed files are initialized on first boot.

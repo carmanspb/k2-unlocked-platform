@@ -55,6 +55,42 @@ class ProvisionSettings(unittest.TestCase):
         provisioning.provision(self.udisk, self.image, self.runtime,
                                lambda: b'creality,k2plus\0allwinner,sun8i-t113s\0', self.accounts)
 
+    def test_developer_staging_is_accepted_without_treating_existing_settings_as_fresh(self):
+        staged = self.udisk / 'developer-UDISK'
+        base = staged / '.k2-unlocked'
+        wifi = base / 'system/platform/wifi'
+        wifi.mkdir(parents=True, mode=0o700)
+        for path in (base, base / 'system', wifi.parent):
+            path.chmod(0o700)
+        (wifi / 'profile').write_text('staged Wi-Fi')
+        bundle = base / 'developer-boot'
+        bundle.mkdir()
+        (base / 'wifi-radio').mkdir(mode=0o700)
+        (bundle / 'rootfs.ext4').write_text('staged image')
+
+        provisioning.storage(staged, self.image, self.runtime)
+
+        self.assertTrue((base / '.provisioning-new').is_file())
+        self.assertEqual((wifi.parent / 'schema').read_text(), '2\n')
+        self.assertEqual((wifi.parent / 'private/root-password.sha512').read_text(), 'synthetic hash\n')
+        self.assertTrue((wifi.parent / 'private/ssh-bootstrap').is_file())
+        self.assertEqual((wifi / 'profile').read_text(), 'staged Wi-Fi')
+        self.assertEqual((bundle / 'rootfs.ext4').read_text(), 'staged image')
+
+        existing = self.udisk / 'existing-UDISK'
+        base = existing / '.k2-unlocked'
+        system = base / 'system'
+        system.mkdir(parents=True)
+        config = base / 'printer_data/config'
+        config.mkdir(parents=True)
+        base.chmod(0o700)
+        printer_config = config / 'printer.cfg'
+        printer_config.write_text('existing settings')
+        provisioning.storage(existing, self.image, self.runtime)
+        self.assertFalse((base / '.provisioning-new').exists())
+        self.assertFalse((system / 'platform/private/root-password.sha512').exists())
+        self.assertEqual(printer_config.read_text(), 'existing settings')
+
     def test_first_boot_and_restart_keep_settings_and_saved_platform_state(self):
         self.deploy()
         self.assertEqual((self.config / 'printer.cfg').read_text(), '[include macros.cfg]\n')

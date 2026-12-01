@@ -251,7 +251,7 @@ def main():
             print(json.dumps(inventory(), indent=2, sort_keys=True))
             return
         package = Path(__file__).absolute().parent
-        transaction.state_directory(PREFIX.parent)
+        stock_wifi.staging_parent(PREFIX.parent)
         transaction.state_directory(PREFIX)
         control.check_location(package, PREFIX)
         if args.check is not None or args.overwrite_inactive is not None:

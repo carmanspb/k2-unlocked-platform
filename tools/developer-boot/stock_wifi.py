@@ -89,12 +89,25 @@ def files(radio, current):
     return seeds
 
 
+def staging_parent(path):
+    # Provisioned navigation ancestors may be traversable. The platform
+    # directory, Wi-Fi files and transaction directories remain private.
+    info = path.lstat()
+    storage.require(not any(parent.is_symlink() for parent in path.parents) and
+                    stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and
+                    stat.S_IMODE(info.st_mode) in (0o700, 0o711),
+                    'Developer staging ancestor must be owned and protected')
+
+
 def provision(backing, seeds):
     parent = backing
     for name in ('system', 'platform'):
         parent = parent / name
         parent.mkdir(mode=0o700, exist_ok=True)
-        transaction.state_directory(parent)
+        if name == 'system':
+            staging_parent(parent)
+        else:
+            transaction.state_directory(parent)
     target = parent / 'wifi'
     # Update only the test-owned settings. Atomic generation replacement is
     # unnecessary when the current profile already matches.
