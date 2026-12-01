@@ -8,6 +8,16 @@ spec = importlib.util.spec_from_file_location('kernel_modules', ROOT / 'scripts/
 module_packager = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module_packager)
 MODULES = module_packager.WIRELESS_MODULES
+spec = importlib.util.spec_from_file_location('paired_image_policy', ROOT / 'tools/kernel-test/runtime/pair_image.py')
+pair_image = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pair_image)
+
+
+def manifest_kernel_release(manifest):
+    release = manifest.get('module_release', pair_image.LEGACY_KERNEL_RELEASE)
+    if not pair_image.valid_kernel_release(release):
+        raise ValueError('Unknown minimal kernel release')
+    return release
 PERIPHERAL_REQUIRED = {'DRM', 'DRM_SUN4I', 'DRM_SUN8I_MIXER', 'DRM_PANEL', 'K2_PANEL',
                        'DRM_FBDEV_EMULATION', 'DRM_CLIENT_DEFAULT_FBDEV', 'FB',
                        'INPUT_EVDEV', 'MEDIA_SUPPORT', 'VIDEO_DEV', 'USB_VIDEO_CLASS'}

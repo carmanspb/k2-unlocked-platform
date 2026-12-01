@@ -107,7 +107,7 @@ def payloads(package):
     qualification = legacy.read_json(package / 'qualification.json')
     require((package / 'boot.img').stat().st_size == legacy.SIZE, 'Paired boot image must be exactly one kernel slot')
     image = (package / 'boot.img').read_bytes()
-    require(qualification.get('kernel_build') == '6.18.66-k2-unlocked-minimal', 'Unknown paired kernel release')
+    require(pair_image.valid_kernel_release(qualification.get('kernel_build')), 'Unknown paired kernel release')
     markers = qualification.get('required_markers', {})
     require(isinstance(markers, dict) and all(isinstance(name, str) and re.fullmatch('extra_[a-z0-9_]{1,48}', name) and
             isinstance(items, list) and 0 < len(items) <= 16 and

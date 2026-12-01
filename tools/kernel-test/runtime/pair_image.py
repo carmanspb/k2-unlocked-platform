@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 from pathlib import Path
+import re
 import struct
 
 spec = importlib.util.spec_from_file_location('paired_image_baseline', Path(__file__).with_name('baseline.py'))
@@ -14,6 +15,14 @@ COMMAND_LINE = ('console=ttyS0,115200 root=/dev/mmcblk0p7 rootfstype=squashfs ro
 SIZE = 16 * 1024 * 1024
 LOG_OFFSET = 14 * 1024 * 1024
 PAGE = 2048
+LEGACY_KERNEL_RELEASE = '6.18.66-k2-unlocked-minimal'
+
+
+def valid_kernel_release(value):
+    return isinstance(value, str) and len(value) <= 64 and (
+        value == LEGACY_KERNEL_RELEASE or re.fullmatch(
+            r'6\.18\.66-k2unlocked-(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}'
+            r'(?:-(?:alpha|beta|rc)\.[1-9][0-9]*)?-test', value) is not None)
 
 
 def require(condition, message):

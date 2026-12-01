@@ -71,7 +71,10 @@ def build(args):
     config = (args.kernel / 'kernel.config').read_bytes()
     if prepare.embedded_config(kernel) != config:
         raise ValueError('Kernel embedded configuration differs from its manifest input')
-    policy.check_config(config.decode(), prepare)
+    release = policy.manifest_kernel_release(km)
+    policy.check_config(config.decode(), prepare, release.removeprefix(km['linux']))
+    if policy.manifest_kernel_release(rm) != release:
+        raise ValueError('Rootfs startup expects a different kernel release')
     if (rm.get('kernel_sha256') != km['files']['zImage'] or
             rm.get('modules_sha256') != km['files']['modules.tar']):
         raise ValueError('Rootfs modules do not match the selected kernel')
@@ -114,7 +117,7 @@ def build(args):
         (output / name).write_bytes(data)
     result = {'schema': 1, 'model': 'k2-plus', 'profile': 'minimal-paired-boot',
               'diagnostic_peripherals': peripherals,
-              'linux': km['linux'], 'inactive_slot': 'B', 'root_device': '/dev/mmcblk0p7',
+              'linux': km['linux'], 'module_release': release, 'inactive_slot': 'B', 'root_device': '/dev/mmcblk0p7',
               'contains_printer_identity': private, 'contains_credentials': private, 'distributable': not private,
               'installable': False, 'hardware_qualified': False,
               'command_line': COMMAND_LINE, 'rootfs_sha256': rm['artifacts']['rootfs.squashfs']['sha256'],
