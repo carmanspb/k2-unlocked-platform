@@ -66,8 +66,11 @@ def build(args):
     peripheral = getattr(args, 'peripheral_drivers', False)
     stock_wait = getattr(args, 'stock_watchdog_wait_probe', False)
     watchdog_first = getattr(args, 'watchdog_first_restart_probe', False) or minimal
-    if watchdog_first and not minimal and (profile != 'diagnostic' or args.model != 'k2-plus' or not peripheral or stock_wait):
-        raise ValueError('Watchdog-first probe requires the Plus peripheral diagnostic profile without another reset experiment')
+    watchdog_diagnostic = profile == 'diagnostic' and args.model == 'k2-plus' and peripheral
+    if watchdog_first and not (minimal or developer_slot or watchdog_diagnostic):
+        raise ValueError('Watchdog-first probe requires a K2 Plus developer or peripheral diagnostic kernel')
+    if watchdog_first and stock_wait:
+        raise ValueError('Watchdog-first and stock watchdog wait are separate reset experiments')
     if stock_wait and (profile != 'diagnostic' or args.model != 'k2-plus' or not peripheral):
         raise ValueError('Stock watchdog wait probe requires the Plus peripheral diagnostic profile')
     pwm_controller = getattr(args, 'backlight_pwm_controller', False) or (peripheral and not minimal)
@@ -155,6 +158,8 @@ def build(args):
     config = (obj / '.config').read_text()
     if developer_slot and not {f'CONFIG_CMDLINE="{command_line}"', 'CONFIG_CMDLINE_FORCE=y'} <= set(config.splitlines()):
         raise ValueError('The developer kernel must force its external-root arguments')
+    if watchdog_first and 'CONFIG_K2_WATCHDOG_FIRST=y' not in config.splitlines():
+        raise ValueError('The watchdog-first restart setting was not applied')
     for setting in ('CONFIG_K2_BOARD_SUPPORT=y', 'CONFIG_ARM_APPENDED_DTB=y',
                     'CONFIG_EXTRA_FIRMWARE=""', 'CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y',
                     'CONFIG_WATCHDOG_OPEN_TIMEOUT=0', 'CONFIG_MODULES=y' if minimal or profile == 'standard' else '# CONFIG_MODULES is not set'):
@@ -281,7 +286,7 @@ def main():
     parser.add_argument('--stock-watchdog-wait-probe', action='store_true',
                         help='Plus diagnostic-only stock-style reset wait; not a production default')
     parser.add_argument('--watchdog-first-restart-probe', action='store_true',
-                        help='Plus diagnostic-only priority test before firmware restart handlers')
+                        help='K2 Plus developer or peripheral diagnostic test with the watchdog first')
     parser.add_argument('--initramfs', type=Path, help='Userspace newc archive for diagnostic builds')
     parser.add_argument('--peripheral-drivers', action='store_true',
                         help='Plus diagnostic or minimal batch: guarded RGB display, evdev and UVC; no PWM consumers')

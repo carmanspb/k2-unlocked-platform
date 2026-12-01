@@ -17,9 +17,16 @@ that a physical reset will work.
 
 ## Restart-handler ordering
 
-Linux 6.18.66 registers PSCI reset at priority 129 and the Sunxi watchdog at 128. The Plus diagnostic option `build-kernel.py --watchdog-first-restart-probe` selects priority 255 so the watchdog runs first. It preserves PSCI CPU bring-up, normal shutdown, reset registers and timeout programming. Standard and other-model builds retain their defaults.
+Linux 6.18.66 registers PSCI reset at priority 129 and the Sunxi watchdog at 128. The K2 Plus comparison option `build-kernel.py --watchdog-first-restart-probe` selects priority 255 so the watchdog runs first. It preserves PSCI CPU bring-up, normal shutdown, reset registers and timeout programming. Ordinary standard and other-model builds retain their defaults.
 
-The assembler requires normal no-USB kernel-test mode and rejects mixed reset methods. Qualify return separately for each board and profile using the [hardware acceptance criteria](kernel-validation.md#acceptance-criteria). An option selected for a diagnostic build does not qualify production firmware or loaded operation.
+For the developer comparison, use the same stock-qualified K2 Plus route and
+the same Alpine rootfs as the baseline. Add `--watchdog-first-restart-probe`
+to the existing `--profile standard --model k2-plus --developer-slot B`
+kernel build. Verify the resolved configuration, device tree and matching
+modules against the baseline. Qualify normal reboot on the physical printer
+before adopting a restart priority for release.
+
+The diagnostic assembler requires normal no-USB kernel-test mode and rejects mixed reset methods. Qualify return separately for each board and profile using the [hardware acceptance criteria](kernel-validation.md#acceptance-criteria). An option selected for a diagnostic build does not qualify production firmware or loaded operation.
 
 ## Software checks
 
