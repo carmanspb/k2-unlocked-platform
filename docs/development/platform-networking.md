@@ -15,9 +15,9 @@ The validated [storage handoff](../architecture/platform-storage.md) may supply:
 
 | File | Format |
 | --- | --- |
-| `config/interfaces` | Standard ifupdown-ng interfaces configuration. |
-| `secrets/wpa_supplicant.conf` | Standard private wpa_supplicant configuration. |
-| `config/chrony.conf` | Optional standard chrony configuration. |
+| `platform/network/interfaces` | Standard ifupdown-ng interfaces configuration. |
+| `platform/network/wpa_supplicant.conf` | Standard private wpa_supplicant configuration. |
+| `platform/network/chrony.conf` | Optional standard chrony configuration. |
 
 Each imported file must be a root-owned `0600` regular file with one hard link, not a
 symlink, and at most 64 KiB. `k2-storage` copies these settings to its private RAM
@@ -39,7 +39,7 @@ iface eth0 inet dhcp
 auto wlan0
 iface wlan0 inet dhcp
     use wifi
-    wifi-config-path /run/k2-platform/wpa_supplicant.conf
+    wifi-config-path /run/k2-unlocked/wpa_supplicant.conf
 ```
 
 Use the ifupdown-ng Wi-Fi executor for this configuration; do not also enable a separate
@@ -77,7 +77,7 @@ Ethernet MAC only. It does not copy the baseline or Creality account material. T
 distribution must establish that the baseline belongs to this printer. An imported MAC
 is private identity data.
 
-The `secrets/eth0.mac` seed field is retained as input for distribution provisioning;
+The `system/platform/network/eth0.mac` seed field is retained as input for distribution provisioning;
 OpenRC does not apply it automatically. Put an approved address in the private
 interfaces configuration using ifupdown-ng's supported `hwaddress` option before
 bringing that interface up. A random replacement address would change the printer's

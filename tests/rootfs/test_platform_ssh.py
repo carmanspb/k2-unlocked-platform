@@ -22,12 +22,13 @@ class PlatformSSH(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.base = Path(self.temporary.name)
-        self.runtime = self.base / 'run/k2-platform'
-        self.secrets = self.runtime / 'storage/secrets'
-        self.state = self.runtime / 'storage/state'
-        for folder in (self.secrets, self.state, self.base / 'etc/k2-platform', self.base / 'root', self.base / 'bin'):
+        self.run_root = self.base / 'run/k2-unlocked'
+        self.runtime = self.run_root / 'ssh'
+        self.secrets = self.run_root / 'storage/private'
+        self.state = self.run_root / 'storage/root-home'
+        for folder in (self.secrets, self.state, self.base / 'etc/k2-unlocked', self.base / 'root', self.base / 'bin'):
             folder.mkdir(parents=True, mode=0o700)
-        (self.base / 'etc/k2-platform/image-profile').write_text('system\n')
+        (self.base / 'etc/k2-unlocked/image-profile').write_text('system\n')
         self.original_shadow = b'root:!:0:0:99999:7:::\nnobody:*:0:0:99999:7:::\n'
         (self.base / 'etc/shadow').write_bytes(self.original_shadow)
         self.password = subprocess.run(['openssl', 'passwd', '-6', '-stdin'],
@@ -50,11 +51,11 @@ for arg; do last=$arg; done
         source = (ROOT / 'services/platform/ssh-prepare').read_text()
         # The installed script has no UID, path or mount override.
         source = source.replace('export PATH=', 'export PATH=' + str(self.base / 'bin') + ':')
-        source = source.replace('/etc/k2-platform', str(self.base / 'etc/k2-platform'))
+        source = source.replace('/etc/k2-unlocked', str(self.base / 'etc/k2-unlocked'))
         source = source.replace('/etc/shadow', str(self.base / 'etc/shadow'))
         source = source.replace(' /root', ' ' + str(self.base / 'root'))
-        source = source.replace('/run/k2-platform', str(self.runtime))
-        source = source.replace('/usr/libexec/k2-platform/state-check', str(self.checker))
+        source = source.replace('/run/k2-unlocked', str(self.run_root))
+        source = source.replace('/usr/libexec/k2-unlocked/state-check', str(self.checker))
         source = source.replace('/usr/bin/dropbearkey', self.keytool)
         source = source.replace('"$(id -u)" = 0', '"$(id -u)" = ' + str(os.geteuid()))
         source = source.replace('= 0:', '= ' + str(os.geteuid()) + ':')
@@ -106,7 +107,7 @@ for arg; do last=$arg; done
         self.assertEqual((self.base / 'etc/shadow').read_bytes(), self.original_shadow)
         self.assertIn(b'root:' + self.password.rstrip() + b':', (self.runtime / 'shadow').read_bytes())
         self.assertFalse((self.runtime / 'password').exists())
-        home_file = self.state / 'root-home/preserved'
+        home_file = self.state / 'preserved'
         home_file.write_text('existing root setting')
         self.assertEqual(self.run_prepare().returncode, 0)
         self.assertEqual(hashlib.sha256(self.key.read_bytes()).digest(), first)

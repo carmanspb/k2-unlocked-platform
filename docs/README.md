@@ -36,6 +36,7 @@ workflow](development/kernel-validation.md). Normal-system userspace builds star
 - [Choosing versions and preparing releases](development/platform-versioning.md)
 - [Minimal Linux root filesystem](development/minimal-linux.md)
 - [Base Linux system](development/base-system.md)
+- [Developer Slot B boot](development/developer-boot.md)
 - [Alpine base build](development/alpine-base.md)
 - [Python runtime and component compatibility](development/python-runtime.md)
 - [Platform service control and SSH](development/platform-services.md)
@@ -53,4 +54,5 @@ workflow](development/kernel-validation.md). Normal-system userspace builds star
 
 ## Recovery
 
+- [Return from a developer boot](recovery/developer-boot.md)
 - [Recovering from a kernel compatibility check](recovery/kernel-test.md)

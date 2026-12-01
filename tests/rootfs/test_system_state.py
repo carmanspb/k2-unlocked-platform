@@ -26,7 +26,7 @@ class SystemState(unittest.TestCase):
             baseline.chmod(0o600)
             output = root / 'seed'
             state.create(output, 'synthetic-password', stock_baseline=baseline)
-            self.assertEqual((output / 'secrets/platform/eth0.mac').read_bytes(), b'02:00:00:00:00:01\n')
+            self.assertEqual((output / 'system/platform/network/eth0.mac').read_bytes(), b'02:00:00:00:00:01\n')
             manifest = json.loads((output / 'manifest.json').read_text())
             self.assertTrue(manifest['contains_printer_identity'])
             for path in output.rglob('*'):
@@ -65,21 +65,28 @@ class SystemState(unittest.TestCase):
             self.assertTrue(manifest['contains_credentials'])
             self.assertFalse(manifest['distributable'])
             self.assertFalse(manifest['installable'])
-            self.assertEqual(set(manifest['files']), {'config/platform/hostname',
-                'state/platform/schema', 'secrets/platform/root-password.sha512'})
+            self.assertEqual(set(manifest['files']), {'system/platform/hostname',
+                'system/platform/schema', 'system/platform/private/root-password.sha512', 'system/root-home/.profile'})
+            self.assertEqual(manifest['links']['printer_data/gcodes'], '/mnt/UDISK/printer_data/gcodes')
+            self.assertEqual(manifest['links']['system/root-home/system'], '/mnt/UDISK/.k2-unlocked/system')
+            links = {path.relative_to(output).as_posix(): str(path.readlink())
+                     for path in output.rglob('*') if path.is_symlink()}
+            self.assertEqual(links, manifest['links'])
+            self.assertEqual(len(links), 8)
             for path in (output, *output.rglob('*')):
-                self.assertFalse(path.is_symlink())
+                if path.is_symlink():
+                    continue
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o700 if path.is_dir() else 0o600)
                 if path.is_file():
                     self.assertNotIn(password.encode(), path.read_bytes())
             for name, expected in manifest['files'].items():
                 self.assertEqual(hashlib.sha256((output / name).read_bytes()).hexdigest(), expected)
-            hashed = (output / 'secrets/platform/root-password.sha512').read_bytes()
+            hashed = (output / 'system/platform/private/root-password.sha512').read_bytes()
             self.assertTrue(state.private.valid_password_hash(hashed))
             checked = subprocess.run(['openssl', 'passwd', '-6', '-salt', hashed.decode().split('$')[2], '-stdin'],
                 input=password.encode() + b'\n', check=True, capture_output=True).stdout
             self.assertEqual(checked, hashed)
-            self.assertEqual((output / 'state/platform/schema').read_bytes(), b'1\n')
+            self.assertEqual((output / 'system/platform/schema').read_bytes(), b'2\n')
 
     def test_existing_state_and_host_keys_are_never_merged_or_replaced(self):
         with tempfile.TemporaryDirectory() as temporary:
