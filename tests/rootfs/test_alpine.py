@@ -192,7 +192,15 @@ class AlpineBuild(unittest.TestCase):
             venv.mkdir(parents=True)
             config = venv / 'pyvenv.cfg'
             config.write_text('include-system-site-packages = true\n')
-            config.chmod(0o664)
+            for path in (venv, venv.parent, venv.parent.parent):
+                path.chmod(0o700)
+            config.chmod(0o600)
+            executable = venv / 'script'
+            executable.touch()
+            executable.chmod(0o700)
+            library = venv / 'module.so'
+            library.touch()
+            library.chmod(0o660)
             for name in ('ffi.h', 'compile.c', 'cache.pyc'):
                 (venv / name).touch()
             archive = root / 'rootfs.tar'
@@ -200,6 +208,9 @@ class AlpineBuild(unittest.TestCase):
             with tarfile.open(archive) as tar:
                 entry = tar.getmember(config.relative_to(target).as_posix())
                 self.assertEqual((entry.uid, entry.gid, entry.mode), (0, 0, 0o644))
+                for path in (venv, venv.parent, venv.parent.parent, executable):
+                    self.assertEqual(tar.getmember(path.relative_to(target).as_posix()).mode, 0o755)
+                self.assertEqual(tar.getmember(library.relative_to(target).as_posix()).mode, 0o644)
                 self.assertFalse(any(path.endswith(('ffi.h', 'compile.c', 'cache.pyc')) for path in tar.getnames()))
 
     def test_export_preserves_packaged_service_ownership_without_host_ids(self):
