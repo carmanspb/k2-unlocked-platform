@@ -1,7 +1,30 @@
-# Repository protection
+# Configuring repository protection
 
-Follow the [shared protection policy](https://github.com/carmanspb/k2-unlocked/blob/main/docs/development/repository-protection.md). The [Main Protection configuration](../../.github/rulesets/main-protection.json) targets the default branch, requires PRs and resolved threads, blocks deletion/force pushes and restricts updates to administrator bypass. Keep the human owner as the sole administrator. Administrator Always bypass permits the owner's emergency direct updates; agents must never use it.
+This guide is for maintainers applying the versioned GitHub rulesets. Start with the
+shared [protection setup
+procedure](https://github.com/carmanspb/k2-unlocked/blob/main/docs/development/repository-protection.md).
 
-Disable auto-merge and enable deletion of merged task branches. CODEOWNERS records ownership; it does not enforce approval. The `Verification` workflow runs host tests without printer access. The [Required Verification configuration](../../.github/rulesets/required-verification.json) requires that check; apply it after the first successful workflow run.
+## Saved configurations
 
-Apply or update the saved ruleset using the shared procedure. Recheck the effective branch rules after changing visibility, plan, permissions or protection settings. Configured rules are not proof of enforcement. GitHub plan restrictions can prevent private-repository rulesets; see [GitHub ruleset availability](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets).
+| Configuration | Purpose |
+| --- | --- |
+| [Main Protection](../../.github/rulesets/main-protection.json) | Protects the default branch with pull requests, resolved review threads, deletion/force-push restrictions and administrator bypass. |
+| [Required Verification](../../.github/rulesets/required-verification.json) | Requires the `Verification` check after the workflow has run successfully. |
+
+`CODEOWNERS` records review ownership; it does not independently prevent a push or
+enforce approval. The administrator Always bypass supports the owner's emergency direct
+changes. Normal changes follow the contribution/PR process.
+
+## Applying and checking settings
+
+Keep auto-merge disabled and deletion of merged task branches enabled. Apply the saved
+rulesets using the shared setup procedure, then inspect the effective rules for the
+actual default branch and confirm the required check name.
+
+Recheck effective rules after changes to the plan, visibility, permissions or protection
+settings. A saved JSON file or a configured Active state is not proof that GitHub
+enforces it. Some private-repository plans do not support rulesets; see [GitHub ruleset
+availability](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets).
+
+The Verification workflow runs host tests without accessing a printer. Its result checks
+repository software, not installation or physical compatibility.
