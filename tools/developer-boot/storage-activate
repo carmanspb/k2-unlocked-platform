@@ -58,11 +58,10 @@ link_to() {
 }
 backing=$udisk/.k2-unlocked
 platform=$backing/system/platform
-home=$backing/system/root-home
 data=$backing/printer_data
 # Reserve the persistent data layout without installing component settings.
 for dir in "$backing" "$backing/system" "$platform" "$platform/private" "$platform/network" \
-           "$home" "$data" "$data/config" "$data/config/native-screen-cache" \
+           "$data" "$data/config" "$data/config/native-screen-cache" \
            "$data/config/macros" "$data/config/cartographer" "$data/database" \
            "$backing/system/camera" "$backing/system/creality-bridge" \
            "$backing/system/creality-bridge/private"; do
@@ -72,10 +71,7 @@ for media in gcodes timelapse; do
     shared=$udisk/printer_data/$media
     [ ! -L "$udisk/printer_data" ] && [ ! -L "$shared" ] && [ -d "$shared" ] || exit 1
     link_to "$shared" "$data/$media"
-    link_to "$shared" "$home/$media"
 done
-link_to "$backing/system" "$home/system"
-link_to "$data" "$home/printer_data"
 link_to /run/k2-unlocked "$data/comms"
 link_to /var/log/k2-unlocked "$data/logs"
 
@@ -114,5 +110,4 @@ fi
 runtime=/run/k2-unlocked/storage
 mount --bind "$platform" "$runtime/platform"
 mount --bind "$wifi" "$runtime/platform/network"
-mount --bind "$home" "$runtime/root-home"
 mount --bind "$platform/private" "$runtime/private"

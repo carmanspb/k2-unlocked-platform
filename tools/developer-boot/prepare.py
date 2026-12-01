@@ -68,7 +68,7 @@ def inspect_rootfs(path, release, candidate):
     trial.require(set(allowed) <= seen, 'Missing Platform OpenRC runlevels')
     for directory in ('usr/lib/k2-unlocked/klipper', 'usr/lib/k2-unlocked/moonraker',
                       'usr/lib/k2-unlocked/touchscreen', 'usr/lib/k2-unlocked/camera',
-                      'usr/lib/k2-unlocked/creality-bridge', 'usr/share/fluidd', 'usr/share/mainsail'):
+                      'usr/lib/k2-unlocked/creality-bridge', 'var/www/fluidd', 'var/www/mainsail'):
         names = {line.split('/')[5] for line in debugfs('ls -p /' + directory).splitlines()
                  if line.startswith('/')}
         trial.require(names == {'.', '..'}, 'Expected an empty application directory: ' + directory)

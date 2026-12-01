@@ -151,8 +151,11 @@ class AlpineBuild(unittest.TestCase):
             self.assertEqual((target / 'etc/k2-unlocked/image-profile').read_text(), 'system\n')
             for folder in ('usr/lib/k2-unlocked/klipper', 'usr/lib/k2-unlocked/moonraker',
                            'usr/lib/k2-unlocked/touchscreen', 'usr/lib/k2-unlocked/camera',
-                           'usr/lib/k2-unlocked/creality-bridge', 'usr/share/fluidd', 'usr/share/mainsail'):
+                           'usr/lib/k2-unlocked/creality-bridge', 'var/www/fluidd', 'var/www/mainsail'):
                 self.assertEqual(list((target / folder).iterdir()), [])
+                self.assertEqual((target / 'root' / Path(folder).name).readlink(), Path('/') / folder)
+            self.assertEqual((target / 'root/printer_data').readlink(), Path('/mnt/UDISK/.k2-unlocked/printer_data'))
+            self.assertEqual((target / 'root').stat().st_mode & 0o777, 0o700)
             self.assertEqual(list((target / 'mnt/UDISK').iterdir()), [])
             self.assertEqual((target / 'etc/apk/world').read_text(), 'dropbear\nopenrc\n')
             self.assertFalse((target / 'var/log/apk.log').exists())

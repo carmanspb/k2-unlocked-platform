@@ -261,10 +261,24 @@ def configure(target, world=None):
         'tmpfs /tmp tmpfs rw,nosuid,nodev,mode=1777,size=32m 0 0\n'
         'tmpfs /var/log tmpfs rw,nosuid,nodev,noexec,mode=0755,size=8m 0 0\n')
     (target / 'etc/network/interfaces').write_text('auto lo\niface lo inet loopback\n')
-    for name in ('klipper', 'moonraker', 'touchscreen', 'camera', 'creality-bridge'):
-        (target / RUNTIME_PREFIX / name).mkdir(parents=True)
-    for name in ('fluidd', 'mainsail'):
-        (target / 'usr/share' / name).mkdir(parents=True)
+    home = target / 'root'
+    home.mkdir(exist_ok=True)
+    home.chmod(0o700)
+    (home / '.profile').write_text('umask 077\n')
+    (home / '.profile').chmod(0o644)
+    (home / 'printer_data').symlink_to('/mnt/UDISK/.k2-unlocked/printer_data')
+    for prefix, names in (
+        (RUNTIME_PREFIX, ('klipper', 'moonraker', 'touchscreen', 'camera', 'creality-bridge')),
+        ('var/www', ('fluidd', 'mainsail')),
+    ):
+        directory = target / prefix
+        directory.mkdir(parents=True, exist_ok=True)
+        directory.chmod(0o755)
+        for name in names:
+            application = directory / name
+            application.mkdir()
+            application.chmod(0o755)
+            (home / name).symlink_to('/' + (Path(prefix) / name).as_posix())
     (target / 'mnt/UDISK').mkdir(mode=0o755, parents=True, exist_ok=True)
     (target / 'etc/k2-unlocked').mkdir(exist_ok=True)
     (target / 'etc/k2-unlocked/image-profile').write_text('system\n')
