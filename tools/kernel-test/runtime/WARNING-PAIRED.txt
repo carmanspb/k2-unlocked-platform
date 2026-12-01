@@ -4,6 +4,18 @@ Run this check at your own risk. A kernel, driver, storage or power fault can
 cause data loss, an unresponsive printer or hardware damage. RECOVERY IS NOT
 GUARANTEED. Read the recovery guide carefully: {recovery_url}
 
+No warranty or obligation to repair
+
+The tool, test images and instructions are provided "as is", without warranty,
+to the extent permitted by applicable law. You accept the risks of running the
+test, including damage to the printer, loss of data and recovery costs.
+
+To the extent permitted by applicable law, the project's authors, contributors
+and distributors are not liable for losses or damage arising from use of the
+test and have no obligation to provide support, recovery, repairs, replacement
+hardware or compensation, unless separately agreed in writing or required by
+law. Reporting a problem does not create such an obligation.
+
 This tool backs up and independently verifies BOTH inactive payloads before
 staging a new kernel and read-only rootfs. It uses the qualified one-time boot
 route, preserves the original/default pair and never changes normal slot

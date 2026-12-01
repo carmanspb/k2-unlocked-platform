@@ -8,6 +8,18 @@ Read the recovery guide carefully before proceeding:
 {recovery_url}
 Its procedures may help with some failures but may not recover your printer.
 
+No warranty or obligation to repair
+
+The tool, test images and instructions are provided "as is", without warranty,
+to the extent permitted by applicable law. You accept the risks of running the
+test, including damage to the printer, loss of data and recovery costs.
+
+To the extent permitted by applicable law, the project's authors, contributors
+and distributors are not liable for losses or damage arising from use of the
+test and have no obligation to provide support, recovery, repairs, replacement
+hardware or compensation, unless separately agreed in writing or required by
+law. Reporting a problem does not create such an obligation.
+
 Before a trial, the tool must confirm idle state and zero heater targets,
 detect the original and inactive slots, and compare available stock hardware
 information with the candidate kernel. Missing or conflicting critical safety

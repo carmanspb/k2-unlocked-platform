@@ -224,6 +224,24 @@ def original_stock(state, package=None):
     return original, current
 
 
+def trial_progress(message):
+    # A closed terminal must not interrupt an active recovery operation.
+    try:
+        print(message, flush=True)
+    except OSError:
+        pass
+
+
+def print_trial_result(status, restoration_verified):
+    if restoration_verified:
+        trial_progress('Restoration verified. The original firmware is running.')
+    trial_progress('Kernel compatibility result: ' + status.upper())
+    if status in ('failed', 'inconclusive'):
+        trial_progress('Help improve K2 Unlocked by attaching issue.zip to a kernel compatibility report.')
+        trial_progress('Review the archive before sharing. It includes the printer serial number and MAC address.')
+        trial_progress('https://github.com/carmanspb/k2-unlocked/issues/new?template=bug_report.yml&title=Kernel%20compatibility%20test')
+
+
 def start(package, state, receipt):
     current = baseline.capture()
     qualified_stock(package, current)
@@ -234,6 +252,7 @@ def start(package, state, receipt):
     original_env = environment()
     require(not any(name in original_env for name in ('k2_diag_load', 'k2_diag_boot')), 'Existing trial boot handlers')
     baseline.save(state / 'environment.json', original_env)
+    trial_progress('Backup: saving and verifying the inactive kernel before writing.')
     old_b = read_block(B, SIZE, 5)
     require(hashlib.sha256(old_b).hexdigest() == current['kernel_sha256']['bootB'], 'Inactive kernel changed')
     save_bytes(state / 'bootB.backup', old_b)
@@ -242,6 +261,7 @@ def start(package, state, receipt):
     require((state / 'bootB.backup').read_bytes() == old_b and environment() == original_env, 'Backup verification failed')
     stage_marker(state, 'backup-verified')
     # Journal intent before the first write, so --report can recover a partial stage.
+    trial_progress('Staging: writing and verifying the inactive kernel.')
     stage_marker(state, 'staging-started')
     write_b((package / 'boot.img').read_bytes())
     require(environment() == original_env, 'Boot environment changed during staging')
@@ -348,6 +368,7 @@ def report(package, state, manual_recovery=False):
             os.fsync(descriptor)
         finally:
             os.close(descriptor)
+        trial_progress('Recovery: restoring the inactive kernel and checking the original boot settings.')
         # Restore the complete inactive kernel and logical environment. Never restore raw env bytes.
         write_b(backup)
         set_environment({key: env.get(key) for key in UPDATES})
@@ -399,6 +420,5 @@ def finish_report(package, state, result, manual_recovery):
         for name in ('bootB.backup', 'env.backup', 'env-redund.backup', 'environment.json'):
             if (state / name).exists():
                 (state / name).unlink()
-    print('Kernel check: ' + result['status'])
-    print('Report contains the machine serial and MAC addresses; review before sharing.')
+    print_trial_result(result['status'], result['checks'].get('original_slots_and_environment_restored', False))
     return 0 if result['status'] == 'passed' else 1

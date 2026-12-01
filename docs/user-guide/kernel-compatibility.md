@@ -86,10 +86,10 @@ Then run:
 cd /mnt/UDISK/k2-unlocked/kernel-test && ./kernel-test --start
 ```
 
-The tool gathers the original-system baseline, checks whether it can proceed
-and displays the risk acknowledgement. Read the waiting period it gives you
-before accepting. It then prepares the temporary boot and restarts the printer;
-your SSH connection will close.
+The tool checks the original firmware, printer and test bundle, then displays
+the risks, safeguards and recovery waiting period. To authorize the trial,
+type `I ACCEPT THE RISKS`. After you accept, it announces the backup, staging
+and one-time reboot stages. The reboot closes your SSH connection.
 
 Follow the screen prompts if the release includes a touch test. Tap each target
 when asked. Otherwise, let the checks finish. The tool saves the results and
@@ -103,13 +103,15 @@ Once your original firmware returns, reconnect over SSH and run:
 cd /mnt/UDISK/k2-unlocked/kernel-test && ./kernel-test --report
 ```
 
-This finishes restoration and prints a short result: passed, failed or
-inconclusive. A pass applies to this kernel, printer and completed checks.
+This restores the inactive payloads used by the test, verifies the restored
+contents and original boot settings, then shows the result. A pass applies to
+this kernel, printer and completed checks. If restoration cannot finish, keep
+the test directory and backups and follow the recovery instructions.
 Inconclusive means the tool could not gather enough evidence.
 
-If there is a problem, the tool also prepares an issue ZIP. To help investigate,
-review the archive and attach it to an issue in the
-[main K2 Unlocked tracker](https://github.com/carmanspb/k2-unlocked/issues/new/choose).
+If the result is **failed** or **inconclusive**, the tool points to `issue.zip`.
+To help improve the project, review the archive and attach it to a
+[kernel compatibility report in K2 Unlocked](https://github.com/carmanspb/k2-unlocked/issues/new?template=bug_report.yml&title=Kernel%20compatibility%20test).
 Remember that it includes your printer's serial number and MAC address. Keep
 raw private logs and recovery backups out of the issue.
 

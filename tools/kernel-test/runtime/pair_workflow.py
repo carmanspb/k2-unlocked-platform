@@ -20,6 +20,7 @@ import pair_recovery
 import pair_storage as storage
 import pair_transaction as transaction
 import workflow as legacy
+from workflow import print_trial_result, trial_progress
 
 PURPOSE = 'kernel-rootfs-compatibility-trial'
 WARNING_FILE = 'WARNING-PAIRED.txt'
@@ -241,8 +242,10 @@ def start(package, state, receipt):
     restoration_proof(package, current_guard())
     phase = 'backup'
     try:
+        trial_progress('Backup: saving and verifying both inactive-slot payloads before writing.')
         transaction.prepare(state, current_guard)
         phase = 'staging'
+        trial_progress('Staging: writing and verifying the inactive kernel and root filesystem.')
         transaction.stage(state, current_guard, candidates)
         staged = current_guard()
         transaction.save(state, 'paired-staged-hashes.json', staged)
@@ -412,13 +415,14 @@ def finish_cleanup(package, state, saved):
         storage.sync_directory(package)
     else:
         cleanup(state)
+    print_trial_result(saved['status'], not saved.get('metadata_only'))
     return 0 if saved['status'] == 'passed' else 1
 
 
 def report(package, state, manual_recovery=False):
     if not state.exists():
         result = legacy.read_json(package / 'report.json')
-        print('Recorded paired check: ' + result['status'])
+        print_trial_result(result['status'], result.get('restoration_verified', False))
         return 0 if result['status'] == 'passed' else 1
     transaction.state_directory(state)
     transaction.discard_pending(state)
@@ -456,6 +460,7 @@ def report(package, state, manual_recovery=False):
         release = legacy.read_json(package / 'release.json')
         require(assessed['candidate_sha256'] == release['files']['boot.img'] and
                 assessed['rootfs_candidate_sha256'] == release['files']['rootfs.squashfs'], 'Saved paired assessment differs from this package')
+        trial_progress('Recovery: restoring the inactive slot and checking the original boot settings.')
         transaction.restore(state, lambda: guard(package, state, recovering=True))
         original_env = transaction.load(state, 'environment.json')
         guard(package, state, recovering=True)
@@ -500,6 +505,5 @@ def report(package, state, manual_recovery=False):
     control.atomic_json(package, 'paired-restoration.json', finished)
     transaction.save(state, 'paired-finished.json', finished)
     cleanup(state)
-    print('Paired kernel/rootfs check: ' + result['status'])
-    print('Review the report serial/MAC before sharing. No actuator qualification was performed.')
+    print_trial_result(result['status'], result.get('restoration_verified', False))
     return 0 if result['status'] == 'passed' else 1

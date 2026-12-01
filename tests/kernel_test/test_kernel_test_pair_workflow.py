@@ -67,6 +67,7 @@ class PairedWorkflow(fixtures.PairFixture, unittest.TestCase):
         flag.read_text.side_effect = lambda: self.flag
         flag.write_text.side_effect = lambda value: setattr(self, 'flag', '0x5f')
         self.legacy = SimpleNamespace(UPDATES=self.updates, FLAG=flag, idle=mock.Mock(),
+            trial_progress=mock.Mock(), print_trial_result=mock.Mock(),
             environment=lambda: dict(self.environment), set_environment=mock.Mock(side_effect=set_env),
             read_json=lambda path: json.loads(path.read_text()),
             qualified_stock=lambda package, current: self.q,
@@ -171,6 +172,7 @@ class PairedWorkflow(fixtures.PairFixture, unittest.TestCase):
         self.assertFalse(self.state.exists())
         self.assertFalse((self.package / 'private-evidence').exists())
         self.assertEqual(json.loads((self.root / 'report.json').read_text())['status'], 'passed')
+        self.legacy.print_trial_result.assert_called_once_with('passed', True)
 
     def test_unconsumed_request_routes_original_stock_before_any_restore_write(self):
         self.start_trial()

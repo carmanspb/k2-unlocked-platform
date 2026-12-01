@@ -106,6 +106,7 @@ def start(manifest, engine):
     if state.exists() or state.is_symlink():
         raise ValueError('A run already exists. Use --report before starting another check.')
     state.mkdir(mode=0o700)
+    print('Preflight: checking the running firmware, printer and test bundle.', flush=True)
     baseline = engine.preflight(PACKAGE, state)
     if baseline.get('safe_to_trial') is not True:
         print('BLOCKED: preflight did not establish eligibility for a trial.')
