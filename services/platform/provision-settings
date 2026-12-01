@@ -247,7 +247,7 @@ def main():
     require(regular(IMAGE / 'image-profile') == b'system\n', 'Expected Platform system image')
     require(len(sys.argv) == 2, 'Expected prepare-storage or deploy')
     if sys.argv[1] == 'prepare-storage':
-        subprocess.run(['/usr/bin/findmnt', '-rn', '--mountpoint', str(UDISK), '-t', 'ext4'],
+        subprocess.run(['/bin/findmnt', '-rn', '--mountpoint', str(UDISK), '-t', 'ext4'],
                        check=True, stdout=subprocess.DEVNULL)
         storage(UDISK, IMAGE, RUNTIME)
     elif sys.argv[1] == 'deploy':

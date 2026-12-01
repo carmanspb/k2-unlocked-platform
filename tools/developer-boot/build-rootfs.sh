@@ -18,6 +18,7 @@ python3 -B - "$tools" "$base" "$kernel" <<'PY'
 import json
 from pathlib import Path
 import sys
+import tarfile
 
 sys.path.insert(0, sys.argv[1])
 import prepare
@@ -29,6 +30,9 @@ for path, expected in (
     (kernel / 'modules.tar', json.loads((kernel / 'manifest.json').read_text())['files']['modules.tar']),
 ):
     prepare.trial.require(prepare.trial.sha256(path) == expected, 'Artifact digest differs: ' + str(path))
+with tarfile.open(base / 'rootfs.tar') as archive:
+    for member in ('usr/libexec/k2-unlocked/provision-settings', 'etc/k2-unlocked/default-root.sha512'):
+        prepare.trial.require(archive.getmember(member).isfile(), 'Rebuild the Platform base before developer assembly')
 PY
 tree=$scratch/root
 mkdir -p "$tree/usr/libexec/k2-unlocked"
