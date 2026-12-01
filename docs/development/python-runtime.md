@@ -1,10 +1,10 @@
 # Python runtime and component compatibility
 
-The normal platform uses the standard, GIL-enabled CPython package pinned in
-`rootfs/profiles/system/alpine.lock.json`. Prefer the newest maintained Python
-line supplied by the selected Alpine stable feed that can be qualified with the
-application stack. Do not mix edge repositories into a stable image to obtain a
-newer interpreter.
+Use this guide when selecting Python packages, building native extensions or upgrading
+the target interpreter. The build host, the stock-firmware installer and the normal
+Unlocked system are three different Python environments.
+
+The base uses GIL-enabled CPython from the pinned Alpine stable package set.
 
 The base manifest records the Python version, native ABI and pointer width.
 The ARM build probe checks ZIP compression, SQLite, threads, default TLS
@@ -45,22 +45,21 @@ through its API. For disposable prerequisite checks, set `[machine]` to
 | Creality Bridge | CA certificates for outbound TLS. The ARMv7 Go build has CGO disabled. |
 | Fluidd and Mainsail | nginx for static assets and HTTP and WebSocket proxying. Node and package managers stay on the build host. |
 
-Use each component's pinned dependencies and tests. A declared minimum Python
-version, a successful dependency resolution or the presence of a wheel alone
-does not prove compatibility. Interpreter upgrades require component rebuilding
-and qualification, including any needed dependency updates in their owning
-repositories. Fluidd/Mainsail static sites and native camera/bridge binaries do
-not impose a Python runtime version.
+Use each component's pinned dependencies and tests. A declared minimum Python version, a
+successful dependency resolution or the presence of a wheel alone does not prove
+compatibility. Interpreter upgrades require component rebuilding and qualification,
+including any needed dependency updates in their owning repositories. Fluidd/Mainsail
+static sites and native camera/bridge binaries do not impose a Python runtime version.
 
 ## Stock compatibility tool and build host
 
-The kernel compatibility installer starts on the user's existing firmware. It
-must work with the supported stock Python and standard library without upgrading
-them. That requirement does not constrain the normal Unlocked interpreter.
-Use `tools/kernel-test/host/check-stock-python.py` with checksum-verified official
-firmware inputs to validate the installer separately. Keep downloaded firmware
-and extracted inputs outside Git.
+The kernel compatibility installer starts on the user's existing firmware. It must work
+with the supported stock Python and standard library without upgrading them. That
+requirement does not constrain the normal Unlocked interpreter. Use
+`tools/kernel-test/host/check-stock-python.py` with checksum-verified official firmware
+inputs to validate the installer separately. Keep downloaded firmware and extracted
+inputs outside Git.
 
-Host build scripts have their own documented Python requirements. Host Python,
-stock Python and the target application interpreter are separate environments;
-record which one a test actually exercised.
+Host build scripts have their own documented Python requirements. Host Python, stock
+Python and the target application interpreter are separate environments; record which
+one a test actually exercised.

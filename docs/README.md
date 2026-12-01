@@ -1,5 +1,19 @@
 # Platform documentation
 
+Use the architecture references to understand interfaces and storage boundaries. The
+development guides cover host-side builds, integration and verification; printer-side
+commands are labelled where they are needed. If a compatibility trial has stopped
+returning or reporting, go directly to [recovery](recovery/kernel-test.md).
+
+For a first kernel change, start with [kernel builds](development/kernel-build.md), then
+[boot-layout checks](development/boot-layout-validation.md) and the [physical validation
+workflow](development/kernel-validation.md). Normal-system userspace builds start with
+[the Alpine guide](development/alpine-base.md).
+
+## User guides
+
+- [Check kernel compatibility with your printer](user-guide/kernel-compatibility.md)
+
 ## Development policies
 
 - [Contributing](../CONTRIBUTING.md)
@@ -12,12 +26,14 @@
 
 - [Repository layout and source ownership](architecture/repository-layout.md)
 - [Platform persistent-storage handoff](architecture/platform-storage.md)
+- [Build version identity](architecture/build-versioning.md)
 - [Boot-image memory layout](architecture/boot-layout.md)
 - [Reserved-slot log format](architecture/slot-log.md)
 
 ## Development guides
 
 - [Kernel builds and source pins](development/kernel-build.md)
+- [Choosing versions and preparing releases](development/platform-versioning.md)
 - [Minimal Linux root filesystem](development/minimal-linux.md)
 - [Base Linux system](development/base-system.md)
 - [Developer Slot B boot](development/developer-boot.md)

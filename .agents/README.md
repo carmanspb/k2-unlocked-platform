@@ -38,6 +38,7 @@ into this component. Read the applicable shared files before acting.
 - Contribution and validation: [CONTRIBUTING.md](../CONTRIBUTING.md).
 - PR checks and hardware boundaries: [pull-requests.md](pull-requests.md).
 - Documentation placement: [documentation.md](documentation.md).
+- Versioning and release tasks: [releases.md](releases.md).
 - Build, diagnostics and recovery: [documentation index](../docs/README.md).
 
 Kernel, device trees, OS foundation and boot integration belong here. Distribution assembly and approved OTA releases belong to K2 Unlocked. Keep identity, calibration and recovery protected. Live printer operations require task-specific authorization.
