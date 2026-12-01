@@ -34,14 +34,10 @@ tree=$scratch/root
 mkdir -p "$tree/usr/libexec/k2-unlocked"
 install -m 0755 "$tools/storage-activate" "$tools/wifi-activate" "$tree/usr/libexec/k2-unlocked/"
 install -m 0755 "$tools/../../services/platform/storage-prepare" "$tree/usr/libexec/k2-unlocked/"
-seed=$tree/etc/k2-unlocked/developer
-install -d -m 0700 "$seed"
-printf '2\n' >"$seed/schema"
-printf '%s\n' '$6$K2DeveloperBase$Uu9Kqfu3Lg5gJO0PSBLelHQ3zPaq4yDPJ/QbBwHUY8I6Vpk/AZDt2rVqTuw6XwYnz/S90.SXqzsd2Wbh4Z24V1' >"$seed/default-root.sha512"
 tar --extract --no-same-owner -pf "$kernel/modules.tar" -C "$tree"
 tar --create --file="$scratch/developer.tar" --numeric-owner --owner=0 --group=0 -C "$tree" \
     lib/modules usr/libexec/k2-unlocked/storage-activate usr/libexec/k2-unlocked/wifi-activate \
-    usr/libexec/k2-unlocked/storage-prepare etc/k2-unlocked/developer
+    usr/libexec/k2-unlocked/storage-prepare
 cp -- "$base/rootfs.tar" "$scratch/rootfs.tar"
 tar --delete --file="$scratch/rootfs.tar" usr/libexec/k2-unlocked/storage-prepare
 tar --concatenate --file="$scratch/rootfs.tar" "$scratch/developer.tar"

@@ -63,6 +63,9 @@ for arg; do last=$arg; done
         self.prepare.write_text(source)
         self.prepare.chmod(0o755)
         self.key = self.secrets / 'dropbear_ed25519_host_key'
+        bootstrap = self.secrets / 'ssh-bootstrap'
+        bootstrap.write_text('first-boot\n')
+        bootstrap.chmod(0o600)
         self.mount_log = self.base / 'mounts-requested'
 
     def run_prepare(self, **environment):

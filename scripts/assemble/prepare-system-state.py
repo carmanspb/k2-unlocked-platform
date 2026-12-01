@@ -56,7 +56,8 @@ def create(output, password, hostname='k2-unlocked', stock_baseline=None):
     # persistent state and binds only the platform-owned subdirectories.
     files = {'system/platform/hostname': (hostname + '\n').encode(),
              'system/platform/schema': b'2\n',
-             'system/platform/private/root-password.sha512': hashed}
+             'system/platform/private/root-password.sha512': hashed,
+             'system/platform/private/ssh-bootstrap': b'first-boot\n'}
     if ethernet is not None:
         files['system/platform/network/eth0.mac'] = ethernet
     shared = {name: '/mnt/UDISK/printer_data/' + name for name in ('gcodes', 'timelapse')}

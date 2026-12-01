@@ -58,3 +58,25 @@ explicitly migrate compatible settings into the new tree during assembly.
 Retain the old tree for rollback with its matching image. See the
 [base build guide](../development/base-system.md) and
 [service guide](../development/platform-services.md).
+
+## Startup provisioning
+
+After verifying and mounting UDISK, the distribution's activation hook calls
+`provision-settings prepare-storage` before binding the platform and private
+directories. First initialization seeds the default root password hash and
+selects Fluidd. The independent SSH service completes machine-specific key
+generation. Later boots reuse the saved settings and credentials.
+
+For an assembled firmware, the packager writes `/etc/k2-unlocked/firmware-version`
+and supplies `/etc/k2-unlocked/defaults/`. The activation hook supplies the
+stock factory selectors in the protected `system/platform/factory-model`
+file, as three whitespace-separated values in model, board, revision order.
+Capture them from the stock printer's read-only factory selectors before
+switching firmware. Provisioning cross-checks the running device tree and
+currently recognizes the qualified K2 Plus combination only.
+
+OpenRC runs `k2-provision` after `k2-storage`. Dependent applications wait
+for it to succeed. It copies the selected profile and defaults on first
+boot and preserves existing settings on a normal restart. A changed version
+with live settings requires an updater handoff. Until that format is defined,
+the service reports the mismatch and leaves the live settings in place.

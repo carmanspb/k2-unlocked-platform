@@ -66,7 +66,8 @@ class SystemState(unittest.TestCase):
             self.assertFalse(manifest['distributable'])
             self.assertFalse(manifest['installable'])
             self.assertEqual(set(manifest['files']), {'system/platform/hostname',
-                'system/platform/schema', 'system/platform/private/root-password.sha512'})
+                'system/platform/schema', 'system/platform/private/root-password.sha512',
+                'system/platform/private/ssh-bootstrap'})
             self.assertEqual(manifest['links']['printer_data/gcodes'], '/mnt/UDISK/printer_data/gcodes')
             self.assertFalse((output / 'system/root-home').exists())
             links = {path.relative_to(output).as_posix(): str(path.readlink())

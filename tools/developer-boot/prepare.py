@@ -48,7 +48,7 @@ def inspect_rootfs(path, release, candidate):
     allowed = {
         'sysinit': {'devfs', 'dmesg', 'mdev', 'hwdrivers'},
         'boot': {'modules', 'sysctl', 'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd', 'k2-boot-splash'},
-        'default': {'k2-storage', 'networking', 'k2-ssh', 'chronyd', 'k2-boot-splash-finish'},
+        'default': {'k2-storage', 'k2-provision', 'networking', 'k2-ssh', 'chronyd', 'k2-boot-splash-finish'},
         'shutdown': {'killprocs', 'mount-ro'},
     }
     seen = set()
@@ -64,7 +64,7 @@ def inspect_rootfs(path, release, candidate):
                  if line.startswith('/')} - {'.', '..'}
         expected = allowed.get(level, set())
         legacy = expected - {'k2-boot-splash', 'k2-boot-splash-finish'}
-        trial.require(names in (expected, legacy), 'Unexpected services in OpenRC runlevel: ' + level)
+        trial.require(names in (expected, legacy, expected - {'k2-provision'}, legacy - {'k2-provision'}), 'Unexpected services in OpenRC runlevel: ' + level)
     trial.require(set(allowed) <= seen, 'Missing Platform OpenRC runlevels')
     for directory in ('usr/lib/k2-unlocked/klipper', 'usr/lib/k2-unlocked/moonraker',
                       'usr/lib/k2-unlocked/touchscreen', 'usr/lib/k2-unlocked/camera',
