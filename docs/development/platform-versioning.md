@@ -49,7 +49,7 @@ The build interface must accept these inputs:
 | Upstream Linux version/archive digest | Existing reviewed source pins in the kernel builder. |
 | Platform version | `VERSION`, including an explicit beta/RC suffix when applicable. |
 | Build mode | Development by default; publishing requires explicit release mode. |
-| Development build number | Supplied by CI; reserve `0` for local development. Never infer it from the date or shallow Git history. |
+| Development build number | Explicit build input; default `0` for local development. A runner may supply its job number. Never infer it from the date or shallow Git history. |
 | Source commit | Full clean Platform commit, with a short form in development kernel names. |
 | Kernel profile and options | Existing build arguments; recorded in full in the manifest. |
 | Toolchain and dependency locks | Pinned build inputs recorded in the manifest. |
@@ -58,12 +58,17 @@ The build interface must accept these inputs:
 the existing builder does not yet consume them. No release number is allocated
 by adding this document.
 
-CI allocates a development number once per build, records it, and reuses it on
-retries. Keep the retry attempt separate from artifact identity. A new source
-commit or changed build inputs requires a new development build identity.
-Local builds use `dev.0.g<commit>` and cannot be published as releases. Refuse
-dirty source trees for qualification or publishing rather than silently naming
-them after their last commit.
+Local development builds use `dev.0.g<commit>` by default. An explicit numbered
+build records its number once and reuses it on retries. Keep the retry attempt
+separate from artifact identity. A new source commit or changed kernel inputs
+requires a distinct kernel build identity; a local rebuild with different inputs
+must supply a new number rather than reusing `0`.
+
+Local machines can also produce beta, RC and stable artifacts in release mode.
+The source tag and verified build inputs determine that mode, not whether GitHub
+Actions ran it. Development artifacts cannot be presented as a tagged Platform
+release. Refuse dirty source trees for qualification or publishing rather than
+silently naming them after their last commit.
 
 Release mode requires a clean source tree, an exact `v<platform-version>` tag
 matching `VERSION`, and the pinned build inputs. The owner authorizes publishing;
@@ -92,13 +97,68 @@ The manifest must distinguish upstream Linux version, Platform version, build
 mode, development number, full source commit, exact kernel release, model,
 profile/options, compiler, source/dependency digests and artifact hashes.
 Expose `K2_PLATFORM_VERSION` and `BUILD_ID` in generated `/etc/os-release`
-without confusing them with Alpine's version. Keep the complete build record in `/etc/k2-unlocked/build.json` (printer filesystem
-paths). `uname -r` identifies the kernel; it is not the full firmware version.
+without confusing them with Alpine's version. Keep the complete build record in
+`/etc/k2-unlocked/build.json` (printer filesystem paths). `uname -r` identifies the kernel; it is not the full firmware version.
 
 Keep build time out of release identifiers. Rebuilding the same identity with
 the same pinned inputs must use the same deterministic build environment.
 A checksum comparison, rather than matching version labels, establishes whether
 artifacts are byte-identical.
+
+## Local builds and GitHub release attachments
+
+Local Linux builds are the primary preparation path. GitHub hosts the source tag,
+release notes and verified release attachments; a GitHub Actions runner is not a
+prerequisite. The same pinned build scripts and inputs must work locally and on
+an optional hosted or self-hosted runner.
+
+Release preparation follows this sequence:
+
+1. Choose the Platform version through a PR and merge the intended source changes.
+   Define the model/profile artifact set and its required verification before building.
+2. With owner authorization, create the exact `v<platform-version>` source tag.
+   Build from a clean checkout of that tag. A tag alone does not publish a release.
+3. Build the selected kernels and matching modules, then the base userspace and
+   source-bound images. Keep private provisioning and printer data out of this run.
+4. Run the required host, artifact and local boot checks. Record the exact artifact
+   hashes and distinguish software checks from model-specific physical evidence.
+5. Create a draft GitHub release for the same tag and attach only the verified
+   generic artifacts. Upload the existing build outputs; do not rebuild during upload.
+6. Download the attached assets and compare them with the checksum list and local
+   verified manifest. Publish only after the owner approves the release scope.
+   Mark beta/RC releases as prereleases.
+
+Attach a declared set of assets rather than a copy of the build directory:
+
+| Attachment | Contents |
+| --- | --- |
+| Model/profile kernel bundle | Kernel, matching modules, model-specific DTB, applicable wrapped image, resolved configuration and manifest. |
+| Base userspace bundle | Rootfs TAR and/or filesystem image, dependency inventory and manifest identifying the intended profile and kernel/module pairing. |
+| Release manifest | Platform version, source tag/commit, asset names/hashes, kernel releases, models/profiles, toolchain/lock digests and verification scope. |
+| `SHA256SUMS` | Hash of every distributed artifact, including the release manifest; exclude the checksum file itself. |
+| License/source material | Required notices and corresponding source or source-delivery material for distributed dependencies. |
+
+Use asset names containing the Platform version and relevant model/profile, for
+example `k2unlocked-platform-0.1.0-k2-plus-standard-kernel.tar.zst`. Match the
+extension to the actual archive format. Model-independent userspace need not be
+duplicated, but its manifest must identify compatible inputs. Generic trial
+assets remain separate from the production base profile.
+
+Release notes state changes, tested combinations, known limits and installation
+requirements. A successful build does not authorize a user-facing trial backend,
+prove Pro compatibility or qualify the finished distribution. Do not use release
+names or asset upload as substitutes for those checks.
+
+Do not upload private development images, identity-bearing firmware/NVRAM,
+credentials, SSH host keys, raw logs, local paths, caches or recovery backups.
+Source and license obligations still apply to generic bundles. Checksums verify
+consistency; they are not an independent publisher signature.
+
+The main K2 Unlocked assembler selects an exact Platform release and verifies its
+manifest and asset digests. It must not resolve `latest` as a reproducible input.
+Updating application components does not require rebuilding an unchanged Platform
+artifact; changes to their platform dependencies do require a new compatible
+Platform artifact.
 
 ## Profile and model identity
 
