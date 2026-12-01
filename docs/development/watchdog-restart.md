@@ -23,16 +23,19 @@ does not establish that a physical reset will work.
 
 ## Restart-handler ordering
 
-Linux 6.18.66 registers PSCI reset at priority 129 and the Sunxi watchdog at 128. The
-Plus diagnostic option `build-kernel.py --watchdog-first-restart-probe` selects priority
-255 so the watchdog runs first. It preserves PSCI CPU bring-up, normal shutdown, reset
-registers and timeout programming. Standard and other-model builds retain their
-defaults.
+Linux 6.18.66 registers PSCI reset at priority 129. K2 Plus standard builds
+register the Sunxi watchdog at priority 255, so it runs first. The reference
+K2 Plus returned to stock A after a normal reboot with this priority and the
+same Alpine rootfs, device tree and modules as the firmware-first trial.
+K2 Pro retains the upstream watchdog priority of 128. PSCI CPU bring-up, normal
+shutdown, reset registers and timeout programming remain unchanged.
 
-The assembler requires normal no-USB kernel-test mode and rejects mixed reset methods.
-Qualify return separately for each board and profile using the [hardware acceptance
-criteria](kernel-validation.md#acceptance-criteria). An option selected for a diagnostic
-build does not qualify production firmware or loaded operation.
+K2 Plus peripheral diagnostics can opt in with
+`build-kernel.py --watchdog-first-restart-probe`. The standard K2 Plus builder
+sets the policy automatically, including builds with `--developer-slot`.
+The developer trial qualifies the tested slot-bound build and rootfs pair.
+
+The diagnostic assembler requires normal no-USB kernel-test mode and rejects mixed reset methods. Qualify return separately for each board and profile using the [hardware acceptance criteria](kernel-validation.md#acceptance-criteria). An option selected for a diagnostic build does not qualify production firmware or loaded operation.
 
 ## Software checks
 

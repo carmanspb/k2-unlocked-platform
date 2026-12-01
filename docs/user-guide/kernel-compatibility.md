@@ -48,10 +48,26 @@ setup files stay outside the issue archive.
 
 ## Download the test
 
-Connect to your printer over SSH. If you need help, follow the
+Use a printer running a supported Creality stock firmware version. You do not
+need to factory-reset for the compatibility check. If you reset the printer,
+reconnect it to the network and enable root SSH access before continuing.
+
+From your computer, connect to the printer over SSH using the
 [Creality K2 SSH connection guide](https://bbraeu.github.io/Creality-Helper-Script-Wiki-K2/firmwares/ssh-connection/).
-Run the following **on the printer**, replacing `<RELEASE_TAG>` with the exact
-tag supplied by the test release:
+Once the printer's shell prompt appears, paste the command below **in that SSH
+session**. The printer needs Internet access to GitHub.
+
+This command is available once the Platform repository is public, the
+installer update is merged, and a qualified kernel-test bundle is published.
+It installs the newest published kernel-test bundle automatically.
+
+```sh
+python3 -c 'import urllib.request; exec(compile(urllib.request.urlopen("https://raw.githubusercontent.com/carmanspb/k2-unlocked-platform/bootstrap/base/tools/kernel-test/installer/install.py",timeout=60).read(131072),"kernel-test-install.py","exec"))'
+```
+
+Automatic selection includes published alpha and beta releases. The installer
+chooses an exact tag and requires a boot workflow in its verified bundle.
+To test a specific release, use the pinned command instead:
 
 ```sh
 RELEASE='<RELEASE_TAG>'
@@ -64,10 +80,9 @@ to install ZIP tools or download dependencies separately. Keep the folder until
 the final report confirms restoration.
 
 > [!NOTE]
-> This describes the complete release experience. It requires a published bundle
-> qualified for your printer and firmware. A setup-only bundle does not contain
-> a bootable test image and cannot start a trial. Use the release instructions
-> to select the bundle; do not bypass an unsupported-printer warning.
+> The start command checks eligibility for your model and stock firmware.
+> If it reports that the printer is unsupported, stop and keep the message for
+> the project. A setup-only bundle cannot start a trial.
 
 ## Start the test
 
@@ -79,10 +94,10 @@ Then run:
 cd /mnt/UDISK/k2-unlocked/kernel-test && ./kernel-test --start
 ```
 
-The tool gathers the original-system baseline, checks whether it can proceed
-and displays the risk acknowledgement. Read the waiting period it gives you
-before accepting. It then prepares the temporary boot and restarts the printer;
-your SSH connection will close.
+The tool checks the original firmware, printer and test bundle, then displays
+the risks, safeguards and recovery waiting period. To authorize the trial,
+type `I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE`. After you accept, it announces the backup, staging
+and one-time reboot stages. The reboot closes your SSH connection.
 
 Follow the screen prompts if the release includes a touch test. Tap each target
 when asked. Otherwise, let the checks finish. The tool saves the results and
@@ -96,13 +111,15 @@ Once your original firmware returns, reconnect over SSH and run:
 cd /mnt/UDISK/k2-unlocked/kernel-test && ./kernel-test --report
 ```
 
-This finishes restoration and prints a short result: passed, failed or
-inconclusive. A pass applies to this kernel, printer and completed checks.
+This restores the inactive payloads used by the test, verifies the restored
+contents and original boot settings, then shows the result. A pass applies to
+this kernel, printer and completed checks. If restoration cannot finish, keep
+the test directory and backups and follow the recovery instructions.
 Inconclusive means the tool could not gather enough evidence.
 
-If there is a problem, the tool also prepares an issue ZIP. To help investigate,
-review the archive and attach it to an issue in the
-[main K2 Unlocked tracker](https://github.com/carmanspb/k2-unlocked/issues/new/choose).
+If the result is **failed** or **inconclusive**, the tool points to `issue.zip`.
+To help improve the project, review the archive and attach it to a
+[kernel compatibility report in K2 Unlocked](https://github.com/carmanspb/k2-unlocked/issues/new?template=bug_report.yml&title=Kernel%20compatibility%20test).
 Remember that it includes your printer's serial number and MAC address. Keep
 raw private logs and recovery backups out of the issue.
 

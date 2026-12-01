@@ -106,6 +106,7 @@ def start(manifest, engine):
     if state.exists() or state.is_symlink():
         raise ValueError('A run already exists. Use --report before starting another check.')
     state.mkdir(mode=0o700)
+    print('Preflight: checking the running firmware, printer and test bundle.', flush=True)
     baseline = engine.preflight(PACKAGE, state)
     if baseline.get('safe_to_trial') is not True:
         print('BLOCKED: preflight did not establish eligibility for a trial.')
@@ -128,13 +129,15 @@ def start(manifest, engine):
         key: baseline[key] for key in ('model', 'serial_number', 'mac_address', 'kernel_build')})
     print(('\033[1;31m' if sys.stdout.isatty() else '') + text +
           ('\033[0m' if sys.stdout.isatty() else ''))
-    if input('Acknowledgment: ').strip() != 'I ACCEPT THE RISKS':
+    acknowledgment = ('I ACCEPT THE RISKS' if manifest.get('trial_kind') == 'stock-pair-control'
+                      else 'I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE')
+    if input('Acknowledgment: ').strip() != acknowledgment:
         raise ValueError('Risk acknowledgment was not accepted; no trial was authorized. Use --report for cleanup.')
     receipt = {key: baseline[key] for key in ('model', 'serial_number', 'mac_address', 'kernel_build')}
     receipt.update(accepted=True, accepted_at_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                    warning_sha256=hashlib.sha256(template.encode()).hexdigest(),
                    warning_version=manifest.get('warning_version', 1), release=manifest['release'],
-                   acknowledgment='I ACCEPT THE RISKS', recovery_wait_seconds=wait_seconds,
+                   acknowledgment=acknowledgment, recovery_wait_seconds=wait_seconds,
                    candidate_sha256=manifest.get('files', {}).get('boot.img'),
                    rootfs_candidate_sha256=manifest.get('files', {}).get('rootfs.squashfs'),
                    purpose=getattr(engine, 'PURPOSE', 'kernel-compatibility-trial'))

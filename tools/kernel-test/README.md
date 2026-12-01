@@ -6,14 +6,20 @@
 
 The runtime uses Python 3.9 or newer with `ssl`, `urllib` and `zipfile`. Official K2 Plus 1.1.8.0 contains ARM32 Python 3.9.12. Validate the tool with that interpreter and its standard library extracted from the hash-verified official image, independently of the Python installed on a development printer. Include ZIP compression/readback and runtime imports. Each firmware/model combination requires its own stock-runtime validation.
 
-For a published release, replace `<RELEASE_TAG>` below with its exact tag. These are commands run over SSH **on the printer**:
+Run this from stock firmware over SSH to install the newest published kernel-test bundle.
+
+```sh
+python3 -c 'import urllib.request; exec(compile(urllib.request.urlopen("https://raw.githubusercontent.com/carmanspb/k2-unlocked-platform/bootstrap/base/tools/kernel-test/installer/install.py",timeout=60).read(131072),"kernel-test-install.py","exec"))'
+```
+
+Automatic selection includes published alpha and beta releases. The installer
+chooses an exact tag and requires a boot workflow in its verified bundle.
+To test a specific release, use the pinned command instead:
 
 ```sh
 RELEASE='<RELEASE_TAG>'
 python3 -c 'import sys,urllib.parse,urllib.request; exec(compile(urllib.request.urlopen("https://github.com/carmanspb/k2-unlocked-platform/releases/download/"+urllib.parse.quote(sys.argv[2],safe="")+"/kernel-test-install.py",timeout=60).read(131072),"kernel-test-install.py","exec"))' --release "$RELEASE"
 ```
-
-The first command sets the release tag; the second loads its installer into memory using Python HTTPS support. It needs neither `wget` nor `curl` and leaves no temporary installer file. Only use a release source you trust.
 
 The optional installer downloads `kernel-test.zip` and its SHA-256 checksum from that release, checks the repository/tag and all file hashes, and installs a private folder at `/mnt/UDISK/k2-unlocked/kernel-test` (**printer filesystem path**). It uses stock Python's ZIP support; no `zip` or `unzip` command is needed. An unavailable release stops setup with a clear error. Existing installations are never overwritten, so recovery files cannot be replaced by running setup again. HTTPS and a trusted release source are required; SHA-256 checks establish consistency, not an independent publisher signature.
 

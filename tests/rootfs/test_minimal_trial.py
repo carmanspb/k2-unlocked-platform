@@ -18,6 +18,22 @@ def load(name, filename):
 
 
 class MinimalTrial(unittest.TestCase):
+    def test_versioned_trial_startup_guards_match_exact_kernel_release(self):
+        assembly = load('minimal_trial_assembly', 'scripts/assemble/prepare-minimal-rootfs.py')
+        policy = load('minimal_trial_policy', 'scripts/validate/minimal-kernel-profile.py')
+        release = '6.18.66-k2unlocked-0.1.0-alpha.1-test'
+        self.assertEqual(policy.manifest_kernel_release({'module_release': release}), release)
+        for bad in (release.removesuffix('-test'), release + '-extra', release + '\n'):
+            with self.assertRaisesRegex(ValueError, 'Unknown minimal kernel release'):
+                policy.manifest_kernel_release({'module_release': bad})
+        runtime = ROOT / 'tools/kernel-test/runtime/minimal-linux'
+        init = ROOT / 'rootfs/profiles/kernel-test/overlay/usr/sbin/k2-minimal-init'
+        for path in (init, *(runtime / name for name in ('trial', 'network', 'dhcp', 'hardware-check', 'screen-status'))):
+            with self.subTest(script=path.name):
+                script = assembly.bind_kernel_release(path.read_bytes(), release)
+                self.assertIn(f'[ "$(uname -r)" = {release} ]'.encode(), script)
+                self.assertNotIn(b'6.18.66-k2-unlocked-minimal', script)
+
     def test_post_extraction_output_cannot_follow_skeleton_links_outside_tree(self):
         common = load('minimal_trial_common', 'scripts/assemble/minimal-rootfs-common.py')
         with tempfile.TemporaryDirectory() as temporary:

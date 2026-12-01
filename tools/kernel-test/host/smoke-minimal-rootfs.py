@@ -18,6 +18,9 @@ spec = importlib.util.spec_from_file_location('minimal_rootfs_common', (ROOT / '
 common = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(common)
 checked, root_filter = common.checked, common.root_filter
+spec = importlib.util.spec_from_file_location('minimal_kernel_policy', ROOT / 'scripts/validate/minimal-kernel-profile.py')
+policy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(policy)
 
 MARKERS = ('minimal-linux-base-ready', 'vm-root-read-only', 'vm-wireless-modules-loaded',
            'vm-signed-regulatory-db-passed', 'vm-minimal-checks-complete')
@@ -110,6 +113,9 @@ def check(args):
     rootfs = json.loads((args.rootfs / 'manifest.json').read_text())
     if kernel['profile'] != 'minimal-ssh' or rootfs['profile'] not in ('k2-minimal-ssh', 'k2-minimal-trial'):
         raise ValueError('Expected the matching minimal kernel/rootfs profiles')
+    release = policy.manifest_kernel_release(kernel)
+    if policy.manifest_kernel_release(rootfs) != release:
+        raise ValueError('Rootfs startup expects a different kernel release; assemble it for this kernel first')
     if kernel['contains_printer_identity'] or rootfs['contains_printer_identity']:
         raise ValueError('Use generic, credential-free inputs for this VM test')
     if args.trial_return:
@@ -265,7 +271,7 @@ poweroff -f"""
                                     b'(password)' not in rejected.stderr):
                                 raise ValueError('VM public-key authentication disablement was not proven')
                             subprocess.run(ssh_options + [
-                                "test \"$(uname -r)\" = 6.18.66-k2-unlocked-minimal && "
+                                f"test \"$(uname -r)\" = {release} && "
                                 "grep -q ' / squashfs ro' /proc/mounts && "
                                 "grep -q ' /run tmpfs rw' /proc/mounts && "
                                 "grep -q ' /root tmpfs rw' /proc/mounts && "

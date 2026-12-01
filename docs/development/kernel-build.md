@@ -28,11 +28,11 @@ Build-time model selection chooses the standalone Plus or Pro device tree. Numer
 phandles have labels so the trees compile without unresolved provider warnings.
 Automatic board detection is not implemented.
 
-The standard Plus and Pro profiles use the same kernel configuration and board-support
-implementation. With the same build inputs, their `zImage` and module package can be
-shared; their DTBs and combined `zImage-dtb` files cannot. The model-specific tree
-selects hardware such as the RGB Plus panel or DSI Pro panel. Keep the model and hashes
-in each artifact manifest.
+The standard Plus and Pro profiles share a baseline configuration and board
+support. K2 Plus selects watchdog-first restart. K2 Pro retains firmware-first
+restart. Use each model's matching kernel, modules, and DTB.
+The model-specific tree selects hardware such as the RGB Plus panel or DSI Pro
+panel. Keep the model and hashes in each artifact manifest.
 
 | Build profile | Accepted models | Trial scope |
 | --- | --- | --- |

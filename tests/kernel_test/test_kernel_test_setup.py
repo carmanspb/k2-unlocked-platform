@@ -42,6 +42,37 @@ class KernelTestSetup(unittest.TestCase):
                                      'v-test', 'example/kernel-project')
         return destination
 
+    def test_latest_selects_published_test_bundle_including_prereleases(self):
+        assets = [{'name': name, 'state': 'uploaded'} for name in
+                  ('kernel-test-install.py', 'kernel-test.zip', 'kernel-test.zip.sha256')]
+        releases = [
+            dict(tag_name='v0.2.0', published_at='2026-03-01T00:00:00Z', draft=False, assets=[]),
+            dict(tag_name='v0.2.0-alpha.1', published_at='2026-02-01T00:00:00Z', draft=False,
+                 prerelease=True, assets=assets),
+            dict(tag_name='v0.3.0', published_at='2026-04-01T00:00:00Z', draft=True, assets=assets),
+            dict(tag_name='v0.1.0', published_at='2026-01-01T00:00:00Z', draft=False, assets=assets),
+        ]
+        url = 'https://api.github.com/repos/example/kernel-project/releases?per_page=100'
+        with mock.patch.object(self.installer.urllib.request, 'urlopen') as network:
+            response = network.return_value.__enter__.return_value
+            response.geturl.return_value = url
+            response.read.return_value = json.dumps(releases).encode()
+            self.assertEqual(self.installer.latest_release('example/kernel-project'), 'v0.2.0-alpha.1')
+            self.assertEqual(network.call_args.args[0].full_url, url)
+            response.read.return_value = b'[]'
+            with self.assertRaisesRegex(ValueError, 'No published GitHub release'):
+                self.installer.latest_release('example/kernel-project')
+
+    def test_automatic_install_refuses_setup_only_bundle(self):
+        target = self.directory / 'automatic'
+        with mock.patch.object(self.installer, 'latest_release', return_value='v-test'):
+            with mock.patch.object(self.installer, 'download',
+                                   side_effect=lambda url, path, _limit: shutil.copyfile(
+                                       self.assets / url.rsplit('/', 1)[-1], path)):
+                with self.assertRaisesRegex(ValueError, 'does not offer a qualified boot workflow'):
+                    self.installer.install(None, 'example/kernel-project', target)
+        self.assertFalse(target.exists())
+
     def test_separately_obtained_archive_keeps_checksums_and_never_downloads(self):
         archive = self.assets / 'kernel-test.zip'
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -183,10 +214,11 @@ class KernelTestSetup(unittest.TestCase):
         with mock.patch.object(self.runner, 'package_manifest', return_value=manifest), \
                 mock.patch.object(self.runner, 'paired_workflow', return_value=engine), \
                 mock.patch.object(sys, 'argv', ['kernel-test', '--start']), \
-                mock.patch('builtins.input', return_value='I ACCEPT THE RISKS'), contextlib.redirect_stdout(io.StringIO()):
+                mock.patch('builtins.input', return_value='I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE'), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(self.runner.main(), 0)
         receipt = json.loads((package / 'state/consent.json').read_text())
         self.assertEqual(receipt['purpose'], engine.PURPOSE)
+        self.assertEqual(receipt['acknowledgment'], 'I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE')
         self.assertEqual(receipt['candidate_sha256'], 'a' * 64)
         self.assertEqual(receipt['rootfs_candidate_sha256'], 'b' * 64)
         self.assertEqual(receipt['warning_sha256'], hashlib.sha256(warning).hexdigest())
@@ -321,7 +353,7 @@ class KernelTestSetup(unittest.TestCase):
                     'mac_address': '02:00:00:00:00:01', 'kernel_build': 'synthetic-build'}
         engine = SimpleNamespace(preflight=mock.Mock(return_value=baseline), start=mock.Mock(return_value=0))
         manifest = {'release': 'v-test', 'recovery_url': 'https://example.invalid/recovery', 'warning_version': 1}
-        with mock.patch('builtins.input', return_value='I ACCEPT THE RISKS'), contextlib.redirect_stdout(io.StringIO()):
+        with mock.patch('builtins.input', return_value='I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE'), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(self.runner.start(manifest, engine), 0)
         receipt = json.loads((package / 'state/consent.json').read_text())
         for key in ['serial_number', 'mac_address', 'kernel_build']:
@@ -341,7 +373,7 @@ class KernelTestSetup(unittest.TestCase):
         engine = SimpleNamespace(preflight=mock.Mock(return_value=baseline), start=mock.Mock(return_value=0))
         manifest = {'release': 'v-test', 'recovery_url': 'https://example.invalid/recovery', 'recovery_wait_seconds': 390}
         output = io.StringIO()
-        with mock.patch('builtins.input', return_value='I ACCEPT THE RISKS'), contextlib.redirect_stdout(output):
+        with mock.patch('builtins.input', return_value='I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE'), contextlib.redirect_stdout(output):
             self.assertEqual(self.runner.start(manifest, engine), 0)
         self.assertIn('6 minutes 30 seconds', output.getvalue())
         self.assertEqual(json.loads((package / 'state/consent.json').read_text())['recovery_wait_seconds'], 390)

@@ -29,6 +29,13 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def bind_kernel_release(script, release):
+    legacy_release = b'6.18.66-k2-unlocked-minimal'
+    if script.count(legacy_release) != 1:
+        raise ValueError('Expected exactly one kernel release guard in the startup script')
+    return script.replace(legacy_release, release.encode('ascii'))
+
+
 def build(args):
     km = json.loads((args.kernel / 'manifest.json').read_text())
     rm = json.loads((args.rootfs / 'manifest.json').read_text())
@@ -45,7 +52,8 @@ def build(args):
         common.checked(args.kernel, km, name)
     policy = module('minimal_kernel_profile', 'scripts/validate/minimal-kernel-profile.py')
     config = (args.kernel / 'kernel.config').read_text()
-    policy.check_config(config, prepare)
+    release = policy.manifest_kernel_release(km)
+    policy.check_config(config, prepare, release.removeprefix(km['linux']))
     peripherals = policy.peripheral_enabled(config)
     if km.get('diagnostic_peripherals', False) is not peripherals:
         raise ValueError('Kernel peripheral metadata differs from its configuration')
@@ -70,6 +78,10 @@ def build(args):
             raise ValueError('Generic assembly refuses private SSH provisioning')
         with tarfile.open(args.kernel / 'modules.tar') as source:
             source.extractall(tree, filter='data')
+        init = common.safe_target(tree, 'usr/sbin/k2-minimal-init')
+        if sha(init) != sha(ROOT / init_name):
+            raise ValueError('Base rootfs startup script differs from its manifest')
+        init.write_bytes(bind_kernel_release(init.read_bytes(), release))
         logger = common.safe_target(tree, 'usr/sbin/k2-slotlog')
         command = [args.cc, '-static', '-O2', '-std=c11', '-Wall', '-Wextra', '-Werror',
                    '-ffile-prefix-map=' + str(ROOT) + '=.', '-o', str(logger),
@@ -91,7 +103,8 @@ def build(args):
             for source, name in (('hardware-check', 'k2-hardware-check'), ('ethernet-check', 'k2-ethernet-check'),
                                  ('screen-status', 'k2-screen-status')):
                 script = common.safe_target(tree, 'usr/sbin/' + name)
-                script.write_bytes((ROOT / 'tools/kernel-test/runtime/minimal-linux' / source).read_bytes())
+                data = (ROOT / 'tools/kernel-test/runtime/minimal-linux' / source).read_bytes()
+                script.write_bytes(data if source == 'ethernet-check' else bind_kernel_release(data, release))
                 script.chmod(0o755)
             marker = common.safe_target(tree, 'etc/k2-unlocked/peripheral-batch')
             marker.parent.mkdir(parents=True, exist_ok=True)
@@ -99,11 +112,12 @@ def build(args):
             inittab = common.safe_target(tree, 'etc/inittab')
             inittab.write_text(inittab.read_text() + '\n::once:/usr/sbin/k2-hardware-check --boot-display\n')
         trial = common.safe_target(tree, 'usr/sbin/k2-minimal-trial')
-        trial.write_bytes((ROOT / 'tools/kernel-test/runtime/minimal-linux/trial').read_bytes())
+        trial.write_bytes(bind_kernel_release((ROOT / 'tools/kernel-test/runtime/minimal-linux/trial').read_bytes(), release))
         trial.chmod(0o755)
         for source, name in (('network', 'k2-minimal-network'), ('dhcp', 'k2-minimal-dhcp')):
             target = common.safe_target(tree, 'usr/sbin/' + name)
-            target.write_bytes((ROOT / 'tools/kernel-test/runtime/minimal-linux' / source).read_bytes())
+            data = (ROOT / 'tools/kernel-test/runtime/minimal-linux' / source).read_bytes()
+            target.write_bytes(bind_kernel_release(data, release))
             target.chmod(0o755)
         if private_files is not None:
             destination = common.safe_target(tree, 'etc/k2-unlocked/private')
@@ -148,7 +162,7 @@ def build(args):
                   'contains_credentials': private is not None, 'distributable': private is None,
                   'private_profile_sha256': sha(private / 'manifest.json') if private is not None else None,
                   'installable': False, 'hardware_qualified': False, 'compiler': compiler,
-                  'kernel_sha256': sha(args.kernel / 'zImage'), 'modules_sha256': sha(args.kernel / 'modules.tar'),
+                  'module_release': release, 'kernel_sha256': sha(args.kernel / 'zImage'), 'modules_sha256': sha(args.kernel / 'modules.tar'),
                   'base_rootfs_sha256': sha(archive), 'slot_logger_source_sha256': sha(ROOT / 'tools/kernel-test/runtime/diagnostic/slotlog.c'),
                   'trial_source_sha256': sha(ROOT / 'tools/kernel-test/runtime/minimal-linux/trial'),
                   'network_source_sha256': sha(ROOT / 'tools/kernel-test/runtime/minimal-linux/network'),

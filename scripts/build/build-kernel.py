@@ -65,9 +65,13 @@ def build(args):
         raise ValueError('Minimal Linux requires K2 Plus and an external rootfs, without --initramfs')
     peripheral = getattr(args, 'peripheral_drivers', False)
     stock_wait = getattr(args, 'stock_watchdog_wait_probe', False)
-    watchdog_first = getattr(args, 'watchdog_first_restart_probe', False) or minimal
-    if watchdog_first and not minimal and (profile != 'diagnostic' or args.model != 'k2-plus' or not peripheral or stock_wait):
-        raise ValueError('Watchdog-first probe requires the Plus peripheral diagnostic profile without another reset experiment')
+    watchdog_probe = getattr(args, 'watchdog_first_restart_probe', False)
+    watchdog_diagnostic = profile == 'diagnostic' and args.model == 'k2-plus' and peripheral
+    if watchdog_probe and not (minimal or developer_slot or watchdog_diagnostic):
+        raise ValueError('Watchdog-first probe requires a K2 Plus developer or peripheral diagnostic kernel')
+    watchdog_first = minimal or watchdog_probe or (profile == 'standard' and args.model == 'k2-plus')
+    if watchdog_first and stock_wait:
+        raise ValueError('Watchdog-first and stock watchdog wait are separate reset experiments')
     if stock_wait and (profile != 'diagnostic' or args.model != 'k2-plus' or not peripheral):
         raise ValueError('Stock watchdog wait probe requires the Plus peripheral diagnostic profile')
     pwm_controller = getattr(args, 'backlight_pwm_controller', False) or (peripheral and not minimal)
@@ -75,6 +79,16 @@ def build(args):
         raise ValueError('Peripheral diagnostics require a K2 Plus diagnostic or minimal profile')
     if pwm_controller and (profile != 'diagnostic' or args.model != 'k2-plus'):
         raise ValueError('Backlight PWM controller diagnostics require the K2 Plus diagnostic profile')
+    record = None
+    mode = getattr(args, 'build_mode', None)
+    if mode:
+        import build_identity
+        if (args.model != 'k2-plus' or developer_slot or profile not in ('standard', 'minimal-ssh') or
+                (minimal and not peripheral)):
+            raise ValueError('Versioned builds currently cover K2 Plus standard and the minimal peripheral test profile')
+        record = build_identity.identity(ROOT, mode)
+        expected_release = build_identity.kernel_release(VERSION, record, profile)
+        localversion = expected_release[len(VERSION):]
     archive, output = args.source_archive.resolve(), args.output.resolve()
     source = prepare(archive, output, args.reuse)
     spec = importlib.util.spec_from_file_location('support', ROOT / 'scripts/build/apply-kernel-support.py')
@@ -129,6 +143,11 @@ def build(args):
         text += '\n' + ''.join('CONFIG_' + name + '=y\n' for name in enabled)
         text += ''.join('# CONFIG_' + name + ' is not set\n' for name in disabled)
         (obj / '.config').write_text(text)
+    if record:
+        config_path = obj / '.config'
+        text = re.sub(r'^CONFIG_LOCALVERSION=.*$', f'CONFIG_LOCALVERSION="{localversion}"',
+                      config_path.read_text(), flags=re.M)
+        config_path.write_text(text)
     initramfs_hash = None
     private_identity = False
     if profile == 'diagnostic':
@@ -155,6 +174,8 @@ def build(args):
     config = (obj / '.config').read_text()
     if developer_slot and not {f'CONFIG_CMDLINE="{command_line}"', 'CONFIG_CMDLINE_FORCE=y'} <= set(config.splitlines()):
         raise ValueError('The developer kernel must force its external-root arguments')
+    if watchdog_first and 'CONFIG_K2_WATCHDOG_FIRST=y' not in config.splitlines():
+        raise ValueError('The watchdog-first restart setting was not applied')
     for setting in ('CONFIG_K2_BOARD_SUPPORT=y', 'CONFIG_ARM_APPENDED_DTB=y',
                     'CONFIG_EXTRA_FIRMWARE=""', 'CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y',
                     'CONFIG_WATCHDOG_OPEN_TIMEOUT=0', 'CONFIG_MODULES=y' if minimal or profile == 'standard' else '# CONFIG_MODULES is not set'):
@@ -171,7 +192,7 @@ def build(args):
         diagnostic = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(diagnostic)
         if minimal:
-            minimal_profile.check_config(config, diagnostic)
+            minimal_profile.check_config(config, diagnostic, localversion if record else '-k2-unlocked-minimal')
         elif diagnostic.check_config(config.encode()) != pwm_controller:
             raise ValueError('Resolved PWM restriction does not match the requested stage')
         forbidden = ('CPU_FREQ', 'K2_CPUFREQ', 'K2_PANEL',
@@ -184,6 +205,10 @@ def build(args):
         for symbol in ('ARCH_VIRT', 'SERIAL_AMBA_PL011_CONSOLE', 'VIRTIO_NET'):
             if f'CONFIG_{symbol}=y' not in config.splitlines():
                 raise ValueError(f'Diagnostic VM validation requires CONFIG_{symbol}')
+    if record:
+        actual = subprocess.check_output(make + ['-s', 'kernelrelease'], env=env, text=True).strip()
+        if actual != expected_release:
+            raise ValueError('Resolved kernel release differs from the Platform build identity')
     subprocess.run(make + [f'-j{args.jobs}', 'zImage', 'scripts_dtc'] +
                    (['modules'] if minimal or profile == 'standard' else []), env=env, check=True)
     artifacts = output / 'artifacts' / args.model
@@ -249,12 +274,18 @@ def build(args):
         inputs.append(ROOT / 'scripts/validate/minimal-kernel-profile.py')
     if developer_slot:
         inputs.append(boot_spec)
+    if record:
+        if build_identity.identity(ROOT, mode) != record:
+            raise ValueError('Platform build identity changed during compilation')
+        inputs.extend((ROOT / 'VERSION', Path(__file__).with_name('build_identity.py')))
     manifest = {
+        **(record or {}),
         'schema': 1, 'model': args.model, 'profile': profile, 'linux': VERSION,
         'diagnostic_peripherals': peripheral,
         **({'developer_slot': developer_slot} if developer_slot else {}),
         'stock_watchdog_wait_probe': stock_wait,
         'watchdog_first_restart_probe': watchdog_first,
+        'restart_policy': 'watchdog-first' if watchdog_first else 'firmware-first',
         'diagnostic_panel_profile': 'stock-1.1.8.0-gc9503-rgb' if peripheral else None,
         'diagnostic_pwm_stage': 'controller-only' if pwm_controller else 'disabled',
         'source_archive_sha256': ARCHIVE_SHA256,
@@ -274,6 +305,8 @@ def build(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--build-mode', choices=('candidate', 'release'),
+                        help='Use the tracked Platform VERSION for the build identity')
     parser.add_argument('--profile', choices=('standard', 'diagnostic', 'minimal-ssh'), default='standard')
     developer = parser.add_mutually_exclusive_group()
     developer.add_argument('--developer-slot', choices=('A', 'B'), help='Force the developer kernel to the candidate root and init')
@@ -281,7 +314,7 @@ def main():
     parser.add_argument('--stock-watchdog-wait-probe', action='store_true',
                         help='Plus diagnostic-only stock-style reset wait; not a production default')
     parser.add_argument('--watchdog-first-restart-probe', action='store_true',
-                        help='Plus diagnostic-only priority test before firmware restart handlers')
+                        help='K2 Plus developer or peripheral diagnostic test with the watchdog first')
     parser.add_argument('--initramfs', type=Path, help='Userspace newc archive for diagnostic builds')
     parser.add_argument('--peripheral-drivers', action='store_true',
                         help='Plus diagnostic or minimal batch: guarded RGB display, evdev and UVC; no PWM consumers')
