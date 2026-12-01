@@ -214,10 +214,11 @@ class KernelTestSetup(unittest.TestCase):
         with mock.patch.object(self.runner, 'package_manifest', return_value=manifest), \
                 mock.patch.object(self.runner, 'paired_workflow', return_value=engine), \
                 mock.patch.object(sys, 'argv', ['kernel-test', '--start']), \
-                mock.patch('builtins.input', return_value='I ACCEPT THE RISKS'), contextlib.redirect_stdout(io.StringIO()):
+                mock.patch('builtins.input', return_value='I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE'), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(self.runner.main(), 0)
         receipt = json.loads((package / 'state/consent.json').read_text())
         self.assertEqual(receipt['purpose'], engine.PURPOSE)
+        self.assertEqual(receipt['acknowledgment'], 'I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE')
         self.assertEqual(receipt['candidate_sha256'], 'a' * 64)
         self.assertEqual(receipt['rootfs_candidate_sha256'], 'b' * 64)
         self.assertEqual(receipt['warning_sha256'], hashlib.sha256(warning).hexdigest())
@@ -352,7 +353,7 @@ class KernelTestSetup(unittest.TestCase):
                     'mac_address': '02:00:00:00:00:01', 'kernel_build': 'synthetic-build'}
         engine = SimpleNamespace(preflight=mock.Mock(return_value=baseline), start=mock.Mock(return_value=0))
         manifest = {'release': 'v-test', 'recovery_url': 'https://example.invalid/recovery', 'warning_version': 1}
-        with mock.patch('builtins.input', return_value='I ACCEPT THE RISKS'), contextlib.redirect_stdout(io.StringIO()):
+        with mock.patch('builtins.input', return_value='I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE'), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(self.runner.start(manifest, engine), 0)
         receipt = json.loads((package / 'state/consent.json').read_text())
         for key in ['serial_number', 'mac_address', 'kernel_build']:
@@ -372,7 +373,7 @@ class KernelTestSetup(unittest.TestCase):
         engine = SimpleNamespace(preflight=mock.Mock(return_value=baseline), start=mock.Mock(return_value=0))
         manifest = {'release': 'v-test', 'recovery_url': 'https://example.invalid/recovery', 'recovery_wait_seconds': 390}
         output = io.StringIO()
-        with mock.patch('builtins.input', return_value='I ACCEPT THE RISKS'), contextlib.redirect_stdout(output):
+        with mock.patch('builtins.input', return_value='I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE'), contextlib.redirect_stdout(output):
             self.assertEqual(self.runner.start(manifest, engine), 0)
         self.assertIn('6 minutes 30 seconds', output.getvalue())
         self.assertEqual(json.loads((package / 'state/consent.json').read_text())['recovery_wait_seconds'], 390)

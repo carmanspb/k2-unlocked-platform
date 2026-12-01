@@ -51,4 +51,4 @@ Serial number: {serial_number}
 MAC address: {mac_address}
 Kernel: {kernel_build}
 
-To authorize this check on this machine, type I ACCEPT THE RISKS.
+To authorize this check on this machine, type I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE.

@@ -88,7 +88,7 @@ cd /mnt/UDISK/k2-unlocked/kernel-test && ./kernel-test --start
 
 The tool checks the original firmware, printer and test bundle, then displays
 the risks, safeguards and recovery waiting period. To authorize the trial,
-type `I ACCEPT THE RISKS`. After you accept, it announces the backup, staging
+type `I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE`. After you accept, it announces the backup, staging
 and one-time reboot stages. The reboot closes your SSH connection.
 
 Follow the screen prompts if the release includes a touch test. Tap each target
