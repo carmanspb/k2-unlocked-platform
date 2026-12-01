@@ -14,7 +14,27 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCK = ROOT / 'rootfs/profiles/system/alpine.lock.json'
-PYTHON_PROBE = '''import hashlib,io,json,sqlite3,ssl,struct,sys,sysconfig,threading,venv,zipfile
+PYTHON_LOCK = ROOT / 'rootfs/profiles/system/python-inputs.lock.json'
+RUNTIME_PREFIX = 'usr/lib/k2-unlocked'
+# Stable IDs for image updates and distribution permission setup.
+APPLICATION_IDS = {'klipper': 410, 'moonraker': 411, 'touchscreen': 412,
+                   'camera': 413, 'creality-bridge': 414}
+PYTHON_PROBE = '''import ctypes,hashlib,io,json,sqlite3,ssl,struct,sys,sysconfig,threading,venv,zipfile
+from zoneinfo import ZoneInfo
+libraries = ('libgfortran.so.5', 'libjpeg.so.8', 'libopenblas.so.3', 'libsodium.so.26')
+for library in libraries:
+    ctypes.CDLL(library)
+ZoneInfo('America/Detroit')
+import numpy
+from scipy.linalg import norm
+from PIL import Image
+import tornado.web, yaml, zeroconf
+from typing_extensions import TypeIs
+assert norm(numpy.asarray([3.0, 4.0], dtype=numpy.float64)) == 5.0
+image=io.BytesIO()
+Image.new('RGB',(1,1)).save(image,format='JPEG')
+assert Image.open(image).size == (1,1)
+assert yaml.safe_load('enabled: true') == {'enabled': True}
 data=io.BytesIO()
 with zipfile.ZipFile(data,'w',compression=zipfile.ZIP_DEFLATED) as archive:
     item=zipfile.ZipInfo('probe',(1980,1,1,0,0,0))
@@ -33,14 +53,19 @@ assert context.cert_store_stats()['x509_ca']>0
 print(json.dumps({'version':'.'.join(map(str,sys.version_info[:3])),
                   'abi':sysconfig.get_config_var('SOABI'),'pointer_bytes':struct.calcsize('P'),
                   'gil_disabled':sysconfig.get_config_var('Py_GIL_DISABLED'),
-                  'openssl':ssl.OPENSSL_VERSION,'zip_sqlite_threads_tls_checked':True}))
+                  'openssl':ssl.OPENSSL_VERSION,'zip_sqlite_threads_tls_checked':True,
+                  'native_libraries_checked':libraries,'tzdata_checked':True,
+                  'scientific_stack_checked':True,'moonraker_apks_checked':True}))
 '''
 
 
 def source_inputs():
-    paths = [Path(__file__).resolve(), LOCK,
+    paths = [Path(__file__).resolve(), Path(__file__).with_name('runtime_python.py'), LOCK, PYTHON_LOCK,
+             PYTHON_LOCK.with_name('python-build-apks.lock.json'),
              ROOT / 'rootfs/profiles/system/native/state-check.c',
              ROOT / 'services/platform/ssh-prepare', ROOT / 'services/platform/storage-prepare',
+             ROOT / 'services/platform/boot-splash',
+             ROOT / 'rootfs/profiles/system/assets/boot-splash.gif',
              *sorted((ROOT / 'services/openrc').glob('*'))]
     return {path.relative_to(ROOT).as_posix(): digest(path) for path in paths if path.is_file()}
 
@@ -115,11 +140,13 @@ def extract_base(archive, target):
         source.extractall(target, filter=tarfile.tar_filter)
 
 
-def guest_command(proot, qemu, target, cache, argv):
+def guest_command(proot, qemu, target, cache, argv, extra_binds=()):
     # No host network configuration, sysfs, block devices or printer paths are bound.
     return [str(proot), '-0', '-r', str(target), '-q', str(qemu),
             '-b', '/dev/null', '-b', '/dev/urandom', '-b', '/dev/random',
-            '-b', str(cache) + ':/packages', '-w', '/', *argv]
+            '-b', str(cache) + ':/packages',
+            *(part for directory, mount in extra_binds for part in ('-b', str(directory) + ':' + mount)),
+            '-w', '/', *argv]
 
 
 def finish_base_bootstrap(proot, qemu, target, cache, packages, env):
@@ -134,6 +161,36 @@ def finish_base_bootstrap(proot, qemu, target, cache, packages, env):
                    input=script, env=env, check=True, timeout=30)
 
 
+def application_account_entries():
+    return {
+        'passwd': [f'{name}:x:{number}:{number}:{name}:/dev/null:/sbin/nologin'
+                   for name, number in APPLICATION_IDS.items()],
+        'group': [f'{name}:x:{number}:' for name, number in APPLICATION_IDS.items()],
+        'shadow': [f'{name}:!:0:0:99999:7:::' for name in APPLICATION_IDS],
+    }
+
+
+def add_application_accounts(target):
+    databases = {}
+    reserved_ids = {str(number) for number in APPLICATION_IDS.values()}
+    lengths = {'passwd': 7, 'group': 4, 'shadow': 9}
+    for database, additions in application_account_entries().items():
+        path = target / 'etc' / database
+        lines = path.read_text().splitlines()
+        for line in lines:
+            fields = line.split(':')
+            if len(fields) != lengths[database]:
+                raise ValueError('Invalid account database: /etc/' + database)
+            if (fields[0] in APPLICATION_IDS or
+                    (database in ('passwd', 'group') and fields[2] in reserved_ids)):
+                raise ValueError('Packaged account conflicts with reserved application identity: ' + fields[0])
+            if database == 'group' and set(fields[3].split(',')) & APPLICATION_IDS.keys():
+                raise ValueError('Packaged group already grants access to an application account: ' + fields[0])
+        databases[path] = lines + additions
+    for path, lines in databases.items():
+        path.write_text('\n'.join(lines) + '\n')
+
+
 def configure(target, world=None):
     # Standard packaged OpenRC services own startup. Remote access is not enabled
     # until the distribution supplies validated persistent settings and host keys.
@@ -142,8 +199,8 @@ def configure(target, world=None):
         '::wait:/sbin/openrc default\n::shutdown:/sbin/openrc shutdown\n')
     levels = {
         'sysinit': ('devfs', 'dmesg', 'mdev', 'hwdrivers'),
-        'boot': ('modules', 'sysctl', 'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd'),
-        'default': ('k2-storage', 'networking', 'k2-ssh', 'chronyd'),
+        'boot': ('modules', 'sysctl', 'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd', 'k2-boot-splash'),
+        'default': ('k2-storage', 'networking', 'k2-ssh', 'chronyd', 'k2-boot-splash-finish'),
         'shutdown': ('killprocs', 'mount-ro'),
     }
     for source in sorted((ROOT / 'services/openrc').iterdir()):
@@ -156,25 +213,72 @@ def configure(target, world=None):
             if not (target / 'etc/init.d' / service).is_file():
                 raise ValueError('Required packaged OpenRC service missing: ' + service)
             (folder / service).symlink_to('/etc/init.d/' + service)
+    splash = target / 'usr/libexec/k2-unlocked/boot-splash'
+    splash.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / 'services/platform/boot-splash', splash)
+    splash.chmod(0o755)
+    asset = target / 'usr/share/k2-unlocked/boot-splash.gif'
+    asset.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / 'rootfs/profiles/system/assets/boot-splash.gif', asset)
+    (target / 'etc/nginx/http.d/default.conf').unlink(missing_ok=True)
     (target / 'etc/hostname').write_text('k2-unlocked\n')
+    title = (
+        '██   ██ ██████          ██    ██ ███    ██ ██       ██████   ██████ ██   ██ ███████ ██████',
+        '██  ██       ██         ██    ██ ████   ██ ██      ██    ██ ██      ██  ██  ██      ██   ██',
+        '█████    █████          ██    ██ ██ ██  ██ ██      ██    ██ ██      █████   █████   ██   ██',
+        '██  ██  ██              ██    ██ ██  ██ ██ ██      ██    ██ ██      ██  ██  ██      ██   ██',
+        '██   ██ ███████          ██████  ██   ████ ███████  ██████   ██████ ██   ██ ███████ ██████',
+    )
+    width = max(map(len, title))
+    slogan = 'Fully open • Tuned for Efficiency • Community driven'
+    divider = ('─' * (width * 3 // 4)).center(width).rstrip()
+    guides = 'Guides: [link coming soon]'
+    (target / 'etc/motd').write_text(
+        '\n\x1b[1;36m' + '\n'.join(title) + '\x1b[0m\n\n'
+        + ' ' * ((width - len(slogan)) // 2) + '\x1b[1;97m' + slogan + '\x1b[0m\n'
+        + divider + '\n\n',
+        encoding='utf-8',
+    )
+    profile = target / 'etc/profile.d'
+    profile.mkdir(exist_ok=True)
+    (profile / '50-k2-login.sh').write_text(
+        'case $- in\n'
+        '    *i*)\n'
+        "        PS1='\\u@\\h:\\w\\$ '\n"
+        '        (\n'
+        '        alpine="Based on Alpine Linux $(cat /etc/alpine-release)"\n'
+        '        kernel="Linux kernel $(uname -r)"\n'
+        f'        padding=$(({width} - ${{#alpine}} - ${{#kernel}} - 5))\n'
+        '        [ "$padding" -gt 0 ] || padding=0\n'
+        '        printf "%*s%s  •  %s\\n\\n" "$((padding / 2))" "" "$alpine" "$kernel"\n'
+        f'        printf "%s\\n\\n" "{guides.center(width).rstrip()}"\n'
+        '    ) ;;\n'
+        'esac\n',
+        encoding='utf-8',
+    )
     (target / 'etc/fstab').write_text(
         '# Runtime RAM mounts only; distribution activation owns persistent storage.\n'
         'tmpfs /tmp tmpfs rw,nosuid,nodev,mode=1777,size=32m 0 0\n'
         'tmpfs /var/log tmpfs rw,nosuid,nodev,noexec,mode=0755,size=8m 0 0\n')
     (target / 'etc/network/interfaces').write_text('auto lo\niface lo inet loopback\n')
-    (target / 'etc/k2-platform').mkdir(exist_ok=True)
-    (target / 'etc/k2-platform/image-profile').write_text('system\n')
+    for name in ('klipper', 'moonraker', 'touchscreen', 'camera', 'creality-bridge'):
+        (target / RUNTIME_PREFIX / name).mkdir(parents=True)
+    for name in ('fluidd', 'mainsail'):
+        (target / 'usr/share' / name).mkdir(parents=True)
+    (target / 'mnt/UDISK').mkdir(mode=0o755, parents=True, exist_ok=True)
+    (target / 'etc/k2-unlocked').mkdir(exist_ok=True)
+    (target / 'etc/k2-unlocked/image-profile').write_text('system\n')
     (target / 'etc/modprobe.d').mkdir(exist_ok=True)
     (target / 'etc/modprobe.d/k2-radio.conf').write_text(
         '# Activate board firmware, calibration and identity before explicit module load.\n'
         'blacklist brcmfmac\n')
-    (target / 'etc/k2-platform/no-authorized-keys').mkdir(mode=0o555)
+    (target / 'etc/k2-unlocked/no-authorized-keys').mkdir(mode=0o555)
     (target / 'etc/conf.d/networking').write_text(
-        'rc_need="k2-storage"\ncfgfile="/run/k2-platform/interfaces"\n')
+        'rc_need="k2-storage"\ncfgfile="/run/k2-unlocked/interfaces"\n')
     (target / 'etc/conf.d/wpa_supplicant').write_text(
-        'rc_need="k2-storage"\nwpa_supplicant_conf="/run/k2-platform/wpa_supplicant.conf"\n')
+        'rc_need="k2-storage"\nwpa_supplicant_conf="/run/k2-unlocked/wpa_supplicant.conf"\n')
     (target / 'etc/conf.d/chronyd').write_text(
-        'rc_need="k2-storage"\ncfgfile="/run/k2-platform/chrony.conf"\nFAST_STARTUP=yes\n')
+        'rc_need="k2-storage"\ncfgfile="/run/k2-unlocked/chrony.conf"\nFAST_STARTUP=yes\n')
     (target / 'etc/conf.d/syslog').write_text('SYSLOGD_OPTS="-t -s 128 -b 2"\n')
     shadow = target / 'etc/shadow'
     rows = []
@@ -196,6 +300,7 @@ def configure(target, world=None):
             fields[6] = '/sbin/nologin'
         rows.append(':'.join(fields))
     passwd.write_text('\n'.join(rows) + '\n')
+    add_application_accounts(target)
     for name in ('passwd-', 'shadow-', 'group-', 'gshadow-'):
         (target / 'etc' / name).unlink(missing_ok=True)
     # apk's build-time transaction log contains wall-clock timestamps. Runtime
@@ -218,8 +323,8 @@ def install_helpers(target, compiler):
     version = subprocess.check_output([executable, '--version'], text=True, timeout=10).splitlines()[0]
     if '/home/' in version or '/Users/' in version or str(ROOT) in version:
         raise ValueError('Compiler version contains a developer-PC path')
-    destination = target / 'usr/libexec/k2-platform'
-    destination.mkdir(parents=True)
+    destination = target / 'usr/libexec/k2-unlocked'
+    destination.mkdir(parents=True, exist_ok=True)
     source = ROOT / 'rootfs/profiles/system/native/state-check.c'
     helper = destination / 'state-check'
     subprocess.run([executable, '-static', '-O2', '-std=c11', '-Wall', '-Wextra', '-Werror',
@@ -251,13 +356,18 @@ def validate_target(target, expected):
     required = ('sbin/apk', 'sbin/openrc', 'sbin/openrc-run', 'usr/sbin/dropbear', 'usr/bin/python3',
                 'usr/sbin/chronyd', 'sbin/ifup', 'sbin/wpa_supplicant',
                 'sbin/modprobe', 'bin/findmnt', 'usr/bin/nano', 'usr/bin/curl', 'usr/bin/zip',
-                'usr/bin/unzip', 'usr/bin/less', 'usr/bin/wget',
+                'usr/bin/unzip', 'usr/bin/less', 'usr/bin/wget', 'usr/sbin/nginx',
+                'usr/bin/ffmpeg', 'usr/sbin/iwgetid', 'usr/bin/taskset',
                 'etc/ssl/certs/ca-certificates.crt')
     for name in required:
         path = target / name
         if not (path.is_file() or path.is_symlink()):
             raise ValueError('Required packaged runtime file missing: ' + name)
-    if (target / 'usr/libexec/k2-platform/storage-activate').exists():
+    if os.path.lexists(target / 'etc/nginx/http.d/default.conf'):
+        raise ValueError('Packaged nginx default server is present')
+    if any(os.path.lexists(level / 'nginx') for level in (target / 'etc/runlevels').iterdir()):
+        raise ValueError('Generic system has an enabled web server')
+    if (target / 'usr/libexec/k2-unlocked/storage-activate').exists():
         raise ValueError('Distribution storage activation is not a generic platform input')
     forbidden = ('k2-minimal', 'k2-diagnostic', 'k2-slotlog', 'kernel-test')
     for path in target.rglob('*'):
@@ -277,6 +387,12 @@ def validate_target(target, expected):
         raise ValueError('Only root may have an interactive account')
     if not any(user[0] == 'klogd' and user[2] != '0' and user[6] == '/sbin/nologin' for user in users):
         raise ValueError('Packaged kernel logger lacks its non-login service account')
+    for database, expected_entries in application_account_entries().items():
+        lines = (target / 'etc' / database).read_text().splitlines()
+        installed = [line for line in lines if line.partition(':')[0] in APPLICATION_IDS]
+        if sorted(installed) != sorted(expected_entries):
+            raise ValueError('Application service account contract differs in /etc/' + database)
+
 
 
 def package_ownership(target):
@@ -305,12 +421,32 @@ def package_ownership(target):
     return owners
 
 
-def export_tar(target, destination):
+def development_headers(target):
+    paths = (target / 'usr/include', target / 'usr/lib')
+    return sorted(path.relative_to(target).as_posix() for directory in paths
+                  for path in directory.rglob('*')
+                  if path.is_file() and path.suffix in {'.h', '.hpp', '.pxd'})
+
+
+def venv_build_files(target):
+    prefix = target / RUNTIME_PREFIX / 'venvs'
+    suffixes = {'.a', '.asm', '.c', '.cpp', '.obj', '.pyc'}
+    return sorted(path.relative_to(target).as_posix() for path in prefix.rglob('*')
+                  if path.is_file() and (path.suffix in suffixes or path.name == 'cffi-gen-src'))
+
+
+def export_tar(target, destination, omit=()):
     # Preserve packaged target IDs, never the build host's ownership. PRoot's
     # fake-root view cannot be used to stat target IDs from the host filesystem.
     owners = package_ownership(target)
+    omitted = set(omit)
+
     def normalized(info):
+        if info.name in omitted:
+            return None
         info.uid, info.gid = owners.get(info.name, (0, 0))
+        if not info.issym() and (info.name == RUNTIME_PREFIX or info.name.startswith(RUNTIME_PREFIX + '/')):
+            info.mode &= ~0o022
         info.uname = info.gname = ''
         info.mtime = 0
         info.pax_headers = {}
@@ -340,7 +476,8 @@ def build(args):
     expected_packages = installed_packages(target)
     base_world = set((target / 'etc/apk/world').read_text().splitlines())
     expected_packages.update({item['name']: item['version'] for item in lock['packages']})
-    env = dict(os.environ, PROOT_NO_SECCOMP='1', LC_ALL='C', TZ='UTC', SOURCE_DATE_EPOCH='0')
+    env = dict(os.environ, PROOT_NO_SECCOMP='1', LC_ALL='C', TZ='UTC', SOURCE_DATE_EPOCH='0',
+               OPENBLAS_NUM_THREADS='1')
     # Use only locked local package files; package signatures are verified against
     # the keys in the checksum-verified official minirootfs. Run actual ARM package
     # scripts/triggers so accounts, links and certificates match installed packages.
@@ -356,18 +493,50 @@ def build(args):
         guest_command(proot, qemu, target, cache, ['/usr/bin/python3', '-B', '-c', PYTHON_PROBE]),
         env=env, text=True, timeout=60))
     check_python_runtime(runtime, lock)
+    runtime_dependencies = None
+    if args.wheelhouse is not None:
+        import runtime_python
+
+        def runtime_command(staging, argv):
+            return guest_command(proot, qemu, target, cache, argv,
+                                 extra_binds=((staging, '/python-install'),))
+
+        runtime_dependencies = runtime_python.install(
+            PYTHON_LOCK, args.wheelhouse.resolve(), output / 'python-install',
+            runtime_command, env, digest)
+    subprocess.run(guest_command(proot, qemu, target, cache, ['/usr/sbin/nginx', '-v']),
+                   env=env, check=True, timeout=30)
+    subprocess.run(guest_command(proot, qemu, target, cache, [
+        '/bin/sh', '-ec', 'test -x /usr/bin/taskset; exec /usr/bin/taskset --version']),
+        env=env, check=True, timeout=30)
+    ffmpeg = ['/usr/bin/ffmpeg', '-hide_banner']
+    decoders = subprocess.check_output(guest_command(proot, qemu, target, cache, [*ffmpeg, '-decoders']),
+                                       env=env, text=True, timeout=60)
+    if not re.search(r'^\s*V\S*\s+h264\s', decoders, re.MULTILINE):
+        raise ValueError('FFmpeg lacks the camera snapshot H.264 decoder')
+    jpeg = subprocess.check_output(guest_command(proot, qemu, target, cache, [
+        *ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'color=s=16x16',
+        '-frames:v', '1', '-threads', '1', '-c:v', 'mjpeg', '-f', 'image2pipe', '-']),
+        env=env, timeout=60)
+    if not (jpeg.startswith(b'\xff\xd8') and jpeg.endswith(b'\xff\xd9')):
+        raise ValueError('FFmpeg did not produce a JPEG snapshot')
     if source_inputs() != inputs:
         raise ValueError('Platform sources changed during the build')
     artifacts = output / 'artifacts'
     artifacts.mkdir()
     archive = artifacts / 'rootfs.tar'
-    export_tar(target, archive)
+    # Preserve headers in the build tree for the disposable wheel builder only.
+    removed_headers = development_headers(target)
+    removed_build_files = venv_build_files(target)
+    export_tar(target, archive, omit=removed_headers + removed_build_files)
     manifest = dict(schema=1, profile='k2-base-system', build_profile='system',
                     distribution='alpine', distribution_version=lock['version'], arch=lock['arch'],
                     package_lock_sha256=digest(args.lock), installable=False, hardware_qualified=False,
                     inputs=inputs,
                     compiler=compiler,
-                    python=runtime,
+                    python=runtime, component_python=runtime_dependencies,
+                    removed_development_headers=removed_headers,
+                    removed_venv_build_files=removed_build_files,
                     packages=expected_packages,
                     contains_credentials=False, contains_printer_identity=False,
                     artifacts={'rootfs.tar': {'sha256': digest(archive), 'bytes': archive.stat().st_size}},
@@ -384,6 +553,8 @@ def main():
     parser.add_argument('--proot', type=Path, required=True)
     parser.add_argument('--qemu', type=Path, required=True)
     parser.add_argument('--cc', default='arm-linux-musleabihf-gcc', help='ARM musl cross compiler for the storage checker')
+    parser.add_argument('--wheelhouse', type=Path,
+                        help='Install component dependency environments from a local ARM wheelhouse')
     parser.add_argument('--fetch', action='store_true', help='Download missing checksum-pinned inputs')
     args = parser.parse_args()
     try:

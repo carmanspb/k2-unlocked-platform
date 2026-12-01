@@ -4,30 +4,46 @@ Use this guide when selecting Python packages, building native extensions or upg
 the target interpreter. The build host, the stock-firmware installer and the normal
 Unlocked system are three different Python environments.
 
-The normal system uses the GIL-enabled CPython package pinned in
-`rootfs/profiles/system/alpine.lock.json`. A maintained Python line from the selected
-Alpine stable feed keeps the interpreter and system libraries on one package base.
-Mixing edge packages into that base creates a different runtime that needs its own
-dependency and compatibility work.
+The base uses GIL-enabled CPython from the pinned Alpine stable package set.
 
-The base manifest records the Python version, native ABI and pointer width. Its ARM
-probe checks ZIP compression, SQLite, threads and default TLS certificate validation.
-Application-level behaviour is checked separately below.
+The base manifest records the Python version, native ABI and pointer width.
+The ARM build probe checks ZIP compression, SQLite, threads, default TLS
+certificate validation, timezone data and loading of the locked native libraries.
+Component qualification also requires testing the actual application artifacts.
 
 ## Application build contract
 
-Main K2 Unlocked selects the component releases to compose. Their dependency manifests
-describe what Platform needs to preinstall in the runtime environments. Native wheels
-and Klipper helpers are built for the target CPython ABI, ARMv7 and musl, then tested
-before image assembly. Compilers and pip are build-time tools; application startup on
-the printer should not need either of them.
+Component repositories declare their dependencies. Platform builds the isolated
+Python environments and installs their dependency closure. Main K2 Unlocked
+selects application releases, supplies configuration and enables the applicable
+services during assembly. Printer profiles and macros belong in the configuration
+repository.
 
-| Component | Required qualification |
+The application contract uses separate environments under
+`/usr/lib/k2-unlocked/venvs/klipper` and `/usr/lib/k2-unlocked/venvs/moonraker`.
+Both environments use the APK-provided modules and install their own locked
+wheel versions locally. Cartographer runs inside Klipper's environment. The
+touchscreen backend uses `/usr/bin/python3`.
+
+Native wheels and compiled Klipper helpers must match CPython, ARMv7 and musl.
+Prepare both before image assembly. The build environment holds pip and the
+development toolchain. The printer runs prebuilt artifacts.
+
+Platform owns OpenRC service definitions, operating-system permissions and any
+restricted helper for service status and permitted start, stop and restart
+actions. Moonraker owns the backend that invokes that helper and reports results
+through its API. For disposable prerequisite checks, set `[machine]` to
+`provider: none` and leave application service control disabled.
+
+| Component | Runtime contract |
 | --- | --- |
 | Klipper | greenlet/CFFI and native helper loading; macro/Jinja behavior; selected webhooks serializer. |
 | Moonraker | Its declared Python/dependency range, native extensions and selected service provider. |
-| Cartographer | Plugin integration and selected NumPy/SciPy features. |
-| Touchscreen | Backend imports, policy tests and API behavior. Its C display binary is a separate artifact. |
+| Cartographer | Matching private plugin wheel, NumPy, typing extensions and selected SciPy features. Qualify native CDC ACM for the Alpine image. |
+| Touchscreen | Standard-library Python, timezone data, framebuffer and input devices. |
+| Camera | V4L2 device support, the selected crypto backend and FFmpeg for JPEG snapshots. |
+| Creality Bridge | CA certificates for outbound TLS. The ARMv7 Go build has CGO disabled. |
+| Fluidd and Mainsail | nginx for static assets and HTTP and WebSocket proxying. Node and package managers stay on the build host. |
 
 Use each component's pinned dependencies and tests. A declared minimum Python version, a
 successful dependency resolution or the presence of a wheel alone does not prove

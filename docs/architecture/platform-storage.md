@@ -1,59 +1,60 @@
 # Platform storage handoff
 
-The storage handoff connects a replaceable system image to the printer's persistent
-settings. Platform services consume validated runtime mounts; the main distribution
-chooses their backing directories and handles migrations, rollback and activation.
+The selected firmware root contains Linux, the application binaries and the
+prebuilt dependencies. K2 Unlocked reserves application directories under
+`/usr/lib/k2-unlocked/` and web roots at `/usr/share/fluidd` and
+`/usr/share/mainsail`. The base supplies its venvs, platform services,
+`/etc/k2-unlocked/` metadata and `/usr/libexec/k2-unlocked/` helpers.
+Distribution assembly adds application files, service definitions and web
+routing. Root administers the system, including privileged setup. SSH provides
+remote access to root. Application services use the [service account contract](../development/platform-services.md#application-accounts-and-permissions),
+including resource-specific groups and Platform's restricted OpenRC interface.
 
-This reference describes the implemented runtime interface. Its `config`, `state` and
-`secrets` roles do not require the same names in the permanent user-visible directory
-layout. They are separate mounts so that startup can check each source and its
-permissions before networking and SSH start.
+## Shared partition
 
-All paths below are printer filesystem paths.
+Distribution activation selects the approved writable ext4 UDISK and owns
+migration and rollback. Its K2 Unlocked tree is `/mnt/UDISK/.k2-unlocked/`.
+The existing Creality tree and all other user files stay in place.
 
-## Runtime interface
-
-The activation hook exposes the selected persistent directories at these mounts:
-
-| Runtime mount | Contents |
+| Path under `.k2-unlocked/` | Contents |
 | --- | --- |
-| `/run/k2-platform/storage/config` | `hostname`: one lowercase DNS label followed by a newline. |
-| `/run/k2-platform/storage/state` | `schema`: `1` followed by a newline. |
-| `/run/k2-platform/storage/secrets` | `root-password.sha512`: one salted SHA-512 crypt hash followed by a newline. |
+| `system/platform/` | Hostname, layout schema, network configuration, web selection and a mode-`0700` private directory for authentication files. |
+| `system/root-home/` | The persistent home bound at `/root`. Its shortcuts point to `system`, `printer_data` and the two shared media directories. |
+| `system/camera/`, `system/creality-bridge/` | Component settings supplied during distribution assembly. |
+| `printer_data/` | K2 Unlocked configuration and database. `gcodes` and `timelapse` link to the existing Creality directories under `/mnt/UDISK/printer_data/`. `logs` and `comms` link to `/var/log/k2-unlocked` and `/run/k2-unlocked`. |
 
-The checker accepts root-owned handoff directories with mode `0700` and root-owned
-regular input files with mode `0600` and one hard link. It rejects symlinks. Each
-location has one visible mount entry, backed by a writable ext4 mount and superblock. A
-RAM-backed or overlay mount therefore cannot stand in for persistent storage at this
-interface.
+Shared media links are created inside the private tree and root home. Their
+destinations remain in the existing Creality tree. Activation is responsible
+for checking those destinations before applications can use them.
 
-`/usr/libexec/k2-platform/state-check` validates that interface without mounting
-filesystems or writing persistent data. It runs only as root in a system-profile image.
-Success prints `platform-storage-checked`; failure returns nonzero with no settings or
-secret values in the error message.
+## Runtime mounts
 
-## Activation responsibilities
+The distribution supplies the root-owned `0755` hook
+`/usr/libexec/k2-unlocked/storage-activate` and bind-mounts the selected
+directories into `/run/k2-unlocked/storage/`.
 
-The checker cannot establish that a mount came from the intended permanent namespace,
-belongs to this printer or contains a rollback-compatible snapshot. The distribution
-must validate those properties before exposing the handoff. It must also preserve
-factory identity, calibration, Creality account data, stock overlay boundaries and the
-confirmed firmware/state pair.
+| Mount | Backing path relative to the UDISK root |
+| --- | --- |
+| `platform` | `/.k2-unlocked/system/platform` |
+| `root-home` | `/.k2-unlocked/system/root-home` |
+| `private` | `/.k2-unlocked/system/platform/private` |
 
-A successful check establishes that services can read the handoff. It does not verify an
-installer, promote a boot slot or migrate data. Those operations belong to the
-distribution's storage and recovery transaction. Generic platform images omit the
-activation hook because they have no selected printer storage.
+`state-check` requires one visible writable ext4 mount per path with the
+expected mount root. The handoff and mount roots must be root-owned real
+directories with mode `0700`. The checker requires a DNS label in
+`platform/hostname`, `2` in `platform/schema`, and a salted SHA-512 crypt
+hash in `private/root-password.sha512`. Each file ends in a newline and must
+be a root-owned regular file with mode `0600` and one hard link.
 
-In a distribution image, `/usr/libexec/k2-platform/storage-activate` is the activation
-entry point. The OpenRC `k2-storage` service invokes it after local mount setup, then
-requires its success and validates the handoff before dependent network and SSH services
-start. The selected mounts must remain stable while any consumer is active. See the
-[service guide](../development/platform-services.md) for lifecycle bounds.
+The checker verifies the handoff read-only. Distribution activation remains
+responsible for selecting and verifying the physical backing partition,
+its identity, and compatible state. It must keep the mount roots stable
+while services are active. SSH binds the selected home mount at `/root`
+and keeps temporary authentication files under `/run/k2-unlocked/ssh/`.
 
-Build-host seeds are described in the [base-system
-guide](../development/base-system.md). They are private input trees, not active printer
-storage. Their local file ownership must not be mistaken for the root ownership required
-by this runtime interface. SSH host keys belong to the selected per-printer secrets
-directory and must survive ordinary image replacement; they never belong in generic
-rootfs artifacts.
+The generic base leaves activation to distribution assembly. The previous
+non-hidden development layout uses a different schema. Prepare a fresh seed or
+explicitly migrate compatible settings into the new tree during assembly.
+Retain the old tree for rollback with its matching image. See the
+[base build guide](../development/base-system.md) and
+[service guide](../development/platform-services.md).

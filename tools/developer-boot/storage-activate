@@ -1,0 +1,118 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+
+# The current developer boot route is qualified only for A confirmed and B running.
+partition_matches() {
+    [ -b "/dev/mmcblk0p$1" ] &&
+        [ "$(cat "/sys/class/block/mmcblk0p$1/start")" = "$2" ] &&
+        [ "$(cat "/sys/class/block/mmcblk0p$1/size")" = "$3" ]
+}
+partition_matches 7 774144 614400
+partition_matches 4 94208 32768
+partition_matches 6 159744 614400
+active=$(cat /sys/class/block/mmcblk0p7/dev)
+boot_a=$(cat /sys/class/block/mmcblk0p4/dev)
+root_a=$(cat /sys/class/block/mmcblk0p6/dev)
+awk -v active="$active" -v boot_a="$boot_a" -v root_a="$root_a" '
+    $3 == boot_a || $3 == root_a {protected_mounted=1}
+    $5 == "/" && $3 == active {candidate_root++}
+    END {exit !(candidate_root==1 && !protected_mounted)}
+' /proc/self/mountinfo
+for original in /dev/mmcblk0p4 /dev/mmcblk0p6; do
+    blockdev --setro "$original"
+    [ "$(blockdev --getro "$original")" = 1 ] || exit 1
+done
+
+# Geometry of the qualified reference K2 Plus UDISK partition, in sectors.
+device=/dev/mmcblk0p14
+partition=/sys/class/block/mmcblk0p14
+udisk=/mnt/UDISK
+[ -b "$device" ] && [ "$(cat "$partition/start")" = 2209792 ] &&
+    [ "$(cat "$partition/size")" = 58861535 ] || exit 1
+[ -d "$udisk" ] && [ ! -L "$udisk" ] || exit 1
+if ! mountpoint -q "$udisk"; then
+    mount -t ext4 -o nodev,nosuid,noexec "$device" "$udisk"
+fi
+awk -v dev="$(cat "$partition/dev")" '
+    $5=="/mnt/UDISK" {
+        count++
+        if ($3==dev && $4=="/" && $6 ~ /^rw(,|$)/ &&
+            ("," $6 ",") ~ /,nodev,/ && ("," $6 ",") ~ /,nosuid,/ &&
+            ("," $6 ",") ~ /,noexec,/)
+            for (i=7;i<NF;i++) if ($i=="-" && $(i+1)=="ext4") good++
+    }
+    END {exit !(count==1 && good==1)}
+' /proc/self/mountinfo
+
+private_dir() {
+    [ ! -L "$1" ] || return 1
+    if [ ! -e "$1" ]; then mkdir -m 0700 "$1"; fi
+    [ -d "$1" ] && [ "$(stat -c '%u:%a' "$1")" = 0:700 ]
+}
+link_to() {
+    if [ ! -e "$2" ] && [ ! -L "$2" ]; then ln -s "$1" "$2"; fi
+    [ -L "$2" ] && [ "$(readlink "$2")" = "$1" ]
+}
+backing=$udisk/.k2-unlocked
+platform=$backing/system/platform
+home=$backing/system/root-home
+data=$backing/printer_data
+# Reserve the persistent data layout without installing component settings.
+for dir in "$backing" "$backing/system" "$platform" "$platform/private" "$platform/network" \
+           "$home" "$data" "$data/config" "$data/config/native-screen-cache" \
+           "$data/config/macros" "$data/config/cartographer" "$data/database" \
+           "$backing/system/camera" "$backing/system/creality-bridge" \
+           "$backing/system/creality-bridge/private"; do
+    private_dir "$dir"
+done
+for media in gcodes timelapse; do
+    shared=$udisk/printer_data/$media
+    [ ! -L "$udisk/printer_data" ] && [ ! -L "$shared" ] && [ -d "$shared" ] || exit 1
+    link_to "$shared" "$data/$media"
+    link_to "$shared" "$home/$media"
+done
+link_to "$backing/system" "$home/system"
+link_to "$data" "$home/printer_data"
+link_to /run/k2-unlocked "$data/comms"
+link_to /var/log/k2-unlocked "$data/logs"
+
+seed() {
+    if [ ! -e "$2" ] && [ ! -L "$2" ]; then
+        pending=$(mktemp "$2.XXXXXX")
+        trap 'rm -f -- "$pending"' EXIT
+        cat "$1" >"$pending"
+        ln -T "$pending" "$2"
+        rm -- "$pending"
+        trap - EXIT
+    fi
+    [ -f "$2" ] && [ ! -L "$2" ] && [ "$(stat -c '%u:%a:%h' "$2")" = 0:600:1 ]
+}
+seed /etc/k2-unlocked/developer/schema "$platform/schema"
+seed /etc/k2-unlocked/developer/default-root.sha512 "$platform/private/root-password.sha512"
+
+wifi=$platform/wifi
+/usr/libexec/k2-unlocked/wifi-activate "$wifi"
+
+# Use the confirmed radio identity. Migrate the former generated hostname only.
+mac=$(cat "$wifi/expected_mac")
+suffix=$(printf '%s' "$mac" | cut -d: -f5,6 | tr -d : | tr 'a-f' 'A-F')
+name=$platform/hostname
+if [ -e "$name" ] || [ -L "$name" ]; then
+    [ -f "$name" ] && [ ! -L "$name" ] && [ "$(stat -c '%u:%a:%h' "$name")" = 0:600:1 ]
+fi
+if [ ! -e "$name" ] || [ "$(cat "$name")" = k2-developer ]; then
+    pending=$(mktemp "$name.XXXXXX")
+    trap 'rm -f -- "$pending"' EXIT
+    printf 'K2Plus-%s\n' "$suffix" >"$pending"
+    mv -T -- "$pending" "$name"
+    trap - EXIT
+fi
+
+runtime=/run/k2-unlocked/storage
+mount --bind "$platform" "$runtime/platform"
+mount --bind "$wifi" "$runtime/platform/network"
+mount --bind "$home" "$runtime/root-home"
+mount --bind "$platform/private" "$runtime/private"

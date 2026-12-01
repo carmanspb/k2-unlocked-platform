@@ -11,7 +11,7 @@ depend() {
 
 start() {
     ebegin "Preparing platform settings"
-    /usr/libexec/k2-platform/storage-prepare >/dev/null 2>&1
+    /usr/libexec/k2-unlocked/storage-prepare >/dev/null 2>&1
     eend $? "Platform settings unavailable; remote access remains disabled"
 }
 

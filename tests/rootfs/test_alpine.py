@@ -21,7 +21,11 @@ class AlpineBuild(unittest.TestCase):
         names = {item['name'] for item in lock['packages']}
         self.assertTrue({'apk-tools', 'openrc', 'dropbear', 'dropbear-openrc',
                          'ifupdown-ng', 'wpa_supplicant', 'chrony', 'nano',
-                         'zip', 'unzip', 'ca-certificates', 'python3'} <= names)
+                         'zip', 'unzip', 'ca-certificates', 'python3', 'nginx', 'nginx-openrc',
+                         'libsodium', 'tzdata', 'libjpeg-turbo', 'openblas', 'libgfortran',
+                         'py3-numpy', 'py3-scipy', 'py3-typing-extensions', 'py3-pillow',
+                         'py3-tornado', 'py3-yaml', 'py3-zeroconf', 'ffmpeg', 'wireless-tools', 'util-linux-misc'} <= names)
+        self.assertIn('util-linux-misc', lock['requested'])
         self.assertFalse({'sudo', 'busybox-suid', 'klipper', 'moonraker', 'systemd'} & names)
 
     def test_python_runtime_must_match_locked_version_architecture_and_normal_gil(self):
@@ -95,7 +99,7 @@ class AlpineBuild(unittest.TestCase):
     def test_configuration_keeps_service_accounts_but_disables_interactive_login(self):
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary)
-            for folder in ('etc/init.d', 'etc/network', 'etc/apk', 'etc/conf.d', 'var/log'):
+            for folder in ('etc/init.d', 'etc/network', 'etc/apk', 'etc/conf.d', 'etc/nginx/http.d', 'var/log'):
                 (target / folder).mkdir(parents=True)
             services = ('devfs', 'dmesg', 'mdev', 'hwdrivers', 'modules', 'sysctl',
                         'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd', 'networking',
@@ -103,16 +107,53 @@ class AlpineBuild(unittest.TestCase):
             for name in services:
                 (target / 'etc/init.d' / name).write_text('packaged service\n')
             (target / 'etc/passwd').write_text('root:x:0:0:root:/root:/bin/sh\nchrony:x:100:101:NTP:/dev/null:/bin/sh\n')
+            (target / 'etc/group').write_text('root:x:0:root\nchrony:x:101:chrony\n')
             (target / 'etc/shadow').write_text('root::20000:0:99999:7:::\nchrony:*:20000:0:99999:7:::\n')
             (target / 'var/log/apk.log').write_text('build timestamp\n')
+            default_site = target / 'etc/nginx/http.d/default.conf'
+            default_site.write_text('server { listen 80 default_server; }\n')
             build.configure(target, {'openrc', 'dropbear'})
+            self.assertFalse(default_site.exists())
             self.assertIn('chrony:x:100:101:NTP:/dev/null:/sbin/nologin', (target / 'etc/passwd').read_text())
             self.assertIn('root:x:0:0:root:/root:/bin/sh', (target / 'etc/passwd').read_text())
+            for name, number in {'klipper': 410, 'moonraker': 411, 'touchscreen': 412,
+                                 'camera': 413, 'creality-bridge': 414}.items():
+                self.assertIn(f'{name}:x:{number}:{number}:{name}:/dev/null:/sbin/nologin',
+                              (target / 'etc/passwd').read_text().splitlines())
+                self.assertIn(f'{name}:x:{number}:', (target / 'etc/group').read_text().splitlines())
+                self.assertIn(f'{name}:!:0:0:99999:7:::', (target / 'etc/shadow').read_text().splitlines())
             self.assertTrue(all(row.split(':')[1] == '!' for row in (target / 'etc/shadow').read_text().splitlines()))
             self.assertNotIn('getty', (target / 'etc/inittab').read_text())
+            banner = (target / 'etc/motd').read_text()
+            self.assertIn('\x1b[1;36m██', banner)
+            self.assertIn('\x1b[1;97mFully open • Tuned for Efficiency • Community driven\x1b[0m', banner)
+            lines = banner.splitlines()
+            title_width = max(len(line.removeprefix('\x1b[1;36m').removesuffix('\x1b[0m'))
+                              for line in lines[1:6])
+            divider = lines[8]
+            self.assertEqual(divider.strip(), '─' * (title_width * 3 // 4))
+            self.assertLessEqual(abs((len(divider) - len(divider.lstrip())) - (title_width - len(divider))), 1)
+            self.assertNotIn('CFS', banner)
+            self.assertNotIn('K2 Plus', banner)
+            self.assertNotIn('setup-alpine', banner)
+            footer = (target / 'etc/profile.d/50-k2-login.sh').read_text()
+            self.assertIn("PS1='\\u@\\h:\\w\\$ '", footer)
+            self.assertIn('Based on Alpine Linux $(cat /etc/alpine-release)', footer)
+            self.assertIn('Linux kernel $(uname -r)', footer)
+            self.assertLess(footer.index('Linux kernel'), footer.index('Guides: [link coming soon]'))
             self.assertFalse((target / 'etc/runlevels/default/dropbear').is_symlink())
             self.assertTrue((target / 'etc/runlevels/default/k2-ssh').is_symlink())
+            self.assertTrue((target / 'etc/runlevels/boot/k2-boot-splash').is_symlink())
+            self.assertTrue((target / 'etc/runlevels/default/k2-boot-splash-finish').is_symlink())
+            self.assertEqual((target / 'usr/libexec/k2-unlocked/boot-splash').stat().st_mode & 0o777, 0o755)
+            self.assertTrue((target / 'usr/share/k2-unlocked/boot-splash.gif').read_bytes().startswith(b'GIF89a'))
             self.assertTrue((target / 'etc/runlevels/sysinit/mdev').is_symlink())
+            self.assertEqual((target / 'etc/k2-unlocked/image-profile').read_text(), 'system\n')
+            for folder in ('usr/lib/k2-unlocked/klipper', 'usr/lib/k2-unlocked/moonraker',
+                           'usr/lib/k2-unlocked/touchscreen', 'usr/lib/k2-unlocked/camera',
+                           'usr/lib/k2-unlocked/creality-bridge', 'usr/share/fluidd', 'usr/share/mainsail'):
+                self.assertEqual(list((target / folder).iterdir()), [])
+            self.assertEqual(list((target / 'mnt/UDISK').iterdir()), [])
             self.assertEqual((target / 'etc/apk/world').read_text(), 'dropbear\nopenrc\n')
             self.assertFalse((target / 'var/log/apk.log').exists())
             mounts = [line.split() for line in (target / 'etc/fstab').read_text().splitlines() if not line.startswith('#')]
@@ -139,6 +180,27 @@ class AlpineBuild(unittest.TestCase):
                 for item in archive:
                     self.assertEqual((item.uid, item.gid, item.mtime, item.uname, item.gname), (0, 0, 0, '', ''))
                 self.assertEqual(archive.getmember('link').linkname, '/file')
+
+    def test_export_omits_build_inputs_and_normalizes_venv_permissions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / 'target'
+            database = target / 'lib/apk/db/installed'
+            database.parent.mkdir(parents=True)
+            database.touch()
+            venv = target / 'usr/lib/k2-unlocked/venvs/klipper'
+            venv.mkdir(parents=True)
+            config = venv / 'pyvenv.cfg'
+            config.write_text('include-system-site-packages = true\n')
+            config.chmod(0o664)
+            for name in ('ffi.h', 'compile.c', 'cache.pyc'):
+                (venv / name).touch()
+            archive = root / 'rootfs.tar'
+            build.export_tar(target, archive, omit=build.development_headers(target) + build.venv_build_files(target))
+            with tarfile.open(archive) as tar:
+                entry = tar.getmember(config.relative_to(target).as_posix())
+                self.assertEqual((entry.uid, entry.gid, entry.mode), (0, 0, 0o644))
+                self.assertFalse(any(path.endswith(('ffi.h', 'compile.c', 'cache.pyc')) for path in tar.getnames()))
 
     def test_export_preserves_packaged_service_ownership_without_host_ids(self):
         with tempfile.TemporaryDirectory() as temporary:

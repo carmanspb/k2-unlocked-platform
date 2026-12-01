@@ -40,7 +40,7 @@ class RootfsBuild(unittest.TestCase):
                         archive.addfile(item, io.BytesIO(data))
             export(files)
             build.check_profile_export(path, 'kernel-test')
-            for extra in ('etc/k2-platform/image-profile', 'usr/sbin/k2-platform-init',
+            for extra in ('etc/k2-platform/image-profile', 'etc/k2-unlocked/image-profile', 'usr/sbin/k2-platform-init',
                           'etc/dropbear/dropbear_ed25519_host_key', 'etc/private/root-password.sha512',
                           'etc/private/eth0.mac', 'root/.ssh/authorized_keys'):
                 export(dict(files, **{extra: b'forbidden'}))

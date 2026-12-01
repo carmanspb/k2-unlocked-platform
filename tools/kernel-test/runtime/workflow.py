@@ -155,7 +155,7 @@ def check_stock_panel(profile, read=None):
                 'Stock display wiring mismatch: lcd_gpio_' + str(index))
 
 
-def qualified_stock(package, current, allow_inactive_changes=False):
+def qualified_stock(package, current, allow_inactive_changes=False, *, request_flag='0x0'):
     qualification = read_json(package / 'qualification.json')
     require(qualification.get('schema') == 1 and qualification.get('normal_slot') == 'A',
             'Only the qualified A-default K2 Plus development configuration is supported')
@@ -173,7 +173,7 @@ def qualified_stock(package, current, allow_inactive_changes=False):
     require(current['boot_settings']['boot_partition'] == 'bootA' and
             current['boot_settings']['root_partition'] == 'rootfsA' and current['root'] == '/dev/mmcblk0p6',
             'The active/default slot is not the qualified original A')
-    require(FLAG.read_text().strip() == '0x0', 'A one-shot request is already armed')
+    require(FLAG.read_text().strip() == request_flag, 'Unexpected stock one-shot request state')
     require(current['network'].get('wlan0', {}).get('address') == qualification['stock_mac'],
             'Wireless identity does not match the private development bundle')
     # Hash the stock flattened tree, not arbitrary sysfs hardware-control attributes.
