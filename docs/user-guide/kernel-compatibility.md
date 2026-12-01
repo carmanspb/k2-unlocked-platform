@@ -50,8 +50,15 @@ setup files stay outside the issue archive.
 
 Connect to your printer over SSH. If you need help, follow the
 [Creality K2 SSH connection guide](https://bbraeu.github.io/Creality-Helper-Script-Wiki-K2/firmwares/ssh-connection/).
-Run the following **on the printer**, replacing `<RELEASE_TAG>` with the exact
-tag supplied by the test release:
+Run this command **on the printer** to install the newest published kernel-test bundle.
+
+```sh
+python3 -c 'import urllib.request; exec(compile(urllib.request.urlopen("https://raw.githubusercontent.com/carmanspb/k2-unlocked-platform/bootstrap/base/tools/kernel-test/installer/install.py",timeout=60).read(131072),"kernel-test-install.py","exec"))'
+```
+
+Automatic selection includes published alpha and beta releases. The installer
+chooses an exact tag and requires a boot workflow in its verified bundle.
+To test a specific release, use the pinned command instead:
 
 ```sh
 RELEASE='<RELEASE_TAG>'
@@ -66,8 +73,8 @@ the final report confirms restoration.
 > [!NOTE]
 > This describes the complete release experience. It requires a published bundle
 > qualified for your printer and firmware. A setup-only bundle does not contain
-> a bootable test image and cannot start a trial. Use the release instructions
-> to select the bundle; do not bypass an unsupported-printer warning.
+> a bootable test image and cannot start a trial. The start command checks eligibility for your printer. Do not bypass an
+> unsupported-printer warning.
 
 ## Start the test
 

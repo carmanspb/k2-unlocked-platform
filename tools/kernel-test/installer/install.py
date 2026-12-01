@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install a named kernel-test release bundle using stock Python's standard library."""
+"""Install a public kernel-test release bundle using stock Python's standard library."""
 import argparse
 import contextlib
 import hashlib
@@ -134,12 +134,46 @@ def copy_archive(source, target):
             outgoing.write(block)
 
 
+def latest_release(repository):
+    if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository):
+        raise ValueError('Repository must be owner/name')
+    url = 'https://api.github.com/repos/' + repository + '/releases?per_page=100'
+    request = urllib.request.Request(url, headers={'Accept': 'application/vnd.github+json',
+                                                   'User-Agent': 'K2-Unlocked-kernel-test'})
+    limit = 4 * 1024 * 1024
+    with urllib.request.urlopen(request, timeout=30) as response:
+        if response.geturl() != url:
+            raise ValueError('Unexpected GitHub release metadata redirect')
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError('GitHub release metadata exceeds the size limit')
+    releases = json.loads(data)
+    if not isinstance(releases, list):
+        raise ValueError('Invalid GitHub release metadata')
+    required = {'kernel-test-install.py', ASSET, ASSET + '.sha256'}
+    candidates = []
+    for release in releases:
+        tag = release.get('tag_name')
+        published = release.get('published_at')
+        if (release.get('draft') is False and isinstance(tag, str) and
+                re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}', tag) and isinstance(published, str) and published and
+                required <= {asset.get('name') for asset in release.get('assets', [])
+                             if asset.get('state') == 'uploaded'}):
+            candidates.append((published, tag))
+    if not candidates:
+        raise ValueError('No published GitHub release contains a complete kernel-test bundle')
+    return max(candidates)[1]
+
+
 def install(release, repository, directory, source_archive=None, expected_sha256=None):
-    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}', release):
-        raise ValueError('Use an explicit release tag without slashes')
+    automatic = release is None
+    if not automatic and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}', release):
+        raise ValueError('Use a release tag without slashes')
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository):
         raise ValueError('Repository must be owner/name')
     if source_archive is not None:
+        if automatic:
+            raise ValueError('--archive requires an explicit --release')
         if not isinstance(expected_sha256, str) or not re.fullmatch('[0-9a-f]{64}', expected_sha256):
             raise ValueError('A separately obtained archive requires its explicit SHA-256')
     elif expected_sha256 is not None:
@@ -147,6 +181,8 @@ def install(release, repository, directory, source_archive=None, expected_sha256
     destination = directory.expanduser().absolute()
     if destination.exists() or destination.is_symlink():
         raise ValueError('Installation directory already exists; keep it for --report and recovery')
+    if automatic:
+        release = latest_release(repository)
     destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     base = 'https://github.com/' + repository + '/releases/download/' + urllib.parse.quote(release, safe='') + '/'
     with tempfile.TemporaryDirectory(prefix='.kernel-test-install-', dir=str(destination.parent)) as temporary:
@@ -170,6 +206,8 @@ def install(release, repository, directory, source_archive=None, expected_sha256
             raise ValueError('Downloaded ZIP checksum mismatch')
         staged = temporary / 'package'
         manifest = unpack_bundle(archive, staged, release, repository)
+        if automatic and not any(manifest.get(key) is True for key in ('workflow_qualified', 'paired_workflow_qualified')):
+            raise ValueError('The latest kernel-test bundle does not offer a qualified boot workflow')
         # Reserve the final directory without replacing an existing installation.
         destination.mkdir(mode=0o700)
         try:
@@ -184,7 +222,7 @@ def install(release, repository, directory, source_archive=None, expected_sha256
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--release', required=True, help='Explicit release tag matching the bundle')
+    parser.add_argument('--release', help='Exact release tag; defaults to the newest published kernel-test bundle')
     parser.add_argument('--archive', type=Path, help='Separately obtained ZIP; use - to read stdin')
     parser.add_argument('--sha256', help='Required SHA-256 for --archive')
     parser.add_argument('--repository', default=DEFAULT_REPOSITORY)
@@ -198,7 +236,7 @@ def main():
     print('Change to that directory and run ./kernel-test --info.')
     if manifest.get('stock_control_qualified'):
         print('This bundle provides a stock-only recovery control; it cannot boot a candidate.')
-    elif not manifest.get('workflow_qualified', False):
+    elif not any(manifest.get(key) is True for key in ('workflow_qualified', 'paired_workflow_qualified')):
         print('This bundle supplies setup tools only; it cannot start a kernel trial.')
 
 
