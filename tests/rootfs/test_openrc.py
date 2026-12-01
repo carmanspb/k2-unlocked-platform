@@ -17,7 +17,7 @@ class OpenRCStorage(unittest.TestCase):
         self.helpers = self.base / 'helpers'
         for name in ('bin', 'helpers', 'etc/k2-unlocked', 'etc/chrony'):
             (self.base / name).mkdir(parents=True)
-        for name in ('', 'storage', 'storage/platform', 'storage/root-home', 'storage/private', 'storage/platform/network'):
+        for name in ('', 'storage', 'storage/platform', 'storage/private', 'storage/platform/network'):
             (self.runtime / name).mkdir(mode=0o700, exist_ok=True)
         (self.base / 'etc/k2-unlocked/image-profile').write_text('system\n')
         (self.base / 'etc/chrony/chrony.conf').write_text('pool example.invalid\n')

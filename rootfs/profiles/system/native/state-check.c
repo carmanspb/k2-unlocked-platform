@@ -12,10 +12,10 @@
 #include <unistd.h>
 
 /* No mounts, partition selection or persistent writes are performed here. */
-static const char *const names[] = {"platform", "root-home", "private"};
+static const char *const names[] = {"platform", "private"};
 
 static const char *const backing[] = {"/.k2-unlocked/system/platform",
-    "/.k2-unlocked/system/root-home", "/.k2-unlocked/system/platform/private"};
+    "/.k2-unlocked/system/platform/private"};
 
 static int private_object(int fd, uid_t owner, mode_t type, mode_t mode)
 {
@@ -72,7 +72,7 @@ static int check_tree(const char *base, uid_t owner, int require_ext4)
     int root = open(base, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (root < 0) return 0;
     int ok = private_object(root, owner, S_IFDIR, 0700);
-    for (size_t i = 0; ok && i < 3; i++) {
+    for (size_t i = 0; ok && i < sizeof(names) / sizeof(names[0]); i++) {
         int fd = openat(root, names[i], O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
         if (fd < 0) { ok = 0; break; }
         ok = private_object(fd, owner, S_IFDIR, 0700);
@@ -85,7 +85,7 @@ static int check_tree(const char *base, uid_t owner, int require_ext4)
             ok = read_private(fd, "hostname", owner, data, sizeof(data)) > 0 && hostname_text(data) &&
                 read_private(fd, "schema", owner, data, sizeof(data)) > 0 && !strcmp(data, "2\n");
         }
-        if (ok && i == 2)
+        if (ok && i == 1)
             ok = read_private(fd, "root-password.sha512", owner, data, sizeof(data)) > 0 && password_hash(data);
         close(fd);
     }
@@ -115,7 +115,7 @@ static int writable(const char *options)
  * Only the distribution can select and activate compatible persistent state. */
 static int check_mounts(FILE *source, const char *base)
 {
-    unsigned found[3] = {0, 0, 0};
+    unsigned found[sizeof(names) / sizeof(names[0])] = {0};
     char *line = NULL;
     size_t capacity = 0;
     int ok = 1;
@@ -137,7 +137,7 @@ static int check_mounts(FILE *source, const char *base)
             token = strtok_r(NULL, " \n", &save);
         }
         if (!point) continue;
-        for (size_t i = 0; i < 3; i++) {
+        for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
             char expected[512];
             int size = snprintf(expected, sizeof(expected), "%s/%s", base, names[i]);
             if (size < 0 || (size_t)size >= sizeof(expected)) { ok = 0; break; }
@@ -147,7 +147,7 @@ static int check_mounts(FILE *source, const char *base)
         }
     }
     free(line);
-    return ok && !ferror(source) && found[0] == 1 && found[1] == 1 && found[2] == 1;
+    return ok && !ferror(source) && found[0] == 1 && found[1] == 1;
 }
 
 #ifndef K2_STATE_LIBRARY

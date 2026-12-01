@@ -16,7 +16,7 @@ private_file() {
 if [ ! -e "$runtime" ]; then mkdir -m 0755 "$runtime"; fi
 [ -d "$runtime" ] && [ "$(stat -c '%u:%a' "$runtime")" = 0:755 ] || exit 1
 for folder in "$runtime/storage" "$runtime/storage/platform" \
-              "$runtime/storage/root-home" "$runtime/storage/private"; do
+              "$runtime/storage/private"; do
     [ ! -L "$folder" ] || exit 1
     if [ ! -e "$folder" ]; then mkdir -m 0700 "$folder"; fi
     [ -d "$folder" ] && [ "$(stat -c '%u:%a' "$folder")" = 0:700 ] || exit 1

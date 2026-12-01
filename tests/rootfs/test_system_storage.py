@@ -39,7 +39,7 @@ class SystemStorage(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.base = Path(self.temporary.name) / 'handoff'
         self.base.mkdir(mode=0o700)
-        for name in ('platform', 'root-home', 'private'):
+        for name in ('platform', 'private'):
             (self.base / name).mkdir(mode=0o700)
         for name, data in {'platform/hostname': b'k2-unlocked\n', 'platform/schema': b'2\n',
             'private/root-password.sha512': b'$6$synthetic$' + b'A' * 86 + b'\n'}.items():
@@ -58,10 +58,10 @@ class SystemStorage(unittest.TestCase):
     def mount_table(self, **changes):
         settings = dict(options='rw,nosuid,nodev', filesystem='ext4', super_options='rw,errors=remount-ro')
         settings.update(changes)
-        roots = {'platform': 'platform', 'root-home': 'root-home', 'private': 'platform/private'}
+        roots = {'platform': 'platform', 'private': 'platform/private'}
         return ''.join(f'{index+20} 1 254:2 /.k2-unlocked/system/{roots[name]} /handoff/{name} '
             f'{settings["options"]} - {settings["filesystem"]} /dev/fixture {settings["super_options"]}\n'
-            for index, name in enumerate(('platform', 'root-home', 'private')))
+            for index, name in enumerate(('platform', 'private')))
 
     def test_valid_tree_and_separate_writable_mounts(self):
         self.assertTrue(self.check_tree())

@@ -57,15 +57,11 @@ def create(output, password, hostname='k2-unlocked', stock_baseline=None):
     files = {'system/platform/hostname': (hostname + '\n').encode(),
              'system/platform/schema': b'2\n',
              'system/platform/private/root-password.sha512': hashed,
-             'system/root-home/.profile': b'umask 077\n'}
+             'system/platform/private/ssh-bootstrap': b'first-boot\n'}
     if ethernet is not None:
         files['system/platform/network/eth0.mac'] = ethernet
     shared = {name: '/mnt/UDISK/printer_data/' + name for name in ('gcodes', 'timelapse')}
     links = {f'printer_data/{name}': target for name, target in shared.items()}
-    links.update({f'system/root-home/{name}': target for name, target in {
-        **shared, 'system': '/mnt/UDISK/.k2-unlocked/system',
-        'printer_data': '/mnt/UDISK/.k2-unlocked/printer_data',
-    }.items()})
     links.update({'printer_data/logs': '/var/log/k2-unlocked', 'printer_data/comms': '/run/k2-unlocked'})
     with tempfile.TemporaryDirectory(prefix='.k2-platform-seed-', dir=output.parent) as temporary:
         scratch = Path(temporary)

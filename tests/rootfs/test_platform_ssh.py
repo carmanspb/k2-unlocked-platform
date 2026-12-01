@@ -25,8 +25,8 @@ class PlatformSSH(unittest.TestCase):
         self.run_root = self.base / 'run/k2-unlocked'
         self.runtime = self.run_root / 'ssh'
         self.secrets = self.run_root / 'storage/private'
-        self.state = self.run_root / 'storage/root-home'
-        for folder in (self.secrets, self.state, self.base / 'etc/k2-unlocked', self.base / 'root', self.base / 'bin'):
+        self.home = self.base / 'root'
+        for folder in (self.secrets, self.home, self.base / 'etc/k2-unlocked', self.base / 'bin'):
             folder.mkdir(parents=True, mode=0o700)
         (self.base / 'etc/k2-unlocked/image-profile').write_text('system\n')
         self.original_shadow = b'root:!:0:0:99999:7:::\nnobody:*:0:0:99999:7:::\n'
@@ -63,6 +63,9 @@ for arg; do last=$arg; done
         self.prepare.write_text(source)
         self.prepare.chmod(0o755)
         self.key = self.secrets / 'dropbear_ed25519_host_key'
+        bootstrap = self.secrets / 'ssh-bootstrap'
+        bootstrap.write_text('first-boot\n')
+        bootstrap.chmod(0o600)
         self.mount_log = self.base / 'mounts-requested'
 
     def run_prepare(self, **environment):
@@ -107,12 +110,13 @@ for arg; do last=$arg; done
         self.assertEqual((self.base / 'etc/shadow').read_bytes(), self.original_shadow)
         self.assertIn(b'root:' + self.password.rstrip() + b':', (self.runtime / 'shadow').read_bytes())
         self.assertFalse((self.runtime / 'password').exists())
-        home_file = self.state / 'preserved'
+        home_file = self.home / 'preserved'
         home_file.write_text('existing root setting')
         self.assertEqual(self.run_prepare().returncode, 0)
         self.assertEqual(hashlib.sha256(self.key.read_bytes()).digest(), first)
         self.assertEqual(home_file.read_text(), 'existing root setting')
         self.assertIn('remount,bind,ro', self.mount_log.read_text())
+        self.assertNotIn(str(self.home), self.mount_log.read_text())
 
     def test_failed_storage_check_does_not_generate_keys_or_prepare_shadow(self):
         self.assertNotEqual(self.run_prepare(K2_FIXTURE_DENY_STATE='1').returncode, 0)

@@ -85,7 +85,8 @@ persistent state.
 `k2-ssh` uses packaged Dropbear with OpenRC's standard process management. Its
 startup preparation loads root's password into a RAM-backed shadow file, bound
 read-only over `/etc/shadow`, while preserving locked non-login service accounts.
-Root's home binds to the selected `system/root-home` directory.
+Root's SSH home is the firmware slot's `/root`, with navigation shortcuts
+shipped in the image.
 Preparation uses `findmnt` to identify file bind mounts and verifies their backing
 inode before unmounting them. Directory-only mount-point checks are insufficient
 when replacing the RAM shadow file during a restart.
@@ -96,7 +97,7 @@ failure rather than silent regeneration. The helper recognizes only Dropbear's s
 interrupted-write temporary names for cleanup.
 
 Dropbear restricts login to the root group and looks for authorized keys in a separate
-empty image directory rather than the persistent root home. Provision password login
+empty image directory. Provision password login
 only; do not populate that key directory. Forwarding is disabled. Startup preparation
 has a twenty-second bound plus two seconds for termination; OpenRC stop uses TERM for
 five seconds, then KILL for two. Existing child SSH sessions can outlive listener

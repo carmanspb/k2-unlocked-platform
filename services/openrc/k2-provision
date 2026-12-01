@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-only
+description="Provision K2 Unlocked printer configuration"
+
+depend() {
+    need k2-storage
+}
+
+start() {
+    ebegin "Provisioning printer configuration"
+    /usr/libexec/k2-unlocked/provision-settings deploy
+    eend $?
+}

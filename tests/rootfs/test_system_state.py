@@ -66,13 +66,14 @@ class SystemState(unittest.TestCase):
             self.assertFalse(manifest['distributable'])
             self.assertFalse(manifest['installable'])
             self.assertEqual(set(manifest['files']), {'system/platform/hostname',
-                'system/platform/schema', 'system/platform/private/root-password.sha512', 'system/root-home/.profile'})
+                'system/platform/schema', 'system/platform/private/root-password.sha512',
+                'system/platform/private/ssh-bootstrap'})
             self.assertEqual(manifest['links']['printer_data/gcodes'], '/mnt/UDISK/printer_data/gcodes')
-            self.assertEqual(manifest['links']['system/root-home/system'], '/mnt/UDISK/.k2-unlocked/system')
+            self.assertFalse((output / 'system/root-home').exists())
             links = {path.relative_to(output).as_posix(): str(path.readlink())
                      for path in output.rglob('*') if path.is_symlink()}
             self.assertEqual(links, manifest['links'])
-            self.assertEqual(len(links), 8)
+            self.assertEqual(len(links), 4)
             for path in (output, *output.rglob('*')):
                 if path.is_symlink():
                     continue

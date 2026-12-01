@@ -17,6 +17,8 @@ LOCK = ROOT / 'rootfs/profiles/system/alpine.lock.json'
 PYTHON_LOCK = ROOT / 'rootfs/profiles/system/python-inputs.lock.json'
 RUNTIME_PREFIX = 'usr/lib/k2-unlocked'
 # Stable IDs for image updates and distribution permission setup.
+CONFIG_GROUP = 'k2-config'
+CONFIG_GID = 415
 APPLICATION_IDS = {'klipper': 410, 'moonraker': 411, 'touchscreen': 412,
                    'camera': 413, 'creality-bridge': 414}
 PYTHON_PROBE = '''import ctypes,hashlib,io,json,sqlite3,ssl,struct,sys,sysconfig,threading,venv,zipfile
@@ -64,7 +66,7 @@ def source_inputs():
              PYTHON_LOCK.with_name('python-build-apks.lock.json'),
              ROOT / 'rootfs/profiles/system/native/state-check.c',
              ROOT / 'services/platform/ssh-prepare', ROOT / 'services/platform/storage-prepare',
-             ROOT / 'services/platform/boot-splash',
+             ROOT / 'services/platform/boot-splash', ROOT / 'services/platform/provision-settings',
              ROOT / 'rootfs/profiles/system/assets/boot-splash.gif',
              *sorted((ROOT / 'services/openrc').glob('*'))]
     return {path.relative_to(ROOT).as_posix(): digest(path) for path in paths if path.is_file()}
@@ -165,14 +167,15 @@ def application_account_entries():
     return {
         'passwd': [f'{name}:x:{number}:{number}:{name}:/dev/null:/sbin/nologin'
                    for name, number in APPLICATION_IDS.items()],
-        'group': [f'{name}:x:{number}:' for name, number in APPLICATION_IDS.items()],
+        'group': [f'{name}:x:{number}:' for name, number in APPLICATION_IDS.items()] +
+                 [f'{CONFIG_GROUP}:x:{CONFIG_GID}:' + ','.join(APPLICATION_IDS)],
         'shadow': [f'{name}:!:0:0:99999:7:::' for name in APPLICATION_IDS],
     }
 
 
 def add_application_accounts(target):
     databases = {}
-    reserved_ids = {str(number) for number in APPLICATION_IDS.values()}
+    reserved_ids = {str(number) for number in (*APPLICATION_IDS.values(), CONFIG_GID)}
     lengths = {'passwd': 7, 'group': 4, 'shadow': 9}
     for database, additions in application_account_entries().items():
         path = target / 'etc' / database
@@ -181,7 +184,7 @@ def add_application_accounts(target):
             fields = line.split(':')
             if len(fields) != lengths[database]:
                 raise ValueError('Invalid account database: /etc/' + database)
-            if (fields[0] in APPLICATION_IDS or
+            if (fields[0] in APPLICATION_IDS or (database == 'group' and fields[0] == CONFIG_GROUP) or
                     (database in ('passwd', 'group') and fields[2] in reserved_ids)):
                 raise ValueError('Packaged account conflicts with reserved application identity: ' + fields[0])
             if database == 'group' and set(fields[3].split(',')) & APPLICATION_IDS.keys():
@@ -200,7 +203,7 @@ def configure(target, world=None):
     levels = {
         'sysinit': ('devfs', 'dmesg', 'mdev', 'hwdrivers'),
         'boot': ('modules', 'sysctl', 'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd', 'k2-boot-splash'),
-        'default': ('k2-storage', 'networking', 'k2-ssh', 'chronyd', 'k2-boot-splash-finish'),
+        'default': ('k2-storage', 'k2-provision', 'networking', 'k2-ssh', 'chronyd', 'k2-boot-splash-finish'),
         'shutdown': ('killprocs', 'mount-ro'),
     }
     for source in sorted((ROOT / 'services/openrc').iterdir()):
@@ -261,13 +264,31 @@ def configure(target, world=None):
         'tmpfs /tmp tmpfs rw,nosuid,nodev,mode=1777,size=32m 0 0\n'
         'tmpfs /var/log tmpfs rw,nosuid,nodev,noexec,mode=0755,size=8m 0 0\n')
     (target / 'etc/network/interfaces').write_text('auto lo\niface lo inet loopback\n')
-    for name in ('klipper', 'moonraker', 'touchscreen', 'camera', 'creality-bridge'):
-        (target / RUNTIME_PREFIX / name).mkdir(parents=True)
-    for name in ('fluidd', 'mainsail'):
-        (target / 'usr/share' / name).mkdir(parents=True)
+    home = target / 'root'
+    home.mkdir(exist_ok=True)
+    home.chmod(0o700)
+    (home / '.profile').write_text('umask 077\n')
+    (home / '.profile').chmod(0o644)
+    (home / 'printer_data').symlink_to('/mnt/UDISK/.k2-unlocked/printer_data')
+    for prefix, names in (
+        (RUNTIME_PREFIX, ('klipper', 'moonraker', 'touchscreen', 'camera', 'creality-bridge')),
+        ('var/www', ('fluidd', 'mainsail')),
+    ):
+        directory = target / prefix
+        directory.mkdir(parents=True, exist_ok=True)
+        directory.chmod(0o755)
+        for name in names:
+            application = directory / name
+            application.mkdir()
+            application.chmod(0o755)
+            (home / name).symlink_to('/' + (Path(prefix) / name).as_posix())
     (target / 'mnt/UDISK').mkdir(mode=0o755, parents=True, exist_ok=True)
     (target / 'etc/k2-unlocked').mkdir(exist_ok=True)
     (target / 'etc/k2-unlocked/image-profile').write_text('system\n')
+    (target / 'etc/k2-unlocked/defaults').mkdir(mode=0o755)
+    password = target / 'etc/k2-unlocked/default-root.sha512'
+    password.write_text('$6$K2DeveloperBase$Uu9Kqfu3Lg5gJO0PSBLelHQ3zPaq4yDPJ/QbBwHUY8I6Vpk/AZDt2rVqTuw6XwYnz/S90.SXqzsd2Wbh4Z24V1\n')
+    password.chmod(0o600)
     (target / 'etc/modprobe.d').mkdir(exist_ok=True)
     (target / 'etc/modprobe.d/k2-radio.conf').write_text(
         '# Activate board firmware, calibration and identity before explicit module load.\n'
@@ -333,7 +354,7 @@ def install_helpers(target, compiler):
     data = helper.read_bytes()
     if len(data) < 52 or data[:6] != b'\x7fELF\x01\x01' or struct.unpack_from('<H', data, 18)[0] != 40:
         raise ValueError('Storage checker must be an ARM32 executable')
-    for name in ('ssh-prepare', 'storage-prepare'):
+    for name in ('ssh-prepare', 'storage-prepare', 'provision-settings'):
         shutil.copyfile(ROOT / 'services/platform' / name, destination / name)
         (destination / name).chmod(0o755)
     return {'target': machine, 'version': version, 'driver_sha256': digest(Path(executable).resolve())}
@@ -389,7 +410,7 @@ def validate_target(target, expected):
         raise ValueError('Packaged kernel logger lacks its non-login service account')
     for database, expected_entries in application_account_entries().items():
         lines = (target / 'etc' / database).read_text().splitlines()
-        installed = [line for line in lines if line.partition(':')[0] in APPLICATION_IDS]
+        installed = [line for line in lines if line.partition(':')[0] in (APPLICATION_IDS.keys() | {CONFIG_GROUP})]
         if sorted(installed) != sorted(expected_entries):
             raise ValueError('Application service account contract differs in /etc/' + database)
 
