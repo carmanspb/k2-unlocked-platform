@@ -1,197 +1,117 @@
-# Platform and kernel versioning
+# Choosing versions and preparing releases
 
-This contract defines the version metadata and build changes required to replace
-fixed kernel suffixes. It does not rename existing artifacts or qualify them for
-a different release. The kernel builder and runtime guards must migrate together
-before generating images with the new names.
+Platform releases contain the kernel, modules and base Linux userspace that the
+main K2 Unlocked project uses to assemble firmware. You can build these artifacts
+on a local Linux machine and attach them to a GitHub release. A GitHub Actions
+runner is optional.
 
-## Version names
+The version-aware build interface described here is a design for implementation.
+The current builders still use fixed kernel suffixes and do not read `VERSION`.
+For the available build commands, see [kernel builds](kernel-build.md) and
+[Alpine base builds](alpine-base.md). The technical design is in
+[build version identity](../architecture/build-versioning.md).
 
-Use `k2unlocked` as one word in machine-readable kernel release strings. The
-human-readable project name remains K2 Unlocked. Do not include `experimental`
-in a kernel release string; record build purpose and qualification separately.
+## Which version are you choosing?
+
+There are three separate versions:
+
+| Version | Meaning | Example |
+| --- | --- | --- |
+| Linux | The upstream kernel source release. | `6.18.66` |
+| Platform | Our kernel, base userspace and runtime interface release. | `0.1.0` |
+| Firmware | The main K2 Unlocked distribution, including application components and configuration. | Selected by the distribution project. |
+
+An application-only firmware update can reuse an unchanged Platform release.
+A changed platform dependency or runtime interface needs a compatible Platform
+release. The examples here do not allocate a first release number.
+
+## Choosing a Platform version
+
+The intended release is recorded in one tracked `VERSION` file. Change that
+number alongside the release's source changes through the normal contribution
+workflow.
+
+- Increase the patch number for compatible fixes and dependency updates.
+- Increase the minor number for compatible platform features.
+- Increase the major number for incompatible storage, provisioning or runtime interfaces.
+
+Before 1.0, incompatible changes increase the minor number and include migration
+instructions. Use `beta.1`, `beta.2`, and so on for betas; use `rc.1` for the first
+release candidate. The stable version drops the prerelease suffix.
+
+## What appears in `uname -r`?
+
+Kernel releases use `k2unlocked` as one word. The display name remains K2 Unlocked.
 
 | Build | Example kernel release |
 | --- | --- |
-| Development | `6.18.66-k2unlocked-dev.42.gabc1234` |
+| Local development | `6.18.66-k2unlocked-dev.0.gabc1234` |
+| Numbered development | `6.18.66-k2unlocked-dev.42.gabc1234` |
 | Beta | `6.18.66-k2unlocked-0.1.0-beta.1` |
 | Release candidate | `6.18.66-k2unlocked-0.1.0-rc.1` |
 | Stable | `6.18.66-k2unlocked-0.1.0` |
 | Test profile | `6.18.66-k2unlocked-0.1.0-test` |
 
-The release numbers above are examples, not an assignment of the first release.
-Linux's upstream version and our Platform version are independent. An upstream
-kernel update does not dictate the Platform version number. The main K2 Unlocked
-firmware release pins a Platform artifact and component releases; application-only
-updates need not rename an unchanged kernel.
+`dev.0` identifies a local development build; the `g` field identifies its source
+commit. An explicitly numbered build keeps the same number on retries. If you
+change kernel inputs without changing the source commit, choose a new build
+number instead of reusing `0`.
 
-Use semantic versions for Platform releases:
+Local builds can produce beta, RC and stable artifacts too. Release builds use a
+clean source tree and an exact `v<platform-version>` tag matching `VERSION`.
+Whether the build runs locally or on a runner does not change its release type.
 
-- Patch: compatible fixes and dependency updates that preserve the platform contract.
-- Minor: compatible additions to the platform/runtime contract.
-- Major: incompatible changes to storage, provisioning, runtime or component interfaces.
+A test configuration needs a different kernel release from the standard image.
+When several test configurations share a Platform version, their names also
+include a configuration discriminator, such as `-test.a1b2c3d4`.
 
-Before 1.0, use minor versions for intentional incompatible changes and document
-the migration. Increase prerelease numbers explicitly: `beta.1`, `beta.2`, then
-`rc.1`. A stable release drops the prerelease suffix. None of these names alone
-establish hardware compatibility or release readiness.
+The name determines `/lib/modules/<kernel-release>/` on the printer. Renaming a
+kernel therefore requires rebuilding its matching modules and image metadata.
+A version label alone does not establish compatibility or hardware qualification.
 
-## Version inputs and ownership
+## Preparing a release locally
 
-Maintain one tracked `VERSION` file for the intended Platform release. Version
-changes go through a normal PR. Do not maintain independent release numbers in
-kernel configs, rootfs overlays and runtime scripts.
+With version-aware build support in place, the release procedure is:
 
-The build interface must accept these inputs:
+1. Merge the intended source changes and `VERSION` update. Choose the models and
+   profiles to include, along with their verification requirements.
+2. Create the matching `v<platform-version>` source tag and build from a clean
+   checkout of it. Keep the toolchain and dependency locks fixed.
+3. Build the selected kernels, matching modules, base userspace and image formats.
+   Run the applicable [hardware validation procedure](kernel-validation.md),
+   including host and local boot checks. Record physical tests separately.
+4. Prepare the generic release files listed below, their manifests and checksums.
+5. Create a draft GitHub release for the source tag and upload those exact files.
+   Rebuilding during upload would produce a different set from the one verified.
+6. Download the attachments and compare their hashes with the local manifest and
+   `SHA256SUMS`. Complete release review before publishing. Mark beta and RC
+   releases as prereleases.
 
-| Input | Source and rule |
-| --- | --- |
-| Upstream Linux version/archive digest | Existing reviewed source pins in the kernel builder. |
-| Platform version | `VERSION`, including an explicit beta/RC suffix when applicable. |
-| Build mode | Development by default; publishing requires explicit release mode. |
-| Development build number | Explicit build input; default `0` for local development. A runner may supply its job number. Never infer it from the date or shallow Git history. |
-| Source commit | Full clean Platform commit, with a short form in development kernel names. |
-| Kernel profile and options | Existing build arguments; recorded in full in the manifest. |
-| Toolchain and dependency locks | Pinned build inputs recorded in the manifest. |
+Keep published tags and attachments immutable. Corrections that change a build
+receive a new version. The [contribution policy](../../CONTRIBUTING.md) covers
+review and repository workflow.
 
-`VERSION` and release-mode handling are implementation work under this contract;
-the existing builder does not yet consume them. No release number is allocated
-by adding this document.
-
-Local development builds use `dev.0.g<commit>` by default. An explicit numbered
-build records its number once and reuses it on retries. Keep the retry attempt
-separate from artifact identity. A new source commit or changed kernel inputs
-requires a distinct kernel build identity; a local rebuild with different inputs
-must supply a new number rather than reusing `0`.
-
-Local machines can also produce beta, RC and stable artifacts in release mode.
-The source tag and verified build inputs determine that mode, not whether GitHub
-Actions ran it. Development artifacts cannot be presented as a tagged Platform
-release. Refuse dirty source trees for qualification or publishing rather than
-silently naming them after their last commit.
-
-Release mode requires a clean source tree, an exact `v<platform-version>` tag
-matching `VERSION`, and the pinned build inputs. The owner authorizes publishing;
-creating a tag or choosing a stable-looking version cannot bypass verification.
-Published tags and assets must not be overwritten to replace a different build.
-
-## Build and artifact flow
-
-1. Validate the version, build mode, clean source commit and any release tag.
-2. Resolve one build-identity record before building the kernel or rootfs.
-3. Generate `CONFIG_LOCALVERSION` from that identity. Keep
-   `CONFIG_LOCALVERSION_AUTO` disabled so Git state cannot append an unexpected
-   suffix. Leave upstream Linux's version fields unchanged.
-4. Build the kernel and obtain the actual `make kernelrelease` result. Require
-   exact equality with the expected release; reject unsafe characters and names
-   exceeding Linux's 64-byte release-field limit. Never truncate identifiers.
-5. Package modules under `/lib/modules/<exact-kernel-release>/`. Assemble only
-   matching kernel/module/rootfs artifacts and bind them to their full hashes.
-6. Generate image version information and diagnostic expectations from the same
-   identity record. Preserve the existing source/configuration/hardware guards.
-7. Verify the resulting manifest, boot locally and run the applicable checks in
-   the [kernel validation procedure](kernel-validation.md). Publish only the
-   verified artifacts belonging to the approved source tag.
-
-The manifest must distinguish upstream Linux version, Platform version, build
-mode, development number, full source commit, exact kernel release, model,
-profile/options, compiler, source/dependency digests and artifact hashes.
-Expose `K2_PLATFORM_VERSION` and `BUILD_ID` in generated `/etc/os-release`
-without confusing them with Alpine's version. Keep the complete build record in
-`/etc/k2-unlocked/build.json` (printer filesystem paths). `uname -r` identifies the kernel; it is not the full firmware version.
-
-Keep build time out of release identifiers. Rebuilding the same identity with
-the same pinned inputs must use the same deterministic build environment.
-A checksum comparison, rather than matching version labels, establishes whether
-artifacts are byte-identical.
-
-## Local builds and GitHub release attachments
-
-Local Linux builds are the primary preparation path. GitHub hosts the source tag,
-release notes and verified release attachments; a GitHub Actions runner is not a
-prerequisite. The same pinned build scripts and inputs must work locally and on
-an optional hosted or self-hosted runner.
-
-Release preparation follows this sequence:
-
-1. Choose the Platform version through a PR and merge the intended source changes.
-   Define the model/profile artifact set and its required verification before building.
-2. With owner authorization, create the exact `v<platform-version>` source tag.
-   Build from a clean checkout of that tag. A tag alone does not publish a release.
-3. Build the selected kernels and matching modules, then the base userspace and
-   source-bound images. Keep private provisioning and printer data out of this run.
-4. Run the required host, artifact and local boot checks. Record the exact artifact
-   hashes and distinguish software checks from model-specific physical evidence.
-5. Create a draft GitHub release for the same tag and attach only the verified
-   generic artifacts. Upload the existing build outputs; do not rebuild during upload.
-6. Download the attached assets and compare them with the checksum list and local
-   verified manifest. Publish only after the owner approves the release scope.
-   Mark beta/RC releases as prereleases.
-
-Attach a declared set of assets rather than a copy of the build directory:
+## What to attach
 
 | Attachment | Contents |
 | --- | --- |
 | Model/profile kernel bundle | Kernel, matching modules, model-specific DTB, applicable wrapped image, resolved configuration and manifest. |
-| Base userspace bundle | Rootfs TAR and/or filesystem image, dependency inventory and manifest identifying the intended profile and kernel/module pairing. |
-| Release manifest | Platform version, source tag/commit, asset names/hashes, kernel releases, models/profiles, toolchain/lock digests and verification scope. |
-| `SHA256SUMS` | Hash of every distributed artifact, including the release manifest; exclude the checksum file itself. |
-| License/source material | Required notices and corresponding source or source-delivery material for distributed dependencies. |
+| Base userspace bundle | Rootfs TAR and/or filesystem image, dependency inventory and its intended profile/kernel pairing. |
+| Release manifest | Platform version, source tag/commit, payload asset names/hashes, kernel releases, models/profiles, build-input digests and verification scope. |
+| `SHA256SUMS` | Hashes of distributed files, including the release manifest; not the checksum file itself. |
+| License/source material | Notices and corresponding source or other source-delivery material required by distributed dependencies. |
 
-Use asset names containing the Platform version and relevant model/profile, for
-example `k2unlocked-platform-0.1.0-k2-plus-standard-kernel.tar.zst`. Match the
-extension to the actual archive format. Model-independent userspace need not be
-duplicated, but its manifest must identify compatible inputs. Generic trial
-assets remain separate from the production base profile.
+Include the Platform version and relevant model/profile in asset names, for
+example `k2unlocked-platform-0.1.0-k2-plus-standard-kernel.tar.zst`. Use the actual
+archive format's extension. Model-independent userspace can be shared when its
+manifest identifies compatible inputs. Keep generic trial and production-base
+artifacts separate.
 
-Release notes state changes, tested combinations, known limits and installation
-requirements. A successful build does not authorize a user-facing trial backend,
-prove Pro compatibility or qualify the finished distribution. Do not use release
-names or asset upload as substitutes for those checks.
+Only generic build outputs belong in a release. Keep private provisioning,
+printer identity, credentials, recovery backups and raw evidence outside it;
+see the [privacy policy](https://github.com/carmanspb/k2-unlocked/blob/main/docs/development/documentation-privacy.md).
+Checksums verify consistency, not an independent publisher signature.
 
-Do not upload private development images, identity-bearing firmware/NVRAM,
-credentials, SSH host keys, raw logs, local paths, caches or recovery backups.
-Source and license obligations still apply to generic bundles. Checksums verify
-consistency; they are not an independent publisher signature.
-
-The main K2 Unlocked assembler selects an exact Platform release and verifies its
-manifest and asset digests. It must not resolve `latest` as a reproducible input.
-Updating application components does not require rebuilding an unchanged Platform
-artifact; changes to their platform dependencies do require a new compatible
-Platform artifact.
-
-## Profile and model identity
-
-The standard image uses no test suffix. A test image must have a distinct kernel
-release. `-test` is sufficient only when one test kernel configuration is built
-for that identity. If several test configurations are shipped, append a short,
-recorded configuration discriminator, such as `-test.a1b2c3d4`. Include the full
-configuration digest in the manifest and reject discriminator collisions.
-
-Different compiled kernel configurations must not share a module release merely
-because they use the same upstream source and Platform version. Changing a
-published configuration requires a new build/release identity.
-
-Plus and Pro may share the standard kernel/module release when their kernel
-inputs are identical. Retain separate model/DTB manifests and model checks.
-Matching `uname` strings do not make their device trees interchangeable.
-
-## Migration requirements
-
-Apply this as one coordinated change:
-
-- Add version validation and identity generation to the build entry points.
-- Replace fixed `LOCALVERSION` values and validate the resulting kernel release.
-- Bind module packaging, rootfs assembly and image metadata to the exact build.
-- Generate exact runtime expectations for init, networking, hardware checks,
-  logging/return tools and the paired backend. Do not replace their fixed guards
-  with a permissive `k2unlocked` prefix check.
-- Update fixtures and negative tests for mismatched releases, modules, profiles,
-  tags, dirty sources, malformed versions and overlong names.
-- Rebuild matching kernels/modules and both applicable userspace profiles; run
-  host regressions, artifact audits and local ARM VM checks.
-
-Preserve older artifacts as separate comparison/recovery inputs. Do not relabel
-old images, move old modules into a newly named directory, edit old manifests or
-reuse hardware qualification for a different candidate. A printer trial remains
-a separately authorized step.
+Release notes describe changes, tested combinations, known limitations and
+installation requirements. The distribution assembler selects an exact Platform
+release and checks its manifest and digests, rather than following `latest`.

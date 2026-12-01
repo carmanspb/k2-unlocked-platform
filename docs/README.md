@@ -12,13 +12,14 @@
 
 - [Repository layout and source ownership](architecture/repository-layout.md)
 - [Platform persistent-storage handoff](architecture/platform-storage.md)
+- [Build version identity](architecture/build-versioning.md)
 - [Boot-image memory layout](architecture/boot-layout.md)
 - [Reserved-slot log format](architecture/slot-log.md)
 
 ## Development guides
 
 - [Kernel builds and source pins](development/kernel-build.md)
-- [Platform releases and kernel versioning](development/platform-versioning.md)
+- [Choosing versions and preparing releases](development/platform-versioning.md)
 - [Minimal Linux root filesystem](development/minimal-linux.md)
 - [Base Linux system](development/base-system.md)
 - [Alpine base build](development/alpine-base.md)
