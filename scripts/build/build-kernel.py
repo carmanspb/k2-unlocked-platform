@@ -65,10 +65,11 @@ def build(args):
         raise ValueError('Minimal Linux requires K2 Plus and an external rootfs, without --initramfs')
     peripheral = getattr(args, 'peripheral_drivers', False)
     stock_wait = getattr(args, 'stock_watchdog_wait_probe', False)
-    watchdog_first = getattr(args, 'watchdog_first_restart_probe', False) or minimal
+    watchdog_probe = getattr(args, 'watchdog_first_restart_probe', False)
     watchdog_diagnostic = profile == 'diagnostic' and args.model == 'k2-plus' and peripheral
-    if watchdog_first and not (minimal or developer_slot or watchdog_diagnostic):
+    if watchdog_probe and not (minimal or developer_slot or watchdog_diagnostic):
         raise ValueError('Watchdog-first probe requires a K2 Plus developer or peripheral diagnostic kernel')
+    watchdog_first = minimal or watchdog_probe or (profile == 'standard' and args.model == 'k2-plus')
     if watchdog_first and stock_wait:
         raise ValueError('Watchdog-first and stock watchdog wait are separate reset experiments')
     if stock_wait and (profile != 'diagnostic' or args.model != 'k2-plus' or not peripheral):
@@ -260,6 +261,7 @@ def build(args):
         **({'developer_slot': developer_slot} if developer_slot else {}),
         'stock_watchdog_wait_probe': stock_wait,
         'watchdog_first_restart_probe': watchdog_first,
+        'restart_policy': 'watchdog-first' if watchdog_first else 'firmware-first',
         'diagnostic_panel_profile': 'stock-1.1.8.0-gc9503-rgb' if peripheral else None,
         'diagnostic_pwm_stage': 'controller-only' if pwm_controller else 'disabled',
         'source_archive_sha256': ARCHIVE_SHA256,

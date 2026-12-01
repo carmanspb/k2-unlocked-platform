@@ -51,13 +51,13 @@ config K2_STOCK_WATCHDOG_WAIT
 	  stay unchanged. This is not a production reset qualification.
 
 config K2_WATCHDOG_FIRST
-	bool "Experimental watchdog-first normal restart"
+	bool "Use the Sunxi watchdog first for normal restart"
 	default n
 	depends on SUNXI_WATCHDOG
 	help
-	  Test the existing Sunxi watchdog before firmware restart handlers.
-	  The K2 Plus developer and peripheral diagnostic builds can opt in.
-	  Minimal Linux selects this ordering, and unselected builds retain
+	  Run the existing Sunxi watchdog before firmware restart handlers.
+	  K2 Plus standard and Minimal Linux builds select this ordering.
+	  Peripheral diagnostics can opt in. Unselected builds retain
 	  priority 128. Reset register programming and normal device/CPU
 	  shutdown remain unchanged.
 
