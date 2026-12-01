@@ -445,8 +445,11 @@ def export_tar(target, destination, omit=()):
         if info.name in omitted:
             return None
         info.uid, info.gid = owners.get(info.name, (0, 0))
-        if not info.issym() and (info.name == RUNTIME_PREFIX or info.name.startswith(RUNTIME_PREFIX + '/')):
-            info.mode &= ~0o022
+        if info.name == RUNTIME_PREFIX or info.name.startswith(RUNTIME_PREFIX + '/'):
+            if info.isdir():
+                info.mode = 0o755
+            elif info.isfile() or info.islnk():
+                info.mode = 0o755 if info.mode & 0o111 else 0o644
         info.uname = info.gname = ''
         info.mtime = 0
         info.pax_headers = {}
