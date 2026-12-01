@@ -29,7 +29,7 @@ def configuration(base):
     return '\n'.join(lines) + '\n' + fragment
 
 
-def check_config(text, diagnostic):
+def check_config(text, diagnostic, localversion='-k2-unlocked-minimal'):
     settings = dict(re.findall(r'^CONFIG_(\w+)=(.*)$', text, re.M))
     if settings.get('WATCHDOG_OPEN_TIMEOUT') != '0':
         raise ValueError('Minimal boot watchdog handling must not expire before userspace opens it')
@@ -53,7 +53,7 @@ def check_config(text, diagnostic):
         raise ValueError('Only the three expected wireless modules are permitted')
     if settings.get('INITRAMFS_SOURCE', '""') != '""' or settings.get('EXTRA_FIRMWARE', '""') != '""':
         raise ValueError('Minimal Linux requires an external root and no embedded firmware')
-    if settings.get('LOCALVERSION') != '"-k2-unlocked-minimal"':
+    if settings.get('LOCALVERSION') != f'"{localversion}"':
         raise ValueError('Minimal Linux kernel release must identify its profile')
     cmdline = settings.get('CMDLINE', '').strip('"').split()
     required_args = {'init=/usr/sbin/k2-minimal-init', 'rootwait', 'ro', 'panic=0', 'clk_ignore_unused',

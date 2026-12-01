@@ -458,7 +458,15 @@ def export_tar(target, destination, omit=()):
 
 
 def build(args):
+    record = None
+    mode = getattr(args, 'build_mode', None)
+    if mode:
+        import build_identity
+        record = build_identity.identity(ROOT, mode)
     inputs = source_inputs()
+    if record:
+        for path in (ROOT / 'VERSION', Path(__file__).with_name('build_identity.py')):
+            inputs[path.relative_to(ROOT).as_posix()] = digest(path)
     lock = read_lock(args.lock)
     output = args.output.resolve()
     if output.exists():
@@ -520,7 +528,16 @@ def build(args):
         env=env, timeout=60)
     if not (jpeg.startswith(b'\xff\xd8') and jpeg.endswith(b'\xff\xd9')):
         raise ValueError('FFmpeg did not produce a JPEG snapshot')
-    if source_inputs() != inputs:
+    if record:
+        if build_identity.identity(ROOT, mode) != record:
+            raise ValueError('Platform build identity changed during assembly')
+        release = target / 'usr/lib/os-release'
+        with release.open('a', encoding='utf-8') as stream:
+            stream.write(f'K2_PLATFORM_VERSION="{record["platform_version"]}"\n')
+            stream.write(f'BUILD_ID="{record["source_revision"]}"\n')
+        (target / 'etc/k2-unlocked/build.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
+    if source_inputs() != {name: value for name, value in inputs.items()
+                           if name not in ('VERSION', 'scripts/build/build_identity.py')}:
         raise ValueError('Platform sources changed during the build')
     artifacts = output / 'artifacts'
     artifacts.mkdir()
@@ -541,12 +558,15 @@ def build(args):
                     contains_credentials=False, contains_printer_identity=False,
                     artifacts={'rootfs.tar': {'sha256': digest(archive), 'bytes': archive.stat().st_size}},
                     scope='Base userspace; persistent activation, kernel pairing and boot qualification are separate.')
+    manifest.update(record or {})
     (artifacts / 'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
     print('Assembled locked Alpine ARMv7 base userspace; no printer accessed.')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--build-mode', choices=('candidate', 'release'),
+                        help='Use the tracked Platform VERSION for image metadata')
     parser.add_argument('--lock', type=Path, default=LOCK)
     parser.add_argument('--cache', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)

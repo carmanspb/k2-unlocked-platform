@@ -79,6 +79,16 @@ def build(args):
         raise ValueError('Peripheral diagnostics require a K2 Plus diagnostic or minimal profile')
     if pwm_controller and (profile != 'diagnostic' or args.model != 'k2-plus'):
         raise ValueError('Backlight PWM controller diagnostics require the K2 Plus diagnostic profile')
+    record = None
+    mode = getattr(args, 'build_mode', None)
+    if mode:
+        import build_identity
+        if (args.model != 'k2-plus' or developer_slot or profile not in ('standard', 'minimal-ssh') or
+                (minimal and not peripheral)):
+            raise ValueError('Versioned builds currently cover K2 Plus standard and the minimal peripheral test profile')
+        record = build_identity.identity(ROOT, mode)
+        expected_release = build_identity.kernel_release(VERSION, record, profile)
+        localversion = expected_release[len(VERSION):]
     archive, output = args.source_archive.resolve(), args.output.resolve()
     source = prepare(archive, output, args.reuse)
     spec = importlib.util.spec_from_file_location('support', ROOT / 'scripts/build/apply-kernel-support.py')
@@ -133,6 +143,11 @@ def build(args):
         text += '\n' + ''.join('CONFIG_' + name + '=y\n' for name in enabled)
         text += ''.join('# CONFIG_' + name + ' is not set\n' for name in disabled)
         (obj / '.config').write_text(text)
+    if record:
+        config_path = obj / '.config'
+        text = re.sub(r'^CONFIG_LOCALVERSION=.*$', f'CONFIG_LOCALVERSION="{localversion}"',
+                      config_path.read_text(), flags=re.M)
+        config_path.write_text(text)
     initramfs_hash = None
     private_identity = False
     if profile == 'diagnostic':
@@ -177,7 +192,7 @@ def build(args):
         diagnostic = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(diagnostic)
         if minimal:
-            minimal_profile.check_config(config, diagnostic)
+            minimal_profile.check_config(config, diagnostic, localversion if record else '-k2-unlocked-minimal')
         elif diagnostic.check_config(config.encode()) != pwm_controller:
             raise ValueError('Resolved PWM restriction does not match the requested stage')
         forbidden = ('CPU_FREQ', 'K2_CPUFREQ', 'K2_PANEL',
@@ -190,6 +205,10 @@ def build(args):
         for symbol in ('ARCH_VIRT', 'SERIAL_AMBA_PL011_CONSOLE', 'VIRTIO_NET'):
             if f'CONFIG_{symbol}=y' not in config.splitlines():
                 raise ValueError(f'Diagnostic VM validation requires CONFIG_{symbol}')
+    if record:
+        actual = subprocess.check_output(make + ['-s', 'kernelrelease'], env=env, text=True).strip()
+        if actual != expected_release:
+            raise ValueError('Resolved kernel release differs from the Platform build identity')
     subprocess.run(make + [f'-j{args.jobs}', 'zImage', 'scripts_dtc'] +
                    (['modules'] if minimal or profile == 'standard' else []), env=env, check=True)
     artifacts = output / 'artifacts' / args.model
@@ -255,7 +274,12 @@ def build(args):
         inputs.append(ROOT / 'scripts/validate/minimal-kernel-profile.py')
     if developer_slot:
         inputs.append(boot_spec)
+    if record:
+        if build_identity.identity(ROOT, mode) != record:
+            raise ValueError('Platform build identity changed during compilation')
+        inputs.extend((ROOT / 'VERSION', Path(__file__).with_name('build_identity.py')))
     manifest = {
+        **(record or {}),
         'schema': 1, 'model': args.model, 'profile': profile, 'linux': VERSION,
         'diagnostic_peripherals': peripheral,
         **({'developer_slot': developer_slot} if developer_slot else {}),
@@ -281,6 +305,8 @@ def build(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--build-mode', choices=('candidate', 'release'),
+                        help='Use the tracked Platform VERSION for the build identity')
     parser.add_argument('--profile', choices=('standard', 'diagnostic', 'minimal-ssh'), default='standard')
     developer = parser.add_mutually_exclusive_group()
     developer.add_argument('--developer-slot', choices=('A', 'B'), help='Force the developer kernel to the candidate root and init')
