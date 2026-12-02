@@ -90,6 +90,18 @@ uses the same file as its boot payload. The output is a kernel slot image.
 Creality and K2 Unlocked update packages also require a root filesystem and
 their respective installer structure.
 
+With Unicorn installed on the build host, check the compiled ARM selector using
+modeled stock boot arguments for both boards:
+
+```sh
+python3 kernel/tests/audit-shared-boot.py \
+  --image work/kernel-build/artifacts/shared/6.18.66-k2unlocked-0.1.0.img \
+  --compressed-elf work/kernel-build/build/arch/arm/boot/compressed/vmlinux
+```
+
+The audit ends at device-tree selection. Physical boot and stock recovery are
+checked separately on each model.
+
 The explicit `--model k2-plus` and `--model k2-pro` options remain available for
 model-specific development profiles.
 
