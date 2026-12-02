@@ -7,9 +7,9 @@ build and verify it.
 | Section | What you'll find |
 | --- | --- |
 | [Kernel](kernel/README.md) | Supported kernel targets, board selection, boot image, and module layout. |
-| [Compatibility check](compatibility-check/README.md) | Release contents, trial lifecycle, and result meanings. |
+| [K2 kernel compatibility check](compatibility-check/README.md) | Release contents, trial lifecycle, and result meanings. |
 | [Recovery](recovery/README.md) | How the normal boot route is preserved and where to find recovery procedures. |
-| [User guides](user-guide/README.md) | Run a compatibility check or recover after one. |
+| [User guides](user-guide/README.md) | Run the check or recover after it. |
 | [Development](development/README.md) | Build, assemble, validate, and prepare releases. |
 
 The [repository layout](architecture/repository-layout.md) explains where

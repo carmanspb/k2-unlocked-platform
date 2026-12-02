@@ -20,7 +20,7 @@ During ARM decompression, the kernel selects the Pro device tree when the
 incoming tree identifies K2 Pro or the boot arguments contain the matching
 Pro panel identifier. The Plus tree is the default. The selector preserves
 the bootloader's boot arguments and initial-RAM-filesystem addresses. The
-compatibility check verifies stock model and boot inputs before staging.
+K2 kernel compatibility check verifies stock model and boot inputs before staging.
 
 The active device tree also selects the restart policy. K2 Plus gives its
 watchdog first priority. K2 Pro gives firmware restart first priority.

@@ -1,8 +1,8 @@
-# Check kernel compatibility with your printer
+# Run the K2 kernel compatibility check
 
-This guide is for printer owners running an approved compatibility trial
-from Creality firmware. The trial checks whether the selected K2 Unlocked
-kernel boots and completes the checks included in the release.
+This guide is for printer owners running the K2 kernel compatibility check
+from loaded stock Creality firmware. The check verifies whether the selected
+K2 Unlocked kernel boots and completes the checks included in the release.
 
 ## Before you begin
 
@@ -12,7 +12,7 @@ kernel boots and completes the checks included in the release.
   the printer to GitHub. See the [Creality SSH guide](https://bbraeu.github.io/Creality-Helper-Script-Wiki-K2/firmwares/ssh-connection/).
 - Finish any print, set heater targets to zero, and let the printer cool.
   Stay near its power switch until the report finishes.
-- Read [Recover from a compatibility check](../recovery/kernel-test.md).
+- Read [Recover after the check](../recovery/kernel-test.md).
 
 > [!WARNING]
 > A trial can cause data loss, leave the printer unable to boot, or damage
@@ -31,7 +31,7 @@ test and have no obligation to provide support, recovery, repairs, replacement
 hardware or compensation, unless separately agreed in writing or required by
 law. Reporting a problem does not create such an obligation.
 
-## Set up the test
+## Set up the check
 
 1. Get `kernel-test-install.py` from the
    [Platform releases page](https://github.com/carmanspb/k2-unlocked-platform/releases).
@@ -58,7 +58,7 @@ law. Reporting a problem does not create such an obligation.
    If the bundle supplies setup tools only, stop here. Keep this directory
    until the report verifies restoration.
 
-## Start the test
+## Start the check
 
 1. In the test directory, run `./kernel-test --start`. If preflight blocks the
    trial, keep the message and stop.
@@ -77,7 +77,7 @@ law. Reporting a problem does not create such an obligation.
 2. In the same test directory, run `./kernel-test --report`.
 3. Confirm that the report says restoration verified. If it cannot verify
    restoration or SSH does not return within the recorded wait, follow
-   [Recover from a compatibility check](../recovery/kernel-test.md).
+   [Recover after the check](../recovery/kernel-test.md).
 
 A pass covers this kernel, printer, and the checks completed. If the result is
 failed or inconclusive and the tool produces an issue ZIP, review it before

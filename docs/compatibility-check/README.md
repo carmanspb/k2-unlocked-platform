@@ -1,7 +1,8 @@
-# Kernel compatibility check
+# K2 kernel compatibility check
 
 Use this reference to understand what the check tells you before trying
-K2 Unlocked firmware. For the steps to run it, see the
+K2 Unlocked firmware. The check starts from loaded stock Creality firmware.
+For the steps to run it, see the
 [printer owner's guide](../user-guide/kernel-compatibility.md).
 
 The check verifies that the selected kernel starts on an eligible printer and
@@ -22,4 +23,4 @@ cleaning up backups.
 | Inconclusive | The tool could not gather enough reliable evidence. |
 
 If the printer does not return or the report cannot verify restoration, see
-[Recover from a compatibility check](../recovery/kernel-test.md).
+[Recover after the check](../recovery/kernel-test.md).

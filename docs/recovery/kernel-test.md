@@ -1,7 +1,7 @@
-# Recover from a compatibility check
+# Recover after the K2 kernel compatibility check
 
-Use this procedure if your printer does not return after a compatibility test
-or if reporting stops before restoration is verified. Keep the original
+Use this procedure if your printer does not return to stock Creality firmware
+after the check or if reporting stops before restoration is verified. Keep the original
 installed test directory and its backups.
 
 ## Return to the original firmware

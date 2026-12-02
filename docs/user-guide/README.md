@@ -1,7 +1,7 @@
 # User guides
 
-These guides are for printer owners using a published compatibility test on
-Creality firmware.
+These guides are for printer owners running the K2 kernel compatibility check
+from loaded stock Creality firmware.
 
-- [Check kernel compatibility](kernel-compatibility.md)
-- [Recover from a stalled or interrupted check](../recovery/kernel-test.md)
+- [Run the K2 kernel compatibility check](kernel-compatibility.md)
+- [Recover after the check](../recovery/kernel-test.md)

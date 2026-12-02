@@ -1,10 +1,10 @@
 # Recovery
 
-Use this reference to understand how a compatibility check
-returns to the original firmware. If you're waiting for a printer to return,
-follow [Recover from a compatibility check](../recovery/kernel-test.md).
+The K2 kernel compatibility check starts from loaded stock Creality
+firmware and attempts to return to it after the checks finish. If you're waiting for a printer to return,
+follow [Recover after the check](kernel-test.md).
 
-## Compatibility trials
+## Return to stock firmware
 
 The bootloader consumes a qualified one-time request before starting the
 candidate. The normal slot remains selected. If the trial hangs after the
