@@ -25,7 +25,11 @@ for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
     sleep 1
 done
 [ ! -L "$boot_root" ] && [ -b "$boot_root" ]
-mount -t ext4 -o rw "$boot_root" /newroot
+if [ "$boot_mode" = compatibility ]; then
+    mount -t squashfs -o ro,nosuid,nodev "$boot_root" /newroot
+else
+    mount -t ext4 -o rw "$boot_root" /newroot
+fi
 [ -x /newroot/sbin/init ]
 for dir in dev proc sys; do
     [ ! -L "/newroot/$dir" ] && [ -d "/newroot/$dir" ]

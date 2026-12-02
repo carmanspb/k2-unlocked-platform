@@ -58,6 +58,10 @@ class EarlyMaintenance(unittest.TestCase):
             ("console=ttyS0", "root=/dev/mmcblk0p6"): "normal /dev/mmcblk0p6",
             ("k2_maintenance=1", "root=/dev/mmcblk0p7"): "maintenance /dev/mmcblk0p7",
             ("k2_update_trial=1", "root=/dev/mmcblk0p7"): "trial /dev/mmcblk0p7",
+            ("k2_compatibility=1", "k2_compat_model=k2-plus", "root=/dev/mmcblk0p7"):
+                "compatibility /dev/mmcblk0p7",
+            ("k2_compat_model=k2-pro", "root=/dev/mmcblk0p6", "k2_compatibility=1"):
+                "compatibility /dev/mmcblk0p6",
         }
         for args, output in expected.items():
             with self.subTest(args=args):
@@ -74,6 +78,11 @@ class EarlyMaintenance(unittest.TestCase):
             ("root=/dev/mmcblk0p7", "k2_maintenance=0"),
             ("root=/dev/mmcblk0p7", "k2_maintenance=1", "k2_update_trial=1"),
             ("root=/dev/mmcblk0p7", "k2_update_trial=1", "k2_update_trial=1"),
+            ("root=/dev/mmcblk0p7", "k2_compatibility=1"),
+            ("root=/dev/mmcblk0p7", "k2_compat_model=k2-plus"),
+            ("root=/dev/mmcblk0p7", "k2_compatibility=1", "k2_compat_model=k2"),
+            ("root=/dev/mmcblk0p7", "k2_compatibility=1", "k2_update_trial=1", "k2_compat_model=k2-plus"),
+            ("root=/dev/mmcblk0p7", "k2_compatibility=1", "k2_compat_model=k2-plus", "k2_compat_model=k2-pro"),
         ):
             with self.subTest(args=args):
                 process = self.run_request(*args)

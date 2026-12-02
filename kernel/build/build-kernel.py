@@ -85,11 +85,11 @@ def build(args):
         raise ValueError('Peripheral diagnostics require a K2 Plus diagnostic or minimal profile')
     if pwm_controller and (profile != 'diagnostic' or args.model != 'k2-plus'):
         raise ValueError('Backlight PWM controller diagnostics require the K2 Plus diagnostic profile')
-    if shared and (not model_restart or maintenance or args.model != 'k2-plus' or
+    if shared and (not model_restart or args.model != 'k2-plus' or
                    getattr(args, 'initramfs', None)):
-        raise ValueError('--shared requires the standard kernel without an embedded initramfs')
+        raise ValueError('--shared requires the standard kernel')
     standard_version = None
-    if model_restart and not maintenance:
+    if model_restart and (shared or not maintenance):
         standard_version = (ROOT / 'kernel/VERSION').read_text().strip()
         if not re.fullmatch(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}', standard_version):
             raise ValueError('kernel/VERSION must have the form major.minor.patch')

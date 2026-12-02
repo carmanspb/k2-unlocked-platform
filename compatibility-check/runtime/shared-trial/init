@@ -10,8 +10,12 @@ stop() {
 }
 trap stop EXIT
 
-mount -t proc -o nosuid,nodev,noexec proc /proc
-mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+if [ ! -r /proc/self/mounts ]; then
+    mount -t proc -o nosuid,nodev,noexec proc /proc
+fi
+if ! grep -Eq '^[^ ]+ /sys sysfs ' /proc/self/mounts; then
+    mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+fi
 mount -t tmpfs -o size=4m,mode=0700,nosuid,nodev,noexec tmpfs /run
 
 trial=
