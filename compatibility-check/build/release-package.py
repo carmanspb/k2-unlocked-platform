@@ -65,6 +65,10 @@ def build(release, repository, output, *, kernel=None, trial_rootfs=None):
         contents[name] = rootfs
         manifest['files'][name] = actual
         manifest['trial_rootfs'] = name
+        for helper in ('pair_storage.py', 'pair_transaction.py', 'shared_transaction.py'):
+            data = (ROOT / 'runtime' / helper).read_bytes()
+            contents[helper] = data
+            manifest['files'][helper] = hashlib.sha256(data).hexdigest()
     contents['release.json'] = (json.dumps(manifest, sort_keys=True, indent=2) + '\n').encode()
     output.mkdir(parents=True)
     archive = output / 'kernel-test.zip'
