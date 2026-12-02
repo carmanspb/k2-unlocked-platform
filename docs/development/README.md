@@ -3,6 +3,13 @@
 Use these guides to build Platform artifacts or validate a change. Run host
 commands from the repository root unless the guide specifies another location.
 
+## Architecture references
+
+- [Firmware boot lifecycle and recovery](../architecture/boot-lifecycle.md)
+- [Platform storage and startup provisioning](../architecture/platform-storage.md)
+- [Firmware assembly contract](../architecture/firmware-assembly.md)
+- [Service startup and boot confirmation](../architecture/service-startup.md)
+
 ## Build and release
 
 - [Build the shared kernel](kernel-build.md)
@@ -18,7 +25,6 @@ commands from the repository root unless the guide specifies another location.
 ## Integrate the base system
 
 - [Base Linux responsibilities](base-system.md)
-- [Storage and startup provisioning](../architecture/platform-storage.md)
 - [Service accounts and SSH](platform-services.md)
 - [Networking and time](platform-networking.md)
 - [Python runtime](python-runtime.md)

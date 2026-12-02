@@ -1,34 +1,46 @@
-# Platform storage and startup
+# Platform storage and startup provisioning
 
-Use this reference to locate deployed settings and understand when a service
-can consume them. Platform prepares runtime storage and provisions printer
-settings before dependent services start.
+Use this reference to decide where files belong and how their lifecycle
+changes on first boot and after a firmware update.
 
-| Location | Role |
+| Location | Contents and ownership |
 | --- | --- |
-| `/etc/k2-unlocked/` | Image defaults and provisioning inputs. |
-| `/mnt/UDISK/.k2-unlocked/` | Printer-specific K2 Unlocked data. |
-| `/run/k2-unlocked/` | Generated configuration and runtime state recreated at boot. |
-| `/var/www/fluidd/`, `/var/www/mainsail/` | Packaged static web clients. |
+| `/etc/k2-unlocked/defaults/` | Firmware assembly supplies model and application defaults in the image. |
+| `/mnt/UDISK/.k2-unlocked/printer_data/config/` | Editable printer settings. Moonraker and approved application accounts share access through the configuration group. |
+| `/mnt/UDISK/.k2-unlocked/printer_data/database/` | Private Moonraker database. |
+| `/mnt/UDISK/.k2-unlocked/system/` | Persistent Platform state and private application state. |
+| `/mnt/UDISK/.k2-unlocked/update/pending/` | Private updater staging. |
+| `/mnt/UDISK/printer_data/` | Existing shared G-code and finished timelapses, reached through links. |
+| `/var/www/fluidd/`, `/var/www/mainsail/` | Static web clients supplied at assembly. |
+| `/run/k2-unlocked/`, `/var/log/k2-unlocked/` | Runtime state and logs recreated at startup. |
 
-## Startup order
+The persistent configuration includes the selected Klipper model file as
+`printer.cfg`, shared Klipper includes, `moonraker.conf`, `native-screen.cfg`,
+`camera.json`, and `creality-bridge.json`. The provisioner checks factory
+identity against the running device tree before choosing the model file.
+The [provisioner](../../platform/services/platform/provision-settings) lists
+the exact supported factory identities, independently of kernel board support.
 
-`k2-storage` prepares the handoff. The OpenRC service `k2-startup-checker`
-requires storage and starts provisioning. The provisioner checks the stock
-model, board and revision against the running device tree before it chooses
-printer configuration. Consult the
-[provisioner](../../platform/services/platform/provision-settings) for its
-supported identity tuples and required file ownership.
+## Provisioning decisions
 
-Provisioning uses the selected model's Klipper configuration and the image
-defaults for Moonraker, camera, touchscreen, and Creality Bridge. It also
-maintains the persistent web client selection. The updater's handoff is
-required to replace settings on a qualified update. The base archive supplies
-the startup service. Firmware assembly supplies the packaged defaults.
+| Situation | Behavior |
+| --- | --- |
+| First boot | Creates the managed directories and links. Identical files are accepted on retry. Unexpected conflicts stop provisioning. |
+| Same firmware version | Keeps existing settings and checks that managed files still exist. |
+| New firmware version | Requires a matching private update handoff and trial marker before replacing managed defaults. The updater prepares the configuration backup. Provisioning checks the new bundle and archives conflicting settings before replacement. |
+| Base filesystem alone | Prepares Platform storage without an application configuration bundle. |
 
-## Persistent identity
+The startup checker publishes `system.json` under `system/platform/` and
+writes the applied version marker after provisioning succeeds. The persistent
+`system/platform/web-current` selection defaults to Fluidd on initial setup.
+Later boots keep a valid selection and expose it under
+`/run/k2-unlocked/web/current`.
 
-SSH startup prepares a device host key and uses the private root login
-configuration through the runtime handoff. Keep credentials, factory
-identity, and private provisioning outside Git. For access boundaries, see
-[Platform services](../development/platform-services.md).
+SSH uses a per-printer host key and private login state. The startup path
+keeps existing credentials across firmware updates. Provisioning uses factory
+identity for model detection and keeps K2 Unlocked's settings under its own
+directory on UDISK.
+
+See [service startup](service-startup.md) for when applications can access
+these paths and [Platform services](../development/platform-services.md) for
+account and SSH permissions.

@@ -10,6 +10,7 @@ build and verify it.
 | [K2 kernel compatibility check](compatibility-check/README.md) | Release contents, trial lifecycle, and result meanings. |
 | [Recovery](recovery/README.md) | How the normal boot route is preserved and where to find recovery procedures. |
 | [User guides](user-guide/README.md) | Run the check or recover after it. |
+| [Architecture](development/README.md#architecture-references) | Boot lifecycle, storage, firmware assembly, and service startup. |
 | [Development](development/README.md) | Build, assemble, validate, and prepare releases. |
 
 The [repository layout](architecture/repository-layout.md) explains where
