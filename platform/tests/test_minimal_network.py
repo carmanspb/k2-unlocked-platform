@@ -58,7 +58,7 @@ class NetworkGuards(unittest.TestCase):
             p = self.bin / name
             p.write_text('#!/bin/sh\n' + body + '\n')
             p.chmod(0o700)
-        source = (ROOT / 'tools/kernel-test/runtime/minimal-linux/network').read_text()
+        source = (ROOT / 'compatibility-check/runtime/minimal-linux/network').read_text()
         source = source.replace('export PATH=/usr/sbin:/usr/bin:/sbin:/bin',
                                 'export PATH=' + str(self.bin) + ':/usr/bin:/bin')
         source = re.sub(r'/etc/k2-unlocked/private|/run/private|/run/log|/sys/class/net|/sys/module|/usr/sbin/k2-minimal-init',

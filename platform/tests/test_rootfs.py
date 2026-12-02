@@ -12,7 +12,7 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('rootfs_build', ROOT / 'scripts/build/build-rootfs.py')
+spec = importlib.util.spec_from_file_location('rootfs_build', ROOT / 'platform/build/build-rootfs.py')
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
 
@@ -22,7 +22,7 @@ class RootfsBuild(unittest.TestCase):
         with self.assertRaises(ValueError):
             build.inputs('system')
         with self.assertRaises(ValueError):
-            build.check_config((ROOT / 'rootfs/profiles/kernel-test/defconfig').read_text(), 'system')
+            build.check_config((ROOT / 'platform/rootfs/profiles/kernel-test/defconfig').read_text(), 'system')
         with self.assertRaises(ValueError):
             build.check_busybox_fragment('', 'system')
 
@@ -64,14 +64,14 @@ class RootfsBuild(unittest.TestCase):
             obj = output / 'build'
             (obj / 'build/busybox-1.37.0').mkdir(parents=True)
             (obj / 'build/busybox-1.37.0/.config').write_text('\n'.join(build.REQUIRED_APPLETS))
-            (obj / '.config').write_text((ROOT / 'rootfs/profiles/kernel-test/defconfig').read_text())
+            (obj / '.config').write_text((ROOT / 'platform/rootfs/profiles/kernel-test/defconfig').read_text())
             original = build.inputs()
             (output / '.k2-rootfs.json').write_text(json.dumps(dict(
                 schema=1, profile='kernel-test', source_sha256=build.SHA256, inputs=original)))
             (output / 'artifacts').mkdir()
             manifest = output / 'artifacts/manifest.json'
             manifest.write_text('previous publication')
-            changed = dict(original, **{'scripts/build/build-rootfs.py': 'changed-during-build'})
+            changed = dict(original, **{'platform/build/build-rootfs.py': 'changed-during-build'})
             real_digest = build.digest
             with mock.patch.object(build, 'inputs', side_effect=(original, changed)), \
                     mock.patch.object(build, 'digest', side_effect=lambda p: build.SHA256 if p == archive else real_digest(p)), \
@@ -90,15 +90,15 @@ class RootfsBuild(unittest.TestCase):
             root = Path(temporary)
             for name in ('profiles/kernel-test/defconfig', 'profiles/system/defconfig',
                          'hooks/post-build', 'configs/dropbear.localoptions.h'):
-                path = root / 'rootfs' / name
+                path = root / 'platform/rootfs' / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('synthetic input')
             with mock.patch.object(build, 'ROOT', root):
                 selected = build.inputs('kernel-test')
-            self.assertIn('rootfs/profiles/kernel-test/defconfig', selected)
-            self.assertIn('rootfs/configs/dropbear.localoptions.h', selected)
-            self.assertIn('rootfs/hooks/post-build', selected)
-            self.assertNotIn('rootfs/profiles/system/defconfig', selected)
+            self.assertIn('platform/rootfs/profiles/kernel-test/defconfig', selected)
+            self.assertIn('platform/rootfs/configs/dropbear.localoptions.h', selected)
+            self.assertIn('platform/rootfs/hooks/post-build', selected)
+            self.assertNotIn('platform/rootfs/profiles/system/defconfig', selected)
             with self.assertRaises(ValueError):
                 build.inputs('../../unsafe')
 
@@ -109,14 +109,14 @@ class RootfsBuild(unittest.TestCase):
     def test_generated_hook_bytecode_does_not_change_source_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            folder = root / 'rootfs/hooks'
+            folder = root / 'platform/rootfs/hooks'
             cache = folder / '__pycache__'
             cache.mkdir(parents=True)
             (folder / 'hook.py').write_text('source fixture')
             (cache / 'hook.cpython-314.pyc').write_bytes(b'generated host-specific bytecode')
-            (root / 'rootfs/README.md').write_text('Developer documentation, not build input')
+            (root / 'platform/rootfs/README.md').write_text('Developer documentation, not build input')
             with mock.patch.object(build, 'ROOT', root):
-                self.assertEqual(set(build.inputs()), {'rootfs/hooks/hook.py'})
+                self.assertEqual(set(build.inputs()), {'platform/rootfs/hooks/hook.py'})
 
     def test_libnl_hook_removes_only_the_pinned_linker_rpath_flags(self):
         spec = importlib.util.spec_from_file_location('libnl_hook', ROOT / build.LIBNL_HOOK)
@@ -144,7 +144,7 @@ class RootfsBuild(unittest.TestCase):
             archive = root / 'archive'; archive.write_bytes(b'fixture')
             output = root / 'output'
             (output / 'build').mkdir(parents=True)
-            (output / 'build/.config').write_text((ROOT / 'rootfs/profiles/kernel-test/defconfig').read_text())
+            (output / 'build/.config').write_text((ROOT / 'platform/rootfs/profiles/kernel-test/defconfig').read_text())
             saved = dict(schema=1, source_sha256=build.SHA256, inputs=build.inputs())
             saved['inputs'].pop(build.LIBNL_HOOK)
             (output / '.k2-rootfs.json').write_text(json.dumps(saved))
@@ -206,16 +206,16 @@ class RootfsBuild(unittest.TestCase):
 
     def test_reuse_allows_existing_overlay_edits_but_rejects_stale_package_layouts(self):
         old = {'schema': 1, 'source_sha256': build.SHA256,
-               'inputs': {'rootfs/profiles/kernel-test/defconfig': 'profile',
-                          'rootfs/profiles/kernel-test/overlay/etc/inittab': 'old-init', 'scripts/build/build-rootfs.py': 'old-wrapper'}}
-        current = dict(old, inputs=dict(old['inputs'], **{'rootfs/profiles/kernel-test/overlay/etc/inittab': 'new-init',
-                                                         'scripts/build/build-rootfs.py': 'new-wrapper'}))
+               'inputs': {'platform/rootfs/profiles/kernel-test/defconfig': 'profile',
+                          'platform/rootfs/profiles/kernel-test/overlay/etc/inittab': 'old-init', 'platform/build/build-rootfs.py': 'old-wrapper'}}
+        current = dict(old, inputs=dict(old['inputs'], **{'platform/rootfs/profiles/kernel-test/overlay/etc/inittab': 'new-init',
+                                                         'platform/build/build-rootfs.py': 'new-wrapper'}))
         self.assertTrue(build.reusable(old, current))
         finalized = dict(current, inputs=dict(current['inputs'], **{build.POST_BUILD: 'cleanup'}))
         self.assertTrue(build.reusable(old, finalized))
-        for changed in (dict(current['inputs'], **{'rootfs/profiles/kernel-test/defconfig': 'another-profile'}),
-                        dict(current['inputs'], **{'rootfs/profiles/kernel-test/overlay/new-file': 'new'}),
-                        {'rootfs/profiles/kernel-test/defconfig': 'profile'}):
+        for changed in (dict(current['inputs'], **{'platform/rootfs/profiles/kernel-test/defconfig': 'another-profile'}),
+                        dict(current['inputs'], **{'platform/rootfs/profiles/kernel-test/overlay/new-file': 'new'}),
+                        {'platform/rootfs/profiles/kernel-test/defconfig': 'profile'}):
             with self.subTest(inputs=changed):
                 self.assertFalse(build.reusable(old, dict(current, inputs=changed)))
 
@@ -226,9 +226,9 @@ class RootfsBuild(unittest.TestCase):
             archive.write_bytes(b'fixture')
             output = root / 'output'
             (output / 'build').mkdir(parents=True)
-            (output / 'build/.config').write_text((ROOT / 'rootfs/profiles/kernel-test/defconfig').read_text())
+            (output / 'build/.config').write_text((ROOT / 'platform/rootfs/profiles/kernel-test/defconfig').read_text())
             saved = {'schema': 1, 'source_sha256': build.SHA256, 'inputs': build.inputs()}
-            saved['inputs']['rootfs/profiles/kernel-test/busybox.fragment'] = 'previous-fragment'
+            saved['inputs']['platform/rootfs/profiles/kernel-test/busybox.fragment'] = 'previous-fragment'
             (output / '.k2-rootfs.json').write_text(json.dumps(saved))
             (output / 'artifacts').mkdir()
             manifest = output / 'artifacts/manifest.json'
@@ -247,23 +247,23 @@ class RootfsBuild(unittest.TestCase):
             self.assertFalse(manifest.exists())
 
     def test_only_reviewed_busybox_applet_fragment_can_reuse_package_cache(self):
-        text = (ROOT / 'rootfs/profiles/kernel-test/busybox.fragment').read_text()
+        text = (ROOT / 'platform/rootfs/profiles/kernel-test/busybox.fragment').read_text()
         build.check_busybox_fragment(text)
         for changed in (text + 'CONFIG_TELNETD=y\n', text.replace('CONFIG_TIMEOUT=y', 'CONFIG_TIMEOUT=n')):
             with self.assertRaises(ValueError):
                 build.check_busybox_fragment(changed)
         old = {'schema': 1, 'source_sha256': build.SHA256,
-               'inputs': {'rootfs/profiles/kernel-test/busybox.fragment': 'old-fragment', 'rootfs/profiles/kernel-test/defconfig': 'same'}}
-        new = dict(old, inputs=dict(old['inputs'], **{'rootfs/profiles/kernel-test/busybox.fragment': 'new-fragment'}))
+               'inputs': {'platform/rootfs/profiles/kernel-test/busybox.fragment': 'old-fragment', 'platform/rootfs/profiles/kernel-test/defconfig': 'same'}}
+        new = dict(old, inputs=dict(old['inputs'], **{'platform/rootfs/profiles/kernel-test/busybox.fragment': 'new-fragment'}))
         self.assertTrue(build.reusable(old, new))
-        new['inputs']['rootfs/profiles/kernel-test/defconfig'] = 'changed'
+        new['inputs']['platform/rootfs/profiles/kernel-test/defconfig'] = 'changed'
         self.assertFalse(build.reusable(old, new))
 
     def test_resolved_configuration_artifact_removes_build_host_paths(self):
-        raw = 'BR2_DEFCONFIG="' + str(ROOT / 'rootfs/profiles/kernel-test/defconfig') + '"\n'
+        raw = 'BR2_DEFCONFIG="' + str(ROOT / 'platform/rootfs/profiles/kernel-test/defconfig') + '"\n'
         portable = build.portable_config(raw)
         self.assertNotIn(str(ROOT), portable)
-        self.assertIn('${PLATFORM_ROOT}/rootfs/profiles/kernel-test/defconfig', portable)
+        self.assertIn('${PLATFORM_ROOT}/platform/rootfs/profiles/kernel-test/defconfig', portable)
         with self.assertRaises(ValueError):
             build.portable_config('BR2_DEFCONFIG="/home/<UNEXPECTED_HOST>/config"\n')
 
@@ -278,7 +278,7 @@ class RootfsBuild(unittest.TestCase):
             self.assertFalse(output.exists())
 
     def test_profile_rejects_login_console_bootloader_and_missing_wireless_database(self):
-        profile = (ROOT / 'rootfs/profiles/kernel-test/defconfig').read_text()
+        profile = (ROOT / 'platform/rootfs/profiles/kernel-test/defconfig').read_text()
         build.check_config(profile)
         for option in ('BR2_TARGET_ENABLE_ROOT_LOGIN', 'BR2_TARGET_GENERIC_GETTY', 'BR2_TARGET_UBOOT'):
             with self.subTest(option=option), self.assertRaises(ValueError):

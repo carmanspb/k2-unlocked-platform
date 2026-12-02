@@ -1,1 +1,0 @@
-../../kernel/build/build-kernel.py

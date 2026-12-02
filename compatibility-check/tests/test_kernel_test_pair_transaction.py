@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def load(name, filename):
-    spec = importlib.util.spec_from_file_location(name, ROOT / 'tools/kernel-test/runtime' / filename)
+    spec = importlib.util.spec_from_file_location(name, ROOT / 'compatibility-check/runtime' / filename)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

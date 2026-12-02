@@ -13,8 +13,8 @@ import tarfile
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
-LOCK = ROOT / 'rootfs/profiles/system/alpine.lock.json'
-PYTHON_LOCK = ROOT / 'rootfs/profiles/system/python-inputs.lock.json'
+LOCK = ROOT / 'platform/rootfs/profiles/system/alpine.lock.json'
+PYTHON_LOCK = ROOT / 'platform/rootfs/profiles/system/python-inputs.lock.json'
 RUNTIME_PREFIX = 'usr/lib/k2-unlocked'
 # Stable IDs for image updates and distribution permission setup.
 CONFIG_GROUP = 'k2-config'
@@ -62,15 +62,15 @@ print(json.dumps({'version':'.'.join(map(str,sys.version_info[:3])),
 
 
 UPDATE_BOOT_SOURCES = (
-    ROOT / 'tools/update/update_boot.py',
-    ROOT / 'tools/update/update_prepare.py',
-    ROOT / 'tools/update/update_report.py',
-    ROOT / 'tools/update/update_release.py',
-    ROOT / 'tools/update/update_socket.py',
-    ROOT / 'tools/update/update_download.py',
-    ROOT / 'tools/update/maintenance_storage.py',
-    ROOT / 'tools/kernel-test/runtime/pair_storage.py',
-    ROOT / 'tools/kernel-test/runtime/pair_transaction.py',
+    ROOT / 'platform/update/update_boot.py',
+    ROOT / 'platform/update/update_prepare.py',
+    ROOT / 'platform/update/update_report.py',
+    ROOT / 'platform/update/update_release.py',
+    ROOT / 'platform/update/update_socket.py',
+    ROOT / 'platform/update/update_download.py',
+    ROOT / 'platform/update/maintenance_storage.py',
+    ROOT / 'compatibility-check/runtime/pair_storage.py',
+    ROOT / 'compatibility-check/runtime/pair_transaction.py',
 )
 
 
@@ -78,15 +78,15 @@ def source_inputs():
     paths = [Path(__file__).resolve(), Path(__file__).with_name('runtime_python.py'),
              ROOT / 'platform/VERSION', ROOT / 'shared/build_identity.py', LOCK, PYTHON_LOCK,
              PYTHON_LOCK.with_name('python-build-apks.lock.json'),
-             ROOT / 'rootfs/profiles/system/native/state-check.c',
-             ROOT / 'services/platform/ssh-prepare', ROOT / 'services/platform/storage-prepare',
-             ROOT / 'services/platform/boot-splash', ROOT / 'services/platform/provision-settings',
-             ROOT / 'services/platform/boot-confirm', ROOT / 'services/platform/trial_confirmation.py',
-             ROOT / 'services/platform/moonraker_local.py',
-             ROOT / 'services/platform/boot-selection', ROOT / 'services/platform/firmware-update',
+             ROOT / 'platform/rootfs/profiles/system/native/state-check.c',
+             ROOT / 'platform/services/platform/ssh-prepare', ROOT / 'platform/services/platform/storage-prepare',
+             ROOT / 'platform/services/platform/boot-splash', ROOT / 'platform/services/platform/provision-settings',
+             ROOT / 'platform/services/platform/boot-confirm', ROOT / 'platform/services/platform/trial_confirmation.py',
+             ROOT / 'platform/services/platform/moonraker_local.py',
+             ROOT / 'platform/services/platform/boot-selection', ROOT / 'platform/services/platform/firmware-update',
              *UPDATE_BOOT_SOURCES,
-             ROOT / 'rootfs/profiles/system/assets/boot-splash.gif',
-             *sorted((ROOT / 'services/openrc').glob('*'))]
+             ROOT / 'platform/rootfs/profiles/system/assets/boot-splash.gif',
+             *sorted((ROOT / 'platform/services/openrc').glob('*'))]
     return {path.relative_to(ROOT).as_posix(): digest(path) for path in paths if path.is_file()}
 
 
@@ -224,7 +224,7 @@ def configure(target, world=None):
         'default': ('k2-storage', 'k2-startup-checker', 'networking', 'k2-ssh', 'chronyd', 'k2-boot-splash-finish'),
         'shutdown': ('killprocs', 'mount-ro'),
     }
-    for source in sorted((ROOT / 'services/openrc').iterdir()):
+    for source in sorted((ROOT / 'platform/services/openrc').iterdir()):
         shutil.copyfile(source, target / 'etc/init.d' / source.name)
         (target / 'etc/init.d' / source.name).chmod(0o755)
     for level, services in levels.items():
@@ -236,11 +236,11 @@ def configure(target, world=None):
             (folder / service).symlink_to('/etc/init.d/' + service)
     splash = target / 'usr/libexec/k2-unlocked/boot-splash'
     splash.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ROOT / 'services/platform/boot-splash', splash)
+    shutil.copyfile(ROOT / 'platform/services/platform/boot-splash', splash)
     splash.chmod(0o755)
     asset = target / 'usr/share/k2-unlocked/boot-splash.gif'
     asset.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ROOT / 'rootfs/profiles/system/assets/boot-splash.gif', asset)
+    shutil.copyfile(ROOT / 'platform/rootfs/profiles/system/assets/boot-splash.gif', asset)
     (target / 'etc/nginx/http.d/default.conf').unlink(missing_ok=True)
     (target / 'etc/hostname').write_text('k2-unlocked\n')
     title = (
@@ -364,7 +364,7 @@ def install_helpers(target, compiler):
         raise ValueError('Compiler version contains a developer-PC path')
     destination = target / 'usr/libexec/k2-unlocked'
     destination.mkdir(parents=True, exist_ok=True)
-    source = ROOT / 'rootfs/profiles/system/native/state-check.c'
+    source = ROOT / 'platform/rootfs/profiles/system/native/state-check.c'
     helper = destination / 'state-check'
     subprocess.run([executable, '-static', '-O2', '-std=c11', '-Wall', '-Wextra', '-Werror',
                     '-ffile-prefix-map=' + str(ROOT) + '=.', str(source), '-o', str(helper)],
@@ -374,10 +374,10 @@ def install_helpers(target, compiler):
         raise ValueError('Storage checker must be an ARM32 executable')
     for name in ('ssh-prepare', 'storage-prepare', 'provision-settings', 'boot-confirm', 'boot-selection',
                  'firmware-update'):
-        shutil.copyfile(ROOT / 'services/platform' / name, destination / name)
+        shutil.copyfile(ROOT / 'platform/services/platform' / name, destination / name)
         (destination / name).chmod(0o755)
     for name in ('trial_confirmation.py', 'moonraker_local.py'):
-        shutil.copyfile(ROOT / 'services/platform' / name, destination / name)
+        shutil.copyfile(ROOT / 'platform/services/platform' / name, destination / name)
         (destination / name).chmod(0o644)
     for source in UPDATE_BOOT_SOURCES:
         shutil.copyfile(source, destination / source.name)

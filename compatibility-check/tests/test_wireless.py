@@ -9,10 +9,10 @@ from types import SimpleNamespace
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('wireless', ROOT / 'tools/kernel-test/host/wireless-diagnostic.py')
+spec = importlib.util.spec_from_file_location('wireless', ROOT / 'compatibility-check/build/wireless-diagnostic.py')
 wireless = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wireless)
-spec = importlib.util.spec_from_file_location('prepare', ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
+spec = importlib.util.spec_from_file_location('prepare', ROOT / 'compatibility-check/build/prepare-diagnostic.py')
 prepare = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prepare)
 
@@ -92,7 +92,7 @@ class WirelessBundle(unittest.TestCase):
             wireless.validate(b'wrong blob', NVRAM, IDENTITY)
 
     def test_ramdisk_adds_only_fixed_firmware_and_private_expectation(self):
-        from kernel_test.test_diagnostic import ArchiveFormat
+        from test_diagnostic import ArchiveFormat
         bundle = {'firmware': FIRMWARE, 'nvram': NVRAM, 'mac': MAC}
         base = ArchiveFormat().unpack(prepare.ramdisk(b'busybox', b'logger')[0])
         new = ArchiveFormat().unpack(prepare.ramdisk(b'busybox', b'logger', wireless=bundle)[0])
@@ -107,7 +107,7 @@ class WirelessBundle(unittest.TestCase):
             self.assertEqual(new[name][0][1] & 0o777, 0o700 if name in ('lib', 'lib/firmware', 'lib/firmware/brcm') else 0o600)
 
     def test_private_kernel_cache_is_protected_before_identity_is_copied(self):
-        spec = importlib.util.spec_from_file_location('kernel', ROOT / 'scripts/build/build-kernel.py')
+        spec = importlib.util.spec_from_file_location('kernel', ROOT / 'kernel/build/build-kernel.py')
         kernel = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(kernel)
         with tempfile.TemporaryDirectory() as temporary:

@@ -17,10 +17,10 @@ and an explicit configuration keep build paths and incidental Git metadata out o
 binary.
 
 ```sh
-python3 tools/kernel-test/host/build-wpa.py \
+python3 compatibility-check/build/build-wpa.py \
   --archive <WPA_SUPPLICANT_2_12_ARCHIVE> --libnl-archive <PINNED_LIBNL_TINY_ARCHIVE> \
   --output work/diagnostic-wpa
-python3 tools/kernel-test/host/operator-diagnostic.py \
+python3 compatibility-check/build/operator-diagnostic.py \
   --static-supplicant work/diagnostic-wpa/artifacts --output work/lean-operator-runtime
 ```
 
@@ -41,7 +41,7 @@ The no-driver backend is included for offline parser checks only. The live helpe
 the backend to nl80211. Test the actual ARM executable without a radio:
 
 ```sh
-python3 tools/kernel-test/host/smoke-static-wpa.py --runtime work/diagnostic-wpa/artifacts \
+python3 compatibility-check/build/smoke-static-wpa.py --runtime work/diagnostic-wpa/artifacts \
   --qemu <QEMU_ARM> --output work/static-wpa-smoke.json
 ```
 
@@ -60,7 +60,7 @@ for each changed payload. The USB0 camera/control sharing constraint still appli
 ## Audit the path before the restart handler
 
 ```sh
-python3 tools/kernel-test/host/audit-shutdown-path.py --vmlinux <CANDIDATE_VMLINUX> \
+python3 compatibility-check/build/audit-shutdown-path.py --vmlinux <CANDIDATE_VMLINUX> \
   --output work/shutdown-path-audit.json
 ```
 

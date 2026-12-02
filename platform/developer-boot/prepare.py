@@ -19,7 +19,7 @@ HELPERS = ('baseline.py', 'workflow.py', 'pair_control.py', 'pair_image.py',
 
 def boot_tools():
     spec = importlib.util.spec_from_file_location(
-        'boot_format', ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
+        'boot_format', ROOT / 'compatibility-check/build/prepare-diagnostic.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -146,7 +146,7 @@ def prepare(args):
         shutil.copyfile(source, args.output / name)
         (args.output / name).chmod(0o600)
     for name in HELPERS:
-        shutil.copyfile(ROOT / 'tools/kernel-test/runtime' / name, args.output / name)
+        shutil.copyfile(ROOT / 'compatibility-check/runtime' / name, args.output / name)
     for name in ('bootstrap.py', 'boot_spec.py', 'stock_wifi.py'):
         shutil.copyfile(Path(__file__).with_name(name), args.output / name)
     (args.output / 'boot.img').write_bytes(boot)

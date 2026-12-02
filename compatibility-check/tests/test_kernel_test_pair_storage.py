@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('pair_storage', ROOT / 'tools/kernel-test/runtime/pair_storage.py')
+spec = importlib.util.spec_from_file_location('pair_storage', ROOT / 'compatibility-check/runtime/pair_storage.py')
 storage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(storage)
 

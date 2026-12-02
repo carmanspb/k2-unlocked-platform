@@ -20,7 +20,7 @@ class ScreenUI(unittest.TestCase):
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
-#include "''' + str(ROOT / 'tools/kernel-test/runtime/diagnostic/screen-ui.h') + '''"
+#include "''' + str(ROOT / 'compatibility-check/runtime/diagnostic/screen-ui.h') + '''"
 int check(int cw) {
  unsigned nx=0,ny=0;
  for(int y=0;y<480;y++)for(int x=0;x<800;x++) {
@@ -58,7 +58,7 @@ int check(int cw) {
                 self.assertEqual(check(clockwise), 0)
 
     def test_bundled_asset_is_fixed_rgb_without_metadata(self):
-        spec = importlib.util.spec_from_file_location('screen_assets', ROOT / 'scripts/assemble/screen-assets.py')
+        spec = importlib.util.spec_from_file_location('screen_assets', ROOT / 'compatibility-check/build/screen-assets.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         self.assertEqual(len(module.pixels()), 800 * 480 * 3)

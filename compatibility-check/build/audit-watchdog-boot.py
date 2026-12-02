@@ -30,12 +30,12 @@ def audit(args):
     for name, expected in SOURCES.items():
         if hashlib.sha256((args.source / name).read_bytes()).hexdigest() != expected:
             raise ValueError('Unreviewed watchdog source: ' + name)
-    prepare = module('boot_prepare', 'tools/kernel-test/host/prepare-diagnostic.py')
+    prepare = module('boot_prepare', 'compatibility-check/build/prepare-diagnostic.py')
     config = prepare.embedded_config(args.vmlinux.read_bytes()).splitlines()
     if b'CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y' not in config or b'CONFIG_WATCHDOG_OPEN_TIMEOUT=0' not in config:
         raise ValueError('Boot watchdog worker must remain enabled without a userspace-open deadline')
     expected_priority = 255 if b'CONFIG_K2_WATCHDOG_FIRST=y' in config else 128
-    base = module('boot_model', 'tools/kernel-test/host/audit-pwm-controller.py')
+    base = module('boot_model', 'compatibility-check/build/audit-pwm-controller.py')
 
     class Model(base.KernelModel):
         drivers = {'sunxi_wdt_probe', 'sunxi_wdt_start', 'sunxi_wdt_set_timeout',

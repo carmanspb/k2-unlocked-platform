@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 
-TOOLS = Path(__file__).resolve().parents[2] / "tools/update"
+TOOLS = Path(__file__).resolve().parents[2] / "platform/update"
 BOOTSTRAP = runpy.run_path(str(TOOLS / "maintenance-bootstrap.py"))
 CPIO = runpy.run_path(str(TOOLS / "pack-maintenance-initramfs.py"))["CPIO"]
 FILES = {"maintenance_main.py": b"def apply(*args): pass\n", "maintenance_transaction.py": b"# fixture\n"}

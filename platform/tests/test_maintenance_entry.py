@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-ENTRY = Path(__file__).resolve().parents[2] / "tools/update/boot-arguments"
+ENTRY = Path(__file__).resolve().parents[2] / "platform/update/boot-arguments"
 
 
 class EarlyMaintenance(unittest.TestCase):

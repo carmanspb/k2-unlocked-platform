@@ -19,8 +19,8 @@ def load(name, path):
 
 def smoke(args):
     root = Path(__file__).resolve().parents[2]
-    prepare = load('prepare', root / 'tools/kernel-test/host/prepare-diagnostic.py')
-    slotlog = load('slotlog', root / 'tools/kernel-test/host/slot-log.py')
+    prepare = load('prepare', root / 'compatibility-check/build/prepare-diagnostic.py')
+    slotlog = load('slotlog', root / 'compatibility-check/build/slot-log.py')
     manifest = json.loads((args.image / 'manifest.json').read_text())
     if (manifest['linux_device_tree'] != 'appended-diagnostic-tree' or
             manifest['slot_log_flag_source'] != 'appended-chosen-and-header'):

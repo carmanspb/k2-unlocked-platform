@@ -17,7 +17,7 @@ only and never contact a printer.
 For an existing verified stock B image whose tail is unused:
 
 ```sh
-python3 tools/kernel-test/host/slot-log.py prepare \
+python3 compatibility-check/build/slot-log.py prepare \
   --image "$PRIVATE_TRIAL_DIR/bootB-original.bin" \
   --output "$PRIVATE_TRIAL_DIR/bootB-marked.bin"
 ```
@@ -31,7 +31,7 @@ records the flag source. For appended trees, validate the compiled selection
 instructions and run the VM argument regression:
 
 ```sh
-python3 tools/kernel-test/host/smoke-appended-handoff.py --image work/diagnostic/image \
+python3 compatibility-check/build/smoke-appended-handoff.py --image work/diagnostic/image \
   --output work/diagnostic/appended-handoff --qemu qemu-system-arm
 ```
 
@@ -53,7 +53,7 @@ recovers the records before restoration replaces their B-slot storage. To inspec
 already captured regular-file image offline, use:
 
 ```sh
-python3 tools/kernel-test/host/slot-log.py extract \
+python3 compatibility-check/build/slot-log.py extract \
   --image "$PRIVATE_TRIAL_DIR/bootB-after-trial.bin" \
   --output "$PRIVATE_TRIAL_DIR/startup-snapshot.log"
 ```
@@ -69,7 +69,7 @@ Run the unit suite and the ARM smoke test using an unarmed diagnostic image:
 
 ```sh
 python3 -m unittest discover -s tests -v
-python3 tools/kernel-test/host/smoke-slot-log.py --image work/diagnostic/image \
+python3 compatibility-check/build/smoke-slot-log.py --image work/diagnostic/image \
   --output work/diagnostic/slot-log-valid --case valid
 ```
 

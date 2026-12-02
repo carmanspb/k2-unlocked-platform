@@ -17,6 +17,6 @@ of these sources.
 
 Main K2 Unlocked owns application service definitions and composition. Application
 components own their lifecycle requirements, including safe feature enable/disable.
-See the [service guide](../docs/development/platform-services.md),
-[networking guide](../docs/development/platform-networking.md) and
-[storage handoff](../docs/architecture/platform-storage.md).
+See the [service guide](../../docs/development/platform-services.md),
+[networking guide](../../docs/development/platform-networking.md) and
+[storage handoff](../../docs/architecture/platform-storage.md).

@@ -14,11 +14,11 @@ checks belongs to the emulator.
 Supply the QEMU executable and the device-tree compiler from the matching kernel build:
 
 ```sh
-python3 tools/kernel-test/host/smoke-stock-addresses.py \
+python3 compatibility-check/build/smoke-stock-addresses.py \
   --image <PREPARED_DIAGNOSTIC_DIRECTORY> \
   --qemu <QEMU_SYSTEM_ARM> --dtc <BUILT_DTC> \
   --mode svc --output work/stock-address-svc
-python3 tools/kernel-test/host/smoke-stock-addresses.py \
+python3 compatibility-check/build/smoke-stock-addresses.py \
   --image <PREPARED_DIAGNOSTIC_DIRECTORY> \
   --qemu <QEMU_SYSTEM_ARM> --dtc <BUILT_DTC> \
   --mode hyp --output work/stock-address-hyp

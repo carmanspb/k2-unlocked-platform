@@ -48,8 +48,8 @@ For a matching compiled peripheral candidate, run the RTC image-binding audit an
 linked panel/pinctrl audit using Unicorn and ARM GNU binutils:
 
 ```sh
-python3 tools/kernel-test/host/audit-rtc-probe.py --help
-python3 tools/kernel-test/host/audit-peripheral-drivers.py --help
+python3 compatibility-check/build/audit-rtc-probe.py --help
+python3 compatibility-check/build/audit-peripheral-drivers.py --help
 ```
 
 The peripheral audit requires `--source` for the patched kernel tree, `--vmlinux`,
@@ -115,11 +115,11 @@ trial snapshot; raw DNS/HTTP output remains private.
 ### Bundled splash and physical touch check
 
 The peripheral minimal-rootfs assembler includes the still artwork from
-`tools/kernel-test/assets/splash.png`. Host assembly requires Pillow (`python3-pil`); it
+`compatibility-check/assets/splash.png`. Host assembly requires Pillow (`python3-pil`); it
 converts the image to fixed RGB bytes, so the trial needs no image decoder. Asset and
 renderer hashes are checked by boot assembly. The labels use a pre-rendered Noto Sans
 subset, with its license included in the rootfs. Regenerate that subset with `python3
-scripts/assemble/screen-font.py`.
+compatibility-check/build/screen-font.py`.
 
 After protected storage setup, the boot display job shows the artwork with the label
 “Kernel compatibility test”. Missing display hardware is bounded and does not block SSH.
@@ -168,7 +168,7 @@ On a Linux development PC with Python 3.12+ and iproute2, run the peer tool as r
 an explicitly selected, initially down and unaddressed physical Ethernet interface:
 
 ```sh
-sudo python3 tools/kernel-test/host/ethernet-peer.py --interface <WIRED_INTERFACE> --seconds 900
+sudo python3 compatibility-check/build/ethernet-peer.py --interface <WIRED_INTERFACE> --seconds 900
 ```
 
 The tool temporarily moves only that interface into a dedicated network namespace,
@@ -193,7 +193,7 @@ checks that the Wi-Fi default route and RAM resolver did not change. A pass mark
 written only after restoration succeeds. Neither tool changes persistent network
 configuration or printer boot settings.
 
-Use the normal [`kernel-test` workflow](../../tools/kernel-test/README.md) for a live
+Use the normal [`kernel-test` workflow](../../compatibility-check/README.md) for a live
 trial. Keep the original/default slot intact and retain the [manual recovery
 fallback](../recovery/kernel-test.md).
 
@@ -218,7 +218,7 @@ one fixed Wi-Fi input envelope, not a shell, ADB or arbitrary commands.
 Prepare the supplicant and its library closure from the pinned official rootfs:
 
 ```sh
-python3 tools/kernel-test/host/operator-diagnostic.py --rootfs <OFFICIAL_ROOTFS_PAYLOAD> --output work/operator-runtime
+python3 compatibility-check/build/operator-diagnostic.py --rootfs <OFFICIAL_ROOTFS_PAYLOAD> --output work/operator-runtime
 ```
 
 Pass `--operator-runtime work/operator-runtime` to both the userspace builder and image

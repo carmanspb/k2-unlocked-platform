@@ -4,7 +4,7 @@ from pathlib import Path
 import struct
 import unittest
 ROOT=Path(__file__).resolve().parents[2]
-spec=importlib.util.spec_from_file_location('stock_addresses',ROOT/'tools/kernel-test/host/smoke-stock-addresses.py')
+spec=importlib.util.spec_from_file_location('stock_addresses',ROOT/'compatibility-check/build/smoke-stock-addresses.py')
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 

@@ -42,7 +42,7 @@ def digest(data):
 
 
 def module(name):
-    spec = importlib.util.spec_from_file_location(name, ROOT / 'tools/kernel-test/host' / (name + '.py'))
+    spec = importlib.util.spec_from_file_location(name, ROOT / 'compatibility-check/build' / (name + '.py'))
     result = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(result)
     return result

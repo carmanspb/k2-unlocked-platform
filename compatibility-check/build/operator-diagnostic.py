@@ -20,7 +20,7 @@ def sha(data):
 
 
 def sources():
-    return {name: sha((ROOT / 'tools/kernel-test/runtime/diagnostic' / name).read_bytes()) for name in SOURCE_NAMES}
+    return {name: sha((ROOT / 'compatibility-check/runtime/diagnostic' / name).read_bytes()) for name in SOURCE_NAMES}
 
 
 def validate_name(name):
@@ -29,7 +29,7 @@ def validate_name(name):
 
 
 def static_tools():
-    spec=importlib.util.spec_from_file_location('diagnostic_wpa',ROOT/'tools/kernel-test/host/build-wpa.py')
+    spec=importlib.util.spec_from_file_location('diagnostic_wpa',ROOT/'compatibility-check/build/build-wpa.py')
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     return module
 

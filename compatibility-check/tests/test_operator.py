@@ -15,7 +15,7 @@ class OperatorInput(unittest.TestCase):
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory()
         p = Path(cls.temp.name)
-        (p/'test.c').write_text('#define main diagnostic_main\n#include "'+str(ROOT/'tools/kernel-test/runtime/diagnostic/network-input.c')+'"\n#undef main\n'
+        (p/'test.c').write_text('#define main diagnostic_main\n#include "'+str(ROOT/'compatibility-check/runtime/diagnostic/network-input.c')+'"\n#undef main\n'
                                 'int parse(char *s){char *a,*b;return envelope(s,&a,&b);}\n'
                                 'int save(char *s,const char *p){return write_config(s,p);}\n')
         subprocess.run(['cc','-O2','-shared','-fPIC','-Wall','-Wextra','-Werror',str(p/'test.c'),'-o',str(p/'test.so')],check=True)
@@ -54,7 +54,7 @@ class CameraModeSelection(unittest.TestCase):
             p=Path(d);source=p/'test.c'
             source.write_text('''#define ioctl fake_ioctl
 #define main diagnostic_main
-#include "'''+str(ROOT/'tools/kernel-test/runtime/diagnostic/peripherals.c')+'''"
+#include "'''+str(ROOT/'compatibility-check/runtime/diagnostic/peripherals.c')+'''"
 #undef main
 #include <stdarg.h>
 int fake_ioctl(int fd,unsigned long command,...) {
@@ -76,7 +76,7 @@ class OperatorIsolation(unittest.TestCase):
         spec=importlib.util.spec_from_file_location(name,ROOT/path)
         module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);return module
     def test_operator_stage_requires_all_guarded_inputs(self):
-        prepare=self.load('operator_prepare','tools/kernel-test/host/prepare-diagnostic.py')
+        prepare=self.load('operator_prepare','compatibility-check/build/prepare-diagnostic.py')
         with self.assertRaises(ValueError):
             prepare.ramdisk(b'bb',b'logger',operator={'files':{},'input_binary':b'bad'})
         plain=prepare.ramdisk(b'bb',b'logger')[0]
@@ -84,12 +84,12 @@ class OperatorIsolation(unittest.TestCase):
         self.assertNotIn(b'network-check\0',plain)
     def test_host_accepts_same_fixed_envelope_and_rejects_extra_fields(self):
         import json
-        host=self.load('operator_host','tools/kernel-test/host/operator-host.py')
+        host=self.load('operator_host','compatibility-check/build/operator-host.py')
         self.assertEqual(host.envelope(json.dumps({'ssid_hex':'74657374','psk_hex':'1'*64})),b'K2WIFI1 74657374 '+b'1'*64+b'\n')
         for profile in ({'ssid_hex':'00','psk_hex':'1'*64,'command':'reboot'},
                         {'ssid_hex':'0','psk_hex':'1'*64},{'ssid_hex':[], 'psk_hex':'1'*64}):
             with self.assertRaises(ValueError):host.envelope(json.dumps(profile))
     def test_runtime_rejects_non_allowlisted_paths(self):
-        runtime=self.load('operator_runtime','tools/kernel-test/host/operator-diagnostic.py')
+        runtime=self.load('operator_runtime','compatibility-check/build/operator-diagnostic.py')
         for name in ('../secret','lib/../../secret','/lib/ld.so','lib/secret/password','wpa.conf'):
             with self.assertRaises(ValueError):runtime.validate_name(name)

@@ -124,7 +124,7 @@ def smoke(args):
     tree_name=manifest['model']+'.dtb'
     tree=(args.image/tree_name).read_bytes()
     expected_prefix=image_prefix(kernel)
-    spec=importlib.util.spec_from_file_location('tree_reader',(ROOT / 'tools/kernel-test/host/wireless-diagnostic.py'))
+    spec=importlib.util.spec_from_file_location('tree_reader',(ROOT / 'compatibility-check/build/wireless-diagnostic.py'))
     parser_module=importlib.util.module_from_spec(spec);spec.loader.exec_module(parser_module)
     _,properties,_=parser_module.tree_properties(tree)
     regions=protected_regions(properties)
@@ -151,7 +151,7 @@ def smoke(args):
         def load(name,filename):
             spec=importlib.util.spec_from_file_location(name,(ROOT / filename))
             result=importlib.util.module_from_spec(spec);spec.loader.exec_module(result);return result
-        vm=load('minimal_root_vm','tools/kernel-test/host/smoke-minimal-rootfs.py')
+        vm=load('minimal_root_vm','compatibility-check/build/smoke-minimal-rootfs.py')
         disk,begin,end,_,slotlog=vm.paired_disk(output,rootfs,args.image,args.image/'zImage','valid')
         with disk.open('r+b') as target:
             target.seek(40960*512);target.write(slotlog.arm(image,journal=True))

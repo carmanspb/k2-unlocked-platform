@@ -57,20 +57,20 @@ bundle directory:
 
 ```sh
 umask 077
-python3 tools/kernel-test/host/wireless-diagnostic.py \
+python3 compatibility-check/build/wireless-diagnostic.py \
   --firmware "$PRIVATE_TRIAL_DIR/inputs/firmware.bin" \
   --nvram "$PRIVATE_TRIAL_DIR/inputs/nvram.txt" \
   --identity "$PRIVATE_TRIAL_DIR/inputs/identity.json" \
   --output "$PRIVATE_TRIAL_DIR/wireless-bundle"
-python3 tools/kernel-test/host/build-diagnostic-userspace.py \
+python3 compatibility-check/build/build-diagnostic-userspace.py \
   --archive work/downloads/busybox-1.37.0.tar.bz2 \
   --output "$PRIVATE_TRIAL_DIR/wireless-userspace" \
   --wireless-bundle "$PRIVATE_TRIAL_DIR/wireless-bundle"
-python3 scripts/build/build-kernel.py --profile diagnostic --model k2-plus \
+python3 kernel/build/build-kernel.py --profile diagnostic --model k2-plus \
   --initramfs "$PRIVATE_TRIAL_DIR/wireless-userspace/artifacts/initramfs.cpio" \
   --source-archive work/downloads/linux-6.18.66.tar.xz \
   --output "$PRIVATE_TRIAL_DIR/wireless-kernel"
-python3 tools/kernel-test/host/prepare-diagnostic.py --model k2-plus \
+python3 compatibility-check/build/prepare-diagnostic.py --model k2-plus \
   --kernel "$PRIVATE_TRIAL_DIR/wireless-kernel/artifacts/k2-plus/diagnostic" \
   --userspace "$PRIVATE_TRIAL_DIR/wireless-userspace/artifacts" \
   --wireless-bundle "$PRIVATE_TRIAL_DIR/wireless-bundle" \
@@ -100,7 +100,7 @@ The builder verifies both archive checksums and refuses modified source files in
 reused cache. It needs CMake, Make and an ARM GNU cross compiler.
 
 ```sh
-python3 tools/kernel-test/host/build-iw.py \
+python3 compatibility-check/build/build-iw.py \
   --iw-archive work/downloads/iw-6.17.tar.xz \
   --libnl-archive work/downloads/libnl-tiny-40493a655d8caa2ccf5206dde1e733abe2920432.tar.gz \
   --output work/iw-build
@@ -148,7 +148,7 @@ ARM BusyBox reporter as well; this catches unsupported shell features that host-
 tests can miss:
 
 ```sh
-python3 tools/kernel-test/host/smoke-wireless-report.py \
+python3 compatibility-check/build/smoke-wireless-report.py \
   --userspace "$PRIVATE_TRIAL_DIR/wireless-userspace/artifacts" \
   --qemu qemu-arm --output "$PRIVATE_TRIAL_DIR/arm-wireless-report.json"
 ```
@@ -162,7 +162,7 @@ findings.
 Check the regulatory helper separately with actual ARM BusyBox and a mock `iw`:
 
 ```sh
-python3 tools/kernel-test/host/smoke-wireless-regulatory.py \
+python3 compatibility-check/build/smoke-wireless-regulatory.py \
   --userspace "$PRIVATE_TRIAL_DIR/wireless-userspace/artifacts" \
   --qemu qemu-arm --output "$PRIVATE_TRIAL_DIR/arm-regulatory-report.json"
 ```

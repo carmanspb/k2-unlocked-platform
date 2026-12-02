@@ -30,7 +30,7 @@ Prepare the initial platform settings outside Git. Put the chosen root password 
 owned `0600` UTF-8 file, then run:
 
 ```sh
-python3 scripts/assemble/prepare-system-state.py \
+python3 platform/assemble/prepare-system-state.py \
   --password-file "${PRIVATE_BUILD_DIR:?}/root-password" \
   --output "${PRIVATE_BUILD_DIR:?}/platform-state"
 ```

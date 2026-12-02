@@ -37,7 +37,7 @@ PY
 tree=$scratch/root
 mkdir -p "$tree/usr/libexec/k2-unlocked"
 install -m 0755 "$tools/storage-activate" "$tools/wifi-activate" "$tree/usr/libexec/k2-unlocked/"
-install -m 0755 "$tools/../../services/platform/storage-prepare" "$tree/usr/libexec/k2-unlocked/"
+install -m 0755 "$tools/../services/platform/storage-prepare" "$tree/usr/libexec/k2-unlocked/"
 tar --extract --no-same-owner -pf "$kernel/modules.tar" -C "$tree"
 tar --create --file="$scratch/developer.tar" --numeric-owner --owner=0 --group=0 -C "$tree" \
     lib/modules usr/libexec/k2-unlocked/storage-activate usr/libexec/k2-unlocked/wifi-activate \

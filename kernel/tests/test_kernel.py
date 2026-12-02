@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def load_script(name):
-    spec = importlib.util.spec_from_file_location(name, ROOT / 'scripts/build' / f'{name}.py')
+    spec = importlib.util.spec_from_file_location(name, ROOT / 'kernel/build' / f'{name}.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

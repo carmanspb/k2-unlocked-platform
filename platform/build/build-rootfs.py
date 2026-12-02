@@ -36,7 +36,7 @@ def source_filter(member, destination):
 def inputs(profile='kernel-test'):
     if profile not in PROFILES:
         raise ValueError('Unknown rootfs build profile')
-    paths = [ROOT / 'scripts/build/build-rootfs.py'] + sorted((ROOT / 'rootfs').rglob('*'))
+    paths = [ROOT / 'platform/build/build-rootfs.py'] + sorted((ROOT / 'platform/rootfs').rglob('*'))
     return source_inputs(paths, profile)
 
 
@@ -46,18 +46,18 @@ def source_inputs(paths, profile):
         if not path.is_file() or '__pycache__' in path.parts or path.suffix == '.pyc':
             continue
         relative = path.relative_to(ROOT).as_posix()
-        if relative == 'rootfs/README.md' or path.suffix == '.md':
+        if path.suffix == '.md':
             continue
-        if relative.startswith('rootfs/profiles/') and not relative.startswith('rootfs/profiles/' + profile + '/'):
+        if relative.startswith('platform/rootfs/profiles/') and not relative.startswith('platform/rootfs/profiles/' + profile + '/'):
             continue
         result[relative] = digest(path)
     return result
 
 
-BUSYBOX_FRAGMENT = 'rootfs/profiles/kernel-test/busybox.fragment'
-POST_BUILD = 'rootfs/hooks/post-build'
-LIBNL_HOOK = 'rootfs/hooks/libnl-no-rpath.py'
-DROPBEAR_OPTIONS = 'rootfs/configs/dropbear.localoptions.h'
+BUSYBOX_FRAGMENT = 'platform/rootfs/profiles/kernel-test/busybox.fragment'
+POST_BUILD = 'platform/rootfs/hooks/post-build'
+LIBNL_HOOK = 'platform/rootfs/hooks/libnl-no-rpath.py'
+DROPBEAR_OPTIONS = 'platform/rootfs/configs/dropbear.localoptions.h'
 REQUIRED_APPLETS = {'CONFIG_BLOCKDEV=y', 'CONFIG_STAT=y', 'CONFIG_FEATURE_STAT_FORMAT=y', 'CONFIG_TIMEOUT=y',
                     'CONFIG_TELNET=y'}
 
@@ -74,24 +74,30 @@ def check_busybox_fragment(text, profile='kernel-test'):
 def reusable(saved, expected):
     if saved.get('schema') != expected['schema'] or saved.get('source_sha256') != expected['source_sha256']:
         return False
-    relocated = {'scripts/build-rootfs.py': 'scripts/build/build-rootfs.py',
+    relocated = {'scripts/build-rootfs.py': 'platform/build/build-rootfs.py',
+                 'scripts/build/build-rootfs.py': 'platform/build/build-rootfs.py',
                  'scripts/libnl-no-rpath.py': LIBNL_HOOK, 'rootfs/post-build': POST_BUILD}
-    old = {relocated.get(key, key): value for key, value in saved.get('inputs', {}).items()}
+    old = {}
+    for key, value in saved.get('inputs', {}).items():
+        canonical = relocated.get(key, 'platform/' + key if key.startswith('rootfs/') else key)
+        if canonical in old:
+            return False
+        old[canonical] = value
     new = expected['inputs']
     # Buildroot can recopy edited existing overlay files during finalization.
     # Reject profile/package changes and overlay additions/deletions: incremental
     # package removal otherwise leaves stale target files in a reused tree.
     if saved.get('profile', 'kernel-test') != expected.get('profile', 'kernel-test'):
         return False
-    overlay = 'rootfs/profiles/' + expected.get('profile', 'kernel-test') + '/overlay/'
+    overlay = 'platform/rootfs/profiles/' + expected.get('profile', 'kernel-test') + '/overlay/'
     if {k for k in old if k.startswith(overlay)} != {k for k in new if k.startswith(overlay)}:
         return False
-    fragment = 'rootfs/profiles/' + expected.get('profile', 'kernel-test') + '/busybox.fragment'
+    fragment = 'platform/rootfs/profiles/' + expected.get('profile', 'kernel-test') + '/busybox.fragment'
     if (fragment in old) != (fragment in new):
         return False
     def immutable(values):
         return {k: v for k, v in values.items()
-                if k not in ('scripts/build/build-rootfs.py', fragment, POST_BUILD,
+                if k not in ('platform/build/build-rootfs.py', fragment, POST_BUILD,
                              LIBNL_HOOK, DROPBEAR_OPTIONS) and not k.startswith(overlay)}
     return immutable(old) == immutable(new)
 
@@ -193,7 +199,7 @@ def build(args):
         raise ValueError('Unknown rootfs build profile')
     if digest(args.archive) != SHA256:
         raise ValueError('Buildroot source checksum mismatch')
-    fragment = 'rootfs/profiles/' + profile + '/busybox.fragment'
+    fragment = 'platform/rootfs/profiles/' + profile + '/busybox.fragment'
     check_busybox_fragment((ROOT / fragment).read_text(), profile)
     options = {line.strip() for line in (ROOT / DROPBEAR_OPTIONS).read_text().splitlines()
                if line.strip() and not line.strip().startswith('/*')}
@@ -227,13 +233,13 @@ def build(args):
     downloads = args.downloads.resolve()
     downloads.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, SOURCE_DATE_EPOCH='0', LC_ALL='C', TZ='UTC')
-    make = ['make', '-C', str(source), 'O=' + str(obj), 'BR2_EXTERNAL=' + str(ROOT / 'rootfs'),
+    make = ['make', '-C', str(source), 'O=' + str(obj), 'BR2_EXTERNAL=' + str(ROOT / 'platform/rootfs'),
             'BR2_DL_DIR=' + str(downloads), 'BR2_VERSION_FULL=' + VERSION, 'BR2_JLEVEL=' + str(args.jobs),
             'BR2_ROOTFS_POST_BUILD_SCRIPT=' + str(ROOT / POST_BUILD),
             'BR2_PACKAGE_DROPBEAR_LOCALOPTIONS_FILE=' + str(ROOT / DROPBEAR_OPTIONS),
             'LIBNL_POST_CONFIGURE_HOOKS+=K2_LIBNL_NO_RPATH',
             'K2_LIBNL_NO_RPATH=' + shlex.join(['python3', str(ROOT / LIBNL_HOOK)]) + ' "$(@D)/libtool"']
-    subprocess.run(make + ['BR2_DEFCONFIG=' + str(ROOT / 'rootfs/profiles' / profile / 'defconfig'), 'defconfig'], env=env, check=True)
+    subprocess.run(make + ['BR2_DEFCONFIG=' + str(ROOT / 'platform/rootfs/profiles' / profile / 'defconfig'), 'defconfig'], env=env, check=True)
     check_config((obj / '.config').read_text(), profile)
     if rebuild_busybox:
         subprocess.run(make + ['busybox-dirclean'], env=env, check=True)

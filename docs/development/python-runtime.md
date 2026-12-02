@@ -56,7 +56,7 @@ static sites and native camera/bridge binaries do not impose a Python runtime ve
 The kernel compatibility installer starts on the user's existing firmware. It must work
 with the supported stock Python and standard library without upgrading them. That
 requirement does not constrain the normal Unlocked interpreter. Use
-`tools/kernel-test/host/check-stock-python.py` with checksum-verified official firmware
+`compatibility-check/build/check-stock-python.py` with checksum-verified official firmware
 inputs to validate the installer separately. Keep downloaded firmware and extracted
 inputs outside Git.
 

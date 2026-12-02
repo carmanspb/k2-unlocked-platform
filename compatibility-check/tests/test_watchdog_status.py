@@ -16,7 +16,7 @@ class WatchdogStatus(unittest.TestCase):
             for name,value in {'identity':identity,'state':state,'nowayout':nowayout,'timeout':'16','bootstatus':'0'}.items():
                 (wd/name).write_text(value+'\n')
             before={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in wd.iterdir()}
-            source=(ROOT/'tools/kernel-test/runtime/diagnostic/watchdog-status').read_text().replace('/sys/class/watchdog',str(root))
+            source=(ROOT/'compatibility-check/runtime/diagnostic/watchdog-status').read_text().replace('/sys/class/watchdog',str(root))
             script=root/'report';script.write_text(source)
             result=subprocess.run(['/bin/sh',str(script)],capture_output=True,text=True,check=True)
             self.assertEqual(before,{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in wd.iterdir()})
@@ -36,7 +36,7 @@ class WatchdogStatus(unittest.TestCase):
 
 class WatchdogTree(unittest.TestCase):
     def setUp(self):
-        spec=importlib.util.spec_from_file_location('watchdog_prepare',ROOT/'tools/kernel-test/host/prepare-diagnostic.py')
+        spec=importlib.util.spec_from_file_location('watchdog_prepare',ROOT/'compatibility-check/build/prepare-diagnostic.py')
         self.prepare=importlib.util.module_from_spec(spec);spec.loader.exec_module(self.prepare)
         node='/soc/watchdog@20500a0'
         self.props={(node,'compatible'):b'allwinner,sun20i-d1-wdt-reset\0allwinner,sun20i-d1-wdt\0',

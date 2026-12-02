@@ -10,7 +10,7 @@ import threading
 import unittest
 from unittest.mock import Mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/update"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "platform/update"))
 from update_socket import UpdateState, UpdaterServer
 
 

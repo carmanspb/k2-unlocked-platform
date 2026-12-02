@@ -25,7 +25,7 @@ class ReturnDeadline(unittest.TestCase):
                     mocks['watchdog-expiry']+='exit 1'
             for name,body in mocks.items():
                 p=root/'bin'/name;p.write_text('#!/bin/sh\n'+body+'\n');p.chmod(0o700)
-            source=(ROOT/'tools/kernel-test/runtime/diagnostic/init').read_text()
+            source=(ROOT/'compatibility-check/runtime/diagnostic/init').read_text()
             start=source.index('    # Independent deadline:')
             end=source.index('\n# Capture early diagnostics',start)
             block=source[start:end].replace('/run/private',str(root/'private')).replace('/startup.log',str(root/'startup.log'))

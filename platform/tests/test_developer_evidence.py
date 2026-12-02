@@ -6,7 +6,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location(
-    'developer_evidence', ROOT / 'tools/developer-boot/collect-evidence.py')
+    'developer_evidence', ROOT / 'platform/developer-boot/collect-evidence.py')
 evidence = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(evidence)
 

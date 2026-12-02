@@ -20,8 +20,8 @@ def module(name, path):
 
 
 def smoke(args):
-    prepare = module('prepare', ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
-    slotlog = module('slotlog', ROOT / 'tools/kernel-test/host/slot-log.py')
+    prepare = module('prepare', ROOT / 'compatibility-check/build/prepare-diagnostic.py')
+    slotlog = module('slotlog', ROOT / 'compatibility-check/build/slot-log.py')
     manifest = json.loads((args.image / 'manifest.json').read_text())
     for name in ('zImage', 'kernel.config', 'boot.img'):
         if hashlib.sha256((args.image / name).read_bytes()).hexdigest() != manifest['files'][name]:
@@ -34,7 +34,7 @@ def smoke(args):
                f'-ffile-prefix-map={ROOT}=.']
     if args.case == 'power-cut':
         command += ['-DK2_SLOTLOG_TEST_STOP_AFTER_PAYLOAD']
-    subprocess.run(command + ['-o', str(binary), str(ROOT / 'tools/kernel-test/runtime/diagnostic/slotlog.c')], check=True)
+    subprocess.run(command + ['-o', str(binary), str(ROOT / 'compatibility-check/runtime/diagnostic/slotlog.c')], check=True)
     prepare.check_static_arm(binary.read_bytes())
     original = (args.image / 'boot.img').read_bytes()
     image = original if args.case == 'unarmed' else slotlog.arm(original)

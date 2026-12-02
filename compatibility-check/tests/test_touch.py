@@ -2,7 +2,7 @@
 import struct
 import unittest
 
-from kernel_test.test_diagnostic import prepare
+from test_diagnostic import prepare
 
 
 NODE = '/soc/i2c@2502c00/touchscreen@14'
@@ -58,7 +58,7 @@ class TouchPolicy(unittest.TestCase):
             prepare.check_touch_tree(properties)
 
     def test_other_touch_drivers_are_refused(self):
-        from kernel_test.test_diagnostic import DiagnosticPolicy
+        from test_diagnostic import DiagnosticPolicy
         for name in ('TOUCHSCREEN_SUN4I', 'TOUCHSCREEN_GOODIX_BERLIN_I2C'):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 prepare.check_config(DiagnosticPolicy().config() + f'CONFIG_{name}=y\n'.encode())

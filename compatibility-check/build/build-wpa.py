@@ -21,11 +21,11 @@ ARCHIVES={'wpa_supplicant':WPA_SHA256,'libnl-tiny':NL_SHA256}
 def digest(data):return hashlib.sha256(data).hexdigest()
 
 
-def config():return (ROOT/'tools/kernel-test/runtime/diagnostic/wpa.config').read_bytes()
+def config():return (ROOT/'compatibility-check/runtime/diagnostic/wpa.config').read_bytes()
 
 
 def checker(data):
-    spec=importlib.util.spec_from_file_location('wpa_prepare',ROOT/'tools/kernel-test/host/prepare-diagnostic.py')
+    spec=importlib.util.spec_from_file_location('wpa_prepare',ROOT/'compatibility-check/build/prepare-diagnostic.py')
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);module.check_static_arm(data)
 
 

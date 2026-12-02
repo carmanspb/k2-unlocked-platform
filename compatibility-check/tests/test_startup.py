@@ -93,7 +93,7 @@ print('fixture-slot-snapshot-written')
                 path = root / 'bin' / name
                 path.write_text(source)
                 path.chmod(0o755)
-            source = (ROOT / 'tools/kernel-test/runtime/diagnostic/init').read_text()
+            source = (ROOT / 'compatibility-check/runtime/diagnostic/init').read_text()
             # Redirect filesystem paths and command discovery, leaving init's control flow intact.
             source = re.sub(r'/(?:run|dev|proc|sys|persist)(?=/|\b)',
                             lambda match: str(root) + match[0], source)

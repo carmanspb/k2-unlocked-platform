@@ -28,7 +28,7 @@ if len(image) != 16777216 or image[:8] != b'ANDROID!':
     raise ValueError('Expected full diagnostic Android image')
 if struct.unpack_from('<I', image, 16)[0]:
     raise ValueError('Only built-in initramfs images are supported')
-spec = importlib.util.spec_from_file_location('prepare', (ROOT / 'tools/kernel-test/host/prepare-diagnostic.py'))
+spec = importlib.util.spec_from_file_location('prepare', (ROOT / 'compatibility-check/build/prepare-diagnostic.py'))
 prepare = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prepare)
 args.output.mkdir(mode=0o700, parents=True, exist_ok=False)

@@ -13,7 +13,7 @@ evidence.
 
 1. Run the [host checks and kernel build](kernel-build.md), then the matching [boot-layout checks](boot-layout-validation.md). Validate rootfs isolation and services with the [minimal-Linux VM checks](minimal-linux.md#local-arm-vm-checks) when testing an external root.
 2. Compare device-tree bindings, clocks, voltages, pin ownership and peripheral wiring with the target board. Keep printer-controller services and actuator interfaces disabled for diagnostic profiles.
-3. Qualify the stock one-time route and recovery method for the same printer. Kernel-only recovery cannot qualify a kernel/rootfs pair. Use the [stock control](stock-diagnostics.md) and [paired recovery control](../../tools/kernel-test/README.md#stock-only-paired-recovery-control) appropriate to the payload.
+3. Qualify the stock one-time route and recovery method for the same printer. Kernel-only recovery cannot qualify a kernel/rootfs pair. Use the [stock control](stock-diagnostics.md) and [paired recovery control](../../compatibility-check/README.md#stock-only-paired-recovery-control) appropriate to the payload.
 4. Through `kernel-test`, verify identity, factory partition geometry, image fit, mounted/held-device exclusions and independent backups of both inactive payloads for a paired trial. Preserve the original/default pair and normal slot selection.
 5. Check ready/idle state, no print or motion and zero heater targets immediately before each live trial. The diagnostic sequence excludes homing, probing, extrusion, heating and printing.
 
@@ -27,7 +27,7 @@ part of the ordinary trial.
 
 Prepare and qualify the bundle on the development host before handing it to a tester.
 The installer and supported stock-Python requirements are described in [the kernel-test
-reference](../../tools/kernel-test/README.md). A setup-only bundle contains no qualified
+reference](../../compatibility-check/README.md). A setup-only bundle contains no qualified
 trial backend, so downloading it cannot enable a candidate boot. Model/release
 qualification is part of bundle preparation.
 

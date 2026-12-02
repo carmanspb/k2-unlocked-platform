@@ -12,7 +12,7 @@ import subprocess
 
 from runtime_python import choose_wheel
 
-PROFILE = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system'
+PROFILE = Path(__file__).resolve().parents[2] / 'platform/rootfs/profiles/system'
 INPUTS = PROFILE / 'python-inputs.lock.json'
 TOOLCHAIN = PROFILE / 'python-build-apks.lock.json'
 CROSS_SOURCES = {'cffi', 'streaming-form-data'}

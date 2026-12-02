@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('minimal_boot', ROOT / 'scripts/assemble/prepare-minimal-boot.py')
+spec = importlib.util.spec_from_file_location('minimal_boot', ROOT / 'compatibility-check/build/prepare-minimal-boot.py')
 boot = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(boot)
 
@@ -76,12 +76,12 @@ class MinimalBoot(unittest.TestCase):
                 artifacts[name] = {'sha256': hashlib.sha256(b'fixture-rootfs').hexdigest()}
             rm = dict(profile='k2-minimal-trial', contains_printer_identity=False, artifacts=artifacts,
                       kernel_sha256=files['zImage'], modules_sha256='0' * 64)
-            for key, name in (('trial_source_sha256', 'tools/kernel-test/runtime/minimal-linux/trial'),
-                              ('network_source_sha256', 'tools/kernel-test/runtime/minimal-linux/network'),
-                              ('dhcp_source_sha256', 'tools/kernel-test/runtime/minimal-linux/dhcp'),
-                              ('slot_logger_source_sha256', 'tools/kernel-test/runtime/diagnostic/slotlog.c'),
-                              ('builder_source_sha256', 'scripts/assemble/prepare-minimal-rootfs.py'),
-                              ('extraction_source_sha256', 'scripts/assemble/minimal-rootfs-common.py')):
+            for key, name in (('trial_source_sha256', 'compatibility-check/runtime/minimal-linux/trial'),
+                              ('network_source_sha256', 'compatibility-check/runtime/minimal-linux/network'),
+                              ('dhcp_source_sha256', 'compatibility-check/runtime/minimal-linux/dhcp'),
+                              ('slot_logger_source_sha256', 'compatibility-check/runtime/diagnostic/slotlog.c'),
+                              ('builder_source_sha256', 'compatibility-check/build/prepare-minimal-rootfs.py'),
+                              ('extraction_source_sha256', 'compatibility-check/build/minimal-rootfs-common.py')):
                 rm[key] = hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
             (rootfs / 'manifest.json').write_text(json.dumps(rm))
             args = SimpleNamespace(kernel=kernel, rootfs=rootfs, output=root / 'output')

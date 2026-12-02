@@ -24,7 +24,7 @@ class ScreenStatus(unittest.TestCase):
             p = self.folder / 'bin' / name
             p.write_text('#!/bin/sh\n' + body + '\n')
             p.chmod(0o700)
-        source = (ROOT / 'tools/kernel-test/runtime/minimal-linux/screen-status').read_text()
+        source = (ROOT / 'compatibility-check/runtime/minimal-linux/screen-status').read_text()
         source = source.replace('export PATH=/usr/sbin:/usr/bin:/sbin:/bin',
                                 'export PATH=' + str(self.folder / 'bin') + ':/usr/bin:/bin')
         source = source.replace('-c /dev/fb0', '-f ' + str(self.folder / 'framebuffer'))

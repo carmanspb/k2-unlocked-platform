@@ -10,10 +10,10 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('slotlog', ROOT / 'tools/kernel-test/host/slot-log.py')
+spec = importlib.util.spec_from_file_location('slotlog', ROOT / 'compatibility-check/build/slot-log.py')
 slotlog = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(slotlog)
-spec = importlib.util.spec_from_file_location('prepare', ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
+spec = importlib.util.spec_from_file_location('prepare', ROOT / 'compatibility-check/build/prepare-diagnostic.py')
 prepare = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prepare)
 
@@ -25,7 +25,7 @@ class SlotLog(unittest.TestCase):
         cls.build = tempfile.TemporaryDirectory()
         cls.binary = Path(cls.build.name) / 'k2-slotlog'
         subprocess.run(['gcc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                        '-o', str(cls.binary), str(ROOT / 'tools/kernel-test/runtime/diagnostic/slotlog.c')], check=True)
+                        '-o', str(cls.binary), str(ROOT / 'compatibility-check/runtime/diagnostic/slotlog.c')], check=True)
         tree = bytearray(64)
         struct.pack_into('>II', tree, 0, 0xd00dfeed, len(tree))
         cls.original = prepare.boot_image(b'kernel-fixture' * 100, bytes(tree), 'k2-plus')

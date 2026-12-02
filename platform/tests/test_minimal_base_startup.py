@@ -32,7 +32,7 @@ exit "${LOOPBACK_EXIT:-0}"''',
             path = tools / name
             path.write_text('#!/bin/sh\n' + body + '\n')
             path.chmod(0o700)
-        source = (ROOT / 'rootfs/profiles/kernel-test/overlay/usr/sbin/k2-minimal-init').read_text()
+        source = (ROOT / 'platform/rootfs/profiles/kernel-test/overlay/usr/sbin/k2-minimal-init').read_text()
         source = re.sub(r'/usr/sbin/k2-minimal-[a-z-]+|/proc|/sys|/dev|/run|/tmp|/etc',
                         lambda match: str(self.root) + match.group(), source)
         source = source.replace('export PATH=/usr/sbin:/usr/bin:/sbin:/bin',

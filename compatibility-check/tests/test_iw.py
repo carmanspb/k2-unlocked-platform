@@ -12,7 +12,7 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('iw_builder', ROOT / 'tools/kernel-test/host/build-iw.py')
+spec = importlib.util.spec_from_file_location('iw_builder', ROOT / 'compatibility-check/build/build-iw.py')
 iw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(iw)
 
@@ -29,8 +29,8 @@ def elf(interpreter=False):
 
 class QueryArtifact(unittest.TestCase):
     def test_query_ramdisk_requires_private_inputs_and_adds_only_fixed_query_files(self):
-        from kernel_test.test_diagnostic import ArchiveFormat
-        from kernel_test.test_wireless import prepare, FIRMWARE, NVRAM, MAC
+        from test_diagnostic import ArchiveFormat
+        from test_wireless import prepare, FIRMWARE, NVRAM, MAC
         query = {'binary': elf()}
         with self.assertRaises(ValueError):
             prepare.ramdisk(b'bb', b'logger', query=query)
@@ -58,7 +58,7 @@ class QueryArtifact(unittest.TestCase):
         manifest = {'schema': 1, 'tool': 'iw', 'version': iw.VERSION,
                     'diagnostic_command': ['phy'], 'archives': iw.ARCHIVES,
                     'libnl_commit': iw.NL_COMMIT, 'linkage': 'static-arm',
-                    'build_script_sha256': iw.digest((ROOT / 'tools/kernel-test/host/build-iw.py').read_bytes()),
+                    'build_script_sha256': iw.digest((ROOT / 'compatibility-check/build/build-iw.py').read_bytes()),
                     'files': {'iw': iw.digest(data)}}
         (folder / 'manifest.json').write_text(json.dumps(manifest))
         return manifest

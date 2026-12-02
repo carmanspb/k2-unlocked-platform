@@ -16,9 +16,9 @@ def pack(verifier, archive):
              ("stock-first-install", "stock-dispatch", "first_install.py", "maintenance_storage.py",
               "stock_dispatch.py", "stock_install_guard.py", "stock_qualification.py", "stock_signature.py",
               "update_boot.py", "update_download.py")}
-    paths.update({name: ROOT / "tools/kernel-test/runtime" / name for name in
+    paths.update({name: ROOT / "compatibility-check/runtime" / name for name in
                   ("baseline.py", "pair_storage.py", "pair_transaction.py", "workflow.py")})
-    paths["boot-selection"] = ROOT / "services/platform/boot-selection"
+    paths["boot-selection"] = ROOT / "platform/services/platform/boot-selection"
     paths["update_manifest.py"] = verifier
     sources = {}
     for name, path in paths.items():

@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def load(name):
-    spec = importlib.util.spec_from_file_location(name, ROOT / {'prepare-diagnostic': 'tools/kernel-test/host/prepare-diagnostic.py', 'build-kernel': 'scripts/build/build-kernel.py', 'minimal-kernel-profile': 'scripts/validate/minimal-kernel-profile.py'}[name])
+    spec = importlib.util.spec_from_file_location(name, ROOT / {'prepare-diagnostic': 'compatibility-check/build/prepare-diagnostic.py', 'build-kernel': 'kernel/build/build-kernel.py', 'minimal-kernel-profile': 'kernel/validate/minimal-kernel-profile.py'}[name])
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -18,7 +18,7 @@ def load(name):
 
 class MinimalKernel(unittest.TestCase):
     def test_host_wiring_checks_do_not_relax_diagnostic_usb_or_mcu_guards(self):
-        import tests.kernel_test.test_diagnostic as test_diagnostic
+        import test_diagnostic
         diagnostic = load('prepare-diagnostic')
         fixture = test_diagnostic.DeviceTreePolicy()
         args = dict(usb_status=b'disabled\0', host_status=b'okay\0', vbus_supply=True,

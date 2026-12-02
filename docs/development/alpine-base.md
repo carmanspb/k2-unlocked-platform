@@ -10,7 +10,7 @@ operating system.
 
 ## Prerequisites and build inputs
 
-`rootfs/profiles/system/alpine.lock.json` pins the official minirootfs and the
+`platform/rootfs/profiles/system/alpine.lock.json` pins the official minirootfs and the
 additional package closure by version, architecture, download URL and SHA-256. The base
 archive also pins the packages already installed in the minirootfs. Alpine package
 signatures are checked against its bundled signing keys during installation. Keep the
@@ -35,7 +35,7 @@ and compiler-driver hash.
 From the repository root:
 
 ```sh
-python3 scripts/build/build-alpine.py \
+python3 platform/build/build-alpine.py \
   --cache work/alpine-packages --output work/alpine-system \
   --proot /usr/bin/proot --qemu /usr/bin/qemu-arm \
   --cc arm-linux-musleabihf-gcc --fetch
@@ -106,7 +106,7 @@ caches. The wheel builder copies the generic system target into a disposable
 tree, verifies the cached sources and installs the compiler there.
 
 ```sh
-python3 scripts/build/build-component-wheels.py \
+python3 platform/build/build-component-wheels.py \
   --base-target work/alpine-system/target \
   --apk-cache work/python-build-apks --python-cache work/python-inputs \
   --output work/python-build --proot /usr/bin/proot --qemu /usr/bin/qemu-arm

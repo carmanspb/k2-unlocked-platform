@@ -408,21 +408,21 @@ def cpio(entries):
 
 
 def wireless_tools():
-    spec = importlib.util.spec_from_file_location('wireless', ROOT / 'tools/kernel-test/host/wireless-diagnostic.py')
+    spec = importlib.util.spec_from_file_location('wireless', ROOT / 'compatibility-check/build/wireless-diagnostic.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 def query_tools():
-    spec = importlib.util.spec_from_file_location('query', ROOT / 'tools/kernel-test/host/build-iw.py')
+    spec = importlib.util.spec_from_file_location('query', ROOT / 'compatibility-check/build/build-iw.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 def operator_tools():
-    spec = importlib.util.spec_from_file_location('operator_diagnostic', ROOT / 'tools/kernel-test/host/operator-diagnostic.py')
+    spec = importlib.util.spec_from_file_location('operator_diagnostic', ROOT / 'compatibility-check/build/operator-diagnostic.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -446,9 +446,9 @@ def ramdisk(busybox, logger, slot_logger=None, wireless=None, query=None, periph
             raise ValueError('Watchdog expiry requires a no-USB peripheral/logging build')
         check_static_arm(watchdog)
         entries += [('bin/k2-watchdog-expiry', stat.S_IFREG | 0o700, watchdog, 0, 0),
-                    ('watchdog-expiry', stat.S_IFREG | 0o700, (ROOT/'tools/kernel-test/runtime/diagnostic/watchdog-expiry').read_bytes(), 0, 0)]
+                    ('watchdog-expiry', stat.S_IFREG | 0o700, (ROOT/'compatibility-check/runtime/diagnostic/watchdog-expiry').read_bytes(), 0, 0)]
     entries += [('bin/' + name, stat.S_IFLNK | 0o777, b'busybox', 0, 0) for name in APPLETS]
-    entries += [(name, stat.S_IFREG | 0o755, (ROOT / 'tools/kernel-test/runtime/diagnostic' / name).read_bytes(), 0, 0)
+    entries += [(name, stat.S_IFREG | 0o755, (ROOT / 'compatibility-check/runtime/diagnostic' / name).read_bytes(), 0, 0)
                 for name in ('init', 'dhcp', 'usb', 'watchdog-status', 'emergency-restart')]
     if wireless is not None:
         entries += [(name, stat.S_IFDIR | 0o700, b'', 0, 0)
@@ -461,7 +461,7 @@ def ramdisk(busybox, logger, slot_logger=None, wireless=None, query=None, periph
         check_static_arm(query['binary'])
         entries.append(('bin/iw', stat.S_IFREG | 0o755, query['binary'], 0, 0))
         entries.append(('wireless-regulatory', stat.S_IFREG | 0o700,
-                        (ROOT / 'tools/kernel-test/runtime/diagnostic/wireless-regulatory').read_bytes(), 0, 0))
+                        (ROOT / 'compatibility-check/runtime/diagnostic/wireless-regulatory').read_bytes(), 0, 0))
         # brcmf_vndr_dcmd_hdr: GET_VAR=262, bounded reply, offset=20, set=0.
         # This fixed ABI is native little-endian on the qualified ARM target.
         for name, length in [('country', 12), ('clmver', 512)]:
@@ -478,7 +478,7 @@ def ramdisk(busybox, logger, slot_logger=None, wireless=None, query=None, periph
                     for name, data in sorted(operator['files'].items())]
         entries += [('bin/k2-network-input', stat.S_IFREG | 0o700, operator['input_binary'], 0, 0),
                     ('operator-checks.enabled', stat.S_IFREG | 0o400, b'development-only\n', 0, 0)]
-        entries += [(name, stat.S_IFREG | 0o700, (ROOT / 'tools/kernel-test/runtime/diagnostic' / name).read_bytes(), 0, 0)
+        entries += [(name, stat.S_IFREG | 0o700, (ROOT / 'compatibility-check/runtime/diagnostic' / name).read_bytes(), 0, 0)
                     for name in ('network-check', 'network-dhcp')]
     archive = cpio(entries)
     buffer = io.BytesIO()
@@ -624,7 +624,7 @@ def prepare(args):
         wireless = wireless_tools().load(bundle, args.model)
         if um.get('wireless_bundle_sha256') != wireless['manifest_sha256']:
             raise ValueError('Userspace was built with a different wireless bundle')
-        if um.get('wireless_tool_sha256') != sha((ROOT / 'tools/kernel-test/host/wireless-diagnostic.py').read_bytes()):
+        if um.get('wireless_tool_sha256') != sha((ROOT / 'compatibility-check/build/wireless-diagnostic.py').read_bytes()):
             raise ValueError('Rebuild private userspace: wireless preparation changed')
         if km.get('contains_printer_identity') is not True:
             raise ValueError('Wireless diagnostics require private kernel artifacts')
@@ -638,7 +638,7 @@ def prepare(args):
         query = query_tools().load(query_folder)
     if um.get('wireless_query_manifest_sha256') != (query['manifest_sha256'] if query else None):
         raise ValueError('Userspace query tool differs from the explicit query artifact')
-    if query is not None and um.get('wireless_regulatory_sha256') != sha((ROOT / 'tools/kernel-test/runtime/diagnostic/wireless-regulatory').read_bytes()):
+    if query is not None and um.get('wireless_regulatory_sha256') != sha((ROOT / 'compatibility-check/runtime/diagnostic/wireless-regulatory').read_bytes()):
         raise ValueError('Rebuild userspace: regulatory reporter changed')
     if km.get('model') != args.model or km.get('profile') != 'diagnostic':
         raise ValueError('Expected a diagnostic kernel for the selected model')
@@ -673,14 +673,14 @@ def prepare(args):
     slot_logger = checked_file(args.userspace, um, 'k2-slotlog')
     check_slot_logger(slot_logger)
     for field, name in [('logger_source_sha256', 'persist.c'), ('slot_logger_source_sha256', 'slotlog.c')]:
-        if um.get(field) != sha((ROOT / 'tools/kernel-test/runtime/diagnostic' / name).read_bytes()):
+        if um.get(field) != sha((ROOT / 'compatibility-check/runtime/diagnostic' / name).read_bytes()):
             raise ValueError('Rebuild userspace: logger sources changed')
     peripheral_marker = b'CONFIG_K2_PERIPHERAL_DIAGNOSTICS=y' in config.splitlines()
     if km.get('diagnostic_peripherals', False) != peripheral_marker or um.get('diagnostic_peripherals', False) != peripheral_marker:
         raise ValueError('Kernel/userspace peripheral stages do not match')
     peripheral_binary = None
     if peripheral_marker:
-        if um.get('peripheral_source_sha256') != sha((ROOT / 'tools/kernel-test/runtime/diagnostic/peripherals.c').read_bytes()):
+        if um.get('peripheral_source_sha256') != sha((ROOT / 'compatibility-check/runtime/diagnostic/peripherals.c').read_bytes()):
             raise ValueError('Rebuild userspace: peripheral reporter source changed')
         peripheral_binary = checked_file(args.userspace, um, 'k2-peripherals')
     operator = None
@@ -696,7 +696,7 @@ def prepare(args):
     if expiry_probe:
         if operator is not None or not peripheral_marker or not getattr(args,'kernel_test',False) or stock_wait or watchdog_first:
             raise ValueError('Expiry probe requires the no-USB Plus peripheral test without the wait-loop experiment')
-        if um.get('watchdog_expiry_source_sha256') != sha((ROOT/'tools/kernel-test/runtime/diagnostic/watchdog-expiry.c').read_bytes()):
+        if um.get('watchdog_expiry_source_sha256') != sha((ROOT/'compatibility-check/runtime/diagnostic/watchdog-expiry.c').read_bytes()):
             raise ValueError('Rebuild the explicitly selected watchdog expiry helper')
         watchdog = checked_file(args.userspace, um, 'k2-watchdog-expiry')
     if bool(um.get('watchdog_expiry_source_sha256')) != expiry_probe:
@@ -747,7 +747,7 @@ def prepare(args):
     check_tree(bootloader_dtb, args.model, pwm_backlight_only=pwm_stage, peripheral_drivers=peripheral)
     image = boot_image(linux_payload, bootloader_dtb, args.model, slot_log, kernel_test, restart_probe)
     if slot_log:
-        spec = importlib.util.spec_from_file_location('slotlog', ROOT / 'tools/kernel-test/host/slot-log.py')
+        spec = importlib.util.spec_from_file_location('slotlog', ROOT / 'compatibility-check/build/slot-log.py')
         slotlog = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(slotlog)
         image = slotlog.arm(image, journal=kernel_test)
@@ -764,7 +764,7 @@ def prepare(args):
                 'initramfs': 'built-in', 'diagnostic_peripherals': peripheral, 'linux_device_tree': args.device_tree + '-diagnostic-tree',
                 'contains_printer_identity': wireless is not None,
                 'wireless_bundle_sha256': wireless['manifest_sha256'] if wireless else None,
-                'wireless_tool_sha256': sha((ROOT / 'tools/kernel-test/host/wireless-diagnostic.py').read_bytes()) if wireless else None,
+                'wireless_tool_sha256': sha((ROOT / 'compatibility-check/build/wireless-diagnostic.py').read_bytes()) if wireless else None,
                 'wireless_query_manifest_sha256': query['manifest_sha256'] if query else None,
                 'bootloader_fdt_padding': FDT_FIXUP_PADDING,
                 'bootloader_fdt_address': hex(BOOTLOADER_FDT_ADDRESS),
@@ -781,12 +781,12 @@ def prepare(args):
                 'files': {name: sha(data) for name, data in files.items()},
                 'kernel_manifest_sha256': sha((args.kernel / 'manifest.json').read_bytes()),
                 'userspace_manifest_sha256': sha((args.userspace / 'manifest.json').read_bytes()),
-                'logger_source_sha256': sha((ROOT / 'tools/kernel-test/runtime/diagnostic/persist.c').read_bytes()),
-                'slot_logger_source_sha256': sha((ROOT / 'tools/kernel-test/runtime/diagnostic/slotlog.c').read_bytes()),
-                'init_sha256': sha((ROOT / 'tools/kernel-test/runtime/diagnostic/init').read_bytes()),
-                'wireless_regulatory_sha256': sha((ROOT / 'tools/kernel-test/runtime/diagnostic/wireless-regulatory').read_bytes()) if query else None,
-                'dhcp_sha256': sha((ROOT / 'tools/kernel-test/runtime/diagnostic/dhcp').read_bytes()),
-                'usb_sha256': sha((ROOT / 'tools/kernel-test/runtime/diagnostic/usb').read_bytes())}
+                'logger_source_sha256': sha((ROOT / 'compatibility-check/runtime/diagnostic/persist.c').read_bytes()),
+                'slot_logger_source_sha256': sha((ROOT / 'compatibility-check/runtime/diagnostic/slotlog.c').read_bytes()),
+                'init_sha256': sha((ROOT / 'compatibility-check/runtime/diagnostic/init').read_bytes()),
+                'wireless_regulatory_sha256': sha((ROOT / 'compatibility-check/runtime/diagnostic/wireless-regulatory').read_bytes()) if query else None,
+                'dhcp_sha256': sha((ROOT / 'compatibility-check/runtime/diagnostic/dhcp').read_bytes()),
+                'usb_sha256': sha((ROOT / 'compatibility-check/runtime/diagnostic/usb').read_bytes())}
     (args.output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     print('Prepared local diagnostic image; nothing uploaded or installed.')
 

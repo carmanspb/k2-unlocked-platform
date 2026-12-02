@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-import kernel_test.test_kernel_test_pair_transaction as fixtures
+import test_kernel_test_pair_transaction as fixtures
 
 load, ROOT = fixtures.load, fixtures.ROOT
 
@@ -67,7 +67,7 @@ class PairControl(fixtures.PairFixture, unittest.TestCase):
         self.image.chmod(0o600)
         self.image_hash = hashlib.sha256(image).hexdigest()
         (self.root / 'release.json').write_text(json.dumps({'files': {'rootfs.squashfs': self.image_hash}}))
-        (self.root / 'pair_transaction.py').write_bytes((ROOT / 'tools/kernel-test/runtime/pair_transaction.py').read_bytes())
+        (self.root / 'pair_transaction.py').write_bytes((ROOT / 'compatibility-check/runtime/pair_transaction.py').read_bytes())
         self.receipt = {'accepted': True, 'purpose': self.control.PURPOSE, 'serial_number': before['serial_number'],
                         'rootfs_candidate_sha256': self.image_hash}
 

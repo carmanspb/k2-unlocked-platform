@@ -11,8 +11,8 @@ import unittest
 from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools/update"))
-sys.path.insert(0, str(ROOT / "tools/kernel-test/runtime"))
+sys.path.insert(0, str(ROOT / "platform/update"))
+sys.path.insert(0, str(ROOT / "compatibility-check/runtime"))
 from update_boot import UpdateBoot
 from update_prepare import pair_transaction, prepare, recover_unentered, retire_confirmed
 
@@ -75,7 +75,7 @@ class UpdatePreparation(unittest.TestCase):
         self.assertTrue((self.update / "config-backup.tar").is_file())
 
     def test_restart_restores_only_owned_environment_and_releases_preparation(self):
-        backend = runpy.run_path(str(ROOT / "services/platform/boot-selection"))
+        backend = runpy.run_path(str(ROOT / "platform/services/platform/boot-selection"))
         backend["verify_devices"] = Mock()
         template = "setenv bootargs root=${nand_root} ro"
         values = dict(bootcmd=backend["BOOT_COMMAND"], boot_normal=backend["NORMAL_ROUTE"],

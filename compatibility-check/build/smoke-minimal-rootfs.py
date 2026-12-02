@@ -14,11 +14,11 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 
-spec = importlib.util.spec_from_file_location('minimal_rootfs_common', (ROOT / 'scripts/assemble/minimal-rootfs-common.py'))
+spec = importlib.util.spec_from_file_location('minimal_rootfs_common', (ROOT / 'compatibility-check/build/minimal-rootfs-common.py'))
 common = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(common)
 checked, root_filter = common.checked, common.root_filter
-spec = importlib.util.spec_from_file_location('minimal_kernel_policy', ROOT / 'scripts/validate/minimal-kernel-profile.py')
+spec = importlib.util.spec_from_file_location('minimal_kernel_policy', ROOT / 'kernel/validate/minimal-kernel-profile.py')
 policy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(policy)
 
@@ -77,8 +77,8 @@ def paired_disk(scratch, image, kernel, zimage, trial_case):
         result = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(result)
         return result
-    prepare = load('prepare_diagnostic', 'tools/kernel-test/host/prepare-diagnostic.py')
-    slotlog = load('slot_log', 'tools/kernel-test/host/slot-log.py')
+    prepare = load('prepare_diagnostic', 'compatibility-check/build/prepare-diagnostic.py')
+    slotlog = load('slot_log', 'compatibility-check/build/slot-log.py')
     # Guard fixture only: QEMU boots raw zImage with its own root arguments.
     # This diagnostic-header image is not a physical paired-boot candidate.
     boot = prepare.boot_image(zimage.read_bytes(), (kernel / 'k2-plus.dtb').read_bytes(), 'k2-plus')
@@ -151,7 +151,7 @@ def check(args):
                                 '-C', 'vm-test-only', '-f', str(key)], check=True)
             private = common.safe_target(tree, 'etc/k2-unlocked/private')
             private.mkdir(parents=True, mode=0o700)
-            profile_spec = importlib.util.spec_from_file_location('vm_private_profile', ROOT / 'scripts/assemble/minimal-private-profile.py')
+            profile_spec = importlib.util.spec_from_file_location('vm_private_profile', ROOT / 'compatibility-check/build/minimal-private-profile.py')
             profile_module = importlib.util.module_from_spec(profile_spec)
             profile_spec.loader.exec_module(profile_module)
             password = 'synthetic-vm-password'

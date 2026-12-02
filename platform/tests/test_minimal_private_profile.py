@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('private_profile', ROOT / 'scripts/assemble/minimal-private-profile.py')
+spec = importlib.util.spec_from_file_location('private_profile', ROOT / 'compatibility-check/build/minimal-private-profile.py')
 profile = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(profile)
 

@@ -14,7 +14,7 @@ ROOT=Path(__file__).resolve().parents[2]
 
 
 def smoke(args):
-    spec=importlib.util.spec_from_file_location('wpa_builder',ROOT/'tools/kernel-test/host/build-wpa.py')
+    spec=importlib.util.spec_from_file_location('wpa_builder',ROOT/'compatibility-check/build/build-wpa.py')
     builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
     artifact=builder.load(args.runtime);binary=(args.runtime/'wpa_supplicant').resolve()
     command=[str(args.qemu.resolve()),'-cpu','cortex-a7',str(binary)]

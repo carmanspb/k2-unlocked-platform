@@ -6,8 +6,8 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools/update"))
-sys.path.insert(0, str(ROOT / "tools/kernel-test/runtime"))
+sys.path.insert(0, str(ROOT / "platform/update"))
+sys.path.insert(0, str(ROOT / "compatibility-check/runtime"))
 from maintenance_storage import MaintenanceStorage, pair_storage, pair_transaction
 
 

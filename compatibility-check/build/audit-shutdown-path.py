@@ -17,7 +17,7 @@ EMERGENCY=['kmsg-dump','emergency-console-mode','console-flush','stop-secondary-
 
 
 def audit(path):
-    spec=importlib.util.spec_from_file_location('shutdown_model',ROOT/'tools/kernel-test/host/audit-pwm-controller.py')
+    spec=importlib.util.spec_from_file_location('shutdown_model',ROOT/'compatibility-check/build/audit-pwm-controller.py')
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     class Model(module.KernelModel):
         drivers={'kernel_restart','kernel_restart_prepare','machine_restart','emergency_restart','sysrq_handle_reboot'}

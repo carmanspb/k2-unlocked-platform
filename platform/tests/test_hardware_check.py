@@ -27,7 +27,7 @@ class HardwareCheck(unittest.TestCase):
                   '\necho uvc-camera-not-enumerated')
         self.tool('status', 'echo \"$1\" >>' + shlex.quote(str(self.folder / 'stages')))
         self.tool('trial', 'echo "$1" >>' + shlex.quote(str(self.folder / 'completion')))
-        source = (ROOT / 'tools/kernel-test/runtime/minimal-linux/hardware-check').read_text()
+        source = (ROOT / 'compatibility-check/runtime/minimal-linux/hardware-check').read_text()
         source = source.replace('export PATH=/usr/sbin:/usr/bin:/sbin:/bin',
                                 'export PATH=' + str(self.folder / 'bin') + ':/usr/bin:/bin')
         for original, replacement in (('/run/private', self.folder / 'private'),

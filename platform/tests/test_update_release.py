@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/update"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "platform/update"))
 from update_release import DOWNLOAD_ROOT, RELEASES_URL, check_releases, newest_compatible, stable_release
 
 

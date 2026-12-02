@@ -3,7 +3,7 @@ import hashlib
 import struct
 import unittest
 
-from rootfs.test_minimal_boot import boot, tree
+from test_minimal_boot import boot, tree
 
 
 class PairedImage(unittest.TestCase):

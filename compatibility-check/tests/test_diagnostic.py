@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('prepare', ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
+spec = importlib.util.spec_from_file_location('prepare', ROOT / 'compatibility-check/build/prepare-diagnostic.py')
 prepare = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prepare)
 
@@ -19,16 +19,16 @@ class DiagnosticPolicy(unittest.TestCase):
         return ('\n'.join('CONFIG_' + name + '=y' for name in prepare.REQUIRED) + '\nCONFIG_WATCHDOG_OPEN_TIMEOUT=0\nCONFIG_INITRAMFS_SOURCE="k2-diagnostic/initramfs.cpio"\nCONFIG_CMDLINE="rdinit=/init init=/k2-diagnostic-no-fallback panic=0 clk_ignore_unused pd_ignore_unused regulator_ignore_unused"\n').encode()
 
     def test_applet_policy_matches_userspace_builder(self):
-        spec = importlib.util.spec_from_file_location('userspace', ROOT / 'tools/kernel-test/host/build-diagnostic-userspace.py')
+        spec = importlib.util.spec_from_file_location('userspace', ROOT / 'compatibility-check/build/build-diagnostic-userspace.py')
         userspace = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(userspace)
         self.assertEqual(set(prepare.APPLETS), userspace.APPLETS)
 
     def test_busybox_requires_byte_bounded_head_support(self):
-        spec = importlib.util.spec_from_file_location('userspace', ROOT / 'tools/kernel-test/host/build-diagnostic-userspace.py')
+        spec = importlib.util.spec_from_file_location('userspace', ROOT / 'compatibility-check/build/build-diagnostic-userspace.py')
         userspace = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(userspace)
-        config = (ROOT / 'tools/kernel-test/runtime/diagnostic/busybox.config').read_text()
+        config = (ROOT / 'compatibility-check/runtime/diagnostic/busybox.config').read_text()
         userspace.check_config(config)
         for feature in ('STATIC', 'HEAD', 'FEATURE_FANCY_HEAD', 'TIMEOUT'):
             with self.subTest(feature=feature), self.assertRaises(ValueError):

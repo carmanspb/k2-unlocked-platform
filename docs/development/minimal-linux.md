@@ -11,7 +11,7 @@ checksum-pinned packages and Bootlin toolchain; Linux 6.18.66 is a separate buil
 
 The sequence is: build userspace, build its matching kernel/modules, assemble the trial
 rootfs and boot image, then run the local VM checks. Physical deployment uses the
-[kernel-test workflow](../../tools/kernel-test/README.md). None of the build commands
+[kernel-test workflow](../../compatibility-check/README.md). None of the build commands
 below writes printer partitions.
 
 ## Host prerequisites and userspace build
@@ -24,7 +24,7 @@ sources; its package hashes are mandatory.
 mkdir -p work/downloads
 curl --fail --location --output work/downloads/buildroot-2025.02.20.tar.xz \
   https://buildroot.org/downloads/buildroot-2025.02.20.tar.xz
-python3 scripts/build/build-rootfs.py \
+python3 platform/build/build-rootfs.py \
   --profile kernel-test \
   --archive work/downloads/buildroot-2025.02.20.tar.xz \
   --output work/rootfs-build --jobs 4
@@ -39,7 +39,7 @@ additions/deletions require a fresh build to avoid stale target files. Outputs a
 Fixed source epoch and Buildroot's reproducible-build settings reduce incidental build
 differences; compare fresh build hashes before claiming byte-for-byte reproducibility.
 
-Profile sources live in `rootfs/profiles/kernel-test/`. The command defaults to
+Profile sources live in `platform/rootfs/profiles/kernel-test/`. The command defaults to
 `kernel-test` for existing callers; its artifact identifier remains `k2-minimal-ssh` so
 trial assembly still requires the diagnostic rootfs. Moving from the former
 `rootfs/overlay` layout requires a fresh output directory; an old target tree must not
@@ -88,7 +88,7 @@ installation instructions.
 
 ## Storage isolation during a trial
 
-Use the existing `tools/kernel-test/runtime/kernel-test` entry point for staging, trial
+Use the existing `compatibility-check/runtime/kernel-test` entry point for staging, trial
 boot, reporting and restoration. Use its paired backend for a kernel/rootfs trial;
 separate SSH partition-write commands are not an installation path.
 
@@ -127,7 +127,7 @@ board's USB0 host wiring; it does not configure a USB gadget. The candidate must
 the live board and its host-port connection state before a hardware trial.
 
 ```sh
-python3 scripts/build/build-kernel.py --profile minimal-ssh --model k2-plus \
+python3 kernel/build/build-kernel.py --profile minimal-ssh --model k2-plus \
   --source-archive work/downloads/linux-6.18.66.tar.xz \
   --output work/minimal-kernel --jobs 4
 ```
@@ -142,7 +142,7 @@ layout. Standard Pro kernel output is not interchangeable with this profile. See
 selects watchdog-first normal restart; qualify the full-OS return path independently for
 the target board and payloads through the compatibility tool.
 
-Use the [kernel compatibility workflow](../../tools/kernel-test/README.md), [recovery
+Use the [kernel compatibility workflow](../../compatibility-check/README.md), [recovery
 requirements](../recovery/kernel-test.md), and the [hardware validation
 procedure](kernel-validation.md) when preparing a trial.
 
@@ -180,7 +180,7 @@ Combine the matching modules, rootfs and bounded log/return tools with the pinne
 Buildroot ARM musl GCC 13.3.0 toolchain:
 
 ```sh
-python3 scripts/assemble/prepare-minimal-rootfs.py \
+python3 compatibility-check/build/prepare-minimal-rootfs.py \
   --kernel work/minimal-kernel/artifacts/k2-plus/minimal-ssh \
   --rootfs work/rootfs-build/artifacts \
   --cc work/rootfs-build/build/host/bin/arm-linux-gcc \
@@ -204,7 +204,7 @@ identity and partition checks.
 #### Preparing the private profile
 
 Prepare credentials on the build host with
-`scripts/assemble/minimal-private-profile.py`. Supply `--baseline` with the private
+`compatibility-check/build/minimal-private-profile.py`. Supply `--baseline` with the private
 stock baseline. Its global domain and active radio country mapping are reused
 separately, without a country prompt. For example, global `00` remains `00` when the
 radio uses `CN/CN`, revision `38`. Unavailable or conflicting observations stop
@@ -273,7 +273,7 @@ power-cycle fallback.
 Prepare the Android v2 kernel image separately from the rootfs:
 
 ```sh
-python3 scripts/assemble/prepare-minimal-boot.py \
+python3 compatibility-check/build/prepare-minimal-boot.py \
   --kernel work/minimal-kernel/artifacts/k2-plus/minimal-ssh \
   --rootfs work/minimal-trial --output work/minimal-paired-boot
 ```
@@ -286,10 +286,10 @@ A-default Plus with B as the trial pair; it is marked non-installable until pair
 and recovery are qualified. Preparation does not access the printer or replace the
 `kernel-test` installer.
 
-The stock-compatible [image guard](../../tools/kernel-test/runtime/pair_image.py) checks
+The stock-compatible [image guard](../../compatibility-check/runtime/pair_image.py) checks
 the Android layout, exact zImage boundary, payload digest and matching root arguments in
 both tree copies. The [recovery proof
-guard](../../tools/kernel-test/runtime/pair_recovery.py) requires a completed stock-only
+guard](../../compatibility-check/runtime/pair_recovery.py) requires a completed stock-only
 paired restoration control for the same serial, MAC, factory layout, all four original
 payloads, boot environment and transaction implementation. Changed inputs require
 requalification. These prerequisites do not establish physical boot, Wi-Fi or
@@ -309,7 +309,7 @@ incorrect password and public-key login, and checks that stock shared mounts are
 The VM uses a synthetic Ethernet interface; it does not test physical Wi-Fi.
 
 ```sh
-python3 tools/kernel-test/host/smoke-minimal-rootfs.py \
+python3 compatibility-check/build/smoke-minimal-rootfs.py \
   --kernel work/minimal-kernel/artifacts/k2-plus/minimal-ssh \
   --rootfs work/rootfs-build/artifacts \
   --qemu /usr/bin/qemu-system-arm --qemu-user /usr/bin/qemu-arm \
@@ -347,7 +347,7 @@ slot selection, stock return or paired payload restoration.
 Check the paired image at the stock header load addresses with an external root:
 
 ```sh
-python3 tools/kernel-test/host/smoke-stock-addresses.py \
+python3 compatibility-check/build/smoke-stock-addresses.py \
   --image work/minimal-paired-boot --rootfs work/minimal-trial \
   --qemu /usr/bin/qemu-system-arm --dtc /usr/bin/dtc \
   --mode svc --output work/minimal-handoff-svc
@@ -365,7 +365,7 @@ physical root selection or power-cycle recovery.
 Test wrong-root and init failures on disposable VM disks:
 
 ```sh
-python3 tools/kernel-test/host/smoke-root-isolation.py \
+python3 compatibility-check/build/smoke-root-isolation.py \
   --kernel work/minimal-kernel/artifacts/k2-plus/minimal-ssh \
   --rootfs work/minimal-trial --qemu /usr/bin/qemu-system-arm \
   --case active-root --output work/minimal-reject-active-root

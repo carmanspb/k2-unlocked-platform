@@ -12,7 +12,7 @@ import re
 import subprocess
 import tempfile
 
-spec = importlib.util.spec_from_file_location('platform_private_inputs', Path(__file__).with_name('private-inputs.py'))
+spec = importlib.util.spec_from_file_location('platform_private_inputs', Path(__file__).resolve().parents[2] / 'shared/private-inputs.py')
 private = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(private)
 

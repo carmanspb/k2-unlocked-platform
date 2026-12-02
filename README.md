@@ -13,7 +13,7 @@ ownership, installed printer files, host scripts and verification tooling.
 See the [kernel build guide](docs/development/kernel-build.md) for source pins, model selection, artifacts and validation requirements.
 
 For the stock-firmware trial entry point, start with the
-[kernel compatibility workflow](tools/kernel-test/README.md). The
+[kernel compatibility workflow](compatibility-check/README.md). The
 [diagnostic image guide](docs/development/diagnostic-image.md) describes the
 separate low-level initramfs profile.
 

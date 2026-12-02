@@ -25,7 +25,7 @@ os.umask(0o077)
 for name, expected in PINCTRL_SOURCES.items():
     if hashlib.sha256((args.source / name).read_bytes()).hexdigest() != expected:
         raise ValueError('Unreviewed peripheral pinctrl source: ' + name)
-s = importlib.util.spec_from_file_location('pwm', root / 'tools/kernel-test/host/audit-pwm-controller.py')
+s = importlib.util.spec_from_file_location('pwm', root / 'compatibility-check/build/audit-pwm-controller.py')
 p = importlib.util.module_from_spec(s)
 s.loader.exec_module(p)
 RAM, PIO = p.RAM, 0x2000000

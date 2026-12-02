@@ -16,12 +16,12 @@ The board-qualified one-time boot handler selects `/bin/sh` as init. Its command
 UDISK read-only with journal replay disabled and executes the staged `bootstrap` script.
 Normal A selectors and the normal boot command remain unchanged.
 
-`tools/kernel-test/runtime/diagnostic/stock-bootstrap` mounts a small tmpfs, copies the
+`compatibility-check/runtime/diagnostic/stock-bootstrap` mounts a small tmpfs, copies the
 diagnostic root and the `finish` script into RAM, and **executes the RAM script before
 unmounting UDISK**. Executing a script directly from UDISK keeps that mount busy; trying
 to unmount it from the same script can terminate PID 1 before logging starts.
 
-`tools/kernel-test/runtime/diagnostic/stock-finish` unmounts the source filesystem and
+`compatibility-check/runtime/diagnostic/stock-finish` unmounts the source filesystem and
 enters the RAM diagnostic root. Diagnostic init reports `kernel-release-<release>`
 before configuring USB and probing persistent storage. The release comes from `uname
 -r`, so it remains available even when the kernel's small ring buffer has overwritten
@@ -38,7 +38,7 @@ Build the static userspace as described in the [diagnostic image
 guide](diagnostic-image.md), then create a fresh local bootstrap package:
 
 ```sh
-python3 tools/kernel-test/host/prepare-stock-bootstrap.py \
+python3 compatibility-check/build/prepare-stock-bootstrap.py \
   --userspace work/diagnostic/userspace/artifacts \
   --output work/diagnostic/stock-bootstrap-package
 ```
@@ -66,7 +66,7 @@ SHA-256. Take these software files from the same stock root; no printer identity
 account files or configuration are needed.
 
 ```sh
-python3 tools/kernel-test/host/smoke-stock-bootstrap.py \
+python3 compatibility-check/build/smoke-stock-bootstrap.py \
   --stock-userspace work/stock/userspace \
   --bootstrap work/diagnostic/stock-bootstrap-package \
   --image work/diagnostic/image \

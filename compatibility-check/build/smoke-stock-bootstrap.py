@@ -23,7 +23,7 @@ parser.add_argument('--case', choices=('fixed', 'held-script'), default='fixed')
 args = parser.parse_args()
 if not __debug__:
     parser.error('This regression test requires Python assertions enabled')
-s = importlib.util.spec_from_file_location('p', ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
+s = importlib.util.spec_from_file_location('p', ROOT / 'compatibility-check/build/prepare-diagnostic.py')
 p = importlib.util.module_from_spec(s)
 s.loader.exec_module(p)
 stock = args.stock_userspace.resolve()

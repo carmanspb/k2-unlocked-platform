@@ -93,6 +93,6 @@ a system/storage failure. Reporting verifies original payloads, layout, boot env
 and stock inventory before removing recovery backups.
 
 See the [stock control
-interface](../../tools/kernel-test/README.md#stock-only-paired-recovery-control) for its
+interface](../../compatibility-check/README.md#stock-only-paired-recovery-control) for its
 prerequisites. A passed data control checks restoration; it does not qualify a new
 kernel boot, radio or physical reset.

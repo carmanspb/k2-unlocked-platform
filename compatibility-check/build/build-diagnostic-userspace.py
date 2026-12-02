@@ -28,7 +28,7 @@ def build(args):
     bundle = getattr(args, 'wireless_bundle', None)
     wireless = None
     if bundle is not None:
-        spec = importlib.util.spec_from_file_location('wireless', ROOT / 'tools/kernel-test/host/wireless-diagnostic.py')
+        spec = importlib.util.spec_from_file_location('wireless', ROOT / 'compatibility-check/build/wireless-diagnostic.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         wireless = module.load(bundle)
@@ -38,7 +38,7 @@ def build(args):
     if query_folder is not None:
         if wireless is None:
             raise ValueError('Capability queries require the explicit private wireless bundle')
-        spec = importlib.util.spec_from_file_location('query', ROOT / 'tools/kernel-test/host/build-iw.py')
+        spec = importlib.util.spec_from_file_location('query', ROOT / 'compatibility-check/build/build-iw.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         query = module.load(query_folder)
@@ -65,7 +65,7 @@ def build(args):
     subprocess.run(make + ['allnoconfig'], env=env, check=True)
     # Merge into a complete all-no configuration, then resolve dependencies.
     updates = {line.split('=', 1)[0]: line for line in
-               (ROOT / 'tools/kernel-test/runtime/diagnostic/busybox.config').read_text().splitlines() if '=' in line}
+               (ROOT / 'compatibility-check/runtime/diagnostic/busybox.config').read_text().splitlines() if '=' in line}
     lines = (obj / '.config').read_text().splitlines()
     for index, line in enumerate(lines):
         match = re.match(r'(?:# )?(CONFIG_[A-Z0-9_]+)(?:=| is)', line)
@@ -83,17 +83,17 @@ def build(args):
     destination.mkdir(exist_ok=True)
     for name, path in [('busybox', obj / 'busybox'), ('busybox.config', obj / '.config')]:
         (destination / name).write_bytes(path.read_bytes())
-    spec = importlib.util.spec_from_file_location('prepare', ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
+    spec = importlib.util.spec_from_file_location('prepare', ROOT / 'compatibility-check/build/prepare-diagnostic.py')
     prepare = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(prepare)
     subprocess.run(['arm-linux-gnueabihf-gcc', '-static', '-Os', '-std=c11',
                     '-Wall', '-Wextra', '-Werror', '-Wno-format-truncation',
                     f'-ffile-prefix-map={ROOT}=.', '-o', str(destination / 'k2-persist'),
-                    str(ROOT / 'tools/kernel-test/runtime/diagnostic/persist.c')], env=env, check=True)
+                    str(ROOT / 'compatibility-check/runtime/diagnostic/persist.c')], env=env, check=True)
     subprocess.run(['arm-linux-gnueabihf-gcc', '-static', '-O2', '-std=c11',
                     '-Wall', '-Wextra', '-Werror', f'-ffile-prefix-map={ROOT}=.',
                     '-o', str(destination / 'k2-slotlog'),
-                    str(ROOT / 'tools/kernel-test/runtime/diagnostic/slotlog.c')], env=env, check=True)
+                    str(ROOT / 'compatibility-check/runtime/diagnostic/slotlog.c')], env=env, check=True)
     prepare.check_slot_logger((destination / 'k2-slotlog').read_bytes())
     operator = None
     if getattr(args, 'operator_runtime', None):
@@ -102,14 +102,14 @@ def build(args):
         operator = prepare.operator_tools().load(args.operator_runtime)
         subprocess.run(['arm-linux-gnueabihf-gcc', '-static', '-Os', '-std=c11', '-Wall', '-Wextra', '-Werror',
                         '-ffile-prefix-map=' + str(ROOT) + '=.', '-o', str(destination / 'k2-network-input'),
-                        str(ROOT / 'tools/kernel-test/runtime/diagnostic/network-input.c')], env=env, check=True)
+                        str(ROOT / 'compatibility-check/runtime/diagnostic/network-input.c')], env=env, check=True)
         operator['input_binary'] = (destination / 'k2-network-input').read_bytes()
     peripherals = None
     if getattr(args, 'peripheral_drivers', False):
         subprocess.run(['arm-linux-gnueabihf-gcc', '-static', '-O2', '-std=c11',
                         '-Wall', '-Wextra', '-Werror', f'-ffile-prefix-map={ROOT}=.',
                         '-o', str(destination / 'k2-peripherals'),
-                        str(ROOT / 'tools/kernel-test/runtime/diagnostic/peripherals.c')], env=env, check=True)
+                        str(ROOT / 'compatibility-check/runtime/diagnostic/peripherals.c')], env=env, check=True)
         peripherals = (destination / 'k2-peripherals').read_bytes()
         prepare.check_static_arm(peripherals)
     watchdog = None
@@ -118,7 +118,7 @@ def build(args):
             raise ValueError('Watchdog expiry requires a no-USB peripheral build')
         subprocess.run(['arm-linux-gnueabihf-gcc','-static','-Os','-std=c11','-Wall','-Wextra','-Werror',
                         f'-ffile-prefix-map={ROOT}=.','-o',str(destination/'k2-watchdog-expiry'),
-                        str(ROOT/'tools/kernel-test/runtime/diagnostic/watchdog-expiry.c')],env=env,check=True)
+                        str(ROOT/'compatibility-check/runtime/diagnostic/watchdog-expiry.c')],env=env,check=True)
         watchdog = (destination/'k2-watchdog-expiry').read_bytes()
         prepare.check_static_arm(watchdog)
     archive, compressed = prepare.ramdisk((destination / 'busybox').read_bytes(),
@@ -130,20 +130,20 @@ def build(args):
                 'contains_printer_identity': wireless is not None,
                 'diagnostic_peripherals': peripherals is not None,
                 'operator_runtime_sha256': operator['manifest_sha256'] if operator else None,
-                'watchdog_expiry_source_sha256': digest(ROOT/'tools/kernel-test/runtime/diagnostic/watchdog-expiry.c') if watchdog else None,
-                'peripheral_source_sha256': digest(ROOT / 'tools/kernel-test/runtime/diagnostic/peripherals.c') if peripherals else None,
+                'watchdog_expiry_source_sha256': digest(ROOT/'compatibility-check/runtime/diagnostic/watchdog-expiry.c') if watchdog else None,
+                'peripheral_source_sha256': digest(ROOT / 'compatibility-check/runtime/diagnostic/peripherals.c') if peripherals else None,
                 'wireless_bundle_sha256': wireless['manifest_sha256'] if wireless else None,
-                'wireless_tool_sha256': digest(ROOT / 'tools/kernel-test/host/wireless-diagnostic.py') if wireless else None,
+                'wireless_tool_sha256': digest(ROOT / 'compatibility-check/build/wireless-diagnostic.py') if wireless else None,
                 'wireless_query_manifest_sha256': query['manifest_sha256'] if query else None,
                 'files': {name: digest(destination / name) for name in
                           (('busybox', 'busybox.config', 'k2-persist', 'k2-slotlog', 'initramfs.cpio', 'initramfs.cpio.gz') + (('k2-peripherals',) if peripherals else ()) + (('k2-network-input',) if operator else ()) + (('k2-watchdog-expiry',) if watchdog else ()))},
-                'input_config_sha256': digest(ROOT / 'tools/kernel-test/runtime/diagnostic/busybox.config'),
-                'logger_source_sha256': digest(ROOT / 'tools/kernel-test/runtime/diagnostic/persist.c'),
-                'slot_logger_source_sha256': digest(ROOT / 'tools/kernel-test/runtime/diagnostic/slotlog.c'),
-                'init_sha256': digest(ROOT / 'tools/kernel-test/runtime/diagnostic/init'),
-                'wireless_regulatory_sha256': digest(ROOT / 'tools/kernel-test/runtime/diagnostic/wireless-regulatory') if query else None,
-                'dhcp_sha256': digest(ROOT / 'tools/kernel-test/runtime/diagnostic/dhcp'),
-                'usb_sha256': digest(ROOT / 'tools/kernel-test/runtime/diagnostic/usb')}
+                'input_config_sha256': digest(ROOT / 'compatibility-check/runtime/diagnostic/busybox.config'),
+                'logger_source_sha256': digest(ROOT / 'compatibility-check/runtime/diagnostic/persist.c'),
+                'slot_logger_source_sha256': digest(ROOT / 'compatibility-check/runtime/diagnostic/slotlog.c'),
+                'init_sha256': digest(ROOT / 'compatibility-check/runtime/diagnostic/init'),
+                'wireless_regulatory_sha256': digest(ROOT / 'compatibility-check/runtime/diagnostic/wireless-regulatory') if query else None,
+                'dhcp_sha256': digest(ROOT / 'compatibility-check/runtime/diagnostic/dhcp'),
+                'usb_sha256': digest(ROOT / 'compatibility-check/runtime/diagnostic/usb')}
     (destination / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
 
 

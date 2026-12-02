@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def smoke(args):
     binary = (args.userspace / 'busybox').read_bytes()
     manifest = json.loads((args.userspace / 'manifest.json').read_text())
-    source = (ROOT / 'tools/kernel-test/runtime/diagnostic/init').read_text()
+    source = (ROOT / 'compatibility-check/runtime/diagnostic/init').read_text()
     if (hashlib.sha256(binary).hexdigest() != manifest['files']['busybox'] or
             hashlib.sha256(source.encode()).hexdigest() != manifest['init_sha256']):
         raise ValueError('Rebuild userspace before checking the RTC reporter')

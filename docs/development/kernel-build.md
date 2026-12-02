@@ -198,7 +198,7 @@ these commands against the staged source:
 dt-doc-validate "$LINUX_SOURCE/Documentation/devicetree/bindings/net/allwinner,sun8i-a83t-emac.yaml"
 dt-mk-schema -j -u -o work/emac-binding.json \
   "$LINUX_SOURCE/Documentation/devicetree/bindings/net/allwinner,sun8i-a83t-emac.yaml"
-python3 tools/kernel-test/host/check-emac-binding.py --schema work/emac-binding.json
+python3 compatibility-check/build/check-emac-binding.py --schema work/emac-binding.json
 ```
 
 The clock-contract check covers optional and enabled D1 reference clocks, rejects

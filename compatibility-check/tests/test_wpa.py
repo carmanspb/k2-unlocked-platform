@@ -22,18 +22,18 @@ def elf(dynamic=False):
 
 
 class StaticSupplicant(unittest.TestCase):
-    def setUp(self):self.builder=module('wpa_builder_test','tools/kernel-test/host/build-wpa.py')
+    def setUp(self):self.builder=module('wpa_builder_test','compatibility-check/build/build-wpa.py')
     def manifest(self,data):
         b=self.builder
         return {'schema':1,'tool':'diagnostic-wpa','version':b.VERSION,'linkage':'static-arm','archives':b.ARCHIVES,
-                'config_sha256':b.digest(b.config()),'build_script_sha256':b.digest((ROOT/'tools/kernel-test/host/build-wpa.py').read_bytes()),
+                'config_sha256':b.digest(b.config()),'build_script_sha256':b.digest((ROOT/'compatibility-check/build/build-wpa.py').read_bytes()),
                 'files':{'wpa_supplicant':b.digest(data)}}
     def test_static_arm_artifact_and_operator_bundle(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d);data=elf();m=self.manifest(data)
             (p/'wpa_supplicant').write_bytes(data);(p/'manifest.json').write_text(json.dumps(m))
             self.assertEqual(self.builder.load(p)['binary'],data)
-            operator=module('operator_test','tools/kernel-test/host/operator-diagnostic.py')
+            operator=module('operator_test','compatibility-check/build/operator-diagnostic.py')
             wrapper={'schema':2,'kind':'static-wpa2-psk','sources':operator.sources(),
                      'files':m['files'],'supplicant_manifest':m}
             (p/'manifest.json').write_text(json.dumps(wrapper))
@@ -53,8 +53,8 @@ class StaticSupplicant(unittest.TestCase):
             self.assertNotIn(name,values)
 
     def test_static_initramfs_contains_no_dynamic_runtime(self):
-        from kernel_test.test_diagnostic import ArchiveFormat
-        prepare=module('lean_prepare','tools/kernel-test/host/prepare-diagnostic.py')
+        from test_diagnostic import ArchiveFormat
+        prepare=module('lean_prepare','compatibility-check/build/prepare-diagnostic.py')
         data=elf()
         wireless={'firmware':b'fixture-firmware','nvram':b'fixture-nvram','mac':'02:00:00:00:00:01'}
         operator={'files':{'wpa_supplicant':data},'input_binary':data,'static':True}

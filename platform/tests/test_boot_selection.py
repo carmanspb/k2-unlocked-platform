@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 
-backend = runpy.run_path(str(Path(__file__).resolve().parents[2] / "services/platform/boot-selection"))
+backend = runpy.run_path(str(Path(__file__).resolve().parents[2] / "platform/services/platform/boot-selection"))
 
 
 class BootSelection(unittest.TestCase):

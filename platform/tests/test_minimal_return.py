@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / 'tools/kernel-test/runtime/minimal-linux/trial'
+SOURCE = ROOT / 'compatibility-check/runtime/minimal-linux/trial'
 
 
 class MinimalReturn(unittest.TestCase):

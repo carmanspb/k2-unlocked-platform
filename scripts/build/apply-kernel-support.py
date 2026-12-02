@@ -1,1 +1,0 @@
-../../kernel/build/apply-kernel-support.py

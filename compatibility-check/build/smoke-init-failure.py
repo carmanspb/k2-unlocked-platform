@@ -17,7 +17,7 @@ def smoke(args):
     if hashlib.sha256(kernel.read_bytes()).hexdigest() != manifest['files']['zImage']:
         raise ValueError('Kernel checksum mismatch')
     root = Path(__file__).resolve().parents[2]
-    spec = importlib.util.spec_from_file_location('prepare', root / 'tools/kernel-test/host/prepare-diagnostic.py')
+    spec = importlib.util.spec_from_file_location('prepare', root / 'compatibility-check/build/prepare-diagnostic.py')
     prepare = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(prepare)
     prepare.check_config((args.image / 'kernel.config').read_bytes())

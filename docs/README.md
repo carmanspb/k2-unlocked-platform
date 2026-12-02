@@ -50,7 +50,7 @@ workflow](development/kernel-validation.md). Normal-system userspace builds star
 - [Wireless diagnostics](development/wireless-diagnostics.md)
 - [Static diagnostic runtime](development/lean-diagnostic-runtime.md)
 - [Watchdog and restart validation](development/watchdog-restart.md)
-- [Kernel-test setup and workflow contract](../tools/kernel-test/README.md)
+- [Kernel-test setup and workflow contract](../compatibility-check/README.md)
 
 ## Recovery
 

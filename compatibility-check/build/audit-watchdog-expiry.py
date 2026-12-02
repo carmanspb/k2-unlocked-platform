@@ -19,7 +19,7 @@ def module(name,path):
 
 
 def audit(stock,candidate):
-    prior=module('expiry_restart_model',ROOT/'tools/kernel-test/host/audit-watchdog-restart.py');prior.check_stock(stock)
+    prior=module('expiry_restart_model',ROOT/'compatibility-check/build/audit-watchdog-restart.py');prior.check_stock(stock)
     base=prior.load_model()
     class Model(base):
         drivers={'sunxi_wdt_start','sunxi_wdt_set_timeout','sunxi_wdt_ping'}

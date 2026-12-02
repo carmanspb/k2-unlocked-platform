@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / 'tools/developer-boot/bootstrap.py'
+SCRIPT = ROOT / 'platform/developer-boot/bootstrap.py'
 spec = importlib.util.spec_from_file_location('developer_bootstrap', SCRIPT)
 bootstrap = importlib.util.module_from_spec(spec)
 with (patch.object(sys, 'path', [str(SCRIPT.parent), *sys.path]),

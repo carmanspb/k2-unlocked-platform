@@ -62,7 +62,7 @@ installer update is merged, and a qualified kernel-test bundle is published.
 It installs the newest published kernel-test bundle automatically.
 
 ```sh
-python3 -c 'import urllib.request; exec(compile(urllib.request.urlopen("https://raw.githubusercontent.com/carmanspb/k2-unlocked-platform/bootstrap/base/tools/kernel-test/installer/install.py",timeout=60).read(131072),"kernel-test-install.py","exec"))'
+python3 -c 'import urllib.request; exec(compile(urllib.request.urlopen("https://raw.githubusercontent.com/carmanspb/k2-unlocked-platform/bootstrap/base/compatibility-check/installer/install.py",timeout=60).read(131072),"kernel-test-install.py","exec"))'
 ```
 
 Automatic selection includes published alpha and beta releases. The installer

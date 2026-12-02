@@ -16,11 +16,11 @@ ROOT = Path(__file__).resolve().parents[2]
 def smoke(args):
     binary = (args.userspace / 'busybox').read_bytes()
     manifest = json.loads((args.userspace / 'manifest.json').read_text())
-    source = (ROOT / 'tools/kernel-test/runtime/diagnostic/wireless-regulatory').read_text()
+    source = (ROOT / 'compatibility-check/runtime/diagnostic/wireless-regulatory').read_text()
     if (hashlib.sha256(binary).hexdigest() != manifest['files']['busybox'] or
             hashlib.sha256(source.encode()).hexdigest() != manifest['wireless_regulatory_sha256']):
         raise ValueError('Rebuild query-enabled userspace before testing regulatory reporting')
-    spec = importlib.util.spec_from_file_location('prepare', ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
+    spec = importlib.util.spec_from_file_location('prepare', ROOT / 'compatibility-check/build/prepare-diagnostic.py')
     prepare = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(prepare)
     prepare.check_static_arm(binary)

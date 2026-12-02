@@ -7,12 +7,12 @@ import unittest
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / path) for path in ("tools/update", "tools/kernel-test/runtime", "services/platform")]
+sys.path[:0] = [str(ROOT / path) for path in ("platform/update", "compatibility-check/runtime", "platform/services/platform")]
 
 
 class PrinterIdle(unittest.TestCase):
     def setUp(self):
-        self.idle = runpy.run_path(str(ROOT / "services/platform/firmware-update"))["printer_idle"]
+        self.idle = runpy.run_path(str(ROOT / "platform/services/platform/firmware-update"))["printer_idle"]
         self.heaters = sorted(self.idle.__globals__["REQUIRED_HEATERS"]) + ["heater_generic auxiliary"]
         self.status = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"},
                        "idle_timeout": {"state": "Idle"},

@@ -48,7 +48,7 @@ for arg; do last=$arg; done
         (self.base / 'bin/umount').write_text('#!/bin/sh\nexit 0\n')
         for path in (self.base / 'bin').iterdir():
             path.chmod(0o755)
-        source = (ROOT / 'services/platform/ssh-prepare').read_text()
+        source = (ROOT / 'platform/services/platform/ssh-prepare').read_text()
         # The installed script has no UID, path or mount override.
         source = source.replace('export PATH=', 'export PATH=' + str(self.base / 'bin') + ':')
         source = source.replace('/etc/k2-unlocked', str(self.base / 'etc/k2-unlocked'))

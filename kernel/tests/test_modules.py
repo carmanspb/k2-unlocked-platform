@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('kernel_modules', ROOT / 'scripts/build/kernel-modules.py')
+spec = importlib.util.spec_from_file_location('kernel_modules', ROOT / 'kernel/build/kernel-modules.py')
 modules = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(modules)
 

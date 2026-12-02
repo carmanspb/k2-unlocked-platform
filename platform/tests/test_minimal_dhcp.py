@@ -30,7 +30,7 @@ class DhcpHook(unittest.TestCase):
             (self.root / name).mkdir(parents=True)
         (self.root / 'run/private/storage-ready').write_text('protected\n')
         (self.root / 'etc/resolv.conf').symlink_to('../tmp/resolv.conf')
-        source = (ROOT / 'tools/kernel-test/runtime/minimal-linux/dhcp').read_text()
+        source = (ROOT / 'compatibility-check/runtime/minimal-linux/dhcp').read_text()
         source = source.replace('export PATH=/usr/sbin:/usr/bin:/sbin:/bin',
                                 'export PATH=' + str(self.bin) + ':/usr/bin:/bin')
         source = re.sub(r'/run/private|/run/log|/etc/resolv.conf|(?<!\.)/tmp/resolv.conf',

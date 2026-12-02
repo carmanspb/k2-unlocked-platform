@@ -10,7 +10,7 @@ import unittest
 import zipfile
 from unittest import mock
 
-import kernel_test.test_kernel_test_pair_transaction as fixtures
+import test_kernel_test_pair_transaction as fixtures
 
 load, ROOT = fixtures.load, fixtures.ROOT
 
@@ -88,7 +88,7 @@ class PairedWorkflow(fixtures.PairFixture, unittest.TestCase):
         self.candidate['bootB']['path'] = self.root / 'boot.img'
         self.candidate['rootfsB']['path'] = self.root / 'rootfs.squashfs'
         self.real_usb_check = self.engine.check_usb_host_role
-        self.private_bytes(self.root / 'pair_transaction.py', (ROOT / 'tools/kernel-test/runtime/pair_transaction.py').read_bytes())
+        self.private_bytes(self.root / 'pair_transaction.py', (ROOT / 'compatibility-check/runtime/pair_transaction.py').read_bytes())
         self.write_json('qualification.json', self.q)
         self.write_json('release.json', {'files': {'boot.img': self.candidate['bootB']['sha256'],
                                                   'rootfs.squashfs': self.candidate['rootfsB']['sha256']}})
@@ -120,7 +120,7 @@ class PairedWorkflow(fixtures.PairFixture, unittest.TestCase):
                                                               before['boot_settings'], {'179:6'}, set())['layout_sha256']
         self.proof = dict(sample, schema=1, purpose='stock-paired-recovery-control', qualified=True,
                           mac_address=self.q['stock_mac'], boot_environment_sha256=self.control.env_hashes(),
-                          transaction_source_sha256=hashlib.sha256((ROOT / 'tools/kernel-test/runtime/pair_transaction.py').read_bytes()).hexdigest())
+                          transaction_source_sha256=hashlib.sha256((ROOT / 'compatibility-check/runtime/pair_transaction.py').read_bytes()).hexdigest())
         self.write_json('pair-recovery.json', self.proof)
         self.receipt = dict(accepted=True, purpose=self.engine.PURPOSE, serial_number=before['serial_number'],
                             candidate_sha256=self.candidate['bootB']['sha256'],

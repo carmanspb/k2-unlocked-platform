@@ -16,11 +16,11 @@ ROOT = Path(__file__).resolve().parents[2]
 def smoke(args):
     manifest = json.loads((args.userspace / 'manifest.json').read_text())
     binary = (args.userspace / 'busybox').read_bytes()
-    init = (ROOT / 'tools/kernel-test/runtime/diagnostic/init').read_bytes()
+    init = (ROOT / 'compatibility-check/runtime/diagnostic/init').read_bytes()
     if (hashlib.sha256(binary).hexdigest() != manifest['files']['busybox'] or
             hashlib.sha256(init).hexdigest() != manifest['init_sha256']):
         raise ValueError('Rebuild userspace before testing its ARM reporter')
-    spec = importlib.util.spec_from_file_location('prepare', ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
+    spec = importlib.util.spec_from_file_location('prepare', ROOT / 'compatibility-check/build/prepare-diagnostic.py')
     prepare = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(prepare)
     prepare.check_static_arm(binary)

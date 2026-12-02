@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('system_state', ROOT / 'scripts/assemble/prepare-system-state.py')
+spec = importlib.util.spec_from_file_location('system_state', ROOT / 'platform/assemble/prepare-system-state.py')
 state = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(state)
 

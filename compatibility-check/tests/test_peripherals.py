@@ -18,7 +18,7 @@ class PeripheralBounds(unittest.TestCase):
         root = Path(cls.temp.name)
         source = root / 'harness.c'
         source.write_text('#define main diagnostic_program_main\n#include "' +
-                          str(ROOT / 'tools/kernel-test/runtime/diagnostic/peripherals.c') + '"\n#undef main\n' + '''
+                          str(ROOT / 'compatibility-check/runtime/diagnostic/peripherals.c') + '"\n#undef main\n' + '''
 int bounds(unsigned x, unsigned y, unsigned stride, unsigned size, unsigned offset, unsigned bits) {
  struct fb_var_screeninfo v={.xres=x,.yres=y,.yoffset=offset,.bits_per_pixel=bits,
  .red={.length=8,.offset=16},.green={.length=8,.offset=8},.blue={.length=8,.offset=0}};
@@ -162,7 +162,7 @@ int save_test_frame(const char *path, unsigned video, const char *data, size_t s
 class PeripheralTree(unittest.TestCase):
     def setUp(self):
         import importlib.util
-        spec = importlib.util.spec_from_file_location('peripheral_prepare', ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
+        spec = importlib.util.spec_from_file_location('peripheral_prepare', ROOT / 'compatibility-check/build/prepare-diagnostic.py')
         self.prepare = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.prepare)
 

@@ -2,14 +2,14 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-INPUTS = ('tools/kernel-test/assets/splash.png',
-          'tools/kernel-test/runtime/diagnostic/screen-ui.h',
-          'scripts/assemble/screen-assets.py',
-          'tools/kernel-test/runtime/diagnostic/screen-font.h',
-          'tools/kernel-test/assets/NotoSans-Regular.ttf',
-          'tools/kernel-test/assets/Noto-LICENSE',
-          'scripts/assemble/screen-font.py',
-          'tools/kernel-test/runtime/minimal-linux/screen-status')
+INPUTS = ('compatibility-check/assets/splash.png',
+          'compatibility-check/runtime/diagnostic/screen-ui.h',
+          'compatibility-check/build/screen-assets.py',
+          'compatibility-check/runtime/diagnostic/screen-font.h',
+          'compatibility-check/assets/NotoSans-Regular.ttf',
+          'compatibility-check/assets/Noto-LICENSE',
+          'compatibility-check/build/screen-font.py',
+          'compatibility-check/runtime/minimal-linux/screen-status')
 
 
 def pixels():
@@ -27,5 +27,5 @@ def install(tree, common):
     target.chmod(0o644)
     license_file = common.safe_target(tree, 'usr/share/licenses/k2-kernel-test/Noto-LICENSE')
     license_file.parent.mkdir(parents=True, exist_ok=True)
-    license_file.write_bytes((ROOT / 'tools/kernel-test/assets/Noto-LICENSE').read_bytes())
+    license_file.write_bytes((ROOT / 'compatibility-check/assets/Noto-LICENSE').read_bytes())
     license_file.chmod(0o644)

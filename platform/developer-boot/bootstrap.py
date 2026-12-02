@@ -17,7 +17,7 @@ sys.dont_write_bytecode = True
 
 # The offline assembler places only the shared helpers beside this script.
 if not Path(__file__).with_name('pair_storage.py').is_file():
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'kernel-test/runtime'))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'compatibility-check/runtime'))
 
 import baseline
 import pair_control as control

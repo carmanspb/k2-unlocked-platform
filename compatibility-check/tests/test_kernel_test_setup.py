@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def load(name, filename):
-    spec = importlib.util.spec_from_file_location(name, ROOT / 'tools/kernel-test' / {'install.py': 'installer', 'release-package.py': 'host'}.get(filename, 'runtime') / filename)
+    spec = importlib.util.spec_from_file_location(name, ROOT / 'compatibility-check' / {'install.py': 'installer', 'release-package.py': 'build'}.get(filename, 'runtime') / filename)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -201,7 +201,7 @@ class KernelTestSetup(unittest.TestCase):
         archive = (self.assets / 'kernel-test.zip').read_bytes()
         digest = hashlib.sha256(archive).hexdigest()
         target = self.directory / 'stdin-package'
-        command = ['python3', '-B', '-c', (ROOT / 'tools/kernel-test/installer/install.py').read_text(),
+        command = ['python3', '-B', '-c', (ROOT / 'compatibility-check/installer/install.py').read_text(),
                    '--release', 'v-test', '--repository', 'example/kernel-project',
                    '--archive', '-', '--sha256', digest, '--directory', str(target)]
         result = subprocess.run(command, input=archive, capture_output=True)
@@ -212,7 +212,7 @@ class KernelTestSetup(unittest.TestCase):
         self.assertFalse((target / 'state').exists())
 
     def test_short_bootstrap_reads_installer_then_preserves_archive_stdin(self):
-        source = (ROOT / 'tools/kernel-test/installer/install.py').read_bytes()
+        source = (ROOT / 'compatibility-check/installer/install.py').read_bytes()
         archive = (self.assets / 'kernel-test.zip').read_bytes()
         digest = hashlib.sha256(archive).hexdigest()
         # Some stock SSH servers reject a command containing the full source.
@@ -235,7 +235,7 @@ class KernelTestSetup(unittest.TestCase):
         package = self.unpack()
         self.runner.PACKAGE = package
         warning_name = 'WARNING-STOCK-CONTROL.txt'
-        warning = (ROOT / 'tools/kernel-test/runtime' / warning_name).read_bytes()
+        warning = (ROOT / 'compatibility-check/runtime' / warning_name).read_bytes()
         (package / warning_name).write_bytes(warning)
         manifest = {'release': 'v-test', 'trial_kind': 'stock-pair-control', 'stock_control_qualified': True,
                     'recovery_url': 'https://example.invalid/recovery',
@@ -286,10 +286,10 @@ class KernelTestSetup(unittest.TestCase):
                         recovery_url='https://example.invalid/recovery')
         for name in ('pair_workflow.py', 'pair_image.py', 'pair_recovery.py', 'pair_control.py',
                      'pair_transaction.py', 'pair_storage.py', 'workflow.py', 'WARNING-PAIRED.txt'):
-            data = (ROOT / 'tools/kernel-test/runtime' / name).read_bytes()
+            data = (ROOT / 'compatibility-check/runtime' / name).read_bytes()
             (package / name).write_bytes(data)
             manifest['files'][name] = hashlib.sha256(data).hexdigest()
-        data = (ROOT / 'tools/kernel-test/host/slot-log.py').read_bytes()
+        data = (ROOT / 'compatibility-check/build/slot-log.py').read_bytes()
         (package / 'slot_log.py').write_bytes(data)
         manifest['files']['slot_log.py'] = hashlib.sha256(data).hexdigest()
         for name in ('qualification.json', 'pair-route.json', 'pair-route-evidence.json',
@@ -307,7 +307,7 @@ class KernelTestSetup(unittest.TestCase):
         package = self.unpack()
         self.runner.PACKAGE = package
         name = 'WARNING-PAIRED.txt'
-        warning = (ROOT / 'tools/kernel-test/runtime' / name).read_bytes()
+        warning = (ROOT / 'compatibility-check/runtime' / name).read_bytes()
         (package / name).write_bytes(warning)
         manifest = {'release': 'v-test', 'trial_kind': 'kernel-rootfs', 'paired_workflow_qualified': True,
                     'recovery_url': 'https://example.invalid/recovery',

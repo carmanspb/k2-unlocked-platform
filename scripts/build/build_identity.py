@@ -1,1 +1,0 @@
-../../shared/build_identity.py

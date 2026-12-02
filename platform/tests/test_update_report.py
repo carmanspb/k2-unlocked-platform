@@ -8,8 +8,8 @@ import unittest
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools/update"))
-sys.path.insert(0, str(ROOT / "tools/kernel-test/runtime"))
+sys.path.insert(0, str(ROOT / "platform/update"))
+sys.path.insert(0, str(ROOT / "compatibility-check/runtime"))
 from update_report import failure_report
 
 

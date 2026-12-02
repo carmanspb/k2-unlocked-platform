@@ -49,7 +49,7 @@ def prepare_sources(args):
 
 
 def checker():
-    spec = importlib.util.spec_from_file_location('prepare', ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
+    spec = importlib.util.spec_from_file_location('prepare', ROOT / 'compatibility-check/build/prepare-diagnostic.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module.check_static_arm

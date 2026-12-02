@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('runtime_python', ROOT / 'scripts/build/runtime_python.py')
+spec = importlib.util.spec_from_file_location('runtime_python', ROOT / 'platform/build/runtime_python.py')
 runtime = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runtime)
 

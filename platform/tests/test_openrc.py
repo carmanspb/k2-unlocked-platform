@@ -33,7 +33,7 @@ class OpenRCStorage(unittest.TestCase):
         hostname = self.base / 'bin/hostname'
         hostname.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >"$K2_HOSTNAME_LOG"\n')
         hostname.chmod(0o755)
-        source = (ROOT / 'services/platform/storage-prepare').read_text()
+        source = (ROOT / 'platform/services/platform/storage-prepare').read_text()
         source = source.replace('export PATH=', 'export PATH=' + str(self.base / 'bin') + ':')
         source = source.replace('/etc/k2-unlocked', str(self.base / 'etc/k2-unlocked'))
         source = source.replace('/etc/chrony', str(self.base / 'etc/chrony'))

@@ -14,7 +14,7 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('ethernet_peer', ROOT / 'tools/kernel-test/host/ethernet-peer.py')
+spec = importlib.util.spec_from_file_location('ethernet_peer', ROOT / 'compatibility-check/build/ethernet-peer.py')
 peer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(peer)
 
@@ -51,7 +51,7 @@ class EthernetPeer(unittest.TestCase):
     def test_trial_payload_survives_real_busybox_post_file(self):
         busybox = os.environ.get('K2_TEST_BUSYBOX') or shutil.which('busybox')
         self.assertIsNotNone(busybox, 'Install the documented BusyBox test dependency')
-        source = (ROOT / 'tools/kernel-test/runtime/minimal-linux/ethernet-check').read_text()
+        source = (ROOT / 'compatibility-check/runtime/minimal-linux/ethernet-check').read_text()
         function = re.search(r'(?ms)^upload_payload\(\) \{.*?^\}', source).group()
         with tempfile.TemporaryDirectory() as temporary:
             payload = Path(temporary) / 'payload'

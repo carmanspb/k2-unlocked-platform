@@ -43,7 +43,7 @@ class WatchdogExpiry(unittest.TestCase):
             with self.subTest(case=case),tempfile.TemporaryDirectory() as directory:
                 root=Path(directory);files(root,extra)
                 helper=root/'bin/k2-watchdog-expiry';helper.parent.mkdir();helper.write_text('#!/bin/sh\necho called >"$FIXTURE/invoked"\n');helper.chmod(0o700)
-                source=(ROOT/'tools/kernel-test/runtime/diagnostic/watchdog-expiry').read_text()
+                source=(ROOT/'compatibility-check/runtime/diagnostic/watchdog-expiry').read_text()
                 source=re.sub(r'/(?:proc|run|sys|bin)(?=/)|/operator-checks\.enabled',lambda m:str(root)+m.group(),source)
                 result=subprocess.run(['/bin/sh','-c',source],env=dict(os.environ,FIXTURE=str(root)),capture_output=True,timeout=3)
                 self.assertEqual(result.returncode,0 if case=='valid' else 1)
@@ -53,7 +53,7 @@ class WatchdogExpiry(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output=Path(directory)/'harness'
             subprocess.run(['gcc','-std=c11','-Os','-Wall','-Wextra','-Werror','-Wno-misleading-indentation',
-                            '-o',str(output),str(ROOT/'tests/fixtures/watchdog-expiry-harness.c')],check=True,capture_output=True)
+                            '-o',str(output),str(ROOT/'compatibility-check/tests/fixtures/watchdog-expiry-harness.c')],check=True,capture_output=True)
             for case in ('valid','wrong-device','bad-support','bad-readback','bad-preflight'):
                 with self.subTest(case=case),tempfile.TemporaryDirectory() as d:
                     root=Path(d);files(root,{'run/private/watchdog-expiry-preflight':'bad\n' if case=='bad-preflight' else 'checked\n'})
@@ -72,9 +72,9 @@ class WatchdogExpiry(unittest.TestCase):
                         self.assertIn('watchdog-expiry-armed-timeout-16' if case=='valid' else 'verification-failed',receipt)
 
     def test_image_flags_select_expiry_without_emergency(self):
-        spec=importlib.util.spec_from_file_location('expiry_prepare',ROOT/'tools/kernel-test/host/prepare-diagnostic.py')
+        spec=importlib.util.spec_from_file_location('expiry_prepare',ROOT/'compatibility-check/build/prepare-diagnostic.py')
         p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
-        from kernel_test.test_diagnostic import DeviceTreePolicy
+        from test_diagnostic import DeviceTreePolicy
         tree=p.appended_slot_log_tree(DeviceTreePolicy().tree(),True,'watchdog-expiry')
         image=p.boot_image(b'fixture-kernel',tree,'k2-plus',True,True,'watchdog-expiry')
         self.assertIn(b'k2_restart_probe=watchdog-expiry',image[64:576]);self.assertNotIn(b'k2_restart_probe=emergency',image[64:576])

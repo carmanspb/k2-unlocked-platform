@@ -12,7 +12,7 @@ import tarfile
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location(
-    'prepare', ROOT / 'tools/kernel-test/host/prepare-diagnostic.py'
+    'prepare', ROOT / 'compatibility-check/build/prepare-diagnostic.py'
 )
 prepare = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prepare)
@@ -94,7 +94,7 @@ def build(args):
     prepare.check_static_arm(logger)
     prepare.check_slot_logger(slot_logger)
     for field, name in [('logger_source_sha256', 'persist.c'), ('slot_logger_source_sha256', 'slotlog.c')]:
-        if manifest.get(field) != prepare.sha((ROOT / 'tools/kernel-test/runtime/diagnostic' / name).read_bytes()):
+        if manifest.get(field) != prepare.sha((ROOT / 'compatibility-check/runtime/diagnostic' / name).read_bytes()):
             raise ValueError('Rebuild userspace: logger sources changed')
     archive, compressed = prepare.ramdisk(busybox, logger, slot_logger)
     if compressed != prepare.checked_file(
@@ -103,8 +103,8 @@ def build(args):
         raise ValueError(
             'Rebuild userspace: diagnostic sources differ from its archive'
         )
-    bootstrap = (ROOT / 'tools/kernel-test/runtime/diagnostic/stock-bootstrap').read_bytes()
-    finish = (ROOT / 'tools/kernel-test/runtime/diagnostic/stock-finish').read_bytes()
+    bootstrap = (ROOT / 'compatibility-check/runtime/diagnostic/stock-bootstrap').read_bytes()
+    finish = (ROOT / 'compatibility-check/runtime/diagnostic/stock-finish').read_bytes()
     files = {
         'diagnostic-root.tar': bundle(archive, bootstrap, finish),
         'bootstrap': bootstrap,

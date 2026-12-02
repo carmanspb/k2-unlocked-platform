@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "tools/update"), str(ROOT / "tools/kernel-test/runtime")]
+sys.path[:0] = [str(ROOT / "platform/update"), str(ROOT / "compatibility-check/runtime")]
 from stock_install_guard import FACTORY_FIELDS, QUALIFIED_TARGET, pair_storage, stock_install_guard
 
 

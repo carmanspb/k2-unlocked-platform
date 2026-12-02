@@ -17,7 +17,7 @@ STOCK_SEGMENT_SHA256='94b58226665d98a61070f3fe14855b91e52b8b7a92becff743423cf28a
 
 
 def load_model():
-    spec=importlib.util.spec_from_file_location('pwm_model',ROOT/'tools/kernel-test/host/audit-pwm-controller.py')
+    spec=importlib.util.spec_from_file_location('pwm_model',ROOT/'compatibility-check/build/audit-pwm-controller.py')
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     return module.KernelModel
 
@@ -32,7 +32,7 @@ def check_stock(path):
 
 def audit(stock,candidate,stock_wait=False):
     check_stock(stock)
-    spec=importlib.util.spec_from_file_location('wdt_prepare',ROOT/'tools/kernel-test/host/prepare-diagnostic.py')
+    spec=importlib.util.spec_from_file_location('wdt_prepare',ROOT/'compatibility-check/build/prepare-diagnostic.py')
     prepare=importlib.util.module_from_spec(spec);spec.loader.exec_module(prepare)
     compiled_probe=b'CONFIG_K2_STOCK_WATCHDOG_WAIT=y' in prepare.embedded_config(candidate.read_bytes()).splitlines()
     if compiled_probe!=stock_wait:raise ValueError('Watchdog audit mode differs from the compiled probe configuration')

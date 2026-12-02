@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "tools/update"), str(ROOT / "tools/kernel-test/runtime")]
+sys.path[:0] = [str(ROOT / "platform/update"), str(ROOT / "compatibility-check/runtime")]
 from first_install import finish, pair_storage, pair_transaction, preflight, verify_signature
 from stock_dispatch import dispatch, verify_trial
 from stock_qualification import load_qualification
@@ -18,7 +18,7 @@ from stock_qualification import load_qualification
 
 class FirstInstallTests(unittest.TestCase):
     def test_stock_completion_rechecks_rtc_route_and_unchanged_default(self):
-        backend = runpy.run_path(str(ROOT / "services/platform/boot-selection"))
+        backend = runpy.run_path(str(ROOT / "platform/services/platform/boot-selection"))
         template = "setenv bootargs root=${nand_root} ro"
         original = dict(bootcmd=backend["BOOT_COMMAND"], boot_normal=backend["NORMAL_ROUTE"],
                         boot_partition="bootA", root_partition="rootfsA", boot_fastboot="fastboot",
@@ -63,7 +63,7 @@ class FirstInstallTests(unittest.TestCase):
             load_qualification("record", "signature", "key", lambda p, _: inputs[p], verify=verifier)
 
     def test_launcher_requires_the_approved_outer_image_checksum(self):
-        launcher = runpy.run_path(str(ROOT / "tools/update/stock-first-install"))
+        launcher = runpy.run_path(str(ROOT / "platform/update/stock-first-install"))
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             image = root / "fixture.img"

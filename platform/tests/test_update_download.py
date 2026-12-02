@@ -10,10 +10,10 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "tools/update"), str(ROOT / "tools/kernel-test/runtime")]
+sys.path[:0] = [str(ROOT / "platform/update"), str(ROOT / "compatibility-check/runtime")]
 from update_download import PAYLOADS, stage_release
 
-CPIO = runpy.run_path(str(ROOT / "tools/update/pack-maintenance-initramfs.py"))["CPIO"]
+CPIO = runpy.run_path(str(ROOT / "platform/update/pack-maintenance-initramfs.py"))["CPIO"]
 
 
 class DownloadTests(unittest.TestCase):

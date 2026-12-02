@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / 'rootfs/profiles/system/native/state-check.c'
+SOURCE = ROOT / 'platform/rootfs/profiles/system/native/state-check.c'
 DRIVER = r'''
 #define K2_STATE_LIBRARY
 #include "state-check.c"

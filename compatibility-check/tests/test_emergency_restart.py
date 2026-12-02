@@ -34,7 +34,7 @@ class EmergencyRestart(unittest.TestCase):
                         fields['sys/class/block/mmcblk0p'+str(number)+'/ro']='0' if case==('writable-A' if number==4 else 'writable-B') else '1'
                 for name,value in fields.items():
                     p=root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(value)
-                source=(ROOT/'tools/kernel-test/runtime/diagnostic/emergency-restart').read_text()
+                source=(ROOT/'compatibility-check/runtime/diagnostic/emergency-restart').read_text()
                 source=re.sub(r'/(?:proc|run|sys)(?=/)|/operator-checks\.enabled',lambda m:str(root)+m.group(),source)
                 script=root/'probe';script.write_text(source)
                 result=subprocess.run(['/bin/sh',str(script)],capture_output=True,timeout=3)
@@ -42,9 +42,9 @@ class EmergencyRestart(unittest.TestCase):
                 self.assertEqual((root/'proc/sysrq-trigger').read_text(),'b' if case=='valid' else '')
 
     def test_image_probe_is_explicit_and_guarded(self):
-        spec=importlib.util.spec_from_file_location('probe_prepare',ROOT/'tools/kernel-test/host/prepare-diagnostic.py')
+        spec=importlib.util.spec_from_file_location('probe_prepare',ROOT/'compatibility-check/build/prepare-diagnostic.py')
         p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
-        from kernel_test.test_diagnostic import DeviceTreePolicy
+        from test_diagnostic import DeviceTreePolicy
         tree=DeviceTreePolicy().tree()
         changed=p.appended_slot_log_tree(tree,True,True)
         self.assertIn(b'k2_restart_probe=emergency',changed)

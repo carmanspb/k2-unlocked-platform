@@ -8,13 +8,13 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services/platform"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "platform/services/platform"))
 from trial_confirmation import ConfirmationIO, Trial, confirm
 
 
 class TrialConfirmation(unittest.TestCase):
     def test_openrc_start_records_are_sufficient_without_a_klipper_api(self):
-        module = runpy.run_path(str(Path(__file__).resolve().parents[2] / "services/platform/boot-confirm"))
+        module = runpy.run_path(str(Path(__file__).resolve().parents[2] / "platform/services/platform/boot-confirm"))
         health = module["health"]
         provision = {"regular": Mock(return_value=b"1.3.0\n")}
         readiness = Path("fixture")
@@ -31,7 +31,7 @@ class TrialConfirmation(unittest.TestCase):
                 self.assertEqual(health(self.trial, readiness), "k2-klipper-not-ready")
 
     def test_trial_journal_is_reconciled_only_by_the_matching_boot(self):
-        module = runpy.run_path(str(Path(__file__).resolve().parents[2] / "services/platform/boot-confirm"))
+        module = runpy.run_path(str(Path(__file__).resolve().parents[2] / "platform/services/platform/boot-confirm"))
         reconcile = module["reconcile_trial"]
         factory = Mock()
         backend = SimpleNamespace(UpdateBoot=factory, boot_template=lambda: "reviewed")
@@ -119,7 +119,7 @@ class OpenRCConfirmation(unittest.TestCase):
         import json
         import os
 
-        run = runpy.run_path(str(Path(__file__).resolve().parents[2] / "services/platform/boot-confirm"))["run"]
+        run = runpy.run_path(str(Path(__file__).resolve().parents[2] / "platform/services/platform/boot-confirm"))["run"]
         provision = run.__globals__["provision"]
         report = Mock(return_value=Path("/mnt/UDISK/report"))
         promote = Mock()
@@ -157,7 +157,7 @@ class OpenRCConfirmation(unittest.TestCase):
         import tempfile
         from unittest.mock import patch
 
-        module = runpy.run_path(str(Path(__file__).resolve().parents[2] / "services/platform/boot-confirm"))
+        module = runpy.run_path(str(Path(__file__).resolve().parents[2] / "platform/services/platform/boot-confirm"))
         run = module["run"]
         for previous in (None, "1.2.0"):
             with self.subTest(previous=previous), tempfile.TemporaryDirectory() as temporary:

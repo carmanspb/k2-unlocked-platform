@@ -3,7 +3,7 @@
 This guide is for kernel developers isolating boot or driver problems with a small
 initramfs. It covers local image preparation, bounded logs and optional hardware stages.
 For the stock-firmware command-line entry point, use the [kernel-test
-workflow](../../tools/kernel-test/README.md); for an external-root SSH trial, use
+workflow](../../compatibility-check/README.md); for an external-root SSH trial, use
 [minimal Linux](minimal-linux.md).
 
 The basic diagnostic build supports Plus and Pro source targets, with optional stages
@@ -157,7 +157,7 @@ without claiming absolute sensor accuracy from sequential readings.
 Check the reporter under ARM BusyBox before a trial:
 
 ```sh
-python3 tools/kernel-test/host/smoke-thermal-report.py \
+python3 compatibility-check/build/smoke-thermal-report.py \
   --userspace "$PRIVATE_TRIAL_DIR/userspace/artifacts" \
   --qemu qemu-arm --output "$PRIVATE_TRIAL_DIR/arm-thermal-report.json"
 ```
@@ -185,7 +185,7 @@ uses channel 7 and stays unavailable to this diagnostic stage.
 Audit the exact packaged kernel before any guarded B-only trial:
 
 ```sh
-python3 tools/kernel-test/host/audit-pwm-controller.py \
+python3 compatibility-check/build/audit-pwm-controller.py \
   --vmlinux "$PRIVATE_TRIAL_DIR/kernel/build/vmlinux" \
   --image "$PRIVATE_TRIAL_DIR/pwm-controller-image" \
   --source "$PRIVATE_TRIAL_DIR/kernel/linux-6.18.66" \
@@ -246,12 +246,12 @@ setters require separate qualification.
 Run the pinned-source and compiled-probe audit before staging:
 
 ```sh
-python3 tools/kernel-test/host/audit-rtc-probe.py \
+python3 compatibility-check/build/audit-rtc-probe.py \
   --vmlinux "$PRIVATE_TRIAL_DIR/kernel/build/vmlinux" \
   --zimage "$PRIVATE_TRIAL_DIR/rtc-image/zImage" \
   --source "$PRIVATE_TRIAL_DIR/kernel/linux-6.18.66" \
   --output "$PRIVATE_TRIAL_DIR/rtc-probe-audit.json"
-python3 tools/kernel-test/host/smoke-rtc-report.py \
+python3 compatibility-check/build/smoke-rtc-report.py \
   --userspace "$PRIVATE_TRIAL_DIR/userspace/artifacts" \
   --qemu qemu-arm --output "$PRIVATE_TRIAL_DIR/arm-rtc-report.json"
 ```
@@ -305,14 +305,14 @@ provide `-c`.
 From the repository root:
 
 ```sh
-python3 tools/kernel-test/host/build-diagnostic-userspace.py \
+python3 compatibility-check/build/build-diagnostic-userspace.py \
   --archive work/downloads/busybox-1.37.0.tar.bz2 \
   --output work/diagnostic/userspace
-python3 scripts/build/build-kernel.py --profile diagnostic --model k2-plus \
+python3 kernel/build/build-kernel.py --profile diagnostic --model k2-plus \
   --initramfs work/diagnostic/userspace/artifacts/initramfs.cpio \
   --source-archive work/downloads/linux-6.18.66.tar.xz \
   --output work/diagnostic/kernel
-python3 tools/kernel-test/host/prepare-diagnostic.py --model k2-plus \
+python3 compatibility-check/build/prepare-diagnostic.py --model k2-plus \
   --kernel work/diagnostic/kernel/artifacts/k2-plus/diagnostic \
   --userspace work/diagnostic/userspace/artifacts \
   --output work/diagnostic/image
@@ -360,10 +360,10 @@ isolation:
 
 ```sh
 python3 -m unittest discover -s tests -v
-python3 tools/kernel-test/host/smoke-init-failure.py --image work/diagnostic/image --qemu qemu-system-arm --log work/diagnostic/init-failure.log
-python3 tools/kernel-test/host/smoke-persistent.py --image work/diagnostic/image \
+python3 compatibility-check/build/smoke-init-failure.py --image work/diagnostic/image --qemu qemu-system-arm --log work/diagnostic/init-failure.log
+python3 compatibility-check/build/smoke-persistent.py --image work/diagnostic/image \
   --qemu qemu-system-arm --output work/diagnostic/persistent-test
-python3 tools/kernel-test/host/smoke-diagnostic.py --image work/diagnostic/image \
+python3 compatibility-check/build/smoke-diagnostic.py --image work/diagnostic/image \
   --qemu qemu-system-arm --log work/diagnostic/qemu.log
 ```
 

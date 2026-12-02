@@ -29,9 +29,9 @@ class WorkflowTests(unittest.TestCase):
         self.package = Path(self.temp.name)
         self.state = self.package / 'state'
         self.state.mkdir(mode=0o700)
-        baseline = load('workflow_baseline', ROOT / 'tools/kernel-test/runtime/baseline.py')
+        baseline = load('workflow_baseline', ROOT / 'compatibility-check/runtime/baseline.py')
         with mock.patch.dict(sys.modules, baseline=baseline):
-            self.engine = load('workflow_test', ROOT / 'tools/kernel-test/runtime/workflow.py')
+            self.engine = load('workflow_test', ROOT / 'compatibility-check/runtime/workflow.py')
         self.original = {'serial_number': '00000000000001', 'network': {}, 'privacy': 'Synthetic identifiers',
                          'boot_id': 'original-boot', 'kernel_sha256': {'bootA': 'a' * 64}}
         self.backup = b'backup' * 20

@@ -4,7 +4,7 @@ import shlex
 import sys
 import unittest
 
-from tests.rootfs import test_hardware_check as hardware_fixture
+import test_hardware_check as hardware_fixture
 
 
 class EthernetCheck(unittest.TestCase):
@@ -43,7 +43,7 @@ else:target.write_bytes(bytes(range(256))*256)
 for name in ['rx_bytes','tx_bytes']:
  p=folder/'net/statistics'/name;p.write_text(str(int(p.read_text())+65536))
 ''')
-        source = (Path(__file__).resolve().parents[2] / 'tools/kernel-test/runtime/minimal-linux/ethernet-check').read_text()
+        source = (Path(__file__).resolve().parents[2] / 'compatibility-check/runtime/minimal-linux/ethernet-check').read_text()
         source = source.replace('export PATH=/usr/sbin:/usr/bin:/sbin:/bin',
                                 'export PATH=' + str(self.folder / 'bin') + ':/usr/bin:/bin')
         for old, new in (('/usr/sbin/k2-hardware-check', self.folder / 'bin/preflight'),

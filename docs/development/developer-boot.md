@@ -49,7 +49,7 @@ Build the developer root filesystem with e2fsprogs that supports tar input and
 libfdt available on the build host.
 
 ```sh
-tools/developer-boot/build-rootfs.sh "$BASE_ARTIFACTS" "$STANDARD_KERNEL_ARTIFACTS" "$DEVELOPER_ROOTFS_EXT4"
+platform/developer-boot/build-rootfs.sh "$BASE_ARTIFACTS" "$STANDARD_KERNEL_ARTIFACTS" "$DEVELOPER_ROOTFS_EXT4"
 ```
 
 On a fresh install, sign in as `root` with password `k2unlocked`. Use an
@@ -61,7 +61,7 @@ persistent storage.
 On the build host, with e2fsprogs and libfdt available, assemble the private bundle:
 
 ```sh
-python3 tools/developer-boot/prepare.py \
+python3 platform/developer-boot/prepare.py \
   --kernel "$STANDARD_KERNEL_ARTIFACTS" --rootfs "$DEVELOPER_ROOTFS_EXT4" \
   --qualification "$PRIVATE_QUALIFICATION" --output "$PRIVATE_DEVELOPER_BUNDLE"
 ```
@@ -80,7 +80,7 @@ Keep the two payload files root-owned with mode
 `0600`. Finish any print, leave the machine idle and keep it idle through staging. Run one firmware operation at a time.
 
 Keep the printer associated with its Wi-Fi network on stock firmware. Use
-`python3 tools/developer-boot/prepare-wifi.py --radio-only` with the approved
+`python3 platform/developer-boot/prepare-wifi.py --radio-only` with the approved
 private profile as input to prepare the radio firmware, calibration and country
 files. Stage that directory as `/mnt/UDISK/.k2-unlocked/wifi-radio` on the same
 printer with mode `0700` and root-owned mode-`0600` files. This export excludes the
@@ -114,7 +114,7 @@ after it confirms that the candidate is armed:
 The developer system remains up for SSH inspection until you reboot it. The
 bootstrap adds no countdown, touchscreen sequence, or automatic return.
 Collect read-only evidence with the separate
-[collector](../../tools/developer-boot/collect-evidence.py) if needed. Keep
+[collector](../../platform/developer-boot/collect-evidence.py) if needed. Keep
 its output private. Regulator and clock data are software readbacks.
 
 Follow the [return procedure](../recovery/developer-boot.md) to finish.

@@ -124,14 +124,14 @@ def audit(args):
     for name, expected in SOURCES.items():
         if digest((args.source / name).read_bytes()) != expected:
             raise ValueError('RTC source differs from the reviewed Linux 6.18.66 files')
-    spec = importlib.util.spec_from_file_location('prepare', ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
+    spec = importlib.util.spec_from_file_location('prepare', ROOT / 'compatibility-check/build/prepare-diagnostic.py')
     prepare = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(prepare)
     data = args.vmlinux.read_bytes()
     prepare.check_static_arm(data)
     config = prepare.embedded_config(data)
     if b'CONFIG_K2_MINIMAL_LINUX=y' in config.splitlines():
-        spec = importlib.util.spec_from_file_location('minimal_policy', ROOT / 'scripts/validate/minimal-kernel-profile.py')
+        spec = importlib.util.spec_from_file_location('minimal_policy', ROOT / 'kernel/validate/minimal-kernel-profile.py')
         policy = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(policy)
         policy.check_config(config.decode(), prepare)

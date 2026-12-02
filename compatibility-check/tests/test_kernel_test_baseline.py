@@ -5,7 +5,7 @@ import unittest
 import struct
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('baseline_test', ROOT / 'tools/kernel-test/runtime/baseline.py')
+spec = importlib.util.spec_from_file_location('baseline_test', ROOT / 'compatibility-check/runtime/baseline.py')
 baseline = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(baseline)
 

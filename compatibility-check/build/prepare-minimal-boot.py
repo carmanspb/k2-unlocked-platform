@@ -18,12 +18,12 @@ def module(name, filename):
     return result
 
 
-prepare = module('prepare_diagnostic', 'tools/kernel-test/host/prepare-diagnostic.py')
-common = module('minimal_rootfs_common', 'scripts/assemble/minimal-rootfs-common.py')
-policy = module('minimal_kernel_profile', 'scripts/validate/minimal-kernel-profile.py')
-reader = module('wireless_diagnostic', 'tools/kernel-test/host/wireless-diagnostic.py')
-private_profile = module('minimal_private_profile', 'scripts/assemble/minimal-private-profile.py')
-pair_image = module('paired_image', 'tools/kernel-test/runtime/pair_image.py')
+prepare = module('prepare_diagnostic', 'compatibility-check/build/prepare-diagnostic.py')
+common = module('minimal_rootfs_common', 'compatibility-check/build/minimal-rootfs-common.py')
+policy = module('minimal_kernel_profile', 'kernel/validate/minimal-kernel-profile.py')
+reader = module('wireless_diagnostic', 'compatibility-check/build/wireless-diagnostic.py')
+private_profile = module('minimal_private_profile', 'compatibility-check/build/minimal-private-profile.py')
+pair_image = module('paired_image', 'compatibility-check/runtime/pair_image.py')
 COMMAND_LINE = pair_image.COMMAND_LINE
 
 
@@ -55,12 +55,12 @@ def build(args):
         private_profile.private_output(args.output)
     elif rm.get('contains_credentials', False) is not False or rm.get('distributable', True) is not True:
         raise ValueError('Generic rootfs cannot carry private credential metadata')
-    for key, name in (('trial_source_sha256', 'tools/kernel-test/runtime/minimal-linux/trial'),
-                      ('network_source_sha256', 'tools/kernel-test/runtime/minimal-linux/network'),
-                      ('dhcp_source_sha256', 'tools/kernel-test/runtime/minimal-linux/dhcp'),
-                      ('slot_logger_source_sha256', 'tools/kernel-test/runtime/diagnostic/slotlog.c'),
-                      ('builder_source_sha256', 'scripts/assemble/prepare-minimal-rootfs.py'),
-                      ('extraction_source_sha256', 'scripts/assemble/minimal-rootfs-common.py')):
+    for key, name in (('trial_source_sha256', 'compatibility-check/runtime/minimal-linux/trial'),
+                      ('network_source_sha256', 'compatibility-check/runtime/minimal-linux/network'),
+                      ('dhcp_source_sha256', 'compatibility-check/runtime/minimal-linux/dhcp'),
+                      ('slot_logger_source_sha256', 'compatibility-check/runtime/diagnostic/slotlog.c'),
+                      ('builder_source_sha256', 'compatibility-check/build/prepare-minimal-rootfs.py'),
+                      ('extraction_source_sha256', 'compatibility-check/build/minimal-rootfs-common.py')):
         if rm.get(key) != hashlib.sha256((ROOT / name).read_bytes()).hexdigest():
             raise ValueError('Reassemble the rootfs: source changed: ' + name)
     for name in ('zImage', 'kernel.config', 'k2-plus.dtb', 'modules.tar'):
@@ -89,16 +89,16 @@ def build(args):
         raise ValueError('Kernel peripheral metadata differs from its embedded configuration')
     if peripherals and (rm.get('diagnostic_peripherals') is not True or
             rm.get('peripheral_source_sha256') != hashlib.sha256(
-                (ROOT / 'tools/kernel-test/runtime/diagnostic/peripherals.c').read_bytes()).hexdigest()):
+                (ROOT / 'compatibility-check/runtime/diagnostic/peripherals.c').read_bytes()).hexdigest()):
         raise ValueError('Reassemble the peripheral rootfs: helper source or profile differs')
     if peripherals and rm.get('hardware_check_source_sha256') != hashlib.sha256(
-            (ROOT / 'tools/kernel-test/runtime/minimal-linux/hardware-check').read_bytes()).hexdigest():
+            (ROOT / 'compatibility-check/runtime/minimal-linux/hardware-check').read_bytes()).hexdigest():
         raise ValueError('Reassemble the peripheral rootfs: hardware-check source differs')
     if peripherals and rm.get('ethernet_check_source_sha256') != hashlib.sha256(
-            (ROOT / 'tools/kernel-test/runtime/minimal-linux/ethernet-check').read_bytes()).hexdigest():
+            (ROOT / 'compatibility-check/runtime/minimal-linux/ethernet-check').read_bytes()).hexdigest():
         raise ValueError('Reassemble the peripheral rootfs: ethernet-check source differs')
     if peripherals:
-        screen = module('screen_assets', 'scripts/assemble/screen-assets.py')
+        screen = module('screen_assets', 'compatibility-check/build/screen-assets.py')
         if rm.get('screen_asset_inputs') != {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
                                            for name in screen.INPUTS}:
             raise ValueError('Reassemble the peripheral rootfs: splash or renderer source differs')
@@ -122,10 +122,10 @@ def build(args):
               'installable': False, 'hardware_qualified': False,
               'command_line': COMMAND_LINE, 'rootfs_sha256': rm['artifacts']['rootfs.squashfs']['sha256'],
               'inputs': {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
-                         for name in ('scripts/assemble/prepare-minimal-boot.py', 'tools/kernel-test/host/prepare-diagnostic.py',
-                                      'scripts/validate/minimal-kernel-profile.py', 'scripts/assemble/minimal-rootfs-common.py',
-                                      'tools/kernel-test/host/wireless-diagnostic.py', 'tools/kernel-test/runtime/pair_image.py',
-                                      'tools/kernel-test/runtime/baseline.py')},
+                         for name in ('compatibility-check/build/prepare-minimal-boot.py', 'compatibility-check/build/prepare-diagnostic.py',
+                                      'kernel/validate/minimal-kernel-profile.py', 'compatibility-check/build/minimal-rootfs-common.py',
+                                      'compatibility-check/build/wireless-diagnostic.py', 'compatibility-check/runtime/pair_image.py',
+                                      'compatibility-check/runtime/baseline.py')},
               'files': {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
               'scope': 'Offline boot layout only. Requires kernel-test paired boot/recovery qualification; A-default Plus only.'}
     (output / 'manifest.json').write_text(json.dumps(result, indent=2) + '\n')

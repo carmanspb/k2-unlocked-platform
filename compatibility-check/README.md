@@ -9,7 +9,7 @@ The runtime uses Python 3.9 or newer with `ssl`, `urllib` and `zipfile`. Officia
 Run this from stock firmware over SSH to install the newest published kernel-test bundle.
 
 ```sh
-python3 -c 'import urllib.request; exec(compile(urllib.request.urlopen("https://raw.githubusercontent.com/carmanspb/k2-unlocked-platform/bootstrap/base/tools/kernel-test/installer/install.py",timeout=60).read(131072),"kernel-test-install.py","exec"))'
+python3 -c 'import urllib.request; exec(compile(urllib.request.urlopen("https://raw.githubusercontent.com/carmanspb/k2-unlocked-platform/bootstrap/base/compatibility-check/installer/install.py",timeout=60).read(131072),"kernel-test-install.py","exec"))'
 ```
 
 Automatic selection includes published alpha and beta releases. The installer
@@ -70,7 +70,7 @@ The consent receipt records full serial number, MAC address, kernel/build, relea
 From the repository root:
 
 ```sh
-python3 tools/kernel-test/host/release-package.py --release '<RELEASE_TAG>' --output work/kernel-test-release
+python3 compatibility-check/build/release-package.py --release '<RELEASE_TAG>' --output work/kernel-test-release
 ```
 
 This creates `kernel-test-install.py`, `kernel-test.zip` and `kernel-test.zip.sha256`. It does not publish them or include a kernel image. A qualified release pipeline must add its reviewed workflow and complete generic payload, list every distributed file in `release.json`, set `workflow_qualified` only after qualification, and supply `recovery_url`. Private identity-bearing development images are not release payloads.
@@ -161,7 +161,7 @@ boot-environment snapshots and recovery backups.
 On a development host with `qemu-arm` and `unsquashfs`, supply the official firmware archive and its extracted, unmodified `rootfs` payload:
 
 ```sh
-python3 tools/kernel-test/host/check-stock-python.py \
+python3 compatibility-check/build/check-stock-python.py \
   --firmware-image <OFFICIAL_FIRMWARE_IMAGE> \
   --rootfs-image <OFFICIAL_ROOTFS_PAYLOAD> \
   --qemu-arm <QEMU_ARM_BINARY> \

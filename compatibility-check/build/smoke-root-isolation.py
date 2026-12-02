@@ -21,7 +21,7 @@ def module(name, filename):
     return result
 
 
-vm = module('isolation_vm', 'tools/kernel-test/host/smoke-minimal-rootfs.py')
+vm = module('isolation_vm', 'compatibility-check/build/smoke-minimal-rootfs.py')
 common = vm.common
 
 

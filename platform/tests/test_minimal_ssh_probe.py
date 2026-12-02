@@ -39,7 +39,7 @@ class SSHProbe(unittest.TestCase):
 
             worker = threading.Thread(target=serve, daemon=True)
             worker.start()
-            source = (ROOT / 'rootfs/profiles/kernel-test/overlay/usr/sbin/k2-minimal-init').read_text()
+            source = (ROOT / 'platform/rootfs/profiles/kernel-test/overlay/usr/sbin/k2-minimal-init').read_text()
             function = re.search(r'(?ms)^ssh_banner_ready\(\) \{.*?^\}', source).group()
             function = function.replace('/run/private/ssh-banner', str(folder / 'banner'))
             function = function.replace('telnet 127.0.0.1 2222', busybox + ' telnet 127.0.0.1 ' + str(port))

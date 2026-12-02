@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('pair_recovery', ROOT / 'tools/kernel-test/runtime/pair_recovery.py')
+spec = importlib.util.spec_from_file_location('pair_recovery', ROOT / 'compatibility-check/runtime/pair_recovery.py')
 recovery = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(recovery)
 

@@ -14,7 +14,7 @@ RAM=0x52000000
 
 
 def audit(path,expected):
-    spec=importlib.util.spec_from_file_location('priority_model',ROOT/'tools/kernel-test/host/audit-pwm-controller.py');module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    spec=importlib.util.spec_from_file_location('priority_model',ROOT/'compatibility-check/build/audit-pwm-controller.py');module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     class Model(module.KernelModel):
         drivers={'sunxi_wdt_probe'}
         def memory(self,u,access,address,length,value,opaque):

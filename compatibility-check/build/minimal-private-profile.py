@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('private_wireless', ROOT / 'tools/kernel-test/host/wireless-diagnostic.py')
+spec = importlib.util.spec_from_file_location('private_wireless', ROOT / 'compatibility-check/build/wireless-diagnostic.py')
 wireless = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wireless)
 NAMES = {'network-profile', 'country', 'expected_mac', 'wpa_supplicant.conf',
@@ -32,7 +32,7 @@ def radio_country_files(observed):
     return {'radio-country.get': request, 'radio-country.expected': expected}
 
 
-spec = importlib.util.spec_from_file_location('platform_private_inputs', ROOT / 'scripts/assemble/private-inputs.py')
+spec = importlib.util.spec_from_file_location('platform_private_inputs', ROOT / 'shared/private-inputs.py')
 private_inputs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(private_inputs)
 require = private_inputs.require

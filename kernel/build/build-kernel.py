@@ -63,7 +63,7 @@ def build(args):
                         or getattr(args, 'initramfs', None)):
         raise ValueError('Maintenance initramfs requires the Plus standard kernel')
     developer_slot = getattr(args, 'developer_slot', None) or ('B' if getattr(args, 'developer_slot_b', False) else None)
-    boot_spec = ROOT / 'tools/developer-boot/boot_spec.py'
+    boot_spec = ROOT / 'platform/developer-boot/boot_spec.py'
     if developer_slot and (args.model != 'k2-plus' or profile != 'standard' or getattr(args, 'initramfs', None) or maintenance):
         raise ValueError('A developer kernel requires a Plus standard kernel without initramfs')
     if minimal and (args.model != 'k2-plus' or getattr(args, 'initramfs', None) is not None):
@@ -120,7 +120,7 @@ def build(args):
     config_name = 'diagnostic_defconfig' if profile in ('diagnostic', 'minimal-ssh') else 'k2_defconfig'
     shutil.copyfile(ROOT / 'kernel/configs' / config_name, obj / '.config')
     if minimal:
-        spec = importlib.util.spec_from_file_location('minimal_profile', ROOT / 'scripts/validate/minimal-kernel-profile.py')
+        spec = importlib.util.spec_from_file_location('minimal_profile', ROOT / 'kernel/validate/minimal-kernel-profile.py')
         minimal_profile = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(minimal_profile)
         (obj / '.config').write_text(minimal_profile.configuration((obj / '.config').read_text()))
@@ -219,7 +219,7 @@ def build(args):
             if setting not in config.splitlines():
                 raise ValueError('Alpine platform kernel support missing: ' + setting)
     if profile in ('diagnostic', 'minimal-ssh'):
-        spec = importlib.util.spec_from_file_location('diagnostic', ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
+        spec = importlib.util.spec_from_file_location('diagnostic', ROOT / 'compatibility-check/build/prepare-diagnostic.py')
         diagnostic = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(diagnostic)
         if minimal:
@@ -316,10 +316,10 @@ def build(args):
     if minimal or profile == 'standard':
         inputs.append(ROOT / 'kernel/build/kernel-modules.py')
     if profile in ('diagnostic', 'minimal-ssh'):
-        inputs.append(ROOT / 'tools/kernel-test/host/prepare-diagnostic.py')
-        inputs.append(ROOT / 'tools/kernel-test/host/wireless-diagnostic.py')
+        inputs.append(ROOT / 'compatibility-check/build/prepare-diagnostic.py')
+        inputs.append(ROOT / 'compatibility-check/build/wireless-diagnostic.py')
     if minimal:
-        inputs.append(ROOT / 'scripts/validate/minimal-kernel-profile.py')
+        inputs.append(ROOT / 'kernel/validate/minimal-kernel-profile.py')
     if developer_slot:
         inputs.append(boot_spec)
     if record:

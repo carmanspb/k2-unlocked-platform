@@ -43,9 +43,9 @@ Run the matching compiled-candidate ordering and shutdown checks with Unicorn an
 GNU binutils:
 
 ```sh
-python3 tools/kernel-test/host/audit-watchdog-boot.py --help
-python3 tools/kernel-test/host/audit-restart-priority.py --help
-python3 tools/kernel-test/host/audit-shutdown-path.py --help
+python3 compatibility-check/build/audit-watchdog-boot.py --help
+python3 compatibility-check/build/audit-restart-priority.py --help
+python3 compatibility-check/build/audit-shutdown-path.py --help
 ```
 
 Use the command's required candidate paths and output file. The boot audit requires the
