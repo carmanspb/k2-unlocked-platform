@@ -96,3 +96,29 @@ class SharedTransaction(unittest.TestCase):
         log.symlink_to('other')
         with self.assertRaises(OSError):
             shared.read_evidence(self.state)
+
+    def test_report_waits_for_full_stock_verification_and_can_retry(self):
+        (self.state / 'pair-stage-intent.json').touch()
+        self.backend.state_directory.return_value = self.state
+        self.backend.load.side_effect = [
+            FileNotFoundError, {'slot': 'B', 'mode': 'compatibility-k2-plus', 'kernel_release': self.release},
+        ]
+        verification = Mock(side_effect=[False, True])
+        with patch.object(shared, 'restore') as recover, patch.object(shared, 'read_evidence', return_value=b''):
+            with self.assertRaisesRegex(ValueError, 'recovery state has been retained'):
+                shared.report(self.state, self.guard, self.backend.reconcile, verification)
+            self.backend.save.assert_not_called()
+            recorded = shared.report(self.state, self.guard, self.backend.reconcile, verification,
+                                     manual_recovery=True)
+            self.assertEqual(recover.call_count, 2)
+        self.assertEqual(recorded, {'status': 'inconclusive', 'reason': 'missing-trial-evidence',
+                                    'stock_restored': True, 'manual_recovery': True})
+        self.backend.save.assert_called_once_with(self.state, 'shared-trial-result.json', recorded)
+
+    def test_report_with_no_staging_does_not_restore_a_slot(self):
+        self.backend.state_directory.return_value = self.state
+        self.backend.load.side_effect = FileNotFoundError
+        with patch.object(shared, 'restore') as recover:
+            recorded = shared.report(self.state, self.guard, self.backend.reconcile, lambda: True)
+        recover.assert_not_called()
+        self.assertEqual(recorded['reason'], 'trial-not-requested')

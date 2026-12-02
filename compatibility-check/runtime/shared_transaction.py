@@ -93,3 +93,33 @@ def read_evidence(state):
         if len(log) != info.st_size:
             raise ValueError('Shared trial log changed during retrieval')
         return log
+
+
+def report(state, guard, reconcile, verify_stock, *, manual_recovery=False):
+    """Restore owned state and publish the result while the command holds its lock."""
+    state = transaction.state_directory(state)
+    if (state / 'pair-stage-intent.json').exists():
+        restore(state, guard, reconcile)
+    if verify_stock() is not True:
+        raise ValueError('Stock verification failed; recovery state has been retained')
+
+    name = 'shared-trial-result.json'
+    try:
+        return transaction.load(state, name)
+    except FileNotFoundError:
+        pass
+
+    try:
+        request = transaction.load(state, 'shared-trial-request.json')
+    except FileNotFoundError:
+        result = {'status': 'inconclusive', 'reason': 'trial-not-requested'}
+    else:
+        try:
+            log = read_evidence(state)
+        except (OSError, ValueError):
+            result = {'status': 'inconclusive', 'reason': 'unsafe-trial-evidence'}
+        else:
+            result = assess(request, log, stock_restored=True)
+    result.update(stock_restored=True, manual_recovery=bool(manual_recovery))
+    transaction.save(state, name, result)
+    return result
