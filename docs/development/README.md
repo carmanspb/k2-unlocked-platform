@@ -26,7 +26,7 @@ For a first checkout, follow [Start developing Platform](getting-started.md).
 
 ## Integrate the base system
 
-- [Base Linux responsibilities](base-system.md)
+- [K2 Unlocked Platform responsibilities and artifacts](../platform/README.md)
 - [Service accounts and SSH](platform-services.md)
 - [Networking and time](platform-networking.md)
 - [Python runtime](python-runtime.md)

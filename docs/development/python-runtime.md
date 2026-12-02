@@ -1,9 +1,7 @@
 # Python runtime
 
-Firmware assemblers can use this reference to identify the Platform
-environments and their build inputs. The locked ARMv7 Alpine build uses
-Python 3.14 and musl. Match the Python ABI and architecture when adding native
-extensions.
+Platform prebuilds the following Python environments when it builds the
+firmware base. Both use Python 3.14 on ARMv7 Alpine Linux with musl.
 
 | Environment | Installed directory |
 | --- | --- |
