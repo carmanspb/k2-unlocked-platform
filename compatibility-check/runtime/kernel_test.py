@@ -215,7 +215,7 @@ def start(manifest, engine):
                    warning_sha256=hashlib.sha256(template.encode()).hexdigest(),
                    warning_version=manifest.get('warning_version', 1), release=manifest['release'],
                    acknowledgment=acknowledgment, recovery_wait_seconds=wait_seconds,
-                   candidate_sha256=manifest.get('files', {}).get('boot.img'),
+                   candidate_sha256=manifest.get('files', {}).get(manifest.get('kernel', {}).get('filename', 'boot.img')),
                    rootfs_candidate_sha256=manifest.get('files', {}).get('rootfs.squashfs'),
                    purpose=getattr(engine, 'PURPOSE', 'kernel-compatibility-trial'))
     descriptor = os.open(state / 'consent.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

@@ -48,7 +48,7 @@ esac
     grep '^MemTotal:' /proc/meminfo
     printf '%s\n' '--- kernel log ---'
     dmesg | head -c 131072
+    printf '\n%s\n' 'Compatibility startup checks completed.'
 } >/run/compatibility.log
 cat /run/compatibility.log
-printf '\n%s\n' 'Compatibility startup checks completed.'
 reboot -f
