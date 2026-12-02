@@ -27,6 +27,29 @@ def load(name, filename):
 
 
 class KernelTestSetup(unittest.TestCase):
+    def test_default_install_refuses_public_parent_before_fetch(self):
+        parent = self.directory / 'k2-unlocked'
+        parent.mkdir()
+        parent.chmod(0o755)
+        target = parent / 'kernel-test'
+        with mock.patch.object(self.installer, 'DEFAULT_DIRECTORY', str(target)), \
+                mock.patch.object(self.installer, 'latest_release') as latest:
+            with self.assertRaisesRegex(ValueError, 'root-owned directory with permissions 0700'):
+                self.installer.install(None, 'example/kernel-project', target)
+        latest.assert_not_called()
+        self.assertFalse(target.exists())
+
+    def test_shared_start_checks_logging_parent_before_creating_state(self):
+        package = self.unpack()
+        engine = mock.Mock()
+        engine.check_logging_parent.side_effect = ValueError('Transaction state must be private and owned')
+        with mock.patch.object(self.runner, 'PACKAGE', package), \
+                self.assertRaisesRegex(ValueError, 'must be private and owned'):
+            self.runner.start({'trial_kind': 'shared-kernel-rootfs'}, engine)
+        engine.check_logging_parent.assert_called_once_with(package)
+        engine.preflight.assert_not_called()
+        self.assertFalse((package / 'state').exists())
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

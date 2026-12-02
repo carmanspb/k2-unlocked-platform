@@ -192,6 +192,8 @@ def stock_control(manifest):
 
 
 def start(manifest, engine):
+    if manifest.get('trial_kind') == 'shared-kernel-rootfs':
+        engine.check_logging_parent(PACKAGE)
     state = PACKAGE / 'state'
     if state.exists() or state.is_symlink():
         raise ValueError('A run already exists. Use --report before starting another check.')

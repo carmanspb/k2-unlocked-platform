@@ -181,6 +181,13 @@ def install(release, repository, directory, source_archive=None, expected_sha256
     destination = directory.expanduser().absolute()
     if destination.exists() or destination.is_symlink():
         raise ValueError('Installation directory already exists; keep it for --report and recovery')
+    if destination == Path(DEFAULT_DIRECTORY):
+        parent = destination.parent
+        parent.mkdir(mode=0o700, exist_ok=True)
+        info = parent.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or
+                stat.S_IMODE(info.st_mode) != 0o700):
+            raise ValueError(f'{parent} must be a root-owned directory with permissions 0700')
     if automatic:
         release = latest_release(repository)
     destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

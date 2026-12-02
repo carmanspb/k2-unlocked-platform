@@ -80,13 +80,15 @@ Once the Platform repository is public and the launcher is on `main`, run
 this in your stock Creality SSH session.
 
 ```sh
-mkdir -p /mnt/UDISK/k2-unlocked &&
+mkdir -p -m 700 /mnt/UDISK/k2-unlocked &&
 cd /mnt/UDISK/k2-unlocked &&
 python3 -c "from urllib.request import urlretrieve; urlretrieve('https://raw.githubusercontent.com/carmanspb/k2-unlocked-platform/main/compatibility-check/installer/install.py', 'kernel-test-install.py')" &&
 python3 kernel-test-install.py
 ```
 
 The command saves the launcher in `/mnt/UDISK/k2-unlocked/` for convenience.
+If that directory already exists, make sure it is root-owned and has
+permissions `0700` before running setup.
 You can run the launcher from another folder. It finds the newest published
 release with a complete check
 bundle, downloads it, verifies its checksum, and sets it up in

@@ -67,6 +67,10 @@ def guard(package, state, model, qualification):
                 layout_sha256=layout['layout_sha256'], payload_sha256=signatures)
 
 
+def check_logging_parent(package):
+    transaction.state_directory(package.parent)
+
+
 def preflight(package, state):
     release, model, qualification = inputs(package)
     boot = runpy.run_path(str(package / 'boot-selection.py'))
@@ -105,6 +109,7 @@ def start(package, state, receipt):
     candidates = kernel_test.shared_payloads(package, release, original['normal_slot'])
 
     def check():
+        check_logging_parent(package)
         sample = guard(package, state, model, qualification)
         storage.require(boot['RTC_FLAG'].read_text().strip() == '0x0' and
                         boot['environment_digest'](boot['environment'](config=config)) == original['environment_sha256'],
