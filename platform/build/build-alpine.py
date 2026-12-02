@@ -75,7 +75,8 @@ UPDATE_BOOT_SOURCES = (
 
 
 def source_inputs():
-    paths = [Path(__file__).resolve(), Path(__file__).with_name('runtime_python.py'), LOCK, PYTHON_LOCK,
+    paths = [Path(__file__).resolve(), Path(__file__).with_name('runtime_python.py'),
+             ROOT / 'platform/VERSION', ROOT / 'shared/build_identity.py', LOCK, PYTHON_LOCK,
              PYTHON_LOCK.with_name('python-build-apks.lock.json'),
              ROOT / 'rootfs/profiles/system/native/state-check.c',
              ROOT / 'services/platform/ssh-prepare', ROOT / 'services/platform/storage-prepare',
@@ -515,9 +516,6 @@ def build(args):
         import build_identity
         record = build_identity.identity(ROOT, mode)
     inputs = source_inputs()
-    if record:
-        for path in (ROOT / 'platform/VERSION', ROOT / 'shared/build_identity.py'):
-            inputs[path.relative_to(ROOT).as_posix()] = digest(path)
     lock = read_lock(args.lock)
     output = args.output.resolve()
     if output.exists():
@@ -589,8 +587,7 @@ def build(args):
             stream.write(f'K2_PLATFORM_VERSION="{record["platform_version"]}"\n')
             stream.write(f'BUILD_ID="{record["source_revision"]}"\n')
         (target / 'etc/k2-unlocked/build.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
-    if source_inputs() != {name: value for name, value in inputs.items()
-                           if name not in ('VERSION', 'scripts/build/build_identity.py')}:
+    if source_inputs() != inputs:
         raise ValueError('Platform sources changed during the build')
     artifacts = output / 'artifacts'
     artifacts.mkdir()

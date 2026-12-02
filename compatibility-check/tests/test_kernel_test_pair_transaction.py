@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import json
 import os
+import runpy
 from pathlib import Path
 import sys
 import tempfile
@@ -127,6 +128,77 @@ class PairTransaction(PairFixture, unittest.TestCase):
     def test_complete_cycle_discovers_a_when_default_is_b(self):
         self.normal = 'B'
         self.run_cycle()
+
+    def shared_cycle(self, model):
+        with mock.patch.dict(sys.modules, pair_storage=self.storage, pair_transaction=self.tx):
+            shared = load('shared_transaction_integration', 'shared_transaction.py')
+        boot = runpy.run_path(str(ROOT / 'platform/services/platform/boot-selection'))
+        template = 'setenv bootargs console=ttyS0 root=${nand_root} ro'
+        original = {'bootcmd': boot['BOOT_COMMAND'], 'boot_normal': boot['NORMAL_ROUTE'],
+                    'boot_partition': 'boot' + self.normal, 'root_partition': 'rootfs' + self.normal,
+                    'boot_fastboot': 'fastboot', 'setargs_nand': template}
+        environment = original.copy()
+        flag = mock.Mock()
+        rtc = {'value': '0x0'}
+        flag.read_text.side_effect = lambda: rtc['value']
+        flag.write_text.side_effect = lambda value: rtc.update(value='0x5f')
+
+        def command(args):
+            if args[0] == boot['FW_PRINTENV']:
+                return '\n'.join(f'{key}={value}' for key, value in environment.items())
+            self.assertEqual(args[0], boot['FW_SETENV'])
+            for line in Path(args[-1]).read_text().splitlines():
+                name, value = line.split(' ', 1)
+                self.assertEqual(name, 'boot_fastboot')
+                environment[name] = value
+
+        options = {'command': command, 'runtime': str(self.root), 'flag': flag}
+        candidates = self.candidates()
+        release = '6.18.66-k2unlocked-0.1.0'
+
+        def arm(slot, mode):
+            self.assertTrue((self.state / 'pair-stage-verified.json').exists())
+            for name, item in candidates.items():
+                self.assertEqual(self.files[name].read_bytes()[:item['size']], item['path'].read_bytes())
+            boot['arm_one_shot'](slot, mode, template, lambda intent: self.tx.save(
+                self.state, 'boot-intent.json', intent), **options)
+
+        def reconcile(slot, mode):
+            intent = self.tx.load(self.state, 'boot-intent.json')
+            self.assertEqual((intent['slot'], intent['mode']), (slot, mode))
+            boot['restore_one_shot'](intent, template, **options)
+
+        shared.start(self.state, self.guard, candidates, model, release, arm)
+        self.assertEqual(boot['selected'](environment), self.normal)
+        self.assertEqual(rtc['value'], '0x5f')
+        with self.assertRaisesRegex(ValueError, 'still active'):
+            shared.report(self.state, self.guard, reconcile, lambda: False)
+        self.assertTrue((self.state / 'pair-backup/verified.json').exists())
+        rtc['value'] = '0x0'
+        root = '7' if self.normal == 'A' else '6'
+        self.tx.publish(self.state, 'shared-trial.log',
+                        (f'K2 compatibility check booted\nmodel={model}\nkernel={release}\n'
+                         f'root=/dev/mmcblk0p{root}\nCompatibility startup checks completed.\n').encode())
+
+        def verify():
+            self.assert_originals()
+            return environment == original
+
+        result = shared.report(self.state, self.guard, reconcile, verify)
+        self.assertEqual(result['status'], 'passed')
+        shared.discard_restored_backups(self.state, self.guard)
+        self.assertFalse((self.state / 'pair-backup').exists())
+        before = list(self.writes)
+        self.assertEqual(shared.report(self.state, self.guard, reconcile, verify), result)
+        self.assertEqual(self.writes, before)
+        self.assertEqual(set(self.writes), set(self.storage.pair(self.normal)))
+
+    def test_shared_trial_from_a_to_b_and_back(self):
+        self.shared_cycle('k2-plus')
+
+    def test_shared_trial_from_b_to_a_and_back(self):
+        self.normal = 'B'
+        self.shared_cycle('k2-pro')
 
     def fail_second_chunk(self, name):
         original_write = os.pwrite
