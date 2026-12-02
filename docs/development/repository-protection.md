@@ -1,30 +1,16 @@
-# Configuring repository protection
+# Verify repository protection
 
-This guide is for maintainers applying the versioned GitHub rulesets. Start with the
-shared [protection setup
-procedure](https://github.com/carmanspb/k2-unlocked/blob/main/docs/development/repository-protection.md).
+Maintainers can use this guide to compare the saved rulesets with GitHub's
+effective settings. Follow the
+[shared setup procedure](https://github.com/carmanspb/k2-unlocked/blob/main/docs/development/repository-protection.md)
+when authorized to apply a change.
 
-## Saved configurations
+1. Confirm the repository's default branch.
+2. Compare its rules with the [default branch protection](../../.github/rulesets/main-protection.json)
+   and [required checks](../../.github/rulesets/required-verification.json).
+3. Confirm that the check called `Verification` runs successfully before
+   requiring it. Check active enforcement and the maintainer bypass in
+   GitHub after a change.
 
-| Configuration | Purpose |
-| --- | --- |
-| [Main Protection](../../.github/rulesets/main-protection.json) | Protects the default branch with pull requests, resolved review threads, deletion/force-push restrictions and administrator bypass. |
-| [Required Verification](../../.github/rulesets/required-verification.json) | Requires the `Verification` check after the workflow has run successfully. |
-
-`CODEOWNERS` records review ownership; it does not independently prevent a push or
-enforce approval. The administrator Always bypass supports the owner's emergency direct
-changes. Normal changes follow the contribution/PR process.
-
-## Applying and checking settings
-
-Keep auto-merge disabled and deletion of merged task branches enabled. Apply the saved
-rulesets using the shared setup procedure, then inspect the effective rules for the
-actual default branch and confirm the required check name.
-
-Recheck effective rules after changes to the plan, visibility, permissions or protection
-settings. A saved JSON file or a configured Active state is not proof that GitHub
-enforces it. Some private-repository plans do not support rulesets; see [GitHub ruleset
-availability](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets).
-
-The Verification workflow runs host tests without accessing a printer. Its result checks
-repository software, not installation or physical compatibility.
+The verification job runs host tests. Hardware validation has a separate
+[acceptance procedure](kernel-validation.md).

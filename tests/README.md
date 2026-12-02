@@ -1,20 +1,20 @@
-# Regression tests
+# Run the host tests
 
-Run from the repository root:
+Use this guide to run the kernel, compatibility, and Platform regression
+suites on your development host. Install the host dependencies listed in the
+[verification workflow](../.github/workflows/verify.yml).
+
+From the repository root, run the full suite.
 
 ```sh
 python3 -m unittest discover -s tests -v
 ```
 
-The entry point discovers the suites in `kernel/tests/`, `platform/tests/` and
-`compatibility-check/tests/`. Use the same
-discovery root for focused runs so cross-suite fixtures remain importable:
+For a focused run, use the same entry point so tests can share fixtures.
 
 ```sh
 python3 -m unittest discover -s tests -p 'test_kernel_test*.py' -v
-python3 -m unittest discover -s tests -p 'test_minimal*.py' -v
 ```
 
-Stock-Python checks use
-[`compatibility-check/build/check-stock-python.py`](../compatibility-check/build/check-stock-python.py).
-Host tests and VM checks do not establish physical printer compatibility.
+Check the reported test count, failures, and skips. Record host results
+separately from any [hardware validation](../docs/development/kernel-validation.md).
