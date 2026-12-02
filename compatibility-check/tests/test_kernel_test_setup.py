@@ -55,13 +55,28 @@ class KernelTestSetup(unittest.TestCase):
                     'module_release': version, 'boot_image': name, 'files': {name: digest}}
         path = kernel / 'manifest.json'
         path.write_text(json.dumps(manifest))
+        trial = self.directory / 'trial'
+        trial.mkdir()
+        rootfs_name = 'rootfs.squashfs'
+        rootfs = b'hsqs'.ljust(96, b'\0')
+        (trial / rootfs_name).write_bytes(rootfs)
+        trial_record = {'schema': 1, 'profile': 'shared-compatibility', 'kernel_release': version,
+                        'kernel_sha256': digest, 'files': {rootfs_name: hashlib.sha256(rootfs).hexdigest()}}
+        trial_manifest = trial / 'manifest.json'
+        trial_manifest.write_text(json.dumps(trial_record))
         package = self.directory / 'shared'
-        self.builder.build('v-test', 'example/kernel-project', package, kernel=kernel)
+        self.builder.build('v-test', 'example/kernel-project', package, kernel=kernel, trial_rootfs=trial)
         target = self.directory / 'installed-shared'
         bundled = self.installer.unpack_bundle(package / 'kernel-test.zip', target,
                                                'v-test', 'example/kernel-project')
         self.assertEqual(bundled['kernel']['sha256'], digest)
         self.assertEqual((target / name).read_bytes(), image)
+        self.assertEqual((target / rootfs_name).read_bytes(), rootfs)
+        trial_record['kernel_sha256'] = '0' * 64
+        trial_manifest.write_text(json.dumps(trial_record))
+        with self.assertRaisesRegex(ValueError, 'different shared kernel'):
+            self.builder.build('v-test', 'example/kernel-project', self.directory / 'wrong-rootfs',
+                               kernel=kernel, trial_rootfs=trial)
         manifest['files'][name] = '0' * 64
         path.write_text(json.dumps(manifest))
         with self.assertRaisesRegex(ValueError, 'does not match the kernel manifest'):

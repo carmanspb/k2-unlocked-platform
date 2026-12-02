@@ -1,0 +1,54 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -efu
+export PATH=/bin
+umask 077
+
+stop() {
+    printf '%s\n' 'K2 compatibility check stopped. Power cycle to return to stock.'
+    while :; do sleep 60; done
+}
+trap stop EXIT
+
+mount -t proc -o nosuid,nodev,noexec proc /proc
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+mount -t tmpfs -o size=4m,mode=0700,nosuid,nodev,noexec tmpfs /run
+
+trial=
+expected=
+root=
+for argument in $(cat /proc/cmdline); do
+    case "$argument" in
+        k2_compatibility=1) [ -z "$trial" ]; trial=1 ;;
+        k2_compatibility|k2_compatibility=*) exit 1 ;;
+        k2_compat_model=k2-plus|k2_compat_model=k2-pro)
+            [ -z "$expected" ]
+            expected=${argument#*=} ;;
+        k2_compat_model|k2_compat_model=*) exit 1 ;;
+        root=/dev/mmcblk0p6|root=/dev/mmcblk0p7)
+            [ -z "$root" ]
+            root=${argument#*=} ;;
+        root=*) exit 1 ;;
+    esac
+done
+[ "$trial" = 1 ] && [ -n "$expected" ] && [ -n "$root" ]
+[ "$(uname -r)" = "$(cat /etc/kernel-release)" ]
+grep -Eq '^([^ ]+) / squashfs ro([, ]|$)' /proc/mounts
+compatible=$(tr '\000' '\n' </proc/device-tree/compatible | head -n 1)
+case "$expected:$compatible" in
+    k2-plus:creality,k2plus|k2-pro:creality,k2pro) ;;
+    *) printf '%s\n' 'The selected device tree disagrees with the stock model.'; exit 1 ;;
+esac
+
+{
+    printf '%s\n' 'K2 compatibility check booted'
+    printf 'model=%s\nkernel=%s\nroot=%s\n' "$expected" "$(uname -r)" "$root"
+    printf 'cpu_online='
+    head -c 128 /sys/devices/system/cpu/online
+    grep '^MemTotal:' /proc/meminfo
+    printf '%s\n' '--- kernel log ---'
+    dmesg | head -c 131072
+} >/run/compatibility.log
+cat /run/compatibility.log
+printf '\n%s\n' 'Compatibility startup checks completed.'
+reboot -f

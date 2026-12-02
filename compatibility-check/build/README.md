@@ -9,7 +9,8 @@ Run these commands on the development computer, from the repository root.
 | `audit-*.py`, `check-emac-binding.py` | Inspect boot paths, compiled hardware code and bindings offline. Unicorn-based audits require the Python `unicorn` package. |
 | `smoke-*.py` | Exercise image, log, startup and return paths in local emulation. QEMU checks need the documented emulator and cross-toolchain inputs. |
 | `wireless-diagnostic.py`, `operator-diagnostic.py`, `operator-host.py` | Prepare private wireless inputs or support explicitly selected developer diagnostics. |
-| `release-package.py` | Build the stock-compatible installer and bundle. Pass `--kernel` the shared build artifacts directory to include the exact versioned kernel image. |
+| `build-shared-trial-rootfs.py` | Assemble a read-only SquashFS with generic ARM BusyBox and modules from the shared kernel build. |
+| `release-package.py` | Build the stock-compatible installer and bundle. Pass `--kernel` the shared build artifacts directory to include the exact versioned kernel image. Pass `--trial-rootfs` to include the matching SquashFS. |
 | `check-stock-python.py` | Verify printer-side Python compatibility using an extracted official interpreter under emulation. |
 
 Kernel and Alpine builders live in [`kernel/build/`](../../kernel/build/) and

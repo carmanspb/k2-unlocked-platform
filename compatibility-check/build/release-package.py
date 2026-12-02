@@ -31,7 +31,7 @@ def read_shared_kernel(directory):
     return name, data, digest, release
 
 
-def build(release, repository, output, *, kernel=None):
+def build(release, repository, output, *, kernel=None, trial_rootfs=None):
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}', release):
         raise ValueError('Use an explicit release tag without slashes')
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository):
@@ -48,6 +48,23 @@ def build(release, repository, output, *, kernel=None):
         manifest['files'][name] = digest
         manifest['kernel'] = {'filename': name, 'release': kernel_release, 'sha256': digest,
                               'models': ['k2-plus', 'k2-pro']}
+    if trial_rootfs is not None:
+        if kernel is None:
+            raise ValueError('A trial rootfs requires its matching shared kernel')
+        trial = json.loads((trial_rootfs / 'manifest.json').read_text())
+        if (trial.get('schema') != 1 or trial.get('profile') != 'shared-compatibility' or
+                trial.get('kernel_sha256') != digest or trial.get('kernel_release') != kernel_release):
+            raise ValueError('Trial rootfs belongs to a different shared kernel')
+        name = 'rootfs.squashfs'
+        with (trial_rootfs / name).open('rb') as stream:
+            rootfs = stream.read(32 * 1024 * 1024 + 1)
+        actual = hashlib.sha256(rootfs).hexdigest()
+        if (not 96 <= len(rootfs) <= 32 * 1024 * 1024 or not rootfs.startswith(b'hsqs') or
+                trial['files'].get(name) != actual):
+            raise ValueError('Trial rootfs differs from its manifest')
+        contents[name] = rootfs
+        manifest['files'][name] = actual
+        manifest['trial_rootfs'] = name
     contents['release.json'] = (json.dumps(manifest, sort_keys=True, indent=2) + '\n').encode()
     output.mkdir(parents=True)
     archive = output / 'kernel-test.zip'
@@ -69,10 +86,11 @@ def main():
     parser.add_argument('--release', required=True)
     parser.add_argument('--repository', default='carmanspb/k2-unlocked-platform')
     parser.add_argument('--kernel', type=Path, help='Include the immutable shared kernel artifacts directory')
+    parser.add_argument('--trial-rootfs', type=Path, help='Include the matching read-only trial rootfs')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     try:
-        build(args.release, args.repository, args.output, kernel=args.kernel)
+        build(args.release, args.repository, args.output, kernel=args.kernel, trial_rootfs=args.trial_rootfs)
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, str(error) + '\n')
     print('Prepared installer, ZIP and checksum. Physical trial workflow qualification is pending.')
