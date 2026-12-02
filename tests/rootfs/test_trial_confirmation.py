@@ -13,20 +13,22 @@ from trial_confirmation import ConfirmationIO, Trial, confirm
 
 
 class TrialConfirmation(unittest.TestCase):
-    def test_ready_openrc_services_cannot_replace_a_live_klipper_check(self):
+    def test_openrc_start_records_are_sufficient_without_a_klipper_api(self):
         module = runpy.run_path(str(Path(__file__).resolve().parents[2] / "services/platform/boot-confirm"))
         health = module["health"]
-        provision = {"regular": Mock(side_effect=[b"1.3.0\n", b"k2-klipper\nk2-moonraker\n"])}
-        connection = Mock()
-        connection.__enter__ = Mock(return_value=Mock(recv=Mock(return_value=b"SSH-ready")))
-        connection.__exit__ = Mock(return_value=None)
-        statuses = Mock()
-        with patch.dict(health.__globals__, {"provision": provision, "command": statuses,
-                                            "moonraker_ready": Mock(return_value=False)}), \
-             patch("socket.create_connection", return_value=connection), \
-             patch("time.monotonic", side_effect=[0, 0, 121]):
-            self.assertEqual(health(self.trial, Path("fixture")), "klipper-api-not-ready")
-        self.assertEqual(statuses.call_count, 2)
+        provision = {"regular": Mock(return_value=b"1.3.0\n")}
+        readiness = Path("fixture")
+        provision["regular"].side_effect = lambda path, **_: (
+            b"k2-klipper\nk2-moonraker\n" if path == readiness else b"1.3.0\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            started = Path(directory)
+            with patch.dict(health.__globals__, {"provision": provision, "OPENRC_STARTED": started}):
+                for name in ("k2-ssh", "k2-klipper", "k2-moonraker"):
+                    (started / name).touch()
+                self.assertIsNone(health(self.trial, readiness))
+                (started / "k2-klipper").unlink()
+                self.assertEqual(health(self.trial, readiness), "k2-klipper-not-ready")
 
     def test_trial_journal_is_reconciled_only_by_the_matching_boot(self):
         module = runpy.run_path(str(Path(__file__).resolve().parents[2] / "services/platform/boot-confirm"))

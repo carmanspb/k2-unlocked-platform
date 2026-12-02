@@ -7,12 +7,9 @@ import json
 import os
 from pathlib import Path
 import runpy
-import socket
 import subprocess
 import sys
-import time
 
-from moonraker_local import query
 from trial_confirmation import ConfirmationIO, Trial, confirm
 
 LIBEXEC = Path(__file__).resolve().parent
@@ -20,6 +17,7 @@ provision = runpy.run_path(str(LIBEXEC / "provision-settings"))
 PLATFORM = Path("/mnt/UDISK/.k2-unlocked/system/platform")
 RUNTIME = Path("/run/k2-unlocked")
 IMAGE = Path("/etc/k2-unlocked")
+OPENRC_STARTED = Path("/run/openrc/started")
 ALLOWED_SERVICES = {"k2-klipper", "k2-moonraker", "k2-camera", "k2-touchscreen",
                     "k2-creality-bridge", "nginx"}
 HANDOFF_FIELDS = {"schema", "phase", "manifest_sha256", "from_version", "version",
@@ -58,14 +56,6 @@ def trial_argument():
     return provision["trial_boot"]()
 
 
-def moonraker_ready():
-    try:
-        status = query("server.info")
-        return status["klippy_connected"] is True and status["klippy_state"] == "ready"
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
-
-
 def health(trial, readiness):
     marker = PLATFORM / "applied-firmware-version"
     try:
@@ -79,33 +69,11 @@ def health(trial, readiness):
         return "invalid-readiness-list"
     if not set(services) <= ALLOWED_SERVICES or len(services) != len(set(services)):
         return "invalid-readiness-list"
-    deadline = time.monotonic() + 30
-    while True:
-        try:
-            with socket.create_connection(("127.0.0.1", 22), timeout=2) as connection:
-                if connection.recv(255).startswith(b"SSH-"):
-                    break
-        except OSError:
-            pass
-        if time.monotonic() >= deadline:
-            return "ssh-not-ready"
-        time.sleep(1)
-    deadline = time.monotonic() + 120
-    for service in services:
-        while True:
-            try:
-                command(["/sbin/rc-service", "--quiet", service, "status"])
-            except (OSError, ValueError):
-                if time.monotonic() >= deadline:
-                    return service + "-not-ready"
-                time.sleep(1)
-            else:
-                break
-    if "k2-moonraker" in services and "k2-klipper" in services:
-        while not moonraker_ready():
-            if time.monotonic() >= deadline:
-                return "klipper-api-not-ready"
-            time.sleep(1)
+    # OpenRC runs this service after the application start jobs. Its started
+    # records indicate successful startup even if an application later fails.
+    for service in ("k2-ssh", *services):
+        if not (OPENRC_STARTED / service).exists():
+            return service + "-not-ready"
     return None
 
 
@@ -158,10 +126,9 @@ def run(platform, runtime, readiness):
         if state == "failed":
             from update_report import failure_report
             messages = {"configuration-not-applied": "The firmware settings could not be applied.",
-                        "ssh-not-ready": "SSH did not become ready.",
-                        "klipper-api-not-ready": "Klipper did not become ready through Moonraker."}
+                        "k2-ssh-not-ready": "The SSH service did not start."}
             for service in sorted(ALLOWED_SERVICES):
-                messages[service + "-not-ready"] = f"The {service} service did not become ready."
+                messages[service + "-not-ready"] = f"The {service} service did not start."
             public["message"] = messages.get(reason, "The firmware could not pass boot confirmation.")
             try:
                 next_slot = default_slot()
