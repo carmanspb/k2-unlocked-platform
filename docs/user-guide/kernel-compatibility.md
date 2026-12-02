@@ -3,6 +3,8 @@
 This guide is for printer owners running the K2 kernel compatibility check
 from loaded stock Creality firmware. The check verifies whether the selected
 K2 Unlocked kernel boots and completes the checks included in the release.
+This gives you a way to find compatibility problems before installing
+K2 Unlocked firmware.
 
 ## Before you begin
 
@@ -14,10 +16,15 @@ K2 Unlocked kernel boots and completes the checks included in the release.
   Stay near its power switch until the report finishes.
 - Read [Recover after the check](../recovery/kernel-test.md).
 
+The check verifies eligibility, backs up the inactive firmware payloads, and
+requests a one-time boot while keeping the normal boot selection. Reporting
+verifies restoration before backup cleanup. See
+[how the check reduces risk](../compatibility-check/README.md#how-the-check-reduces-risk).
+
 > [!WARNING]
-> A trial can cause data loss, leave the printer unable to boot, or damage
-> hardware. Recovery depends on the original firmware, bootloader, and
-> hardware remaining functional.
+> The trial writes to printer storage. A failure can cause data loss, leave
+> the printer unable to boot, or damage hardware. Recovery depends on the
+> original firmware, bootloader, and hardware remaining functional.
 
 ### No warranty or obligation to repair
 
