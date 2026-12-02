@@ -66,10 +66,13 @@ def build(release, repository, output, *, kernel=None, trial_rootfs=None, qualif
         contents[name] = rootfs
         manifest['files'][name] = actual
         manifest['trial_rootfs'] = name
-        for helper in ('pair_storage.py', 'pair_transaction.py', 'shared_transaction.py'):
-            data = (ROOT / 'runtime' / helper).read_bytes()
-            contents[helper] = data
-            manifest['files'][helper] = hashlib.sha256(data).hexdigest()
+        manifest['trial_kind'] = 'shared-kernel-rootfs'
+        for helper in ('pair_storage.py', 'pair_transaction.py', 'shared_transaction.py',
+                       'shared_workflow.py', 'workflow.py', 'WARNING-PAIRED.txt'):
+            contents[helper] = (ROOT / 'runtime' / helper).read_bytes()
+        contents['boot-selection.py'] = (ROOT.parent / 'platform/services/platform/boot-selection').read_bytes()
+        contents['fw_env.config'] = b'/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n'
+        manifest['files'] = {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
     if qualification is not None:
         url = urlparse(recovery_url or '')
         if trial_rootfs is None or url.scheme != 'https' or not url.netloc:
@@ -85,12 +88,8 @@ def build(release, repository, output, *, kernel=None, trial_rootfs=None, qualif
                         for entry in models.values()) or
                 verified.get('kernel_sha256') != digest or verified.get('rootfs_sha256') != actual):
             raise ValueError('Qualification does not match the selected shared trial')
-        for helper in ('shared_workflow.py', 'workflow.py', 'WARNING-PAIRED.txt'):
-            contents[helper] = (ROOT / 'runtime' / helper).read_bytes()
-        contents['boot-selection.py'] = (ROOT.parent / 'platform/services/platform/boot-selection').read_bytes()
-        contents['fw_env.config'] = b'/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n'
         contents['shared-qualification.json'] = record
-        manifest['files'] = {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
+        manifest['files']['shared-qualification.json'] = hashlib.sha256(record).hexdigest()
         manifest.update(trial_kind='shared-kernel-rootfs', workflow_qualified=True, recovery_url=recovery_url)
     contents['release.json'] = (json.dumps(manifest, sort_keys=True, indent=2) + '\n').encode()
     output.mkdir(parents=True)

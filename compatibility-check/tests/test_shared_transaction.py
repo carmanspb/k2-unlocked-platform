@@ -101,7 +101,7 @@ class SharedTransaction(unittest.TestCase):
         (self.state / 'pair-stage-intent.json').touch()
         self.backend.state_directory.return_value = self.state
         self.backend.load.side_effect = [
-            FileNotFoundError, {'slot': 'B', 'mode': 'compatibility-k2-plus', 'kernel_release': self.release},
+            FileNotFoundError, FileNotFoundError, {'slot': 'B', 'mode': 'compatibility-k2-plus', 'kernel_release': self.release},
         ]
         verification = Mock(side_effect=[False, True])
         with patch.object(shared, 'restore') as recover, patch.object(shared, 'read_evidence', return_value=b''):
@@ -122,3 +122,24 @@ class SharedTransaction(unittest.TestCase):
             recorded = shared.report(self.state, self.guard, self.backend.reconcile, lambda: True)
         recover.assert_not_called()
         self.assertEqual(recorded['reason'], 'trial-not-requested')
+
+    def test_only_verified_restored_backup_files_are_removed(self):
+        for name in ('pair-stage-intent.json', 'pair-restore-verified.json'):
+            (self.state / name).touch()
+        backup = self.state / 'pair-backup'
+        backup.mkdir(mode=0o700)
+        boot = backup / 'bootB.backup'
+        boot.touch(mode=0o600)
+        unknown = backup / 'other'
+        unknown.touch(mode=0o600)
+        self.backend.state_directory.side_effect = lambda path: path
+        self.backend.load.return_value = {'stock_restored': True}
+        self.backend.guard_context.return_value = {'normal_slot': 'A'}
+        with self.assertRaisesRegex(ValueError, 'Unknown or unsafe'):
+            shared.discard_restored_backups(self.state, self.guard)
+        self.assertTrue(boot.exists())
+        unknown.unlink()
+        shared.discard_restored_backups(self.state, self.guard)
+        shared.discard_restored_backups(self.state, self.guard)
+        self.assertFalse(backup.exists())
+        self.backend.guard_context.assert_called_with(self.state, self.guard, all_payloads=True)

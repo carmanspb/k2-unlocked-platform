@@ -3,6 +3,7 @@ import os
 import re
 import stat
 
+import pair_storage as storage
 import pair_transaction as transaction
 
 
@@ -98,16 +99,20 @@ def read_evidence(state):
 def report(state, guard, reconcile, verify_stock, *, manual_recovery=False):
     """Restore owned state and publish the result while the command holds its lock."""
     state = transaction.state_directory(state)
-    if (state / 'pair-stage-intent.json').exists():
-        restore(state, guard, reconcile)
-    if verify_stock() is not True:
-        raise ValueError('Stock verification failed; recovery state has been retained')
-
     name = 'shared-trial-result.json'
     try:
-        return transaction.load(state, name)
+        saved = transaction.load(state, name)
     except FileNotFoundError:
-        pass
+        saved = None
+    if (state / 'pair-stage-intent.json').exists():
+        if saved is None:
+            restore(state, guard, reconcile)
+        else:
+            transaction.guard_context(state, guard, all_payloads=True)
+    if verify_stock() is not True:
+        raise ValueError('Stock verification failed; recovery state has been retained')
+    if saved is not None:
+        return saved
 
     try:
         request = transaction.load(state, 'shared-trial-request.json')
@@ -123,3 +128,30 @@ def report(state, guard, reconcile, verify_stock, *, manual_recovery=False):
     result.update(stock_restored=True, manual_recovery=bool(manual_recovery))
     transaction.save(state, name, result)
     return result
+
+
+def discard_restored_backups(state, guard):
+    """Remove only owned backup files after the durable verified report."""
+    state = transaction.state_directory(state)
+    if not (state / 'pair-stage-intent.json').is_file():
+        return
+    result = transaction.load(state, 'shared-trial-result.json')
+    if result.get('stock_restored') is not True or not (state / 'pair-restore-verified.json').is_file():
+        raise ValueError('Verified restoration and report required before deleting backups')
+    context = transaction.guard_context(state, guard, all_payloads=True)
+    backup = state / 'pair-backup'
+    if not backup.exists() and not backup.is_symlink():
+        return
+    backup = transaction.state_directory(backup)
+    inactive = 'B' if context['normal_slot'] == 'A' else 'A'
+    allowed = {'boot' + inactive + '.backup', 'rootfs' + inactive + '.backup', 'verified.json'}
+    files = list(backup.iterdir())
+    for path in files:
+        info = path.lstat()
+        if (path.name not in allowed or not stat.S_ISREG(info.st_mode) or
+                info.st_uid != os.geteuid() or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+            raise ValueError('Unknown or unsafe shared trial backup file')
+    for path in files:
+        path.unlink()
+    backup.rmdir()
+    storage.sync_directory(state)

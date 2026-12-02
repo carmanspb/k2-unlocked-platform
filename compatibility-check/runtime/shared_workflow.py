@@ -168,6 +168,7 @@ def report(package, state, manual_recovery=False):
                     bundle.writestr('trial.log', log)
             transaction.publish(state, archive.name, data.getvalue())
         stock_workflow.trial_progress(f'Review {archive} before attaching it to a compatibility issue.')
+    shared_transaction.discard_restored_backups(state, check)
     stock_workflow.trial_progress('Restoration verified. The original firmware is running.')
     stock_workflow.trial_progress('Kernel compatibility result: ' + result['status'].upper())
     return 0 if result['status'] == 'passed' else 1
