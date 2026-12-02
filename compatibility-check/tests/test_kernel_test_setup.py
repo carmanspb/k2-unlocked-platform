@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import stat
 import subprocess
+import struct
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -47,7 +48,10 @@ class KernelTestSetup(unittest.TestCase):
         kernel.mkdir()
         version = '6.18.66-k2unlocked-0.1.0'
         name = version + '.img'
-        image = b'ANDROID!fixture'.ljust(16 * 1024 * 1024, b'\0')
+        header = bytearray(2048)
+        header[:8] = b'ANDROID!'
+        struct.pack_into('<II', header, 36, 2048, 2)
+        image = bytes(header).ljust(16 * 1024 * 1024, b'\0')
         digest = hashlib.sha256(image).hexdigest()
         (kernel / name).write_bytes(image)
         manifest = {'schema': 1, 'model': 'shared', 'models': ['k2-plus', 'k2-pro'],
@@ -58,7 +62,11 @@ class KernelTestSetup(unittest.TestCase):
         trial = self.directory / 'trial'
         trial.mkdir()
         rootfs_name = 'rootfs.squashfs'
-        rootfs = b'hsqs'.ljust(96, b'\0')
+        rootfs_header = bytearray(96)
+        rootfs_header[:4] = b'hsqs'
+        struct.pack_into('<HH', rootfs_header, 28, 4, 0)
+        struct.pack_into('<Q', rootfs_header, 40, 96)
+        rootfs = bytes(rootfs_header)
         (trial / rootfs_name).write_bytes(rootfs)
         trial_record = {'schema': 1, 'profile': 'shared-compatibility', 'kernel_release': version,
                         'kernel_sha256': digest, 'files': {rootfs_name: hashlib.sha256(rootfs).hexdigest()}}
@@ -72,6 +80,13 @@ class KernelTestSetup(unittest.TestCase):
         self.assertEqual(bundled['kernel']['sha256'], digest)
         self.assertEqual((target / name).read_bytes(), image)
         self.assertEqual((target / rootfs_name).read_bytes(), rootfs)
+        for normal, inactive in (('A', 'B'), ('B', 'A')):
+            staged = self.runner.shared_payloads(target, bundled, normal)
+            self.assertEqual(set(staged), {'boot' + inactive, 'rootfs' + inactive})
+            self.assertEqual(staged['boot' + inactive]['sha256'], digest)
+        (target / rootfs_name).write_bytes(rootfs + b'x')
+        with self.assertRaisesRegex(ValueError, 'checksum differs'):
+            self.runner.shared_payloads(target, bundled, 'A')
         trial_record['kernel_sha256'] = '0' * 64
         trial_manifest.write_text(json.dumps(trial_record))
         with self.assertRaisesRegex(ValueError, 'different shared kernel'):

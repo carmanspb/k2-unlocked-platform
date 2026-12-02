@@ -9,8 +9,10 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 import subprocess
+import struct
 import urllib.parse
 
 PACKAGE = Path(__file__).resolve().parent
@@ -76,6 +78,46 @@ def shared_preflight(manifest, stock):
     if (plus and model != 'k2-plus') or (pro and model != 'k2-pro') or selector != model:
         raise ValueError('Factory model disagrees with the stock device tree or kernel boot selector')
     return model
+
+
+def shared_payloads(package, manifest, normal_slot):
+    """Return the verified stageable pair for the inactive slot."""
+    if normal_slot not in ('A', 'B'):
+        raise ValueError('Unknown normal slot')
+    if manifest.get('trial_rootfs') != 'rootfs.squashfs':
+        raise ValueError('Missing shared trial rootfs')
+    boot_name = manifest['kernel']['filename']
+    rootfs_name = manifest['trial_rootfs']
+    expected = manifest['files']
+    if boot_name != manifest['kernel']['release'] + '.img' or not re.fullmatch(
+            r'[0-9]+\.[0-9]+\.[0-9]+-k2unlocked-[0-9]+\.[0-9]+\.[0-9]+\.img', boot_name):
+        raise ValueError('Invalid shared boot image filename')
+
+    result = []
+    for name, limit in ((boot_name, 16 * 1024 * 1024), (rootfs_name, 32 * 1024 * 1024)):
+        descriptor = os.open(package / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        with os.fdopen(descriptor, 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or not 96 <= info.st_size <= limit:
+                raise ValueError(f'Invalid shared trial payload size: {name}')
+            header = stream.read(2048 if name == boot_name else 96)
+            if name == boot_name:
+                if (info.st_size != limit or not header.startswith(b'ANDROID!') or
+                        struct.unpack_from('<II', header, 36) != (2048, 2)):
+                    raise ValueError('Invalid shared Android v2 boot image')
+            elif (not header.startswith(b'hsqs') or
+                  struct.unpack_from('<HH', header, 28) != (4, 0) or
+                  not 96 <= struct.unpack_from('<Q', header, 40)[0] <= info.st_size):
+                raise ValueError('Invalid shared SquashFS trial rootfs')
+            stream.seek(0)
+            digest = hashlib.sha256()
+            for block in iter(lambda: stream.read(128 * 1024), b''):
+                digest.update(block)
+            if digest.hexdigest() != expected.get(name):
+                raise ValueError(f'Shared trial payload checksum differs: {name}')
+            result.append(dict(path=package / name, size=info.st_size, sha256=digest.hexdigest()))
+    target = 'B' if normal_slot == 'A' else 'A'
+    return {'boot' + target: result[0], 'rootfs' + target: result[1]}
 
 
 def workflow(manifest):
@@ -254,7 +296,15 @@ def main():
                 raise ValueError('Stock baseline module is missing from the verified package')
             try:
                 baseline = load_baseline()
-                model = shared_preflight(manifest, baseline.Stock())
+                stock = baseline.Stock()
+                model = shared_preflight(manifest, stock)
+                if 'trial_rootfs' in manifest:
+                    roots = [item[5:] for item in stock.read('/proc/cmdline').split()
+                             if item.startswith('root=')]
+                    slots = {'/dev/mmcblk0p6': 'A', '/dev/mmcblk0p7': 'B'}
+                    if len(roots) != 1 or roots[0] not in slots:
+                        raise ValueError('Stock boot arguments do not identify one supported root slot')
+                    shared_payloads(PACKAGE, manifest, slots[roots[0]])
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 raise ValueError(f'Shared kernel preflight failed: {error}') from error
             print(f'Shared kernel model preflight passed for {model}.')
