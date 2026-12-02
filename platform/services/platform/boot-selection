@@ -75,15 +75,23 @@ def commit(before, changes, command, config, runtime):
 
 def one_shot_route(values, slot, mode, qualified_template):
     """Generate a temporary route which restores stock fastboot before loading."""
-    selected(values)
-    require(slot in ("A", "B") and mode in ("maintenance", "trial"), "Invalid one-time boot request")
+    normal = selected(values)
+    compatibility = {"compatibility-k2-plus": "k2-plus", "compatibility-k2-pro": "k2-pro"}
+    require(slot in ("A", "B") and (mode in ("maintenance", "trial") or mode in compatibility),
+            "Invalid one-time boot request")
     require(values.get("boot_fastboot") == STOCK_FASTBOOT, "Stock fastboot route is already changed")
     template = values.get("setargs_nand")
     require(isinstance(template, str) and template == qualified_template
             and template.split().count("root=${nand_root}") == 1, "Unqualified boot argument template")
     target_root = "/dev/mmcblk0p" + {"A": "6", "B": "7"}[slot]
-    marker = {"maintenance": "k2_maintenance=1", "trial": "k2_update_trial=1"}[mode]
-    boot = f"if setenv bootargs ${{bootargs}} {marker}; then bootm 43000000; fi"
+    markers = {"maintenance": "k2_maintenance=1", "trial": "k2_update_trial=1"}
+    if mode in compatibility:
+        require(slot != normal, "Compatibility trials require the inactive slot")
+        require(not any(word.startswith(("k2_compat", "rdinit=")) for word in template.split()),
+                "Stock boot arguments conflict with the compatibility trial")
+        markers[mode] = (f"rootfstype=squashfs ro rootwait init=/sbin/init k2_compatibility=1 "
+                         f"k2_compat_model={compatibility[mode]}")
+    boot = f"if setenv bootargs ${{bootargs}} {markers[mode]}; then bootm 43000000; fi"
     return (
         "if setenv boot_fastboot fastboot; then if saveenv; then "
         f"if sunxi_flash read 43000000 boot{slot}; then "

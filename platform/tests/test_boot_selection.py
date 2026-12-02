@@ -84,6 +84,29 @@ class BootSelection(unittest.TestCase):
         self.assertEqual(self.values, original)
         self.assertEqual(len(self.writes), 1)
 
+    def test_shared_compatibility_route_can_arm_and_restore_either_inactive_slot(self):
+        for normal, target, model, root in (("A", "B", "k2-plus", "7"), ("B", "A", "k2-pro", "6")):
+            with self.subTest(normal=normal):
+                template = "setenv bootargs console=ttyS0 root=${nand_root} rootfstype=ext4 rw"
+                self.values.update(boot_partition="boot" + normal, root_partition="rootfs" + normal,
+                                   boot_fastboot="fastboot", setargs_nand=template)
+                original = self.values.copy()
+                intent = []
+                flag = Mock()
+                flag.read_text.side_effect = ["0x0", "0x0", "0x5f", "0x0"]
+                options = dict(command=self.command, config="/fixture/config", runtime=self.runtime, flag=flag)
+                mode = "compatibility-" + model
+                with self.assertRaisesRegex(ValueError, "inactive slot"):
+                    backend["one_shot_route"](original, normal, mode, template)
+                backend["arm_one_shot"](target, mode, template, intent.append, **options)
+                route = self.values["boot_fastboot"]
+                self.assertIn(f"sunxi_flash read 43000000 boot{target}", route)
+                self.assertIn(f"setenv nand_root /dev/mmcblk0p{root}", route)
+                self.assertIn(f"rootfstype=squashfs ro rootwait init=/sbin/init k2_compatibility=1 k2_compat_model={model}", route)
+                self.assertEqual(backend["selected"](self.values), normal)
+                backend["restore_one_shot"](intent[0], template, **options)
+                self.assertEqual(self.values, original)
+
     def command(self, args):
         if args[0] == backend["FW_PRINTENV"]:
             return "\n".join(f"{key}={value}" for key, value in self.values.items())
