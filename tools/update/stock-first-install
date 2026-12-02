@@ -65,7 +65,7 @@ def discard_empty_stock_state(base):
         pair_storage.sync_directory(base.parent)
 
 
-def install(image, image_digest, public_key, qualification, qualification_signature):
+def install(image, image_digest, public_key, qualification, qualification_signature, recovery=False):
     pair_storage.require(os.geteuid() == 0 and UDISK.stat().st_dev == os.makedev(179, 14),
                          "First installation requires root and the factory UDISK")
     verifier = runpy.run_path(str(HERE / "update_manifest.py"))
@@ -91,9 +91,11 @@ def install(image, image_digest, public_key, qualification, qualification_signat
                 (RUNTIME / "fw_env.config").write_text(
                     "/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n", encoding="ascii")
                 pair_transaction.save(RUNTIME, APPROVAL, dict(
-                    approved, staging=str(staging), manifest_sha256=hashlib.sha256(signed).hexdigest()))
+                    approved, staging=str(staging), manifest_sha256=hashlib.sha256(signed).hexdigest(),
+                    recovery=recovery))
                 base = UDISK / ".k2-unlocked"
-                stock_state(base)
+                if not recovery:
+                    stock_state(base)
                 slot = approved["slot"]
                 target = pair_storage.pair(slot)[0][-1]
                 try:
@@ -109,7 +111,8 @@ def install(image, image_digest, public_key, qualification, qualification_signat
                                  approved["boot_template"], backend, environment,
                                  backend["RTC_FLAG"].read_text().strip())
                 except Exception:
-                    discard_empty_stock_state(base)
+                    if not recovery:
+                        discard_empty_stock_state(base)
                     raise
             finally:
                 shutil.rmtree(RUNTIME)
@@ -125,9 +128,11 @@ def main():
     parser.add_argument("--trusted-key", type=Path, required=True)
     parser.add_argument("--qualification", type=Path, required=True)
     parser.add_argument("--qualification-signature", type=Path, required=True)
+    parser.add_argument("--recover-interrupted-update", action="store_true")
     args = parser.parse_args()
     try:
-        install(args.image, args.image_sha256, args.trusted_key, args.qualification, args.qualification_signature)
+        install(args.image, args.image_sha256, args.trusted_key, args.qualification, args.qualification_signature,
+                recovery=args.recover_interrupted_update)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         parser.exit(1, f"First installation stopped: {error}\n")
 

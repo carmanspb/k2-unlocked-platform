@@ -4,7 +4,7 @@
 import os
 import re
 
-from first_install import finish, preflight, readback
+from first_install import finish, preflight, readback, recovery_source
 from update_boot import JOURNAL, locked_state
 import pair_transaction
 
@@ -35,6 +35,8 @@ def dispatch(state, phase, slot, package, trust, verifier, update, platform, *, 
         digest = approval.get("manifest_sha256") if isinstance(approval, dict) else None
         pair_transaction.require(isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
                                  and approval.get("slot") == slot, "Stock SWUpdate route was not approved")
+        recovery = approval.get("recovery", False)
+        pair_transaction.require(type(recovery) is bool, "Invalid stock recovery mode")
         checkpoint = {"slot": slot, "manifest_sha256": digest}
 
         def guard_approved(target):
@@ -42,13 +44,17 @@ def dispatch(state, phase, slot, package, trust, verifier, update, platform, *, 
             pair_transaction.require(result == slot, "Qualified stock slot differs from the SWUpdate route")
             return result
 
+        def review_recovery(stock, approved_digest, manifest):
+            recovery_source(update, platform, {"A": "B", "B": "A"}[stock], approved_digest, manifest)
+
         if phase == "preinst":
             pair_transaction.require(not os.path.lexists(state / PREFLIGHT), "Stock install is already prepared")
-            preflight(package, trust, verifier, guard=guard_approved, expected_digest=digest)
+            preflight(package, trust, verifier, guard=guard_approved, expected_digest=digest,
+                      review=review_recovery if recovery else None)
             pair_transaction.save(state, PREFLIGHT, checkpoint)
             return
         pair_transaction.require(pair_transaction.load(state, PREFLIGHT) == checkpoint,
                                  "First-install postflight does not match the successful preflight")
         finish(package, trust, verifier, update, platform, guard=guard_approved,
                arm=lambda directory, target: arm(directory, target, approval),
-               verify_block=verify_block, expected_digest=digest)
+               verify_block=verify_block, expected_digest=digest, recovery=recovery)

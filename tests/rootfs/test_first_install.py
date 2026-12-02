@@ -112,6 +112,57 @@ class FirstInstallTests(unittest.TestCase):
             self.assertEqual([call.args[0] for call in read.call_args_list], ["bootB", "rootfsB"])
             self.assertEqual(arm.call_args.args[:2], (update, "B"))
 
+    def test_stock_retries_only_the_interrupted_installer_and_preserves_settings(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            runtime, update, platform = [root / name for name in ("runtime", "update", "platform")]
+            for directory in (runtime, update, platform):
+                directory.mkdir(mode=0o700)
+            config = root / "printer.cfg"
+            config.write_bytes(b"existing calibration")
+            backup = update / "config-backup.tar"
+            backup.write_bytes(config.read_bytes())
+            backup.chmod(0o600)
+            saved = hashlib.sha256(backup.read_bytes()).hexdigest()
+            signed = b"approved manifest"
+            digest = hashlib.sha256(signed).hexdigest()
+            manifest = {"version": "1.1.0", "supported_from": ["1.0.0"],
+                        "target": {"model": "F008"}, "kernel": {"release": "6.18.66-k2"},
+                        "payloads": {name: {"size": 16} for name in ("boot.img", "rootfs.ext4")}}
+            pair_transaction.save(runtime, "approval.json", {
+                "slot": "A", "manifest_sha256": digest, "recovery": True,
+            })
+            pair_transaction.save(update, "installed.json", {
+                "version": "1.0.0", "slot": "B", "target": manifest["target"], "manifest_sha256": digest,
+            })
+            request = {"schema": 1, "slot": "B", "manifest_sha256": digest, "version": "1.1.0",
+                       "from_version": "1.0.0", "backup_sha256": saved}
+            pair_transaction.save(update, "request.json", dict(request, slot="A"))
+            pair_transaction.save(update, "config-backup.json", {"sha256": saved, "size": backup.stat().st_size})
+            verifier = {"bounded": Mock(return_value=signed), "MAX_MANIFEST": 4096,
+                        "verify": Mock(return_value=manifest), "verify_boot_identity": Mock()}
+            guard, arm, read = Mock(return_value="A"), Mock(), Mock()
+
+            def hook(phase):
+                dispatch(runtime, phase, "A", root, None, verifier, update, platform,
+                         guard=guard, arm=arm, verify_block=read)
+
+            with self.assertRaisesRegex(ValueError, "differs from the interrupted update"):
+                hook("preinst")
+            (update / "request.json").unlink()
+            pair_transaction.save(update, "request.json", request)
+            hook("preinst")
+            backup.write_bytes(b"corrupted calibration")
+            with self.assertRaisesRegex(ValueError, "Unsafe recovery settings backup"):
+                hook("postinst")
+            arm.assert_not_called()
+            backup.write_bytes(config.read_bytes())
+            hook("postinst")
+            self.assertEqual(pair_transaction.load(platform, "update-handoff.json")["from_version"], "1.0.0")
+            self.assertEqual(config.read_bytes(), b"existing calibration")
+            self.assertEqual(backup.read_bytes(), config.read_bytes())
+            self.assertEqual(arm.call_args.args[:2], (update, "B"))
+
     def test_both_payloads_must_read_back_before_the_trial_is_armed(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

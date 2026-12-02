@@ -1,7 +1,9 @@
 """Boot provisioning against disposable filesystem fixtures."""
 from importlib.machinery import SourceFileLoader
 import importlib.util
+import hashlib
 import json
+import tarfile
 import os
 from pathlib import Path
 import tempfile
@@ -95,6 +97,36 @@ class ProvisionSettings(unittest.TestCase):
         (self.config / 'camera.json').write_text('new edit\n')
         self.deploy()
         self.assertEqual((self.config / 'camera.json').read_text(), 'new edit\n')
+
+    def test_conflict_backup_reuses_the_snapshot_and_captures_later_edits(self):
+        self.stage_update()
+        camera = self.config / 'camera.json'
+        camera.write_text('snapshot edit\n')
+        update = self.base / 'update'
+        snapshot = update / 'config-backup.tar'
+        with tarfile.open(snapshot, 'w') as archive:
+            archive.add(self.config, 'config', filter=lambda member: None if member.name == 'config/backups' else member)
+        snapshot.chmod(0o600)
+        digest = hashlib.sha256(snapshot.read_bytes()).hexdigest()
+        handoff = json.loads((self.platform / 'update-handoff.json').read_text())
+        provisioning.publish(update / 'request.json', json.dumps({
+            'manifest_sha256': handoff['manifest_sha256'], 'version': handoff['version'],
+            'slot': handoff['target_slot'], 'backup_sha256': digest,
+        }).encode())
+        provisioning.publish(update / 'config-backup.json', json.dumps({
+            'sha256': digest, 'size': snapshot.stat().st_size,
+        }).encode())
+        printer = self.config / 'printer.cfg'
+        printer.write_text('calibration changed after snapshot\n')
+        self.deploy()
+        archives = list((self.config / 'backups').glob('conflicts-*.tar'))
+        self.assertEqual(len(archives), 1)
+        self.assertEqual(archives[0].stat().st_mode & 0o777, 0o600)
+        with tarfile.open(archives[0]) as archive:
+            self.assertEqual(archive.getnames(), ['config/printer.cfg'])
+            self.assertEqual(archive.extractfile('config/printer.cfg').read(),
+                             b'calibration changed after snapshot\n')
+        self.assertEqual(camera.read_text(), 'incoming camera\n')
 
     def test_wrong_slot_handoff_preserves_configs(self):
         self.stage_update(slot='A')

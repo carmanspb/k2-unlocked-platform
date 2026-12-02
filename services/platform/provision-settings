@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Provision the K2 Unlocked tree on a verified UDISK mount."""
 import grp
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -10,6 +12,7 @@ import re
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 ROOT_UID = 0
@@ -257,6 +260,63 @@ def update_handoff(path, previous, incoming, running_slot, kernel):
     return handoff
 
 
+def backed_up_configs(update, handoff, conflicts):
+    receipt_path = update / 'config-backup.json'
+    if not exists(receipt_path):
+        return set()
+    request = json.loads(regular(update / 'request.json', private=True))
+    receipt = json.loads(regular(receipt_path, private=True))
+    require((request['manifest_sha256'], request['version'], request['slot'])
+            == (handoff['manifest_sha256'], handoff['version'], handoff['target_slot'])
+            and receipt['sha256'] == request['backup_sha256']
+            and type(receipt['size']) is int and 0 < receipt['size'] <= 64 * 1024 * 1024,
+            'Invalid settings backup receipt')
+    fd = os.open(update / 'config-backup.tar', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == ROOT_UID and info.st_nlink == 1
+                and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size == receipt['size']
+                and hashlib.file_digest(stream, 'sha256').hexdigest() == receipt['sha256'],
+                'Settings backup does not match its receipt')
+        stream.seek(0)
+        covered = set()
+        with tarfile.open(fileobj=stream, mode='r:') as archive:
+            for entry in archive:
+                name = entry.name.removeprefix('config/')
+                data = conflicts.get(name)
+                if (entry.name == f'config/{name}' and data is not None and entry.isfile()
+                        and entry.size == len(data) and archive.extractfile(entry).read() == data):
+                    covered.add(name)
+        return covered
+
+
+def save_conflicting_configs(config, update, handoff, conflicts):
+    if not conflicts:
+        return
+    if 'creality-bridge.json' in conflicts:
+        name = 'creality-bridge.json'
+        bridge = json.loads(conflicts[name])
+        require(isinstance(bridge, dict) and isinstance(bridge.get('cloud', {}), dict),
+                'Invalid Creality Bridge config')
+        if 'registration_key' in bridge.get('cloud', {}):
+            del bridge['cloud']['registration_key']
+            conflicts[name] = (json.dumps(bridge, indent=2) + '\n').encode()
+    covered = backed_up_configs(update, handoff, conflicts)
+    if covered == conflicts.keys():
+        return
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode='w', format=tarfile.USTAR_FORMAT) as archive:
+        for name in sorted(conflicts.keys() - covered):
+            data = conflicts[name]
+            entry = tarfile.TarInfo(f'config/{name}')
+            entry.size, entry.mode = len(data), 0o600
+            archive.addfile(entry, io.BytesIO(data))
+    data = out.getvalue()
+    digest = hashlib.sha256(data).hexdigest()
+    destination = config / 'backups' / f'conflicts-{digest}.tar'
+    publish(destination, data)
+
+
 def provision(udisk, image, runtime, compatible, accounts, running_slot=booted_slot, trial=trial_boot):
     defaults = image / 'defaults'
     directory(defaults)
@@ -283,8 +343,8 @@ def provision(udisk, image, runtime, compatible, accounts, running_slot=booted_s
         handoff = platform / 'update-handoff.json'
         require(exists(handoff), 'Firmware version changed without an updater handoff')
         require(trial(), 'Firmware version changed outside a one-time trial boot')
-        update_handoff(handoff, current.decode('ascii').strip(), version.decode('ascii').strip(),
-                       running_slot, kernel)
+        trial_handoff = update_handoff(handoff, current.decode('ascii').strip(), version.decode('ascii').strip(),
+                                       running_slot, kernel)
     elif current is None:
         require(regular(fresh, private=True) == b'first-boot\n',
                 'Existing settings have no trusted first-boot or updater state')
@@ -301,16 +361,25 @@ def provision(udisk, image, runtime, compatible, accounts, running_slot=booted_s
     config = persistent_layout(udisk, base, accounts)
     editors = grp.getgrnam('k2-config').gr_gid
     # Validate every existing managed path before replacing the first file.
+    replace = set()
+    conflicts = {}
     for name, (contents, _) in bundle.items():
         path = config / name
         if exists(path):
             prior = regular(path)
             require(current is not None or prior == contents, f'First boot conflicts with existing {name}')
+            if update and prior != contents:
+                replace.add(name)
+                conflicts[name] = prior
         elif current is not None and not update:
             raise ValueError(f'Required config is missing: {name}')
+        else:
+            replace.add(name)
+    if update:
+        save_conflicting_configs(config, base / 'update', trial_handoff, conflicts)
     for name, (contents, owner) in bundle.items():
         path = config / name
-        if update or not exists(path):
+        if name in replace:
             publish(path, contents, 0o660, accounts[owner], editors)
         if update or current is None:
             require(regular(path) == contents, f'Configuration readback failed: {name}')
