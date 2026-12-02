@@ -84,6 +84,14 @@ writes the shared outputs to `work/kernel-build/artifacts/shared/`.
 | `kernel.config` | Resolved kernel configuration. |
 | `manifest.json` | Models, kernel release, build provenance and artifact hashes. |
 
+For a signed firmware candidate, supply the reviewed maintenance archive with
+`--maintenance-initramfs /path/to/maintenance.cpio` during this build. Use that
+same build directory to prepare the compatibility bundle. Early boot sends an
+explicit compatibility request to the read-only trial root and handles normal
+firmware and maintenance requests through their existing paths. The firmware
+finalizer checks the image, modules, initramfs, and installed verification inputs
+against the candidate manifest.
+
 Pass this directory to `compatibility-check/build/release-package.py --kernel` to
 include the exact image in an offline compatibility bundle. Firmware packaging
 uses the same file as its boot payload. The output is a kernel slot image.
