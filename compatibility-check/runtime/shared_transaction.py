@@ -1,5 +1,7 @@
 """Coordinate a shared-image trial using the guarded paired storage transaction."""
+import os
 import re
+import stat
 
 import pair_transaction as transaction
 
@@ -72,3 +74,22 @@ def assess(request, log, *, stock_restored):
     if not {'K2 compatibility check booted', 'Compatibility startup checks completed.'} <= set(lines):
         return {'status': 'inconclusive', 'reason': 'incomplete-trial-evidence'}
     return {'status': 'passed', 'reason': 'shared-kernel-startup-confirmed'}
+
+
+def read_evidence(state):
+    """Read the bounded private log written by the trial rootfs."""
+    state = transaction.state_directory(state)
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        descriptor = os.open(state / 'shared-trial.log', flags)
+    except FileNotFoundError:
+        return b''
+    with os.fdopen(descriptor, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or
+                info.st_nlink != 1 or info.st_mode & 0o077 or info.st_size > 132 * 1024):
+            raise ValueError('Unsafe shared trial log')
+        log = stream.read(132 * 1024 + 1)
+        if len(log) != info.st_size:
+            raise ValueError('Shared trial log changed during retrieval')
+        return log

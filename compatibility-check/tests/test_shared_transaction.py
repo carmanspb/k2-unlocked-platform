@@ -77,3 +77,22 @@ class SharedTransaction(unittest.TestCase):
                 self.assertEqual(shared.assess(request, log, stock_restored=True)['status'], status)
         with self.assertRaisesRegex(ValueError, 'exceeds its bound'):
             shared.assess(request, bytes(133 * 1024), stock_restored=True)
+
+    def test_persistent_evidence_is_private_bounded_and_link_safe(self):
+        self.backend.state_directory.return_value = self.state
+        log = self.state / 'shared-trial.log'
+        self.assertEqual(shared.read_evidence(self.state), b'')
+        log.write_bytes(b'trial evidence')
+        log.chmod(0o600)
+        self.assertEqual(shared.read_evidence(self.state), b'trial evidence')
+        log.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, 'Unsafe'):
+            shared.read_evidence(self.state)
+        log.chmod(0o600)
+        log.write_bytes(bytes(133 * 1024))
+        with self.assertRaisesRegex(ValueError, 'Unsafe'):
+            shared.read_evidence(self.state)
+        log.rename(self.state / 'other')
+        log.symlink_to('other')
+        with self.assertRaises(OSError):
+            shared.read_evidence(self.state)

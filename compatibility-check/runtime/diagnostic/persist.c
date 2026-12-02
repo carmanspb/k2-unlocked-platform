@@ -47,7 +47,22 @@ static int virtual_machine(void) {
         if (!strcmp(data + i, "linux,dummy-virt")) return 1;
     return 0;
 }
-static void prepare(void) {
+static int shared_state(void) {
+    int root = open("/persist", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (root < 0) fail("logging mount");
+    int base = directory(root, "k2-unlocked", 0);
+    int package = directory(base, "kernel-test", 0);
+    int state = directory(package, "state", 0);
+    close(package); close(base); close(root);
+    struct stat request;
+    if (fstatat(state, "shared-trial-request.json", &request, AT_SYMLINK_NOFOLLOW) ||
+        !S_ISREG(request.st_mode) || request.st_nlink != 1 || request.st_uid ||
+        (request.st_mode & 077) || request.st_size <= 0 || request.st_size > 4096) {
+        errno = EPERM; fail("unverified shared trial state");
+    }
+    return state;
+}
+static void prepare(int shared) {
     fprintf(stderr, "storage-probe-begin\n");
     DIR *dir = opendir("/sys/class/block");
     if (!dir) fail("block inventory");
@@ -68,8 +83,9 @@ static void prepare(void) {
     snprintf(path, sizeof(path), "/sys/class/block/%s", selected);
     char resolved[4096]; if (!realpath(path, resolved)) fail("partition parent");
     char *slash = strrchr(resolved, '/'); if (!slash) fail("partition path"); *slash = 0;
-    snprintf(path, sizeof(path), "%s/device/type", resolved);
-    int mmc = readtext(path, data, sizeof(data)) > 0 && !strcmp(data, "MMC\n");
+    char type_path[sizeof(resolved) + sizeof("/device/type")];
+    snprintf(type_path, sizeof(type_path), "%s/device/type", resolved);
+    int mmc = readtext(type_path, data, sizeof(data)) > 0 && !strcmp(data, "MMC\n");
     const char *parent = strrchr(resolved, '/');
     if (!mmc && !(virtual_machine() && parent && !strncmp(parent + 1, "vd", 2))) {
         errno = EPERM; fail("UDISK is not internal MMC");
@@ -118,7 +134,9 @@ static void prepare(void) {
     }
     // Validate an existing base before allowing any writable mount.
     struct stat existing;
-    if (!lstat(BASE, &existing)) {
+    if (shared) {
+        close(shared_state());
+    } else if (!lstat(BASE, &existing)) {
         int check = directory(AT_FDCWD, BASE, 0); close(check);
     } else if (errno != ENOENT) fail("existing logging path");
     if (umount("/persist")) fail("unmount inspected UDISK");
@@ -130,6 +148,7 @@ static void prepare(void) {
               "data=ordered,commit=1")) fail("logging UDISK mount");
     mounted = 1;
     fprintf(stderr, "storage-logging-mounted\n");
+    if (shared) return;
     int root = open("/persist", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (root < 0) fail("logging mount");
     int base = directory(root, "k2-unlocked-diagnostics", 1);
@@ -167,6 +186,24 @@ static void append(int fd, const char *data, size_t len, size_t limit) {
         if (n <= 0) fail("log write");
         data += n; len -= n;
     }
+}
+static void shared_log(void) {
+    prepare(1);
+    int state = shared_state();
+    int fd = openat(state, ".shared-trial.log.tmp",
+                    O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) fail("create private trial log");
+    char data[4096];
+    ssize_t count;
+    while ((count = read(STDIN_FILENO, data, sizeof(data))) > 0)
+        append(fd, data, (size_t)count, 132 * 1024);
+    if (count < 0 || fsync(fd) || close(fd)) fail("flush private trial log");
+    if (linkat(state, ".shared-trial.log.tmp", state, "shared-trial.log", 0) ||
+        unlinkat(state, ".shared-trial.log.tmp", 0) || fsync(state))
+        fail("publish shared trial log");
+    close(state);
+    if (umount("/persist")) fail("unmount trial evidence");
+    mounted = 0;
 }
 #ifndef USB_TTY
 #define USB_TTY "/dev/ttyGS0"
@@ -228,7 +265,8 @@ int main(int argc, char **argv) {
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "usb")) {
         usb_stream(argc == 3 ? argv[2] : "/startup.log"); return 0;
     }
-    if (argc == 2 && !strcmp(argv[1], "prepare")) { prepare(); return 0; }
+    if (argc == 2 && !strcmp(argv[1], "prepare")) { prepare(0); return 0; }
+    if (argc == 2 && !strcmp(argv[1], "shared-trial")) { shared_log(); return 0; }
     if (argc != 3) return 2;
     if (!strcmp(argv[1], "note") || !strcmp(argv[1], "startup")) {
         int snapshot = !strcmp(argv[1], "startup");

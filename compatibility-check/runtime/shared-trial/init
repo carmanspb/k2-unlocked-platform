@@ -51,4 +51,7 @@ esac
     printf '\n%s\n' 'Compatibility startup checks completed.'
 } >/run/compatibility.log
 cat /run/compatibility.log
+if ! timeout -k 2 25 /bin/k2-persist shared-trial </run/compatibility.log; then
+    printf '%s\n' 'Trial evidence was unavailable on shared storage.'
+fi
 reboot -f
