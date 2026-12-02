@@ -1,9 +1,8 @@
 # Building the K2 kernel
 
-Follow this guide to compile Linux 6.18.66 and K2 board support for K2 Plus or K2 Pro.
-You will produce a kernel, modules and model-specific device tree for image assembly.
-The build does not require a stock Creality root filesystem and does not install
-anything on a printer. Base K2 is outside these build targets.
+Build the shared Linux 6.18.66 image and matching modules for K2 Plus and K2 Pro.
+The build needs only the pinned Linux source and the inputs below. Base K2 is
+outside this build target.
 
 Successful compilation establishes source and link compatibility, not physical board
 operation. When changing the kernel version, retain the previous artifacts for
@@ -24,16 +23,14 @@ runtime interfaces.
 | Board descriptions | `kernel/dts/`, standalone Plus and Pro device trees with labeled providers |
 | Board drivers | `kernel/drivers/`, panel, shared PWM and CPU-bin integration |
 
-Build-time model selection chooses the standalone Plus or Pro device tree. Numeric
-phandles have labels so the trees compile without unresolved provider warnings.
-Automatic board detection is not implemented.
+The shared image embeds both device trees. The ARM decompressor selects the
+Pro tree using the incoming Pro board compatibility string or the stock Pro
+panel identifier. It preserves bootloader boot arguments and initrd addresses.
+The Plus tree is the default. Compatibility checks need to confirm the printer
+model and board inputs before using the image.
 
-The standard Plus and Pro profiles share a baseline configuration and board
-support. The watchdog driver checks the active device tree at runtime. K2 Plus
-uses watchdog-first restart and K2 Pro keeps firmware-first restart. Use each
-model's matching device tree and the modules for the built kernel release.
-The model-specific tree selects hardware such as the RGB Plus panel or DSI Pro
-panel. Keep the model and hashes in each artifact manifest.
+The watchdog driver uses the active tree. K2 Plus uses watchdog-first restart
+and K2 Pro keeps firmware-first restart.
 
 | Build profile | Accepted models | Trial scope |
 | --- | --- | --- |
@@ -72,36 +69,29 @@ extracting or modifying anything:
 mkdir -p work/downloads
 curl --fail --location --output work/downloads/linux-6.18.66.tar.xz \
   https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.66.tar.xz
-python3 scripts/build/build-kernel.py \
+python3 kernel/build/build-kernel.py \
   --source-archive work/downloads/linux-6.18.66.tar.xz \
-  --model k2-plus --output work/kernel-build --jobs 4
+  --shared --output work/kernel-build --jobs 4
 ```
 
-For Pro, select `--model k2-pro`. To reuse a build directory created by this script, add
-`--reuse`. An unrelated nonempty directory is rejected. The integration script refuses
-an unrecognized `drivers/k2` directory and unexpected upstream integration points. It
-changes only the extracted source/build workspace.
-
-The script extracts the pinned source, stages the board drivers, adds their
-Kconfig/Makefile hooks, adds the Plus/Pro ARM machine matches and prevents generic CPU
-frequency initialization from running before K2 profile selection. It then builds the
-kernel and compiles the selected device tree.
-
-Artifacts are written under `work/kernel-build/artifacts/<model>/`:
+Add `--reuse` to reuse a build directory created by this script. The builder
+writes the shared outputs to `work/kernel-build/artifacts/shared/`.
 
 | File | Purpose |
 | --- | --- |
-| `zImage` | ARM compressed kernel |
-| `<model>.dtb` | Explicit model's device tree |
-| `zImage-dtb` | Kernel with that single DTB appended |
-| `kernel.config` | Resolved build configuration |
-| `manifest.json` | Model, source digest, compiler version, source-input hashes and artifact hashes |
-| `modules.tar` | Normal-profile modules and depmod metadata under the exact kernel release directory |
+| `6.18.66-k2unlocked-0.1.0.img` | Stock-format kernel image with both device trees and padding for the 16 MiB slot. The release comes from `kernel/VERSION`. |
+| `modules.tar` | Loadable modules and depmod metadata for the exact kernel release. |
+| `kernel.config` | Resolved kernel configuration. |
+| `manifest.json` | Models, kernel release, build provenance and artifact hashes. |
 
-These files are **not an installable Creality update**. Android boot-image wrapping,
-bootloader handoff, model checks, partition layout, signing and distribution OTA
-assembly need separate integration and validation. The script performs no installation
-or printer I/O.
+Pass this directory to `compatibility-check/build/release-package.py --kernel` to
+include the exact image in an offline compatibility bundle. Firmware packaging
+uses the same file as its boot payload. The output is a kernel slot image.
+Creality and K2 Unlocked update packages also require a root filesystem and
+their respective installer structure.
+
+The explicit `--model k2-plus` and `--model k2-pro` options remain available for
+model-specific development profiles.
 
 ## Board behavior
 

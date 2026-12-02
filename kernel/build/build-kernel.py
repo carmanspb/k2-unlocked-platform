@@ -53,6 +53,7 @@ def protect_private_initramfs(output, data):
 def build(args):
     if args.model not in MODELS:
         raise ValueError('Select k2-plus or k2-pro; base K2 is unsupported')
+    shared = getattr(args, 'shared', False)
     if args.jobs < 1:
         raise ValueError('Jobs must be positive')
     profile = getattr(args, 'profile', 'standard')
@@ -84,6 +85,9 @@ def build(args):
         raise ValueError('Peripheral diagnostics require a K2 Plus diagnostic or minimal profile')
     if pwm_controller and (profile != 'diagnostic' or args.model != 'k2-plus'):
         raise ValueError('Backlight PWM controller diagnostics require the K2 Plus diagnostic profile')
+    if shared and (not model_restart or maintenance or args.model != 'k2-plus' or
+                   getattr(args, 'initramfs', None)):
+        raise ValueError('--shared requires the standard kernel without an embedded initramfs')
     standard_version = None
     if model_restart and not maintenance:
         standard_version = (ROOT / 'kernel/VERSION').read_text().strip()
@@ -239,13 +243,13 @@ def build(args):
         raise ValueError(f'Resolved kernel release {release!r} differs from {expected_release!r}')
     if maintenance and (obj / 'arch/arm/boot/zImage').stat().st_size >= 14 * 1024 * 1024:
         raise ValueError('Maintenance kernel exceeds the qualified Android boot kernel limit')
-    artifacts = output / 'artifacts' / args.model
+    artifacts = output / 'artifacts' / ('shared' if shared else args.model)
     if profile == 'diagnostic':
         artifacts = artifacts / 'diagnostic'
     elif minimal:
         artifacts = artifacts / 'minimal-ssh'
     artifacts.mkdir(parents=True, exist_ok=True)
-    dtb = artifacts / f'{args.model}.dtb'
+    dtb = (obj if shared else artifacts) / f'{args.model}.dtb'
     dts = ROOT / 'kernel/dts' / f'{args.model}.dts'
     if profile in ('diagnostic', 'minimal-ssh'):
         # UART0 is the debug console; omit printer MCU UARTs from the first trial.
@@ -271,11 +275,15 @@ def build(args):
             text += '/ { soc { pinctrl@2000000 { lcd-rgb666-k2-pins { /delete-property/ drive-strength; /delete-property/ bias-disable; }; }; }; };\n'
         dts = obj / f'{args.model}-diagnostic.dts'
         dts.write_text(text)
-    dtc = subprocess.run([str(obj / 'scripts/dtc/dtc'), '-I', 'dts', '-O', 'dtb',
-                          '-o', str(dtb), str(dts)],
-                         check=True, capture_output=True, text=True)
-    if dtc.stderr:
-        raise ValueError('Device-tree compilation produced diagnostics: ' + dtc.stderr)
+    dtc = obj / 'scripts/dtc/dtc'
+    if shared:
+        tree_builder = runpy.run_path(str(ROOT / 'kernel/build/embed-device-trees.py'))
+        tree_builder['embed'](dtc, dts, ROOT / 'kernel/dts/k2-pro.dts', dtb)
+    else:
+        compiled = subprocess.run([str(dtc), '-I', 'dts', '-O', 'dtb', '-o', str(dtb), str(dts)],
+                                  check=True, capture_output=True, text=True)
+        if compiled.stderr:
+            raise ValueError('Device-tree compilation produced diagnostics: ' + compiled.stderr)
     if profile in ('diagnostic', 'minimal-ssh'):
         diagnostic.check_tree(dtb.read_bytes(), args.model, pwm_backlight_only=pwm_controller,
                               peripheral_drivers=peripheral, usb_host=minimal)
@@ -286,13 +294,23 @@ def build(args):
         module_packager = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module_packager)
         module_packager.package_modules(obj, artifacts)
-    shutil.copyfile(obj / 'arch/arm/boot/zImage', artifacts / 'zImage')
+    kernel = obj / 'arch/arm/boot/zImage'
     shutil.copyfile(obj / '.config', artifacts / 'kernel.config')
-    with (artifacts / 'zImage-dtb').open('wb') as image:
-        for path in (artifacts / 'zImage', dtb):
-            with path.open('rb') as stream:
-                shutil.copyfileobj(stream, image)
     inputs = [Path(__file__).resolve(), ROOT / 'kernel/build/apply-kernel-support.py']
+    if shared:
+        packer_path = ROOT / 'shared/boot_image.py'
+        packer = runpy.run_path(str(packer_path))
+        combined = packer['append_linux_tree'](kernel.read_bytes(), dtb.read_bytes())
+        image = packer['android_boot_image'](combined, packer['pad_bootloader_tree'](dtb.read_bytes()),
+                                            'k2-unlocked', 'console=ttyS0,115200 rootwait')
+        (artifacts / f'{release}.img').write_bytes(image)
+        inputs.extend((packer_path, ROOT / 'kernel/build/embed-device-trees.py'))
+    else:
+        shutil.copyfile(kernel, artifacts / 'zImage')
+        with (artifacts / 'zImage-dtb').open('wb') as image:
+            for path in (kernel, dtb):
+                with path.open('rb') as stream:
+                    shutil.copyfileobj(stream, image)
     for directory in ('boot', 'configs', 'drivers', 'dts', 'patches'):
         inputs.extend(sorted((ROOT / 'kernel' / directory).rglob('*')))
     if minimal or profile == 'standard':
@@ -313,13 +331,16 @@ def build(args):
     manifest = {
         **(record or {}),
         **({'kernel_version': standard_version} if standard_version else {}),
-        'schema': 1, 'model': args.model, 'profile': profile, 'linux': VERSION,
+        'schema': 1, 'model': 'shared' if shared else args.model, 'profile': profile, 'linux': VERSION,
+        **({'models': list(MODELS), 'boot_image': f'{release}.img',
+            'zimage_sha256': sha256(kernel), 'dtb_sha256': sha256(dtb)} if shared else {}),
         'diagnostic_peripherals': peripheral,
         **({'developer_slot': developer_slot} if developer_slot else {}),
         'stock_watchdog_wait_probe': stock_wait,
         'watchdog_first_restart_probe': watchdog_first,
-        'restart_policy': 'watchdog-first' if watchdog_first or (model_restart and args.model == 'k2-plus')
-                          else 'firmware-first',
+        'restart_policy': ('device-tree' if shared else
+                           'watchdog-first' if watchdog_first or (model_restart and args.model == 'k2-plus')
+                           else 'firmware-first'),
         'restart_policy_from_device_tree': model_restart,
         'diagnostic_panel_profile': 'stock-1.1.8.0-gc9503-rgb' if peripheral else None,
         'diagnostic_pwm_stage': 'controller-only' if pwm_controller else 'disabled',
@@ -335,7 +356,7 @@ def build(args):
                   if path.is_file() and path.name != 'manifest.json'},
     }
     (artifacts / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
-    print(f'Built experimental {args.model} artifacts; no installation performed.')
+    print(f'Built kernel artifacts in {artifacts}.')
 
 
 def main():
@@ -357,7 +378,10 @@ def main():
                         help='Plus diagnostic or minimal batch: guarded RGB display, evdev and UVC; no PWM consumers')
     parser.add_argument('--backlight-pwm-controller', action='store_true',
                         help='Plus diagnostic only: restrict PWM to channel 5 and disable both consumers')
-    parser.add_argument('--model', required=True, choices=MODELS)
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument('--model', choices=MODELS)
+    target.add_argument('--shared', action='store_true', help='Build one boot image for K2 Plus and K2 Pro')
+    parser.set_defaults(model='k2-plus')
     parser.add_argument('--source-archive', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--reuse', action='store_true', help='Reuse this script\'s previous source/build cache')

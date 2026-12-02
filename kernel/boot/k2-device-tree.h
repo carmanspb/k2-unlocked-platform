@@ -49,8 +49,7 @@ static void k2_select_device_tree(const void *incoming, void *appended,
 
 	args = getprop(incoming, "/chosen", "bootargs", &args_len);
 	use_pro = !fdt_node_check_compatible(incoming, 0, "creality,k2pro") ||
-		(fdt_node_check_compatible(incoming, 0, "creality,k2plus") &&
-		 k2_pro_panel(args, args_len));
+		k2_pro_panel(args, args_len);
 	if (use_pro) {
 		/* FDT property data is only four-byte aligned. Validate an aligned copy. */
 		size = (fdt_totalsize(appended) + 7) & ~7;

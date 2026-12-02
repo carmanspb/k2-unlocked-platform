@@ -12,7 +12,26 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = ('kernel-test', 'kernel_test.py', 'WARNING.txt', 'baseline.py')
 
 
-def build(release, repository, output):
+def read_shared_kernel(directory):
+    manifest = json.loads((directory / 'manifest.json').read_text())
+    name = manifest.get('boot_image', '')
+    release = manifest.get('module_release', '')
+    if (manifest.get('schema') != 1 or manifest.get('model') != 'shared' or
+            manifest.get('profile') != 'standard' or manifest.get('contains_printer_identity') is not False or
+            manifest.get('models') != ['k2-plus', 'k2-pro'] or not isinstance(release, str) or
+            name != release + '.img' or
+            not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-k2unlocked-[0-9]+\.[0-9]+\.[0-9]+', release)):
+        raise ValueError('Expected a shared, versioned K2 Plus and K2 Pro kernel build')
+    with (directory / name).open('rb') as stream:
+        data = stream.read(16 * 1024 * 1024 + 1)
+    digest = hashlib.sha256(data).hexdigest()
+    if (len(data) != 16 * 1024 * 1024 or not data.startswith(b'ANDROID!') or
+            digest != manifest['files'].get(name)):
+        raise ValueError('Shared boot image does not match the kernel manifest')
+    return name, data, digest, release
+
+
+def build(release, repository, output, *, kernel=None):
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}', release):
         raise ValueError('Use an explicit release tag without slashes')
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository):
@@ -23,6 +42,12 @@ def build(release, repository, output):
     manifest = {'schema': 1, 'tool': 'kernel-test', 'release': release, 'repository': repository,
                 'workflow_qualified': False, 'trial_kind': 'kernel-only', 'warning_version': 3, 'recovery_wait_seconds': 180,
                 'files': {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}}
+    if kernel is not None:
+        name, data, digest, kernel_release = read_shared_kernel(kernel)
+        contents[name] = data
+        manifest['files'][name] = digest
+        manifest['kernel'] = {'filename': name, 'release': kernel_release, 'sha256': digest,
+                              'models': ['k2-plus', 'k2-pro']}
     contents['release.json'] = (json.dumps(manifest, sort_keys=True, indent=2) + '\n').encode()
     output.mkdir(parents=True)
     archive = output / 'kernel-test.zip'
@@ -43,13 +68,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--release', required=True)
     parser.add_argument('--repository', default='carmanspb/k2-unlocked-platform')
+    parser.add_argument('--kernel', type=Path, help='Include the immutable shared kernel artifacts directory')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     try:
-        build(args.release, args.repository, args.output)
-    except (OSError, ValueError) as error:
+        build(args.release, args.repository, args.output, kernel=args.kernel)
+    except (OSError, ValueError, KeyError) as error:
         parser.exit(1, str(error) + '\n')
-    print('Prepared installer, ZIP and checksum. No kernel payload or qualified workflow is included.')
+    print('Prepared installer, ZIP and checksum. Physical trial workflow qualification is pending.')
 
 
 if __name__ == '__main__':

@@ -42,6 +42,31 @@ class KernelTestSetup(unittest.TestCase):
                                      'v-test', 'example/kernel-project')
         return destination
 
+    def test_kernel_bundle_preserves_the_versioned_boot_image(self):
+        kernel = self.directory / 'kernel'
+        kernel.mkdir()
+        version = '6.18.66-k2unlocked-0.1.0'
+        name = version + '.img'
+        image = b'ANDROID!fixture'.ljust(16 * 1024 * 1024, b'\0')
+        digest = hashlib.sha256(image).hexdigest()
+        (kernel / name).write_bytes(image)
+        manifest = {'schema': 1, 'model': 'shared', 'models': ['k2-plus', 'k2-pro'],
+                    'profile': 'standard', 'contains_printer_identity': False,
+                    'module_release': version, 'boot_image': name, 'files': {name: digest}}
+        path = kernel / 'manifest.json'
+        path.write_text(json.dumps(manifest))
+        package = self.directory / 'shared'
+        self.builder.build('v-test', 'example/kernel-project', package, kernel=kernel)
+        target = self.directory / 'installed-shared'
+        bundled = self.installer.unpack_bundle(package / 'kernel-test.zip', target,
+                                               'v-test', 'example/kernel-project')
+        self.assertEqual(bundled['kernel']['sha256'], digest)
+        self.assertEqual((target / name).read_bytes(), image)
+        manifest['files'][name] = '0' * 64
+        path.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, 'does not match the kernel manifest'):
+            self.builder.build('v-test', 'example/kernel-project', self.directory / 'bad', kernel=kernel)
+
     def test_latest_selects_published_test_bundle_including_prereleases(self):
         assets = [{'name': name, 'state': 'uploaded'} for name in
                   ('kernel-test-install.py', 'kernel-test.zip', 'kernel-test.zip.sha256')]
