@@ -13,13 +13,15 @@ location in this repository does not imply that it runs on the printer.
 
 | Directory | Contents |
 | --- | --- |
-| `kernel/` | Kernel configurations, patches, device trees and board-support sources. |
+| `kernel/` | Kernel configurations, patches, device trees and board-support sources. Its builders live in `kernel/build/`. |
 | `rootfs/configs/` | Restricted Buildroot package configuration. |
 | `rootfs/profiles/` | Separate userspace profile configurations and overlays. |
 | `rootfs/profiles/kernel-test/overlay/` | Restricted diagnostic startup, with paths relative to target `/`. |
 | `rootfs/profiles/system/` | Alpine ARMv7 package lock and native storage checker. |
 | `rootfs/hooks/` | Build-host cleanup and package configuration hooks. These are not printer commands. |
-| `scripts/build/` | Kernel and base-rootfs builders and source preparation. |
+| `platform/build/` | Alpine base-rootfs and component dependency builders. |
+| `shared/` | Build identity code used by the kernel and Platform builders. |
+| `scripts/build/` | Compatibility paths for existing build callers during the layout migration. |
 | `scripts/assemble/` | Platform image preparation and private provisioning inputs. These commands do not install images. |
 | `scripts/validate/` | Platform configuration validation shared by builders and image preparation. |
 | `services/` | OpenRC integration services, storage/SSH helpers and application-integration conventions. |
@@ -48,9 +50,9 @@ restrictions.
 Run commands from the repository root:
 
 ```sh
-python3 scripts/build/build-kernel.py --help
-python3 scripts/build/build-alpine.py --help
-python3 scripts/build/build-rootfs.py --help
+python3 kernel/build/build-kernel.py --help
+python3 platform/build/build-alpine.py --help
+python3 platform/build/build-rootfs.py --help
 python3 scripts/assemble/prepare-minimal-rootfs.py --help
 python3 scripts/assemble/prepare-minimal-boot.py --help
 python3 tools/kernel-test/host/release-package.py --help
