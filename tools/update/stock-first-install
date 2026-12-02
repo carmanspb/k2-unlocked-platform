@@ -1,0 +1,136 @@
+#!/usr/bin/python3.9
+# SPDX-License-Identifier: GPL-2.0-only
+"""Launch the guarded shared installer from a qualified stock runtime."""
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+import subprocess
+import tempfile
+
+from first_install import verify_package
+import pair_storage
+import pair_transaction
+from stock_dispatch import APPROVAL, verify_trial
+from stock_qualification import load_qualification
+from update_download import unpack
+
+HERE = Path(__file__).resolve().parent
+UDISK = Path("/mnt/UDISK")
+RUNTIME = Path("/tmp/k2-first-install")
+MAX_IMAGE = 1024 * 1024 * 1024
+SUPPORT = ("baseline.py", "boot-selection", "first_install.py", "maintenance_storage.py", "pair_storage.py",
+           "pair_transaction.py", "stock_dispatch.py", "stock_install_guard.py", "stock_signature.py",
+           "update_boot.py", "update_manifest.py", "workflow.py")
+
+
+def copy_image(source, output, expected, verifier):
+    pair_storage.require(re.fullmatch(r"[0-9a-f]{64}", expected) is not None,
+                         "Invalid approved installer checksum")
+    digest = hashlib.sha256()
+    size = 0
+    with verifier["descriptor"](source) as stream, output.open("xb") as target:
+        while chunk := stream.read(128 * 1024):
+            size += len(chunk)
+            pair_storage.require(size <= MAX_IMAGE, "Installer exceeds its size limit")
+            digest.update(chunk)
+            target.write(chunk)
+        pair_storage.require(size > 0 and digest.hexdigest() == expected,
+                             "Installer does not match the independently verified checksum")
+        target.flush()
+        os.fsync(target.fileno())
+    return size
+
+
+def stock_state(base):
+    pair_storage.require(not os.path.lexists(base), "K2 Unlocked storage already exists")
+    base.mkdir(mode=0o711)
+    base.chmod(0o711)
+    (base / "system").mkdir(mode=0o711)
+    (base / "system/platform").mkdir(mode=0o700)
+    (base / "update").mkdir(mode=0o700)
+    for directory in (base / "system", base, base.parent):
+        pair_storage.sync_directory(directory)
+
+
+def discard_empty_stock_state(base):
+    paths = (base / "update", base / "system/platform", base / "system", base)
+    if not any((base / "update").iterdir()) and not any((base / "system/platform").iterdir()):
+        for directory in paths:
+            directory.rmdir()
+        pair_storage.sync_directory(base.parent)
+
+
+def install(image, image_digest, public_key, qualification, qualification_signature):
+    pair_storage.require(os.geteuid() == 0 and UDISK.stat().st_dev == os.makedev(179, 14),
+                         "First installation requires root and the factory UDISK")
+    verifier = runpy.run_path(str(HERE / "update_manifest.py"))
+    approved = load_qualification(qualification, qualification_signature, public_key, verifier["bounded"])
+    old_umask = os.umask(0o077)
+    try:
+        with tempfile.TemporaryDirectory(dir=UDISK, prefix=".k2-first-install-") as directory:
+            staging = Path(directory)
+            stock_image = staging / "installer.img"
+            size = copy_image(image, stock_image, image_digest, verifier)
+            payloads = staging / "payloads"
+            payloads.mkdir(mode=0o700)
+            with stock_image.open("rb") as stream:
+                unpack(stream, payloads, size, lambda _: None)
+            signed, _ = verify_package(payloads, public_key, verifier)
+            RUNTIME.mkdir(mode=0o700)
+            try:
+                for name in SUPPORT:
+                    shutil.copyfile(HERE / name, RUNTIME / name)
+                shutil.copyfile(HERE / "stock-dispatch", RUNTIME / "dispatch")
+                (RUNTIME / "dispatch").chmod(0o700)
+                (RUNTIME / "trusted.pem").write_bytes(verifier["bounded"](public_key, 4096))
+                (RUNTIME / "fw_env.config").write_text(
+                    "/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n", encoding="ascii")
+                pair_transaction.save(RUNTIME, APPROVAL, dict(
+                    approved, staging=str(staging), manifest_sha256=hashlib.sha256(signed).hexdigest()))
+                base = UDISK / ".k2-unlocked"
+                stock_state(base)
+                slot = approved["slot"]
+                target = pair_storage.pair(slot)[0][-1]
+                try:
+                    subprocess.run(["/sbin/swupdate", "-M", "-i", str(stock_image),
+                                    "-e", f"stable,now_{slot}_next_{target}"], check=True, timeout=900)
+                    backend = runpy.run_path(str(RUNTIME / "boot-selection"))
+                    config = RUNTIME / "fw_env.config"
+                    backend["verify_devices"](config)
+                    environment = backend["environment"](
+                        lambda args: backend["run"](
+                            ["/usr/sbin/fw_printenv", "-l", str(RUNTIME), *args[1:]]), str(config))
+                    verify_trial(base, slot, target, hashlib.sha256(signed).hexdigest(),
+                                 approved["boot_template"], backend, environment,
+                                 backend["RTC_FLAG"].read_text().strip())
+                except Exception:
+                    discard_empty_stock_state(base)
+                    raise
+            finally:
+                shutil.rmtree(RUNTIME)
+    finally:
+        os.umask(old_umask)
+    print("One-time K2 Unlocked trial armed. Reboot to start the trial.", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--image", type=Path, required=True)
+    parser.add_argument("--image-sha256", required=True)
+    parser.add_argument("--trusted-key", type=Path, required=True)
+    parser.add_argument("--qualification", type=Path, required=True)
+    parser.add_argument("--qualification-signature", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        install(args.image, args.image_sha256, args.trusted_key, args.qualification, args.qualification_signature)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        parser.exit(1, f"First installation stopped: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

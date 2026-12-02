@@ -1,0 +1,168 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Read and promote the paired selectors for the qualified K2 Plus boot route."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import stat
+import subprocess
+import sys
+import tempfile
+
+FW_PRINTENV = "/usr/bin/fw_printenv"
+FW_SETENV = "/usr/bin/fw_setenv"
+CONFIG = "/etc/k2-unlocked/fw_env.config"
+ENVIRONMENTS = (("env", 2, 90112), ("env-redund", 3, 92160))
+BOOT_COMMAND = "run setargs_nand boot_normal"
+NORMAL_ROUTE = "sunxi_flash read 43000000 ${boot_partition};bootm 43000000"
+STOCK_FASTBOOT = "fastboot"
+RTC_FLAG = Path("/sys/class/rtc/rtc0/device/flag")
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def run(args):
+    try:
+        result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                timeout=12, check=True, text=True)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        raise ValueError("Boot environment command failed") from error
+    return result.stdout
+
+
+def environment(command=run, config=CONFIG):
+    result = {}
+    for row in command([FW_PRINTENV, "-c", config]).splitlines():
+        name, separator, value = row.partition("=")
+        require(separator and name and name not in result, "Malformed or duplicate boot environment key")
+        result[name] = value
+    return result
+
+
+def selected(values):
+    require(values.get("bootcmd") == BOOT_COMMAND and values.get("boot_normal") == NORMAL_ROUTE,
+            "Unsupported stock boot route")
+    for slot in ("A", "B"):
+        if values.get("boot_partition") == "boot" + slot and values.get("root_partition") == "rootfs" + slot:
+            return slot
+    raise ValueError("Kernel and root selectors disagree")
+
+
+def promote(slot, command=run, config=CONFIG, runtime="/run"):
+    require(slot in ("A", "B"), "Unknown target slot")
+    before = environment(command, config)
+    if selected(before) == slot:
+        return
+    commit(before, {"boot_partition": "boot" + slot, "root_partition": "rootfs" + slot},
+           command, config, runtime)
+
+
+def commit(before, changes, command, config, runtime):
+    with tempfile.NamedTemporaryFile(mode="w", dir=runtime, prefix="k2-select-") as stream:
+        for name, value in changes.items():
+            stream.write(f"{name} {value}\n")
+        stream.flush()
+        # Commit both fields together using the U-Boot redundant environment tool.
+        command([FW_SETENV, "-c", config, "-s", stream.name])
+    require(environment(command, config) == dict(before, **changes), "Boot environment readback differs")
+
+
+def one_shot_route(values, slot, mode, qualified_template):
+    """Generate a temporary route which restores stock fastboot before loading."""
+    selected(values)
+    require(slot in ("A", "B") and mode in ("maintenance", "trial"), "Invalid one-time boot request")
+    require(values.get("boot_fastboot") == STOCK_FASTBOOT, "Stock fastboot route is already changed")
+    template = values.get("setargs_nand")
+    require(isinstance(template, str) and template == qualified_template
+            and template.split().count("root=${nand_root}") == 1, "Unqualified boot argument template")
+    target_root = "/dev/mmcblk0p" + {"A": "6", "B": "7"}[slot]
+    marker = {"maintenance": "k2_maintenance=1", "trial": "k2_update_trial=1"}[mode]
+    boot = f"if setenv bootargs ${{bootargs}} {marker}; then bootm 43000000; fi"
+    return (
+        "if setenv boot_fastboot fastboot; then if saveenv; then "
+        f"if sunxi_flash read 43000000 boot{slot}; then "
+        f"if setenv nand_root {target_root}; then if run setargs_nand; then "
+        f"{boot}; fi; fi; fi; fi; fi; reset"
+    )
+
+
+def environment_digest(values):
+    return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
+
+
+def arm_one_shot(slot, mode, qualified_template, save_intent, *, command=run,
+                 config=CONFIG, runtime="/run", flag=RTC_FLAG):
+    """Persist recovery intent before changing the shared boot environment."""
+    before = environment(command, config)
+    route = one_shot_route(before, slot, mode, qualified_template)
+    require((selected(before) == slot) == (mode == "maintenance"),
+            "Persistent selection does not match the one-time boot phase")
+    require(flag.read_text().strip() == "0x0", "An RTC boot request is already active")
+    save_intent({"slot": slot, "mode": mode, "environment_sha256": environment_digest(before)})
+    require(environment(command, config) == before and flag.read_text().strip() == "0x0",
+            "Boot state changed while recording the request")
+    commit(before, {"boot_fastboot": route}, command, config, runtime)
+    flag.write_text("bootloader\n")
+    require(flag.read_text().strip() == "0x5f", "One-time RTC request did not verify")
+
+
+def restore_one_shot(intent, qualified_template, *, command=run, config=CONFIG,
+                     runtime="/run", flag=RTC_FLAG):
+    """Repair a consumed request or a handler left installed before RTC arming."""
+    require(isinstance(intent, dict)
+            and set(intent) == {"slot", "mode", "environment_sha256"}, "Invalid one-time boot intent")
+    require(flag.read_text().strip() == "0x0", "One-time RTC request is still active")
+    observed = environment(command, config)
+    stock = dict(observed, boot_fastboot=STOCK_FASTBOOT)
+    require(environment_digest(stock) == intent["environment_sha256"],
+            "Unrelated boot environment changed since the request")
+    route = one_shot_route(stock, intent["slot"], intent["mode"], qualified_template)
+    require(observed.get("boot_fastboot") in (route, STOCK_FASTBOOT), "Unrecognized temporary boot route")
+    if observed["boot_fastboot"] == route:
+        commit(observed, {"boot_fastboot": STOCK_FASTBOOT}, command, config, runtime)
+
+
+def verify_devices(config=CONFIG):
+    expected = "".join(f"/dev/mmcblk0p{minor} 0x0 0x20000\n" for _, minor, _ in ENVIRONMENTS)
+    config = Path(config)
+    info = config.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022,
+            "Unsafe boot environment configuration")
+    require(config.read_text() == expected, "Unexpected boot environment configuration")
+    for label, minor, start in ENVIRONMENTS:
+        name = f"mmcblk0p{minor}"
+        info = Path("/dev", name).lstat()
+        sysfs = Path("/sys/class/block", name)
+        require(stat.S_ISBLK(info.st_mode) and (os.major(info.st_rdev), os.minor(info.st_rdev)) == (179, minor),
+                "Unexpected boot environment block device")
+        geometry = (sysfs / "start").read_text().strip(), (sysfs / "size").read_text().strip()
+        require(geometry == (str(start), "2048") and
+                f"PARTNAME={label}" in (sysfs / "uevent").read_text().splitlines(),
+                "Boot environment partition geometry differs")
+
+
+def main():
+    args = sys.argv[1:]
+    require(os.geteuid() == 0, "Boot selection requires root")
+    require(args == ["default"] or (len(args) == 2 and args[0] == "promote"), "Invalid boot selection action")
+    verify_devices()
+    if args == ["default"]:
+        print(selected(environment()))
+        return
+    provision = runpy.run_path(str(Path(__file__).resolve().with_name("provision-settings")))
+    require(args[1] == provision["booted_slot"](), "Promotion target is not the running slot")
+    promote(args[1])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError) as error:
+        print(f"K2 boot selection failed: {error}", file=sys.stderr)
+        sys.exit(1)

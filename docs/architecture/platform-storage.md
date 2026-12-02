@@ -75,8 +75,51 @@ Capture them from the stock printer's read-only factory selectors before
 switching firmware. Provisioning cross-checks the running device tree and
 currently recognizes the qualified K2 Plus combination only.
 
-OpenRC runs `k2-provision` after `k2-storage`. Dependent applications wait
+OpenRC runs `k2-startup-checker` after `k2-storage`. Dependent applications wait
 for it to succeed. It copies the selected profile and defaults on first
 boot and preserves existing settings on a normal restart. A changed version
-with live settings requires an updater handoff. Until that format is defined,
-the service reports the mismatch and leaves the live settings in place.
+requires a private `system/platform/update-handoff.json` record. Provisioning
+accepts schema 1 in the `trial-armed` phase with a manifest SHA-256, the
+previous and incoming firmware versions, the target slot, and the incoming
+kernel release. It checks the slot against the running root mount and matches
+both versions and the running kernel before replacing managed settings.
+
+Provisioning verifies the deployed files before refreshing the private
+`system.json` record and committing the applied version. An interrupted
+deployment retains the previous applied version so the next trial attempt
+can finish it. The handoff remains available for boot confirmation.
+
+The `k2-boot-confirm` OpenRC service consumes the same handoff on a
+provisional boot. Firmware assembly supplies
+`/etc/k2-unlocked/confirmation-services` and enables the service for the
+trial. The service verifies SSH and the selected applications after startup
+provisioning. It records a durable promotion intent before asking the
+boot-selection backend to change the default. Only verified promotion
+disables the one-time service. The touchscreen reads the result from
+`/run/k2-unlocked/update/installation.json`.
+
+The Plus boot-selection backend uses the pinned Alpine U-Boot environment
+tools. It checks the two environment partitions and the stock boot route,
+then writes the kernel and root selectors together as one redundant
+environment transaction. It reads back the complete environment so unrelated
+variables can be checked. The boot-selection command only promotes the
+currently running slot.
+
+The update maintenance adapter reuses the bounded paired-slot writer. It
+requires the maintenance boot request, verifies that Linux is running from
+RAM, checks the recorded factory geometry, and rejects mounted or held
+firmware partitions. The writer opens the destination exclusively and
+verifies the written bytes through a fresh read handle.
+
+The Plus standard kernel can embed the Platform early boot entry with
+`--maintenance-initramfs`. The entry accepts one explicit root slot. On
+an ordinary boot it mounts that slot and switches to OpenRC. On a boot
+with `k2_maintenance=1` it starts the maintenance entry from RAM without
+mounting either firmware slot. Ambiguous requests stop in the initramfs.
+
+The bootloader binary, boot resources, and Creality's stock update files are
+outside the update write targets. The redundant boot environment is shared.
+Any one-time maintenance or trial handler must restore the original handler
+before returning control to Creality. Stock update variables remain outside
+the allowed changes. Creality's own updater may still use its inactive slot
+during a later stock firmware update.

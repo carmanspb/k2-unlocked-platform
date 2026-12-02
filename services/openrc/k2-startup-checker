@@ -4,6 +4,7 @@ description="Provision K2 Unlocked printer configuration"
 
 depend() {
     need k2-storage
+    provide k2-provision
 }
 
 start() {

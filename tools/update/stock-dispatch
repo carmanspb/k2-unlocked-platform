@@ -1,0 +1,84 @@
+#!/usr/bin/python3.9
+# SPDX-License-Identifier: GPL-2.0-only
+"""Entry point installed by the trusted first-install preparation."""
+
+import hashlib
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+
+from baseline import Stock
+from maintenance_storage import MaintenanceStorage
+import pair_storage
+import pair_transaction
+from stock_dispatch import APPROVAL, dispatch
+from stock_install_guard import stock_install_guard
+from update_boot import UpdateBoot
+from workflow import idle as verify_idle
+
+RUNTIME = Path("/tmp/k2-first-install")
+UDISK = Path("/mnt/UDISK")
+
+
+def main(args):
+    pair_transaction.require(os.geteuid() == 0 and len(args) == 2, "Invalid stock installer callback")
+    state = pair_transaction.state_directory(RUNTIME)
+    pair_transaction.require(Path(__file__).resolve() == state / "dispatch", "Untrusted stock dispatcher location")
+    phase, slot = args
+    pair_transaction.require(UDISK.stat().st_dev == os.makedev(179, 14),
+                             "First installation requires the factory UDISK mount")
+    base = UDISK / ".k2-unlocked"
+    update = pair_transaction.state_directory(base / "update")
+    platform = pair_transaction.state_directory(base / "system/platform")
+    approval = pair_transaction.load(state, APPROVAL)
+    staging = Path(approval["staging"])
+    pair_transaction.require(staging.parent == UDISK and staging.name.startswith(".k2-first-install-"),
+                             "Invalid stock installer staging directory")
+    package = pair_transaction.state_directory(staging / "payloads")
+    stock = Stock()
+    config = state / "fw_env.config"
+    boot = runpy.run_path(str(state / "boot-selection"))
+    verifier = runpy.run_path(str(state / "update_manifest.py"))
+    inventory = MaintenanceStorage(stock, {}, slot, None).inventory
+
+    def command(argv):
+        program = {"/usr/bin/fw_printenv": "/usr/sbin/fw_printenv",
+                   "/usr/bin/fw_setenv": "/usr/sbin/fw_setenv"}[argv[0]]
+        return boot["run"]([program, "-l", str(state), *argv[1:]])
+
+    view = {"environment": lambda: boot["environment"](command, str(config)), "selected": boot["selected"]}
+    vetted = dict(boot, verify_devices=lambda: boot["verify_devices"](config))
+
+    def is_idle():
+        verify_idle()
+        return True
+
+    def guard(target, approval):
+        vetted["verify_devices"]()
+        environment = view["environment"]()
+        trial_slot = pair_storage.pair(slot)[0][-1]
+        route = boot["one_shot_route"](environment, trial_slot, "trial", approval["boot_template"])
+        pair_transaction.require(environment.get("version") == approval["stock_version"]
+                                 and hashlib.sha256(route.encode()).hexdigest() == approval["trial_route_sha256"],
+                                 "Running stock firmware does not match the signed recovery qualification")
+        return stock_install_guard(target, system=stock, stock_boot=view,
+                                   observed_partitions=inventory, expected_partitions=approval["partitions"],
+                                   expected_slot=slot, expected_template=approval["boot_template"], idle=is_idle)
+
+    def arm(directory, target, approval):
+        control = UpdateBoot(update, approval["boot_template"], vetted, command=command,
+                             config=str(config), runtime=str(state))
+        control.arm_locked(directory, target, "trial")
+
+    dispatch(state, phase, slot, package, state / "trusted.pem", verifier, update, platform,
+             guard=guard, arm=arm)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        print(f"K2 first installation stopped: {error}", file=sys.stderr)
+        sys.exit(1)

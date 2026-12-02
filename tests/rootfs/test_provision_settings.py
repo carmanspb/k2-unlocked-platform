@@ -1,6 +1,7 @@
 """Boot provisioning against disposable filesystem fixtures."""
 from importlib.machinery import SourceFileLoader
 import importlib.util
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -51,9 +52,73 @@ class ProvisionSettings(unittest.TestCase):
     def storage(self):
         provisioning.storage(self.udisk, self.image, self.runtime)
 
-    def deploy(self):
+    def deploy(self, trial=True):
         provisioning.provision(self.udisk, self.image, self.runtime,
-                               lambda: b'creality,k2plus\0allwinner,sun8i-t113s\0', self.accounts)
+                               lambda: b'creality,k2plus\0allwinner,sun8i-t113s\0', self.accounts,
+                               running_slot=lambda: 'B', trial=lambda: trial)
+
+    def stage_update(self, slot='B'):
+        self.deploy()
+        (self.image / 'firmware-version').write_text('candidate-b\n')
+        (self.image / 'defaults/camera/camera.json').write_text('incoming camera\n')
+        handoff = {'schema': 1, 'phase': 'trial-armed', 'manifest_sha256': '1' * 64,
+                   'from_version': 'candidate-a', 'version': 'candidate-b', 'target_slot': slot,
+                   'kernel_release': os.uname().release}
+        provisioning.publish(self.platform / 'update-handoff.json', json.dumps(handoff).encode())
+
+    def test_first_install_handoff_binds_defaults_to_the_trial_slot(self):
+        handoff = {'schema': 1, 'phase': 'trial-armed', 'manifest_sha256': '1' * 64,
+                   'from_version': None, 'version': 'candidate-a', 'target_slot': 'A',
+                   'kernel_release': os.uname().release}
+        path = self.platform / 'update-handoff.json'
+        provisioning.publish(path, json.dumps(handoff).encode())
+        with self.assertRaisesRegex(ValueError, 'does not match the booted firmware'):
+            self.deploy()
+        self.assertFalse((self.config / 'printer.cfg').exists())
+        handoff['target_slot'] = 'B'
+        provisioning.publish(path, json.dumps(handoff).encode())
+        with self.assertRaisesRegex(ValueError, 'requires a one-time trial boot'):
+            self.deploy(trial=False)
+        self.assertFalse((self.config / 'printer.cfg').exists())
+        self.deploy()
+        self.assertTrue((self.config / 'printer.cfg').is_file())
+
+    def test_matching_trial_updates_managed_configs_and_keeps_private_user_files(self):
+        self.stage_update()
+        (self.config / 'camera.json').write_text('previous edit\n')
+        (self.config / 'custom.cfg').write_text('keep my settings\n')
+        self.deploy()
+        self.assertEqual((self.config / 'camera.json').read_text(), 'incoming camera\n')
+        self.assertEqual((self.config / 'custom.cfg').read_text(), 'keep my settings\n')
+        system = json.loads((self.platform / 'system.json').read_text())
+        self.assertEqual(system['firmware_version'], 'candidate-b')
+        (self.config / 'camera.json').write_text('new edit\n')
+        self.deploy()
+        self.assertEqual((self.config / 'camera.json').read_text(), 'new edit\n')
+
+    def test_wrong_slot_handoff_preserves_configs(self):
+        self.stage_update(slot='A')
+        (self.config / 'camera.json').write_text('previous edit\n')
+        with self.assertRaisesRegex(ValueError, 'does not match'):
+            self.deploy()
+        self.assertEqual((self.config / 'camera.json').read_text(), 'previous edit\n')
+        self.assertEqual((self.platform / 'applied-firmware-version').read_text(), 'candidate-a\n')
+
+    def test_interrupted_update_retries_until_version_is_committed(self):
+        self.stage_update()
+        publish = provisioning.publish
+
+        def fail_on_marker(path, *args, **kwargs):
+            if path.name == 'applied-firmware-version':
+                raise OSError('simulated disk failure')
+            return publish(path, *args, **kwargs)
+
+        with patch.object(provisioning, 'publish', side_effect=fail_on_marker):
+            with self.assertRaisesRegex(OSError, 'disk failure'):
+                self.deploy()
+        self.assertEqual((self.platform / 'applied-firmware-version').read_text(), 'candidate-a\n')
+        self.deploy()
+        self.assertEqual((self.platform / 'applied-firmware-version').read_text(), 'candidate-b\n')
 
     def test_developer_staging_is_accepted_without_treating_existing_settings_as_fresh(self):
         staged = self.udisk / 'developer-UDISK'

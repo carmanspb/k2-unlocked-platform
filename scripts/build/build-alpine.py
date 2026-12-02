@@ -61,12 +61,29 @@ print(json.dumps({'version':'.'.join(map(str,sys.version_info[:3])),
 '''
 
 
+UPDATE_BOOT_SOURCES = (
+    ROOT / 'tools/update/update_boot.py',
+    ROOT / 'tools/update/update_prepare.py',
+    ROOT / 'tools/update/update_report.py',
+    ROOT / 'tools/update/update_release.py',
+    ROOT / 'tools/update/update_socket.py',
+    ROOT / 'tools/update/update_download.py',
+    ROOT / 'tools/update/maintenance_storage.py',
+    ROOT / 'tools/kernel-test/runtime/pair_storage.py',
+    ROOT / 'tools/kernel-test/runtime/pair_transaction.py',
+)
+
+
 def source_inputs():
     paths = [Path(__file__).resolve(), Path(__file__).with_name('runtime_python.py'), LOCK, PYTHON_LOCK,
              PYTHON_LOCK.with_name('python-build-apks.lock.json'),
              ROOT / 'rootfs/profiles/system/native/state-check.c',
              ROOT / 'services/platform/ssh-prepare', ROOT / 'services/platform/storage-prepare',
              ROOT / 'services/platform/boot-splash', ROOT / 'services/platform/provision-settings',
+             ROOT / 'services/platform/boot-confirm', ROOT / 'services/platform/trial_confirmation.py',
+             ROOT / 'services/platform/moonraker_local.py',
+             ROOT / 'services/platform/boot-selection', ROOT / 'services/platform/firmware-update',
+             *UPDATE_BOOT_SOURCES,
              ROOT / 'rootfs/profiles/system/assets/boot-splash.gif',
              *sorted((ROOT / 'services/openrc').glob('*'))]
     return {path.relative_to(ROOT).as_posix(): digest(path) for path in paths if path.is_file()}
@@ -203,7 +220,7 @@ def configure(target, world=None):
     levels = {
         'sysinit': ('devfs', 'dmesg', 'mdev', 'hwdrivers'),
         'boot': ('modules', 'sysctl', 'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd', 'k2-boot-splash'),
-        'default': ('k2-storage', 'k2-provision', 'networking', 'k2-ssh', 'chronyd', 'k2-boot-splash-finish'),
+        'default': ('k2-storage', 'k2-startup-checker', 'networking', 'k2-ssh', 'chronyd', 'k2-boot-splash-finish'),
         'shutdown': ('killprocs', 'mount-ro'),
     }
     for source in sorted((ROOT / 'services/openrc').iterdir()):
@@ -354,9 +371,18 @@ def install_helpers(target, compiler):
     data = helper.read_bytes()
     if len(data) < 52 or data[:6] != b'\x7fELF\x01\x01' or struct.unpack_from('<H', data, 18)[0] != 40:
         raise ValueError('Storage checker must be an ARM32 executable')
-    for name in ('ssh-prepare', 'storage-prepare', 'provision-settings'):
+    for name in ('ssh-prepare', 'storage-prepare', 'provision-settings', 'boot-confirm', 'boot-selection',
+                 'firmware-update'):
         shutil.copyfile(ROOT / 'services/platform' / name, destination / name)
         (destination / name).chmod(0o755)
+    for name in ('trial_confirmation.py', 'moonraker_local.py'):
+        shutil.copyfile(ROOT / 'services/platform' / name, destination / name)
+        (destination / name).chmod(0o644)
+    for source in UPDATE_BOOT_SOURCES:
+        shutil.copyfile(source, destination / source.name)
+        (destination / source.name).chmod(0o644)
+    (target / 'etc/k2-unlocked/fw_env.config').write_text(
+        '/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n')
     return {'target': machine, 'version': version, 'driver_sha256': digest(Path(executable).resolve())}
 
 
@@ -375,10 +401,11 @@ def validate_target(target, expected):
     if installed_packages(target) != expected:
         raise ValueError('Installed package inventory differs from pinned inputs')
     required = ('sbin/apk', 'sbin/openrc', 'sbin/openrc-run', 'usr/sbin/dropbear', 'usr/bin/python3',
+                'usr/bin/fw_printenv', 'usr/bin/fw_setenv',
                 'usr/sbin/chronyd', 'sbin/ifup', 'sbin/wpa_supplicant',
                 'sbin/modprobe', 'bin/findmnt', 'usr/bin/nano', 'usr/bin/curl', 'usr/bin/zip',
                 'usr/bin/unzip', 'usr/bin/less', 'usr/bin/wget', 'usr/sbin/nginx',
-                'usr/bin/ffmpeg', 'usr/sbin/iwgetid', 'usr/bin/taskset',
+                'usr/bin/ffmpeg', 'usr/sbin/iwgetid', 'usr/bin/taskset', 'usr/bin/openssl',
                 'etc/ssl/certs/ca-certificates.crt')
     for name in required:
         path = target / name
@@ -515,7 +542,9 @@ def build(args):
     # scripts/triggers so accounts, links and certificates match installed packages.
     command = guest_command(proot, qemu, target, cache, [
         '/sbin/apk', '--no-network', '--no-cache', '--repositories-file', '/dev/null',
-        'add', *('/packages/' + path.name for path in packages)])
+        # The staging filesystem may be RAM-backed. Its installed state is
+        # exported below, so it does not rely on apk's reboot-time cache.
+        'add', '--force-non-repository', *('/packages/' + path.name for path in packages)])
     subprocess.run(command, env=env, check=True, timeout=600)
     finish_base_bootstrap(proot, qemu, target, cache, packages, env)
     configure(target, base_world | set(lock['requested']))

@@ -57,9 +57,13 @@ def build(args):
         raise ValueError('Jobs must be positive')
     profile = getattr(args, 'profile', 'standard')
     minimal = profile == 'minimal-ssh'
+    maintenance = getattr(args, 'maintenance_initramfs', None)
+    if maintenance and (profile != 'standard' or args.model != 'k2-plus'
+                        or getattr(args, 'initramfs', None)):
+        raise ValueError('Maintenance initramfs requires the Plus standard kernel')
     developer_slot = getattr(args, 'developer_slot', None) or ('B' if getattr(args, 'developer_slot_b', False) else None)
     boot_spec = ROOT / 'tools/developer-boot/boot_spec.py'
-    if developer_slot and (args.model != 'k2-plus' or profile != 'standard' or getattr(args, 'initramfs', None)):
+    if developer_slot and (args.model != 'k2-plus' or profile != 'standard' or getattr(args, 'initramfs', None) or maintenance):
         raise ValueError('A developer kernel requires a Plus standard kernel without initramfs')
     if minimal and (args.model != 'k2-plus' or getattr(args, 'initramfs', None) is not None):
         raise ValueError('Minimal Linux requires K2 Plus and an external rootfs, without --initramfs')
@@ -150,20 +154,26 @@ def build(args):
         config_path.write_text(text)
     initramfs_hash = None
     private_identity = False
-    if profile == 'diagnostic':
-        initramfs = getattr(args, 'initramfs', None)
+    if profile == 'diagnostic' or maintenance:
+        initramfs = maintenance or getattr(args, 'initramfs', None)
         if initramfs is None:
             raise ValueError('Diagnostic builds require --initramfs from the userspace build')
         data = initramfs.read_bytes()
         if not data.startswith(b'070701'):
             raise ValueError('Expected an uncompressed newc initramfs')
         private_identity = protect_private_initramfs(output, data)
+        if maintenance and private_identity:
+            raise ValueError('Maintenance initramfs must not contain per-printer inputs')
         target = source / 'k2-diagnostic'
         target.mkdir(exist_ok=True)
         (target / 'initramfs.cpio').write_bytes(data)
         initramfs_hash = sha256(target / 'initramfs.cpio')
         with (obj / '.config').open('a') as config:
             config.write('CONFIG_INITRAMFS_SOURCE="k2-diagnostic/initramfs.cpio"\n')
+            if maintenance:
+                config.write('CONFIG_BLK_DEV_INITRD=y\n'
+                             'CONFIG_KERNEL_GZIP=n\nCONFIG_KERNEL_XZ=y\n'
+                             'CONFIG_INITRAMFS_COMPRESSION_GZIP=n\nCONFIG_INITRAMFS_COMPRESSION_XZ=y\n')
     env = os.environ.copy()
     env.update(KBUILD_BUILD_USER='builder', KBUILD_BUILD_HOST='k2-unlocked',
                KBUILD_BUILD_TIMESTAMP='Thu Jan 1 00:00:00 UTC 1970',
@@ -211,6 +221,8 @@ def build(args):
             raise ValueError('Resolved kernel release differs from the Platform build identity')
     subprocess.run(make + [f'-j{args.jobs}', 'zImage', 'scripts_dtc'] +
                    (['modules'] if minimal or profile == 'standard' else []), env=env, check=True)
+    if maintenance and (obj / 'arch/arm/boot/zImage').stat().st_size >= 14 * 1024 * 1024:
+        raise ValueError('Maintenance kernel exceeds the qualified Android boot kernel limit')
     artifacts = output / 'artifacts' / args.model
     if profile == 'diagnostic':
         artifacts = artifacts / 'diagnostic'
@@ -294,6 +306,7 @@ def build(args):
         'compiler': subprocess.check_output([args.cross_compile + 'gcc', '-dumpfullversion'], text=True).strip(),
         'status': 'experimental-offline-only',
         'initramfs_sha256': initramfs_hash,
+        'maintenance_entry': bool(maintenance),
         'contains_printer_identity': private_identity,
         'inputs': {str(path.relative_to(ROOT)): sha256(path) for path in inputs if path.is_file()},
         'files': {path.name: sha256(path) for path in sorted(artifacts.iterdir())
@@ -316,6 +329,8 @@ def main():
     parser.add_argument('--watchdog-first-restart-probe', action='store_true',
                         help='K2 Plus developer or peripheral diagnostic test with the watchdog first')
     parser.add_argument('--initramfs', type=Path, help='Userspace newc archive for diagnostic builds')
+    parser.add_argument('--maintenance-initramfs', type=Path,
+                        help='Embed the Platform maintenance entry in a Plus standard kernel')
     parser.add_argument('--peripheral-drivers', action='store_true',
                         help='Plus diagnostic or minimal batch: guarded RGB display, evdev and UVC; no PWM consumers')
     parser.add_argument('--backlight-pwm-controller', action='store_true',

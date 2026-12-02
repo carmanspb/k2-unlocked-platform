@@ -1387,6 +1387,15 @@
     },
     {
       "arch": "armv7",
+      "file": "openssl-3.5.9-r1.apk",
+      "license": "Apache-2.0",
+      "name": "openssl",
+      "sha256": "b6edc379d0cca2c84b993767d72a3998c4d5c2f2523da68b185404b3fa5d8fe2",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/openssl-3.5.9-r1.apk",
+      "version": "3.5.9-r1"
+    },
+    {
+      "arch": "armv7",
       "file": "opus-1.6.1-r0.apk",
       "license": "BSD-3-Clause",
       "name": "opus",
@@ -1774,6 +1783,15 @@
     },
     {
       "arch": "armv7",
+      "file": "u-boot-tools-2026.04-r1.apk",
+      "license": "GPL-2.0-or-later OFL-1.1 BSD-2-Clause BSD-3-Clause WITH eCos-exception-2.0 IBM-pibs ISC LGPL-2.0-only LGPL-2.1-only X11",
+      "name": "u-boot-tools",
+      "sha256": "4b770538116c7caab115535d4c2419f9c60f7633c664dee738339b19c3e49b2f",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/u-boot-tools-2026.04-r1.apk",
+      "version": "2026.04-r1"
+    },
+    {
+      "arch": "armv7",
       "file": "umount-2.42.3-r1.apk",
       "license": "GPL-3.0-or-later AND GPL-2.0-or-later AND GPL-2.0-only AND GPL-1.0-only AND LGPL-2.1-or-later AND BSD-1-Clause AND BSD-3-Clause AND BSD-4-Clause-UC AND MIT AND Public-Domain",
       "name": "umount",
@@ -2051,7 +2069,9 @@
     "py3-zeroconf",
     "ffmpeg",
     "wireless-tools",
-    "util-linux-misc"
+    "util-linux-misc",
+    "u-boot-tools",
+    "openssl"
   ],
   "schema": 1,
   "version": "3.24.4"

@@ -52,21 +52,7 @@ def block_usage(stock):
     return devices, holders
 
 
-def qualify_layout(observed, expected, normal_slot, current_root, boot_settings,
-                   mounted_devices, held_devices):
-    """Exclude the original pair and all mounted/held targets before backup/stage.
-
-    expected must be the independently reviewed, same-printer factory layout.
-    mounted_devices are the major:minor fields from mountinfo; held_devices
-    identify partitions with kernel block holders. The caller must refresh both
-    immediately before a future write, not treat this result as a lasting lease.
-    """
-    require(observed == expected and bool(observed), 'Factory partition layout changed')
-    pair(normal_slot)  # Validate before deriving the default root.
-    require(boot_settings.get('boot_partition') == 'boot' + normal_slot and
-            boot_settings.get('root_partition') == 'rootfs' + normal_slot and
-            current_root == '/dev/mmcblk0p' + str(PAYLOADS['rootfs' + normal_slot][0]),
-            'Running root and persistent normal pair do not match')
+def validate_partition_map(observed):
     labels, ranges, device_numbers = {}, [], set()
     for name, fields in observed.items():
         require(re.fullmatch(r'mmcblk0p[1-9][0-9]*', name), 'Invalid partition inventory')
@@ -91,6 +77,25 @@ def qualify_layout(observed, expected, normal_slot, current_root, boot_settings,
         require(labels.get(label) == name and observed[name]['dev'] == '179:' + str(minor) and
                 int(observed[name]['size']) * 512 == size,
                 'Unqualified kernel/rootfs geometry or label')
+    return labels
+
+
+def qualify_layout(observed, expected, normal_slot, current_root, boot_settings,
+                   mounted_devices, held_devices):
+    """Exclude the original pair and all mounted/held targets before backup/stage.
+
+    expected must be the independently reviewed, same-printer factory layout.
+    mounted_devices are the major:minor fields from mountinfo; held_devices
+    identify partitions with kernel block holders. The caller must refresh both
+    immediately before a future write, not treat this result as a lasting lease.
+    """
+    require(observed == expected and bool(observed), 'Factory partition layout changed')
+    pair(normal_slot)  # Validate before deriving the default root.
+    require(boot_settings.get('boot_partition') == 'boot' + normal_slot and
+            boot_settings.get('root_partition') == 'rootfs' + normal_slot and
+            current_root == '/dev/mmcblk0p' + str(PAYLOADS['rootfs' + normal_slot][0]),
+            'Running root and persistent normal pair do not match')
+    labels = validate_partition_map(observed)
     require(observed[labels['rootfs' + normal_slot]]['dev'] in mounted_devices,
             'The original rootfs is not mounted; active-root evidence is incomplete')
     for label in pair(normal_slot):
@@ -108,7 +113,7 @@ def block_open(name, normal_slot=None):
     if normal_slot is not None:
         require(name in pair(normal_slot), 'Refusing a write handle for the original/default pair')
     minor, size = PAYLOADS[name]
-    access = os.O_RDONLY if normal_slot is None else os.O_RDWR | os.O_DSYNC
+    access = os.O_RDONLY if normal_slot is None else os.O_RDWR | os.O_DSYNC | os.O_EXCL
     descriptor = os.open('/dev/mmcblk0p' + str(minor), access | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
         info = os.fstat(descriptor)
