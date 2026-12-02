@@ -28,27 +28,37 @@ ETC = Path("/etc/k2-unlocked")
 BASE = Path("/mnt/UDISK/.k2-unlocked")
 FACTORY = Path("/run/k2-unlocked/storage/platform/factory-model")
 SERVICES = ("k2-creality-bridge", "k2-moonraker", "k2-klipper")
-HEATERS = ("extruder", "heater_bed", "heater_generic chamber_heater")
+REQUIRED_HEATERS = {"extruder", "heater_bed", "heater_generic chamber_heater"}
 require = pair_storage.require
 
 
 def printer_idle():
     fields = {"webhooks": ["state"], "print_stats": ["state"], "idle_timeout": ["state"],
               "motion_report": ["live_velocity", "live_extruder_velocity"]}
-    fields.update({heater: ["target"] for heater in HEATERS})
     try:
+        inventory = {"heaters": ["available_heaters"]}
+        heaters = query("printer.objects.query", {"objects": inventory},
+                        timeout=5, limit=128 * 1024)["status"]["heaters"]["available_heaters"]
+        if (not isinstance(heaters, list) or len(heaters) > 32
+                or any(not isinstance(name, str) or not name or len(name) > 128 for name in heaters)
+                or len(heaters) != len(set(heaters)) or not REQUIRED_HEATERS <= set(heaters)
+                or fields.keys() & set(heaters) or "heaters" in heaters):
+            return False
+        fields.update(inventory)
+        fields.update({heater: ["target"] for heater in heaters})
         status = query("printer.objects.query", {"objects": fields}, timeout=5, limit=128 * 1024)["status"]
         return (
-            status["webhooks"]["state"] == "ready"
+            status["heaters"]["available_heaters"] == heaters
+            and status["webhooks"]["state"] == "ready"
             and status["print_stats"]["state"] in ("standby", "complete", "cancelled", "error")
             and status["idle_timeout"]["state"] in ("Idle", "Ready")
             and all(type(status["motion_report"][name]) in (int, float)
                     and abs(status["motion_report"][name]) < 0.001
                     for name in ("live_velocity", "live_extruder_velocity"))
             and all(type(status[name]["target"]) in (int, float) and status[name]["target"] == 0
-                    for name in HEATERS)
+                    for name in heaters)
         )
-    except (KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError):
         return False
 
 
