@@ -87,6 +87,30 @@ class KernelTestSetup(unittest.TestCase):
         (target / rootfs_name).write_bytes(rootfs + b'x')
         with self.assertRaisesRegex(ValueError, 'checksum differs'):
             self.runner.shared_payloads(target, bundled, 'A')
+        qualification = self.directory / 'qualification.json'
+        document = {'schema': 1, 'kernel_sha256': digest,
+                    'rootfs_sha256': trial_record['files'][rootfs_name],
+                    'models': {'k2-plus': {'recovery_verified': True}}}
+        qualification.write_text(json.dumps(document))
+        with self.assertRaisesRegex(ValueError, 'Qualification does not match'):
+            self.builder.build('v-test', 'example/kernel-project', self.directory / 'single-model',
+                               kernel=kernel, trial_rootfs=trial, qualification=qualification,
+                               recovery_url='https://example.invalid/recovery')
+        document['models']['k2-pro'] = {'recovery_verified': True}
+        qualification.write_text(json.dumps(document))
+        qualified = self.directory / 'qualified'
+        self.builder.build('v-test', 'example/kernel-project', qualified, kernel=kernel,
+                           trial_rootfs=trial, qualification=qualification,
+                           recovery_url='https://example.invalid/recovery')
+        installed = self.directory / 'qualified-install'
+        shared_bundle = self.installer.unpack_bundle(qualified / 'kernel-test.zip', installed,
+                                                     'v-test', 'example/kernel-project')
+        self.assertEqual(shared_bundle['trial_kind'], 'shared-kernel-rootfs')
+        with mock.patch.object(self.runner, 'PACKAGE', installed), \
+                mock.patch.object(sys, 'path', [str(installed), *sys.path]):
+            backend = self.runner.workflow(shared_bundle)
+        self.assertEqual(backend.PURPOSE, 'shared-kernel-compatibility-trial')
+        self.assertTrue(callable(backend.report))
         trial_record['kernel_sha256'] = '0' * 64
         trial_manifest.write_text(json.dumps(trial_record))
         with self.assertRaisesRegex(ValueError, 'different shared kernel'):

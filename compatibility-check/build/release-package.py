@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import stat
 import zipfile
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ('kernel-test', 'kernel_test.py', 'WARNING.txt', 'baseline.py')
@@ -31,7 +32,7 @@ def read_shared_kernel(directory):
     return name, data, digest, release
 
 
-def build(release, repository, output, *, kernel=None, trial_rootfs=None):
+def build(release, repository, output, *, kernel=None, trial_rootfs=None, qualification=None, recovery_url=None):
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}', release):
         raise ValueError('Use an explicit release tag without slashes')
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository):
@@ -69,6 +70,28 @@ def build(release, repository, output, *, kernel=None, trial_rootfs=None):
             data = (ROOT / 'runtime' / helper).read_bytes()
             contents[helper] = data
             manifest['files'][helper] = hashlib.sha256(data).hexdigest()
+    if qualification is not None:
+        url = urlparse(recovery_url or '')
+        if trial_rootfs is None or url.scheme != 'https' or not url.netloc:
+            raise ValueError('Qualified shared trials require a rootfs and reviewed HTTPS recovery guide')
+        record = qualification.read_bytes()
+        if len(record) > 16384:
+            raise ValueError('Shared trial qualification exceeds its bound')
+        verified = json.loads(record)
+        models = verified.get('models')
+        if (verified.get('schema') != 1 or not isinstance(models, dict) or
+                set(models) != set(manifest['kernel']['models']) or
+                not all(isinstance(entry, dict) and entry.get('recovery_verified') is True
+                        for entry in models.values()) or
+                verified.get('kernel_sha256') != digest or verified.get('rootfs_sha256') != actual):
+            raise ValueError('Qualification does not match the selected shared trial')
+        for helper in ('shared_workflow.py', 'workflow.py', 'WARNING-PAIRED.txt'):
+            contents[helper] = (ROOT / 'runtime' / helper).read_bytes()
+        contents['boot-selection.py'] = (ROOT.parent / 'platform/services/platform/boot-selection').read_bytes()
+        contents['fw_env.config'] = b'/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n'
+        contents['shared-qualification.json'] = record
+        manifest['files'] = {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
+        manifest.update(trial_kind='shared-kernel-rootfs', workflow_qualified=True, recovery_url=recovery_url)
     contents['release.json'] = (json.dumps(manifest, sort_keys=True, indent=2) + '\n').encode()
     output.mkdir(parents=True)
     archive = output / 'kernel-test.zip'
@@ -91,13 +114,18 @@ def main():
     parser.add_argument('--repository', default='carmanspb/k2-unlocked-platform')
     parser.add_argument('--kernel', type=Path, help='Include the immutable shared kernel artifacts directory')
     parser.add_argument('--trial-rootfs', type=Path, help='Include the matching read-only trial rootfs')
+    parser.add_argument('--qualification', type=Path, help='Reviewed physical trial and recovery qualification')
+    parser.add_argument('--recovery-url', help='Reviewed HTTPS recovery guide')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     try:
-        build(args.release, args.repository, args.output, kernel=args.kernel, trial_rootfs=args.trial_rootfs)
+        build(args.release, args.repository, args.output, kernel=args.kernel, trial_rootfs=args.trial_rootfs,
+              qualification=args.qualification, recovery_url=args.recovery_url)
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, str(error) + '\n')
-    print('Prepared installer, ZIP and checksum. Physical trial workflow qualification is pending.')
+    print('Prepared installer, ZIP and checksum.')
+    if args.qualification is None:
+        print('Physical trial workflow qualification is pending.')
 
 
 if __name__ == '__main__':

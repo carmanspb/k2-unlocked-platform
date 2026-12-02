@@ -121,6 +121,19 @@ def shared_payloads(package, manifest, normal_slot):
 
 
 def workflow(manifest):
+    if manifest.get('trial_kind') == 'shared-kernel-rootfs':
+        required = {'shared_workflow.py', 'shared_transaction.py', 'pair_transaction.py', 'pair_storage.py',
+                    'workflow.py', 'baseline.py', 'boot-selection.py', 'fw_env.config',
+                    'shared-qualification.json', 'WARNING-PAIRED.txt', 'rootfs.squashfs'}
+        if manifest.get('workflow_qualified') is not True or not required <= manifest.get('files', {}).keys():
+            raise ValueError('This release has no qualified shared trial/report workflow. No printer changes were made.')
+        url = urllib.parse.urlparse(manifest.get('recovery_url', ''))
+        if url.scheme != 'https' or not url.netloc:
+            raise ValueError('Shared trials require their reviewed recovery-guide URL')
+        spec = importlib.util.spec_from_file_location('kernel_test_shared_workflow', PACKAGE / 'shared_workflow.py')
+        engine = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(engine)
+        return engine
     if manifest.get('trial_kind') == 'kernel-rootfs':
         return paired_workflow(manifest)
     if manifest.get('workflow_qualified') is not True:
@@ -327,7 +340,7 @@ def main():
             if args.manual_recovery:
                 return engine.report(PACKAGE, PACKAGE / 'state', manual_recovery=True)
             return engine.report(PACKAGE, PACKAGE / 'state')
-    except (OSError, ValueError, EOFError) as error:
+    except (OSError, ValueError, KeyError, EOFError, subprocess.SubprocessError) as error:
         parser.exit(1, 'Kernel test stopped: ' + str(error) + '\n')
 
 

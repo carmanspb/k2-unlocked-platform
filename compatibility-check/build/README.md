@@ -23,3 +23,9 @@ In an installed shared-image bundle, `kernel-test --preflight` checks the
 factory model and stock boot inputs without staging. It recognizes K2 Plus
 (`F008`) and K2 Pro (`F012`). Pro requires the panel argument used by the
 shared kernel selector. Inconsistent or unsupported inputs stop the check.
+
+The locally built bundle supports read-only preflight. Enabling `--start` and
+`--report` for distribution requires reviewed recovery and trial qualification
+for both models, tied to the exact image and SquashFS SHA-256 values. The build
+accepts that record with `--qualification` and its recovery guide with
+`--recovery-url`. A qualified trial uses the default private directory on UDISK.
