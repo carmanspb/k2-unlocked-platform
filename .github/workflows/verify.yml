@@ -1,5 +1,5 @@
 name: Platform verification
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
@@ -13,3 +13,24 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends busybox dropbear-bin python3-pil
       - name: Host regression tests
         run: python3 -m unittest discover -s tests -v
+  shared-kernel:
+    name: Shared ARM kernel and device-tree audit
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build and audit dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf flex bison bc libssl-dev libelf-dev kmod
+          python3 -m venv work/kernel-audit
+          work/kernel-audit/bin/pip install unicorn==2.1.4
+      - name: Build the shared image
+        run: |
+          curl --fail --location --output work/linux-6.18.66.tar.xz https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.66.tar.xz
+          python3 kernel/build/build-kernel.py --shared --source-archive work/linux-6.18.66.tar.xz --output work/kernel --jobs 4
+      - name: Verify the built ARM device-tree selector
+        run: |
+          image=$(find work/kernel/artifacts/shared -maxdepth 1 -name '*.img')
+          work/kernel-audit/bin/python kernel/tests/audit-shared-boot.py --image "$image" --compressed-elf work/kernel/build/arch/arm/boot/compressed/vmlinux

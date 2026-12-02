@@ -67,6 +67,34 @@ class KernelTestSetup(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'does not match the kernel manifest'):
             self.builder.build('v-test', 'example/kernel-project', self.directory / 'bad', kernel=kernel)
 
+    def test_shared_preflight_requires_factory_and_panel_agreement(self):
+        release = '6.18.66-k2unlocked-0.1.0'
+        name = release + '.img'
+        digest = 'f' * 64
+        manifest = {'files': {name: digest},
+                    'kernel': {'filename': name, 'release': release, 'sha256': digest,
+                               'models': ['k2-plus', 'k2-pro']}}
+        panel = 'lcm_id=st7701_9bit_mipi_tjc_480_800'
+        for code, compatible, command, expected in (
+            ('F008', b'allwinner,t113_i', '', 'k2-plus'),
+            ('F012', b'allwinner,t113_i', panel, 'k2-pro'),
+            ('F021', b'allwinner,t113_i', '', None),
+            ('F012', b'creality,k2pro', '', None),
+            ('F008', b'allwinner,t113_i', panel, None),
+            ('F012', b'creality,k2plus', panel, None),
+            ('F012', b'allwinner,t113_i', panel + ' lcm_id=other', None),
+        ):
+            with self.subTest(code=code, compatible=compatible, command=command):
+                stock = mock.Mock()
+                stock.command.return_value = 'model = ' + code
+                stock.read.side_effect = [compatible + b'\0', 'root=/dev/mmcblk0p6 ' + command]
+                if expected:
+                    self.assertEqual(self.runner.shared_preflight(manifest, stock), expected)
+                else:
+                    with self.assertRaises(ValueError):
+                        self.runner.shared_preflight(manifest, stock)
+                stock.command.assert_called_once_with(['/usr/bin/keybox', '-r', 'model'])
+
     def test_latest_selects_published_test_bundle_including_prereleases(self):
         assets = [{'name': name, 'state': 'uploaded'} for name in
                   ('kernel-test-install.py', 'kernel-test.zip', 'kernel-test.zip.sha256')]

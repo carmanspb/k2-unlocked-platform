@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import subprocess
 import urllib.parse
 
 PACKAGE = Path(__file__).resolve().parent
@@ -41,6 +42,40 @@ def package_manifest():
         if digest.hexdigest() != expected:
             raise ValueError('Package file was modified: ' + name)
     return manifest
+
+
+def shared_preflight(manifest, stock):
+    """Check factory identity against the ARM selector's inputs before staging."""
+    kernel = manifest.get('kernel')
+    if not isinstance(kernel, dict):
+        raise ValueError('This package has no shared kernel')
+    release = kernel.get('release')
+    if (not isinstance(release, str) or
+            not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-k2unlocked-[0-9]+\.[0-9]+\.[0-9]+', release) or
+            kernel.get('filename') != release + '.img' or
+            kernel.get('models') != ['k2-plus', 'k2-pro'] or
+            manifest['files'].get(release + '.img') != kernel.get('sha256') or
+            release + '.img' not in manifest['files']):
+        raise ValueError('Invalid shared kernel identity')
+
+    factory = stock.command(['/usr/bin/keybox', '-r', 'model'])
+    records = re.findall(r'(?m)^model = ([A-Za-z0-9_-]{1,64})$', factory)
+    model = {'F008': 'k2-plus', 'F012': 'k2-pro'}.get(records[0]) if len(records) == 1 else None
+    if model is None:
+        raise ValueError('Factory identity is missing, ambiguous, or outside K2 Plus and K2 Pro')
+
+    compatible = stock.read('/proc/device-tree/compatible', binary=True).split(b'\0')
+    plus = b'creality,k2plus' in compatible
+    pro = b'creality,k2pro' in compatible
+    panel = [arg for arg in stock.read('/proc/cmdline').split() if arg.startswith('lcm_id=')]
+    if len(panel) > 1:
+        raise ValueError('Stock boot arguments identify multiple panels')
+    # The shared image may supply the bootloader control tree. Verify the
+    # panel argument independently of the currently running stock tree.
+    selector = 'k2-pro' if panel == ['lcm_id=st7701_9bit_mipi_tjc_480_800'] else 'k2-plus'
+    if (plus and model != 'k2-plus') or (pro and model != 'k2-pro') or selector != model:
+        raise ValueError('Factory model disagrees with the stock device tree or kernel boot selector')
+    return model
 
 
 def workflow(manifest):
@@ -155,10 +190,15 @@ def start(manifest, engine):
     return engine.start(PACKAGE, state, receipt)
 
 
-def stock_baseline(verify=False):
+def load_baseline():
     spec = importlib.util.spec_from_file_location('kernel_test_baseline', PACKAGE / 'baseline.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return module
+
+
+def stock_baseline(verify=False):
+    module = load_baseline()
     directory = PACKAGE / 'baseline'
     if directory.is_symlink():
         raise ValueError('Unsafe baseline directory')
@@ -188,6 +228,7 @@ def main():
     action.add_argument('--baseline', action='store_true', help='Capture read-only stock inventory; no trial')
     action.add_argument('--verify-baseline', action='store_true', help='Compare a second stock inventory; no trial')
     action.add_argument('--info', action='store_true', help='Show release and workflow availability')
+    action.add_argument('--preflight', action='store_true', help='Check shared kernel model and boot selector without staging')
     action.add_argument('--start', action='store_true', help='Capture stock baseline, preflight and request a trial')
     action.add_argument('--qualify-pair-recovery', action='store_true', help='Stage/restore inactive data on stock; never boot a candidate')
     action.add_argument('--report', action='store_true', help='Complete recovery, report and cleanup after reconnecting')
@@ -208,6 +249,17 @@ def main():
             if 'baseline.py' not in manifest['files']:
                 raise ValueError('Stock baseline module is missing from the verified package')
             return stock_baseline(args.verify_baseline)
+        if args.preflight or (args.start and 'kernel' in manifest):
+            if 'baseline.py' not in manifest['files']:
+                raise ValueError('Stock baseline module is missing from the verified package')
+            try:
+                baseline = load_baseline()
+                model = shared_preflight(manifest, baseline.Stock())
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                raise ValueError(f'Shared kernel preflight failed: {error}') from error
+            print(f'Shared kernel model preflight passed for {model}.')
+            if args.preflight:
+                return 0
         control = manifest.get('trial_kind') == 'stock-pair-control'
         if args.qualify_pair_recovery and not control:
             raise ValueError('Use a qualified stock-only control package')

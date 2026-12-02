@@ -20,7 +20,7 @@ location in this repository does not imply that it runs on the printer.
 | `platform/rootfs/profiles/system/` | Alpine ARMv7 package lock and native storage checker. |
 | `platform/rootfs/hooks/` | Build-host cleanup and package configuration hooks. These are not printer commands. |
 | `platform/build/` | Alpine base-rootfs and component dependency builders. |
-| `shared/` | Build identity code used by the kernel and Platform builders. |
+| `shared/` | Build identity and boot-image format helpers used across build areas. |
 | `scripts/build/` | Compatibility paths for existing build callers during the layout migration. |
 | `scripts/assemble/` | Platform image preparation and private provisioning inputs. These commands do not install images. |
 | `scripts/validate/` | Platform configuration validation shared by builders and image preparation. |
@@ -30,6 +30,7 @@ location in this repository does not imply that it runs on the printer.
 | `compatibility-check/installer/` | Stock-compatible installer distributed with kernel-test releases. |
 | `compatibility-check/runtime/` | Printer-side verification command, workflow/recovery modules and diagnostic payload sources. |
 | `kernel/tests/`, `compatibility-check/tests/`, `platform/tests/` | Host regression suites next to the code they verify. The repository-wide runner still discovers them through `tests/`, alongside shared native fixtures. |
+| `kernel/artifacts/`, `compatibility-check/artifacts/`, `platform/artifacts/` | Local copies of reusable versioned outputs. Git ignores these directories. |
 | `docs/` | Developer guides, architecture references and recovery procedures. |
 | `work/` | Ignored local build outputs and scratch files. Keep credentials and private printer data outside the checkout. |
 

@@ -9,11 +9,16 @@ Run these commands on the development computer, from the repository root.
 | `audit-*.py`, `check-emac-binding.py` | Inspect boot paths, compiled hardware code and bindings offline. Unicorn-based audits require the Python `unicorn` package. |
 | `smoke-*.py` | Exercise image, log, startup and return paths in local emulation. QEMU checks need the documented emulator and cross-toolchain inputs. |
 | `wireless-diagnostic.py`, `operator-diagnostic.py`, `operator-host.py` | Prepare private wireless inputs or support explicitly selected developer diagnostics. |
-| `release-package.py` | Build the stock-compatible installer and flat user bundle. |
+| `release-package.py` | Build the stock-compatible installer and bundle. Pass `--kernel` the shared build artifacts directory to include the exact versioned kernel image. |
 | `check-stock-python.py` | Verify printer-side Python compatibility using an extracted official interpreter under emulation. |
 
-Platform builders and shared image preparation live under
-[`scripts/`](../../scripts/). Printer-side code and payload sources live in
+Kernel and Alpine builders live in [`kernel/build/`](../../kernel/build/) and
+[`platform/build/`](../../platform/build/). Printer-side code and payload sources live in
 [`runtime/`](../runtime/). See the [workflow](../README.md) and
 [development guides](../../docs/README.md) for required inputs and hardware
 qualification boundaries.
+
+In an installed shared-image bundle, `kernel-test --preflight` checks the
+factory model and stock boot inputs without staging. It recognizes K2 Plus
+(`F008`) and K2 Pro (`F012`). Pro requires the panel argument used by the
+shared kernel selector. Inconsistent or unsupported inputs stop the check.
