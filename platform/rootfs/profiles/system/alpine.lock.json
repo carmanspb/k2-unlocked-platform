@@ -613,12 +613,12 @@
     },
     {
       "arch": "armv7",
-      "file": "libcrypto3-3.5.9-r1.apk",
+      "file": "libcrypto3-3.5.10-r0.apk",
       "license": "Apache-2.0",
       "name": "libcrypto3",
-      "sha256": "0a5d3a724fdc869c672256d0adb6e083c3bdfde674e5f0fb47578d5f4105a1ca",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libcrypto3-3.5.9-r1.apk",
-      "version": "3.5.9-r1"
+      "sha256": "b54b63fd36a5f550240d5cf895477f0f8cc53546f6d17741c6d6506aa4efde03",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libcrypto3-3.5.10-r0.apk",
+      "version": "3.5.10-r0"
     },
     {
       "arch": "armv7",
@@ -1018,12 +1018,12 @@
     },
     {
       "arch": "armv7",
-      "file": "libssl3-3.5.9-r1.apk",
+      "file": "libssl3-3.5.10-r0.apk",
       "license": "Apache-2.0",
       "name": "libssl3",
-      "sha256": "183119c1b5ae6c75e8a73db6742cb154bf718f637c6ba32195df9f990e8b8d14",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libssl3-3.5.9-r1.apk",
-      "version": "3.5.9-r1"
+      "sha256": "b46bddfc24bf7def3cdbbf8b922a9597ddb1a839242d1df1304437dbff0473ac",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libssl3-3.5.10-r0.apk",
+      "version": "3.5.10-r0"
     },
     {
       "arch": "armv7",
@@ -1387,12 +1387,12 @@
     },
     {
       "arch": "armv7",
-      "file": "openssl-3.5.9-r1.apk",
+      "file": "openssl-3.5.10-r0.apk",
       "license": "Apache-2.0",
       "name": "openssl",
-      "sha256": "b6edc379d0cca2c84b993767d72a3998c4d5c2f2523da68b185404b3fa5d8fe2",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/openssl-3.5.9-r1.apk",
-      "version": "3.5.9-r1"
+      "sha256": "396737a87373854d344d81467657722a734840fdd944835f36ab7e0418d6cebb",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/openssl-3.5.10-r0.apk",
+      "version": "3.5.10-r0"
     },
     {
       "arch": "armv7",
