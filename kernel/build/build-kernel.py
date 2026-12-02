@@ -325,7 +325,7 @@ def build(args):
     if record:
         if build_identity.identity(ROOT, mode) != record:
             raise ValueError('Platform build identity changed during compilation')
-        inputs.extend((ROOT / 'VERSION', Path(__file__).with_name('build_identity.py')))
+        inputs.extend((ROOT / 'platform/VERSION', ROOT / 'shared/build_identity.py'))
     if standard_version:
         inputs.append(ROOT / 'kernel/VERSION')
     manifest = {

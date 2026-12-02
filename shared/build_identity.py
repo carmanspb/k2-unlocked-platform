@@ -4,9 +4,9 @@ import subprocess
 
 
 def identity(root, mode):
-    version = (root / 'VERSION').read_text().strip()
+    version = (root / 'platform/VERSION').read_text().strip()
     if not re.fullmatch(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-(?:alpha|beta|rc)\.[1-9][0-9]*)?', version):
-        raise ValueError('VERSION must be a Platform version such as 0.1.0-alpha.1')
+        raise ValueError('platform/VERSION must be a Platform version such as 0.1.0-alpha.1')
 
     def git(*args):
         return subprocess.check_output(['git', '-C', str(root), *args], text=True, timeout=10).strip()

@@ -516,7 +516,7 @@ def build(args):
         record = build_identity.identity(ROOT, mode)
     inputs = source_inputs()
     if record:
-        for path in (ROOT / 'VERSION', Path(__file__).with_name('build_identity.py')):
+        for path in (ROOT / 'platform/VERSION', ROOT / 'shared/build_identity.py'):
             inputs[path.relative_to(ROOT).as_posix()] = digest(path)
     lock = read_lock(args.lock)
     output = args.output.resolve()
