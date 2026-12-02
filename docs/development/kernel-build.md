@@ -6,46 +6,58 @@ for board selection and the boot format.
 
 ## Before you begin
 
-Install Python 3.12 or later, GNU make and patch, the ARM hard-float cross-toolchain,
-binutils, a host C compiler, flex, bison, bc, OpenSSL and libelf development
-headers, and kmod. Obtain the Linux source archive pinned in the
-[kernel builder](../../kernel/build/build-kernel.py). Use a fresh output
-directory or a build cache created by that builder.
+On Ubuntu, install the kernel and audit prerequisites.
+
+```sh
+sudo apt-get update
+sudo apt-get install -y build-essential patch python3 python3-venv \
+  gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf \
+  flex bison bc libssl-dev libelf-dev kmod
+python3 --version
+arm-linux-gnueabihf-gcc -dumpmachine
+python3 -m venv work/kernel-audit
+work/kernel-audit/bin/python -m pip install unicorn==2.1.4
+```
+
+Use Python 3.12 or newer. The ARM compiler should report
+`arm-linux-gnueabihf`. The builder verifies the pinned Linux archive
+before extraction.
 
 ## Build
 
-1. Set the K2 kernel version in `kernel/VERSION`. Keep the Platform userspace
-   version in `platform/VERSION` independently.
+1. Use the checked-in `kernel/VERSION` for a first build. Change it when
+   preparing a new kernel version. Platform userspace has its own
+   `platform/VERSION`.
 2. Build the shared image from the repository root.
 
    ```sh
-   python3 kernel/build/build-kernel.py --shared \
-     --source-archive LINUX_ARCHIVE --output BUILD_DIR --jobs 4
+   python3 kernel/build/build-kernel.py --shared --fetch --output work/kernel --jobs 4
    ```
 
-   Replace `LINUX_ARCHIVE` with the pinned archive and `BUILD_DIR` with your
-   build directory. Add `--reuse` only to reuse a cache created by this
-   builder. To build a signed-firmware candidate, supply its reviewed archive
-   with `--maintenance-initramfs MAINTENANCE_ARCHIVE` before assembling the firmware.
+   The default cache is `work/cache/`. For an offline build, omit
+   `--fetch` and use the cached archive, or pass a verified local path
+   with `--source-archive`. Use `--reuse` only with this builder's
+   existing output directory. For a signed firmware candidate, see
+   [installer handoff](../architecture/firmware-assembly.md#installer-handoff)
+   before building the final kernel.
 
-3. In `BUILD_DIR/artifacts/shared/`, confirm that the versioned boot image,
+3. In `work/kernel/artifacts/shared/`, confirm that the versioned boot image,
    `modules.tar`, `kernel.config`, and `manifest.json` are present.
 
 ## Verify the build
 
-Run the compiled selector audit with the Python Unicorn package and the ARM
-cross-toolchain installed.
+Run the compiled selector audit against the image and ELF from the same build.
 
 ```sh
-python3 kernel/tests/audit-shared-boot.py \
-  --image BOOT_IMAGE --compressed-elf COMPRESSED_ELF
+image=$(find work/kernel/artifacts/shared -maxdepth 1 -name '*.img')
+work/kernel-audit/bin/python kernel/tests/audit-shared-boot.py \
+  --image "$image" \
+  --compressed-elf work/kernel/build/arch/arm/boot/compressed/vmlinux
 ```
 
-Replace `BOOT_IMAGE` with the shared image and `COMPRESSED_ELF` with
-`BUILD_DIR/build/arch/arm/boot/compressed/vmlinux`. Confirm that both model
-routes select the expected tree and retain the boot arguments. Compare the
-image digest with the inputs used by the compatibility bundle and firmware
-assembly.
+The audit exercises both board routes in an emulator. Confirm that they
+select the expected trees and retain boot arguments. Compare the image
+digest with the inputs used by the compatibility bundle and firmware assembly.
 
-Apply [hardware acceptance criteria](kernel-validation.md#acceptance-criteria)
+Apply [hardware acceptance criteria](kernel-validation.md)
 before qualifying the build on a printer.

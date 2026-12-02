@@ -2,6 +2,7 @@
 
 Use these guides to build Platform artifacts or validate a change. Run host
 commands from the repository root unless the guide specifies another location.
+For a first checkout, follow [Start developing Platform](getting-started.md).
 
 ## Architecture references
 
@@ -14,6 +15,7 @@ commands from the repository root unless the guide specifies another location.
 
 - [Build the shared kernel](kernel-build.md)
 - [Build the Alpine base filesystem](alpine-base.md)
+- [Package the K2 kernel compatibility check](compatibility-build.md)
 - [Choose versions and prepare a release](platform-versioning.md)
 
 ## Validate a build

@@ -46,3 +46,13 @@ An early kernel hang can prevent the touchscreen and SSH from coming up.
 See [boot layout](boot-layout.md) for storage and boot arguments,
 [service startup](service-startup.md) for confirmation criteria, and
 [recovery](../recovery/README.md) for recovery references.
+
+## Implementation
+
+The [boot selection helper](../../platform/services/platform/boot-selection)
+owns the one-time request and paired persistent selectors. The
+[update preparer](../../platform/update/update_prepare.py) prepares the
+request and configuration backup. The
+[boot selection tests](../../platform/tests/test_boot_selection.py) and
+[maintenance storage tests](../../platform/tests/test_maintenance_storage.py)
+cover those boundaries on the host.

@@ -11,8 +11,12 @@ from pathlib import Path
 import shutil
 import subprocess
 import tarfile
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'shared'))
+from build_cache import cached
+
 VERSION = '6.18.66'
 ARCHIVE_SHA256 = 'ec20b4abccab56c0656ae93aa869d650b3436edb6a88cf557b66fb44911811a9'
 MODELS = ('k2-plus', 'k2-pro')
@@ -296,7 +300,7 @@ def build(args):
         module_packager.package_modules(obj, artifacts)
     kernel = obj / 'arch/arm/boot/zImage'
     shutil.copyfile(obj / '.config', artifacts / 'kernel.config')
-    inputs = [Path(__file__).resolve(), ROOT / 'kernel/build/apply-kernel-support.py']
+    inputs = [Path(__file__).resolve(), ROOT / 'kernel/build/apply-kernel-support.py', ROOT / 'shared/build_cache.py']
     if shared:
         packer_path = ROOT / 'shared/boot_image.py'
         packer = runpy.run_path(str(packer_path))
@@ -382,13 +386,21 @@ def main():
     target.add_argument('--model', choices=MODELS)
     target.add_argument('--shared', action='store_true', help='Build one boot image for K2 Plus and K2 Pro')
     parser.set_defaults(model='k2-plus')
-    parser.add_argument('--source-archive', type=Path, required=True)
+    parser.add_argument('--source-archive', type=Path, default=ROOT / 'work/cache' / f'linux-{VERSION}.tar.xz')
+    parser.add_argument('--fetch', action='store_true', help='Download the pinned source archive when missing')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--reuse', action='store_true', help='Reuse this script\'s previous source/build cache')
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--cross-compile', default='arm-linux-gnueabihf-')
     args = parser.parse_args()
     try:
+        if args.fetch:
+            args.source_archive.parent.mkdir(parents=True, exist_ok=True)
+            cached({
+                'file': args.source_archive.name,
+                'url': f'https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-{VERSION}.tar.xz',
+                'sha256': ARCHIVE_SHA256,
+            }, args.source_archive.parent, True)
         build(args)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f'Build failed: {error}\n')

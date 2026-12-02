@@ -28,8 +28,7 @@ jobs:
           work/kernel-audit/bin/pip install unicorn==2.1.4
       - name: Build the shared image
         run: |
-          curl --fail --location --output work/linux-6.18.66.tar.xz https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.66.tar.xz
-          python3 kernel/build/build-kernel.py --shared --source-archive work/linux-6.18.66.tar.xz --output work/kernel --jobs 4
+          python3 kernel/build/build-kernel.py --shared --fetch --output work/kernel --jobs 4
       - name: Verify the built ARM device-tree selector
         run: |
           image=$(find work/kernel/artifacts/shared -maxdepth 1 -name '*.img')

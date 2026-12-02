@@ -76,6 +76,20 @@ class AlpineBuild(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'symlink'):
                 build.cached(item, cache, False)
 
+    def test_cache_download_verifies_before_publishing_and_can_retry(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            source = directory / 'source.apk'
+            source.write_bytes(b'locked input')
+            item = dict(file='input.apk', sha256=build.digest(source), url=source.as_uri())
+            with self.assertRaisesRegex(ValueError, 'checksum'):
+                build.cached(dict(item, sha256='0' * 64), directory, True)
+            self.assertEqual(list(directory.iterdir()), [source])
+            cached = build.cached(item, directory, True)
+            self.assertEqual(cached.read_bytes(), source.read_bytes())
+            source.unlink()
+            self.assertEqual(build.cached(item, directory, False), cached)
+
     def test_extract_accepts_target_links_but_refuses_traversal(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)

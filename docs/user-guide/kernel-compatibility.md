@@ -6,6 +6,11 @@ K2 Unlocked kernel boots and completes the checks included in the release.
 This gives you a way to find compatibility problems before installing
 K2 Unlocked firmware.
 
+**Start with stock Creality firmware running on the printer.** Open a root
+SSH session to that stock system. Run both the setup and start commands in
+that session. After the check reboots, reconnect to stock Creality to report
+the result.
+
 ## Before you begin
 
 - Confirm that the release identifies your printer model and stock firmware.
@@ -43,7 +48,7 @@ law. Reporting a problem does not create such an obligation.
 1. Get `kernel-test-install.py` from the
    [Platform releases page](https://github.com/carmanspb/k2-unlocked-platform/releases).
    Make it available in your printer's SSH session.
-2. In that session, run the installer.
+2. In the stock Creality SSH session, run the installer.
 
    ```sh
    python3 kernel-test-install.py
@@ -67,12 +72,18 @@ law. Reporting a problem does not create such an obligation.
 
 ## Start the check
 
-1. In the test directory, run `./kernel-test --start`. If preflight blocks the
-   trial, keep the message and stop.
+1. While stock Creality is running, run `./kernel-test --start` from the test
+   directory. If preflight blocks the trial, keep the message and stop.
 2. Read the warning and note the recovery wait. To authorize the trial, type
    `I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE`.
-3. Let the printer run the checks. If your release includes an interactive
-   touch test, follow the on-screen prompts.
+3. Let the printer run the checks. Startup verifies the kernel, model-specific
+   device tree, and trial filesystem. It records a short kernel log and basic
+   CPU and memory information.
+
+   If the screen shows an interactive touch test, tap each of the five
+   targets as it appears. The test needs your input to verify that touches
+   register at the displayed locations. A bundle without this test proceeds
+   automatically.
 
    The tool backs up the inactive firmware space, writes the test payloads
    there, and requests a one-time boot. Your SSH session closes during the

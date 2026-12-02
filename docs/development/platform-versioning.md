@@ -18,9 +18,12 @@ The module archive belongs to the exact kernel release used by firmware assembly
 1. Select the source revisions and pinned toolchain.
 2. Build the [shared kernel](kernel-build.md) and the [Alpine archive](alpine-base.md).
    The Alpine builder accepts `--build-mode candidate` for a versioned local
-   build. Release mode checks the corresponding tag on a clean checkout.
+   build. Both candidate and release modes require a clean checkout.
+   Release mode also checks that the corresponding tag points at HEAD.
 3. Compare the kernel SHA-256 with the firmware assembly input.
-4. Prepare the release with the boot image, matching modules and kernel
+4. Build and verify the [compatibility bundle](compatibility-build.md) when
+   releasing the K2 kernel compatibility check.
+5. Prepare the release with the boot image, matching modules and kernel
    manifest, and the Alpine archive and manifest. Include checksums and the
    qualification scope for those files.
 

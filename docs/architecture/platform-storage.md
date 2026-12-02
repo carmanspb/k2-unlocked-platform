@@ -44,3 +44,6 @@ directory on UDISK.
 See [service startup](service-startup.md) for when applications can access
 these paths and [Platform services](../development/platform-services.md) for
 account and SSH permissions.
+
+The [provisioning tests](../../platform/tests/test_provision_settings.py)
+cover first boot, repeated boots, and authenticated update handoffs.

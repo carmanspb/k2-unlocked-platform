@@ -9,10 +9,15 @@ from pathlib import Path
 import shutil
 import shlex
 import subprocess
+import sys
 
 from runtime_python import choose_wheel
 
-PROFILE = Path(__file__).resolve().parents[2] / 'platform/rootfs/profiles/system'
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'shared'))
+from build_cache import cached
+
+PROFILE = ROOT / 'platform/rootfs/profiles/system'
 INPUTS = PROFILE / 'python-inputs.lock.json'
 TOOLCHAIN = PROFILE / 'python-build-apks.lock.json'
 CROSS_SOURCES = {'cffi', 'streaming-form-data'}
@@ -65,6 +70,16 @@ def build(args):
     if ((base / 'etc/k2-unlocked/image-profile').read_text().strip() != 'system' or
             (base / 'usr/libexec/k2-unlocked/storage-activate').exists() or (base / 'usr/lib/k2-unlocked/venvs').exists()):
         raise ValueError('Use a fresh generic system build target without provisioned state or venvs')
+    packages = json.loads(TOOLCHAIN.read_text())
+    lock = json.loads(INPUTS.read_text())
+    entries = {item['filename']: item for environment in lock['environments'].values()
+               for item in environment['inputs']}
+    entries[lock['installer']['filename']] = lock['installer']
+    if args.fetch:
+        for cache, items in ((args.apk_cache, packages), (args.python_cache, entries.values())):
+            cache.mkdir(parents=True, exist_ok=True)
+            for item in items:
+                cached({**item, 'file': item.get('file') or item['filename']}, cache, True)
     output = args.output.resolve()
     output.mkdir()
     guest_root = output / 'builder'
@@ -73,13 +88,8 @@ def build(args):
     build_inputs.mkdir()
     wheels = output / 'wheels'
     wheels.mkdir()
-    packages = json.loads(TOOLCHAIN.read_text())
     for item in packages:
         copy_verified(args.apk_cache, item['file'], item['sha256'], build_inputs)
-    lock = json.loads(INPUTS.read_text())
-    entries = {item['filename']: item for environment in lock['environments'].values()
-               for item in environment['inputs']}
-    entries[lock['installer']['filename']] = lock['installer']
     for name, item in sorted(entries.items()):
         destination = wheels if item['type'] == 'bdist_wheel' else build_inputs
         copy_verified(args.python_cache, name, item['sha256'], destination)
@@ -135,6 +145,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ('base-target', 'apk-cache', 'python-cache', 'output', 'proot', 'qemu'):
         parser.add_argument('--' + option, type=Path, required=True)
+    parser.add_argument('--fetch', action='store_true', help='Download missing checksum-pinned wheel inputs')
     parser.add_argument('--cross-cc', type=Path, help='Optional ARM Linux musl compiler for CFFI and streaming-form-data')
     parser.add_argument('--host-python', default='python3', help='Python 3.14 with pip and setuptools for cross builds')
     try:

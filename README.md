@@ -5,7 +5,7 @@ for K2 Unlocked firmware. A shared kernel image contains device trees for K2
 Plus and K2 Pro. The main K2 Unlocked repository assembles the firmware.
 
 If you own a printer, start with the [K2 kernel compatibility check guide](docs/user-guide/kernel-compatibility.md).
-If you build or maintain Platform, start with the [development guides](docs/development/README.md)
+If you build or maintain Platform, start with the [developer quickstart](docs/development/getting-started.md)
 or browse the [documentation index](docs/README.md).
 
 ## Acknowledgments

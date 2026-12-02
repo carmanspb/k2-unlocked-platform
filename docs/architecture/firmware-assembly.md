@@ -32,3 +32,29 @@ See [build identity](build-versioning.md) for version sources, the
 [development guides](../development/README.md) for build commands, and the
 [K2 Unlocked OTA package preparation guide](https://github.com/carmanspb/k2-unlocked/blob/main/docs/development/ota-package-preparation.md)
 for package assembly and release requirements.
+
+## Installer handoff
+
+For signed firmware, prepare a candidate root filesystem in the
+distribution. The Platform
+[maintenance runtime preparer](../../platform/update/prepare-maintenance-runtime.py)
+takes that filesystem as input. The
+[initramfs packer](../../platform/update/pack-maintenance-initramfs.py)
+combines the runtime with the distribution's verifier, trusted public
+key, and reviewed boot argument template. Build the final shared kernel
+with that archive passed to `--maintenance-initramfs`. Pin the final boot
+image in the distribution manifest and stage the final assembly with that
+manifest. The finalizer checks that the boot bytes match the pinned input.
+
+The distribution's `packaging/prepare_ota.py` validates inputs and can
+stage the filesystem with `--assemble`. Signed payload finalization is
+a separate step in `packaging/finalize_update.py` in checkouts that
+contain the finalizer. For a shared kernel, use an assembly revision whose
+finalizer accepts a shared-kernel manifest. The older K2 Plus-only finalizer
+expects a model-specific manifest. Finalization consumes the staged workspace, final boot
+image, matching modules and maintenance artifacts. The finalizer
+checks the kernel build manifest against the embedded maintenance inputs.
+Keep signing keys with the distribution release process.
+
+See the [developer quickstart](../development/getting-started.md) for the
+host-only build and artifact checks.

@@ -14,22 +14,14 @@ Component repositories declare their dependencies. Platform prepares both
 environments from reviewed locks and checks their imports before export.
 Source wheels build in a disposable target tree.
 
-## Prepare a wheelhouse
+## Build and verify the environments
 
-1. Build an APK-only target using [the Alpine builder](alpine-base.md).
-2. From the repository root, prepare a wheelhouse from the cached build
-   packages and Python inputs.
+Follow the [Alpine build guide](alpine-base.md#prepare-the-wheelhouse)
+for cache preparation and the normal emulated build. The wheelhouse
+manifest records the input locks, builder digest, and hashes of the
+selected wheels. The final builder checks this provenance before use.
 
-   ```sh
-   python3 platform/build/build-component-wheels.py \
-     --base-target TARGET_DIR --apk-cache BUILD_APK_CACHE \
-     --python-cache PYTHON_INPUT_CACHE --output BUILD_DIR \
-     --proot PROOT --qemu QEMU_ARM
-   ```
-
-   Replace the uppercase values with local paths. Point `TARGET_DIR` at
-   the APK-only build's `target/`. The builder writes the wheelhouse manifest
-   in `BUILD_DIR/wheels/`.
-
-3. Supply the wheelhouse to `build-alpine.py --wheelhouse` and confirm that
-   its provenance and import checks pass.
+The optional wheel builder flags `--cross-cc` and `--host-python` build
+CFFI and streaming-form-data with an ARM hard-float musl compiler.
+That path needs host Python 3.14 with pip and setuptools 78.1.1.
+The standard emulated build uses the target Python and compiler.

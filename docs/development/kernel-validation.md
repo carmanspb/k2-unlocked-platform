@@ -3,17 +3,29 @@
 Maintainers use this checklist to qualify one exact image and recovery route.
 Obtain authorization for the physical trial before using the printer.
 
+## Host checks
+
+Run the [host tests](../../tests/README.md) and
+[boot-image layout checks](boot-layout-validation.md) first. Record the
+results separately from physical tests.
+
 ## Before a live trial
 
-1. Build the candidate and run the host suite and
-   [boot layout checks](boot-layout-validation.md).
-2. Record the exact kernel, matching modules, and filesystem hashes.
-3. Verify the printer is idle and heater targets are zero. Read the
+1. Confirm the printer model and record the boot image and root filesystem
+   hashes, kernel release, and matching module archive hash.
+2. Verify the printer is idle and heater targets are zero. Read the
    [recovery procedure](../recovery/kernel-test.md) and arrange physical
    access to power.
-4. Confirm that the stock route matches the qualification record. Check the
-   original boot selection, factory partition geometry, inactive target
-   mounts, and one-time request state before staging.
+3. Confirm that the stock route matches the qualification record. On the
+   reference setup, stock Creality occupies slot A and the candidate targets
+   slot B. Verify both roles on the printer before staging. Preserve the
+   stock slot, its default selection, factory partition layout, and printer
+   identity storage.
+4. Verify that the inactive targets are unmounted and that the boot image and
+   root filesystem fit their respective partitions. Verify staged readback
+   against the expected payloads before arming the one-time boot.
+5. Confirm that the image cannot start Klipper or other printer-control
+   applications. Keep actuator interfaces disabled throughout the trial.
 
 ## Model-specific qualification
 
@@ -22,14 +34,52 @@ inputs for each board and verify the route for the exact candidate pair.
 For release qualification, observe the candidate boot, consumption of the temporary
 request, and return to the original firmware for each intended model.
 
-## Acceptance criteria
+## K2 kernel compatibility check
+
+Start the K2 kernel compatibility check from a root SSH session on the
+printer while stock Creality firmware is running. Follow the
+[compatibility procedure](../user-guide/kernel-compatibility.md) and record
+its result, return to stock, and verified restoration. Its
+result covers the checks in that bundle. The Platform base-image checks
+below apply when the candidate includes the Alpine base.
+
+## Developer base-image boot
+
+Use this checklist when validating the kernel with the Platform base image.
+Record which checks passed, failed, or remain inconclusive. Record unavailable
+hardware or evidence alongside the affected check.
 
 | Area | Evidence |
 | --- | --- |
-| Boot | The expected kernel, model-specific tree, and trial filesystem start. |
-| Isolation | The normal selections and protected payloads remain intact. Printer applications and motion controls remain unused. |
+| Boot | Verify the running kernel, model-specific device tree, and root filesystem. Review boot logs for kernel faults and repeated driver errors. |
+| SSH | Verify Dropbear password login, the expected host key from trusted provisioning, the `/root` landing directory, and the shell shortcuts. |
+| Storage | Verify mount sources and options, protection of the original slot, and access boundaries around stock settings and printer identity. |
+| Persistent layout | Verify `.k2-unlocked` directories, ownership, and symlink targets. Resolve the shared G-code and timelapse links without modifying their contents. |
+| Users and permissions | Verify that application accounts deny login, intended groups have the expected file and device permissions, and unrelated accounts cannot read private files. Inspect controller device permissions without opening the devices. |
+| Dependencies | Check the prebuilt Python environments, imports, native-extension and shared-library loading, and required executable versions and paths, including `/usr/bin/taskset`. |
+| Networking | Verify Wi-Fi association, DHCP lease, DNS resolution, routing, and bounded bidirectional transfers over SSH. |
+| Ethernet | Record the controller, driver, and available link state. Test traffic only when a suitable peer is connected. |
+| Service management | Verify OpenRC dependencies and base-service status. Confirm that only intended base services started. |
+| Devices | Check enumeration of USB devices, the Cartographer serial interface, cameras, touchscreen and input devices, and the framebuffer. Leave printer controller ports closed. |
+| System health | Record online CPU cores, frequency driver and governor, current clocks, visible memory and reservations, idle load, and available temperature and regulator readbacks. Check readings against board settings and review kernel logs for clock, regulator, and thermal errors. Software voltage readbacks do not establish physical electrical safety. |
+| Runtime storage | Verify RAM-backed temporary files and logs, check log limits and rotation, and look for unexpected persistent writes. |
+| Ports | Inventory listeners. Confirm that Klipper, Moonraker, camera, and Creality Bridge expose no application listeners. |
+
+See [Platform storage and startup provisioning](../architecture/platform-storage.md)
+for the expected layout and [Platform services](platform-services.md) for
+accounts and SSH.
+
+## Return and restoration
+
+Use the return procedure for the route under test. For the K2 kernel
+compatibility check, reporting restores the backed-up inactive payloads.
+For a separately authorized developer boot, record whether the inactive
+slot was designated to retain the staged base image.
+
+| Area | Evidence |
+| --- | --- |
 | Return | The temporary request is consumed. Stock firmware starts and the expected services return. |
-| Restoration | The report verifies restored inactive payloads and normal boot settings before backup cleanup. |
+| Restoration | Verify the original default boot selection and protected payloads. If the trial backed up inactive payloads for restoration, verify their restoration before deleting the backup. |
 | Report | Logs are bounded. Missing evidence remains inconclusive. A manual power cycle is recorded separately. |
 
 ## Record the result

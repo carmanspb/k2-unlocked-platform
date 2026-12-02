@@ -12,6 +12,20 @@ install K2 Unlocked firmware. It verifies whether the selected kernel starts
 on your printer and completes the release's checks. A pass applies to that
 kernel, printer, and set of checks.
 
+## What the check verifies
+
+| Stage | Evidence |
+| --- | --- |
+| Before reboot | The tool checks model and stock boot inputs, verifies the package, and reads back the staged payloads. |
+| During startup | The bundled runtime checks the running kernel release, selected device tree, and expected read-only root filesystem. It records online CPU cores, visible memory, and a bounded kernel log. |
+| Back on stock firmware | The report checks the return to stock and verifies restoration before backup cleanup. |
+
+The current release bundle builder's startup runtime runs without operator
+input. A release that includes an interactive touchscreen check shows five
+targets in sequence. The operator taps each target as it appears so the check
+can verify that touches register in the displayed areas. Input device
+enumeration alone cannot verify this.
+
 ## How the check reduces risk
 
 1. The installer verifies the downloaded files. Before staging, the tool checks

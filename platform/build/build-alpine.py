@@ -10,9 +10,12 @@ import shutil
 import struct
 import subprocess
 import tarfile
-import urllib.request
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'shared'))
+from build_cache import cached
+
 LOCK = ROOT / 'platform/rootfs/profiles/system/alpine.lock.json'
 PYTHON_LOCK = ROOT / 'platform/rootfs/profiles/system/python-inputs.lock.json'
 RUNTIME_PREFIX = 'usr/lib/k2-unlocked'
@@ -76,7 +79,7 @@ UPDATE_BOOT_SOURCES = (
 
 def source_inputs():
     paths = [Path(__file__).resolve(), Path(__file__).with_name('runtime_python.py'),
-             ROOT / 'platform/VERSION', ROOT / 'shared/build_identity.py', LOCK, PYTHON_LOCK,
+             ROOT / 'platform/VERSION', ROOT / 'shared/build_identity.py', ROOT / 'shared/build_cache.py', LOCK, PYTHON_LOCK,
              PYTHON_LOCK.with_name('python-build-apks.lock.json'),
              ROOT / 'platform/rootfs/profiles/system/native/state-check.c',
              ROOT / 'platform/services/platform/ssh-prepare', ROOT / 'platform/services/platform/storage-prepare',
@@ -128,26 +131,6 @@ def check_python_runtime(info, lock):
             info.get('pointer_bytes') != 4 or info.get('gil_disabled') not in (None, 0) or
             info.get('zip_sqlite_threads_tls_checked') is not True):
         raise ValueError('Python runtime differs from the qualified ARMv7 ABI')
-
-
-def cached(item, cache, fetch):
-    path = cache / item['file']
-    if path.is_symlink():
-        raise ValueError('Cache input must not be a symlink')
-    if not path.exists() and fetch:
-        temporary = path.with_suffix(path.suffix + '.part')
-        try:
-            with urllib.request.urlopen(item['url'], timeout=60) as response, temporary.open('xb') as out:
-                while chunk := response.read(1024 * 1024):
-                    out.write(chunk)
-            if digest(temporary) != item['sha256']:
-                raise ValueError('Downloaded input checksum mismatch')
-            temporary.rename(path)
-        finally:
-            temporary.unlink(missing_ok=True)
-    if not path.is_file() or digest(path) != item['sha256']:
-        raise ValueError('Missing or checksum-mismatched input: ' + item['file'])
-    return path
 
 
 def extract_base(archive, target):

@@ -10,6 +10,12 @@ From the repository root, run the full suite.
 python3 -m unittest discover -s tests -v
 ```
 
+| Suite | What it exercises |
+| --- | --- |
+| [Kernel](../kernel/tests/) | Build inputs and configuration, image and module handling, and board support. The compiled ARM board selector has a [separate audit](../docs/development/kernel-build.md#verify-the-build). |
+| [Compatibility check](../compatibility-check/tests/) | Installer and bundle validation, staging and readback, simulated one-time requests, reporting, and restoration. |
+| [Platform](../platform/tests/) | Base archive and runtime dependency checks, provisioning and OpenRC ordering, network and SSH helpers, update preparation, slot selection, and boot confirmation. |
+
 For a focused run, use the same entry point so tests can share fixtures.
 
 ```sh

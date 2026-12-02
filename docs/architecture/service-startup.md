@@ -37,3 +37,12 @@ process.
 
 See [boot lifecycle](boot-lifecycle.md) for fallback and
 [storage and startup provisioning](platform-storage.md) for deployed paths.
+
+## Implementation
+
+Read the [OpenRC definitions](../../platform/services/openrc/) for actual
+dependencies and the [boot confirmation entry point](../../platform/services/platform/boot-confirm)
+for the startup checks. The
+[OpenRC tests](../../platform/tests/test_openrc.py) and
+[trial confirmation tests](../../platform/tests/test_trial_confirmation.py)
+cover those contracts on the host.
