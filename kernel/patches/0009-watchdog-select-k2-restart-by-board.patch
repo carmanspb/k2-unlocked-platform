@@ -1,0 +1,13 @@
+--- a/drivers/watchdog/sunxi_wdt.c
++++ b/drivers/watchdog/sunxi_wdt.c
+@@ -338,6 +338,10 @@
+ 		set_bit(WDOG_HW_RUNNING, &sunxi_wdt->wdt_dev.status);
+ 	}
+ 
++	if (IS_ENABLED(CONFIG_K2_MODEL_RESTART) &&
++	    of_machine_is_compatible("creality,k2plus"))
++		watchdog_set_restart_priority(&sunxi_wdt->wdt_dev, 255);
++
+ 	watchdog_stop_on_reboot(&sunxi_wdt->wdt_dev);
+ 	err = devm_watchdog_register_device(dev, &sunxi_wdt->wdt_dev);
+ 	if (unlikely(err))

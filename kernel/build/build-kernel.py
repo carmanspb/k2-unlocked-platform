@@ -73,7 +73,8 @@ def build(args):
     watchdog_diagnostic = profile == 'diagnostic' and args.model == 'k2-plus' and peripheral
     if watchdog_probe and not (minimal or developer_slot or watchdog_diagnostic):
         raise ValueError('Watchdog-first probe requires a K2 Plus developer or peripheral diagnostic kernel')
-    watchdog_first = minimal or watchdog_probe or (profile == 'standard' and args.model == 'k2-plus')
+    model_restart = profile == 'standard' and not developer_slot
+    watchdog_first = minimal or watchdog_probe or bool(developer_slot)
     if watchdog_first and stock_wait:
         raise ValueError('Watchdog-first and stock watchdog wait are separate reset experiments')
     if stock_wait and (profile != 'diagnostic' or args.model != 'k2-plus' or not peripheral):
@@ -83,15 +84,26 @@ def build(args):
         raise ValueError('Peripheral diagnostics require a K2 Plus diagnostic or minimal profile')
     if pwm_controller and (profile != 'diagnostic' or args.model != 'k2-plus'):
         raise ValueError('Backlight PWM controller diagnostics require the K2 Plus diagnostic profile')
+    standard_version = None
+    if model_restart and not maintenance:
+        standard_version = (ROOT / 'kernel/VERSION').read_text().strip()
+        if not re.fullmatch(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}', standard_version):
+            raise ValueError('kernel/VERSION must have the form major.minor.patch')
+    expected_release = None
     record = None
     mode = getattr(args, 'build_mode', None)
     if mode:
         import build_identity
-        if (args.model != 'k2-plus' or developer_slot or profile not in ('standard', 'minimal-ssh') or
-                (minimal and not peripheral)):
-            raise ValueError('Versioned builds currently cover K2 Plus standard and the minimal peripheral test profile')
+        if developer_slot or not (profile == 'standard' or
+                                  (minimal and args.model == 'k2-plus' and peripheral)):
+            raise ValueError('Versioned builds cover standard and K2 Plus minimal peripheral profiles')
         record = build_identity.identity(ROOT, mode)
         expected_release = build_identity.kernel_release(VERSION, record, profile)
+    if standard_version:
+        expected_release = f'{VERSION}-k2unlocked-{standard_version}'
+        if len(expected_release) > 64:
+            raise ValueError('Kernel release exceeds Linux’s 64-byte limit')
+    if expected_release:
         localversion = expected_release[len(VERSION):]
     archive, output = args.source_archive.resolve(), args.output.resolve()
     source = prepare(archive, output, args.reuse)
@@ -118,6 +130,9 @@ def build(args):
     if watchdog_first:
         with (obj / '.config').open('a') as config:
             config.write('CONFIG_K2_WATCHDOG_FIRST=y\n')
+    if model_restart:
+        with (obj / '.config').open('a') as config:
+            config.write('CONFIG_K2_MODEL_RESTART=y\n')
     if pwm_controller:
         text = (obj / '.config').read_text()
         symbols = ('PWM', 'K2_PWM', 'K2_PWM_BACKLIGHT_ONLY', 'PWM_SYSFS')
@@ -147,7 +162,7 @@ def build(args):
         text += '\n' + ''.join('CONFIG_' + name + '=y\n' for name in enabled)
         text += ''.join('# CONFIG_' + name + ' is not set\n' for name in disabled)
         (obj / '.config').write_text(text)
-    if record:
+    if expected_release:
         config_path = obj / '.config'
         text = re.sub(r'^CONFIG_LOCALVERSION=.*$', f'CONFIG_LOCALVERSION="{localversion}"',
                       config_path.read_text(), flags=re.M)
@@ -184,6 +199,8 @@ def build(args):
     config = (obj / '.config').read_text()
     if developer_slot and not {f'CONFIG_CMDLINE="{command_line}"', 'CONFIG_CMDLINE_FORCE=y'} <= set(config.splitlines()):
         raise ValueError('The developer kernel must force its external-root arguments')
+    if model_restart and 'CONFIG_K2_MODEL_RESTART=y' not in config.splitlines():
+        raise ValueError('The board-specific restart setting was not applied')
     if watchdog_first and 'CONFIG_K2_WATCHDOG_FIRST=y' not in config.splitlines():
         raise ValueError('The watchdog-first restart setting was not applied')
     for setting in ('CONFIG_K2_BOARD_SUPPORT=y', 'CONFIG_ARM_APPENDED_DTB=y',
@@ -215,12 +232,11 @@ def build(args):
         for symbol in ('ARCH_VIRT', 'SERIAL_AMBA_PL011_CONSOLE', 'VIRTIO_NET'):
             if f'CONFIG_{symbol}=y' not in config.splitlines():
                 raise ValueError(f'Diagnostic VM validation requires CONFIG_{symbol}')
-    if record:
-        actual = subprocess.check_output(make + ['-s', 'kernelrelease'], env=env, text=True).strip()
-        if actual != expected_release:
-            raise ValueError('Resolved kernel release differs from the Platform build identity')
     subprocess.run(make + [f'-j{args.jobs}', 'zImage', 'scripts_dtc'] +
                    (['modules'] if minimal or profile == 'standard' else []), env=env, check=True)
+    release = (obj / 'include/config/kernel.release').read_text().strip()
+    if expected_release and release != expected_release:
+        raise ValueError(f'Resolved kernel release {release!r} differs from {expected_release!r}')
     if maintenance and (obj / 'arch/arm/boot/zImage').stat().st_size >= 14 * 1024 * 1024:
         raise ValueError('Maintenance kernel exceeds the qualified Android boot kernel limit')
     artifacts = output / 'artifacts' / args.model
@@ -277,7 +293,7 @@ def build(args):
             with path.open('rb') as stream:
                 shutil.copyfileobj(stream, image)
     inputs = [Path(__file__).resolve(), ROOT / 'kernel/build/apply-kernel-support.py']
-    for directory in ('configs', 'drivers', 'dts', 'patches'):
+    for directory in ('boot', 'configs', 'drivers', 'dts', 'patches'):
         inputs.extend(sorted((ROOT / 'kernel' / directory).rglob('*')))
     if minimal or profile == 'standard':
         inputs.append(ROOT / 'kernel/build/kernel-modules.py')
@@ -292,19 +308,23 @@ def build(args):
         if build_identity.identity(ROOT, mode) != record:
             raise ValueError('Platform build identity changed during compilation')
         inputs.extend((ROOT / 'VERSION', Path(__file__).with_name('build_identity.py')))
+    if standard_version:
+        inputs.append(ROOT / 'kernel/VERSION')
     manifest = {
         **(record or {}),
+        **({'kernel_version': standard_version} if standard_version else {}),
         'schema': 1, 'model': args.model, 'profile': profile, 'linux': VERSION,
         'diagnostic_peripherals': peripheral,
         **({'developer_slot': developer_slot} if developer_slot else {}),
         'stock_watchdog_wait_probe': stock_wait,
         'watchdog_first_restart_probe': watchdog_first,
-        'restart_policy': 'watchdog-first' if watchdog_first else 'firmware-first',
+        'restart_policy': 'watchdog-first' if watchdog_first or (model_restart and args.model == 'k2-plus')
+                          else 'firmware-first',
+        'restart_policy_from_device_tree': model_restart,
         'diagnostic_panel_profile': 'stock-1.1.8.0-gc9503-rgb' if peripheral else None,
         'diagnostic_pwm_stage': 'controller-only' if pwm_controller else 'disabled',
         'source_archive_sha256': ARCHIVE_SHA256,
-        'module_release': (obj / 'include/config/kernel.release').read_text().strip()
-                          if minimal or profile == 'standard' else None,
+        'module_release': release if minimal or profile == 'standard' else None,
         'compiler': subprocess.check_output([args.cross_compile + 'gcc', '-dumpfullversion'], text=True).strip(),
         'status': 'experimental-offline-only',
         'initramfs_sha256': initramfs_hash,

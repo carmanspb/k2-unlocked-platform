@@ -29,8 +29,9 @@ phandles have labels so the trees compile without unresolved provider warnings.
 Automatic board detection is not implemented.
 
 The standard Plus and Pro profiles share a baseline configuration and board
-support. K2 Plus selects watchdog-first restart. K2 Pro retains firmware-first
-restart. Use each model's matching kernel, modules, and DTB.
+support. The watchdog driver checks the active device tree at runtime. K2 Plus
+uses watchdog-first restart and K2 Pro keeps firmware-first restart. Use each
+model's matching device tree and the modules for the built kernel release.
 The model-specific tree selects hardware such as the RGB Plus panel or DSI Pro
 panel. Keep the model and hashes in each artifact manifest.
 

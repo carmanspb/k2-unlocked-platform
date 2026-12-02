@@ -70,6 +70,50 @@ def apply_wifi_country_hint_patch(source):
     subprocess.run(command, check=True, capture_output=True)
 
 
+def stage_boot_device_tree_selection(source):
+    compressed = source / 'arch/arm/boot/compressed'
+    edits = {
+        'head.S': (
+            '\t\tadd\tr5, r5, r5, lsr #1',
+            '#ifdef CONFIG_K2_BOARD_SUPPORT\n'
+            '\t\tadd\tr5, r5, r5\n'
+            '#else\n'
+            '\t\tadd\tr5, r5, r5, lsr #1\n'
+            '#endif',
+        ),
+        'atags_to_fdt.c': (
+            'int atags_to_fdt(void *atag_list, void *fdt, int total_space)',
+            '#ifdef CONFIG_K2_BOARD_SUPPORT\n'
+            '#include "k2-device-tree.h"\n'
+            '#endif\n\n'
+            'int atags_to_fdt(void *atag_list, void *fdt, int total_space)',
+        ),
+    }
+    for name, (anchor, replacement) in edits.items():
+        target = compressed / name
+        text = target.read_text()
+        if replacement not in text:
+            if text.count(anchor) != 1:
+                raise ValueError(f'Unexpected ARM decompressor source: {name}')
+            target.write_text(text.replace(anchor, replacement))
+    target = compressed / 'atags_to_fdt.c'
+    text = target.read_text()
+    anchor = '\tif (*(__be32 *)atag_list == cpu_to_fdt32(FDT_MAGIC))\n\t       return 0;'
+    replacement = (
+        '\tif (*(__be32 *)atag_list == cpu_to_fdt32(FDT_MAGIC)) {\n'
+        '#ifdef CONFIG_K2_BOARD_SUPPORT\n'
+        '\t\tk2_select_device_tree(atag_list, fdt, total_space);\n'
+        '#endif\n'
+        '\t\treturn 0;\n'
+        '\t}'
+    )
+    if replacement not in text:
+        if text.count(anchor) != 1:
+            raise ValueError('Unexpected ARM decompressor FDT handling')
+        target.write_text(text.replace(anchor, replacement))
+    shutil.copyfile(ROOT / 'kernel/boot/k2-device-tree.h', compressed / 'k2-device-tree.h')
+
+
 def apply(source):
     makefile = (source / "Makefile").read_text()
     fields = [re.search(rf"^{key}\s*=\s*(\d+)$", makefile, re.M)
@@ -102,6 +146,7 @@ def apply(source):
         if machine_text.count(machine_anchor) != 1:
             raise ValueError("Unexpected sunxi machine source")
         machine_text = machine_text.replace(machine_anchor, machine_anchor + machine_addition)
+    stage_boot_device_tree_selection(source)
     apply_emac_clock_patch(source)
     apply_rtc_epoch_patch(source)
     apply_peripheral_bias_patch(source)
@@ -118,6 +163,11 @@ def apply(source):
     if subprocess.run(command + ["--dry-run", "--reverse"], capture_output=True).returncode:
         if subprocess.run(command + ["--dry-run"], capture_output=True).returncode:
             raise ValueError("Unexpected watchdog source; restart-priority patch not applied")
+        subprocess.run(command, check=True, capture_output=True)
+    patch = ROOT / "kernel/patches/0009-watchdog-select-k2-restart-by-board.patch"
+    command = ["patch", "--batch", "--force", "--fuzz=0", "-p1", "-d", str(source),
+               "-i", str(patch)]
+    if subprocess.run(command + ["--dry-run", "--reverse"], capture_output=True).returncode:
         subprocess.run(command, check=True, capture_output=True)
     destination.mkdir(exist_ok=True)
     (destination / ".k2-owned").write_text(MARKER + "\n")
