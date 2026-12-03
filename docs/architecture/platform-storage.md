@@ -38,6 +38,12 @@ Moonraker uses its `klipper` group membership to upload files. The setgid bit
 makes newly created files inherit the group. Existing entries retain their
 owners and modes.
 
+Storage preparation also creates `/mnt/UDISK/.k2-unlocked/scratch/`. The
+`nginx/` subtree is private to nginx and holds request bodies and upstream
+temporary files. The `timelapse/` directory is private to Moonraker and holds
+frames while a timelapse is being generated. The Platform configures nginx to
+use these paths and start after storage preparation.
+
 The Platform archive supplies `/root/printer_data`, which points
 to the persistent printer data directory.
 

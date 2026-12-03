@@ -56,3 +56,29 @@ class ApplicationStorage(unittest.TestCase):
         with self.assertRaises(OSError):
             self.prepare()
         self.assertEqual(stat.S_IMODE(elsewhere.stat().st_mode), 0o700)
+
+    def prepare_scratch(self):
+        account = (os.getuid(), os.getgid())
+        with storage['directory'](self.root) as udisk:
+            storage['prepare_scratch'](udisk, account, account, *account)
+
+    def test_scratch_modes_and_existing_frames(self):
+        base = self.root / '.k2-unlocked'
+        base.mkdir()
+        self.prepare_scratch()
+        scratch = base / 'scratch'
+        frame = scratch / 'timelapse/frame.jpg'
+        frame.write_bytes(b'frame')
+        self.prepare_scratch()
+        self.assertEqual(frame.read_bytes(), b'frame')
+        self.assertEqual(stat.S_IMODE(scratch.stat().st_mode), 0o755)
+        for name in ('nginx', 'nginx/client_body', 'nginx/fastcgi', 'nginx/proxy',
+                     'nginx/scgi', 'nginx/uwsgi', 'timelapse'):
+            self.assertEqual(stat.S_IMODE((scratch / name).stat().st_mode), 0o700)
+
+    def test_scratch_rejects_linked_service_directory(self):
+        scratch = self.root / '.k2-unlocked/scratch'
+        scratch.mkdir(parents=True)
+        (scratch / 'nginx').symlink_to(self.root)
+        with self.assertRaises(OSError):
+            self.prepare_scratch()
