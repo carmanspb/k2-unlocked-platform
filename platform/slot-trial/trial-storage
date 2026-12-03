@@ -47,9 +47,7 @@ for part in "$protected_boot" "$protected_root"; do
     [ "$(blockdev --getro "/dev/mmcblk0p$part")" = 1 ]
 done
 [ -d /mnt/UDISK ] && [ ! -L /mnt/UDISK ]
-if ! mountpoint -q /mnt/UDISK; then
-    mount -t ext4 -o nodev,nosuid,noexec /dev/mmcblk0p14 /mnt/UDISK
-fi
+mountpoint -q /mnt/UDISK
 awk -v dev="$(cat /sys/class/block/mmcblk0p14/dev)" '
     $5=="/mnt/UDISK" {
         count++

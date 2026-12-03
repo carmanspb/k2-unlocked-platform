@@ -142,7 +142,7 @@ class AlpineBuild(unittest.TestCase):
                 (target / folder).mkdir(parents=True)
             services = ('devfs', 'dmesg', 'mdev', 'hwdrivers', 'modules', 'sysctl',
                         'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd', 'networking',
-                        'chronyd', 'killprocs', 'mount-ro')
+                        'chronyd', 'killprocs', 'mount-ro', 'localmount')
             for name in services:
                 (target / 'etc/init.d' / name).write_text('packaged service\n')
             (target / 'etc/passwd').write_text('root:x:0:0:root:/root:/bin/sh\nchrony:x:100:101:NTP:/dev/null:/bin/sh\n')
@@ -159,6 +159,8 @@ class AlpineBuild(unittest.TestCase):
             linux_base['configure'](target, None)
             for name in ('k2-minimal-storage', 'k2-minimal-ssh'):
                 self.assertTrue((target / 'etc/runlevels/default' / name).is_symlink())
+            self.assertEqual((target / 'etc/runlevels/boot/localmount').readlink(),
+                             Path('/etc/init.d/localmount'))
             self.assertIn('k2-minimal-storage', (target / 'etc/conf.d/networking').read_text())
             self.assertFalse((target / 'etc/init.d/k2-startup-checker').exists())
             self.assertFalse((target / 'usr/libexec/k2-unlocked/trial-storage').exists())
@@ -235,8 +237,11 @@ class AlpineBuild(unittest.TestCase):
             self.assertFalse((target / 'var/log/apk.log').exists())
             mounts = [line.split() for line in (target / 'etc/fstab').read_text().splitlines() if not line.startswith('#')]
             self.assertEqual([(row[0], row[1], row[2]) for row in mounts],
-                             [('tmpfs', '/tmp', 'tmpfs'), ('tmpfs', '/var/log', 'tmpfs')])
-            self.assertIn('mode=1777', mounts[0][3])
+                             [('PARTLABEL=UDISK', '/mnt/UDISK', 'ext4'),
+                              ('tmpfs', '/tmp', 'tmpfs'), ('tmpfs', '/var/log', 'tmpfs')])
+            self.assertEqual(set(mounts[0][3].split(',')),
+                             {'rw', 'nodev', 'nosuid', 'noexec', 'nofail'})
+            self.assertIn('mode=1777', mounts[1][3])
 
     def test_export_normalizes_host_identity_and_times_and_preserves_links(self):
         with tempfile.TemporaryDirectory() as temporary:

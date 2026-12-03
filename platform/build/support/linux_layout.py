@@ -19,13 +19,14 @@ def configure_linux(target):
         '::wait:/sbin/openrc default\n::shutdown:/sbin/openrc shutdown\n')
     levels = {
         'sysinit': ('devfs', 'dmesg', 'mdev', 'hwdrivers'),
-        'boot': ('modules', 'sysctl', 'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd'),
+        'boot': ('modules', 'sysctl', 'hostname', 'loopback', 'localmount', 'bootmisc', 'syslog', 'klogd'),
         'default': ('networking',),
         'shutdown': ('killprocs', 'mount-ro'),
     }
     enable_services(target, levels)
     (target / 'etc/fstab').write_text(
-        '# Runtime RAM mounts only; distribution activation owns persistent storage.\n'
+        '# Shared UDISK partition, independent of the boot slot.\n'
+        'PARTLABEL=UDISK /mnt/UDISK ext4 rw,nodev,nosuid,noexec,nofail 0 0\n'
         'tmpfs /tmp tmpfs rw,nosuid,nodev,mode=1777,size=32m 0 0\n'
         'tmpfs /var/log tmpfs rw,nosuid,nodev,noexec,mode=0755,size=8m 0 0\n')
     (target / 'etc/network/interfaces').write_text('auto lo\niface lo inet loopback\n')
