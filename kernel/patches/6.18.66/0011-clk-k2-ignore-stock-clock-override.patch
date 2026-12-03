@@ -1,0 +1,12 @@
+Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com (K2 Unlocked changes)
+Source: https://github.com/carmanspb/k2-unlocked-platform
+Upstream Linux source: https://github.com/gregkh/linux/tree/v6.18.66
+
+--- a/drivers/clk/clk.c
++++ b/drivers/clk/clk.c
+@@ -1515 +1515,4 @@
+-	clk_ignore_unused = true;
++	if (IS_ENABLED(CONFIG_K2_BOARD_SUPPORT))
++		pr_info("clk: K2 kernel ignoring clk_ignore_unused\n");
++	else
++		clk_ignore_unused = true;
