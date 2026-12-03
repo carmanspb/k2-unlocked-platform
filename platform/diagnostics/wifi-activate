@@ -1,0 +1,71 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+# Load the private radio firmware and qualify wlan0 before network startup.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+umask 077
+[ "$#" = 1 ] || exit 64
+profile=$1
+[ -d "$profile" ] && [ ! -L "$profile" ] &&
+    [ "$(stat -c '%u:%a' "$profile")" = 0:700 ] || exit 1
+for file in country expected_mac interfaces wpa_supplicant.conf brcmfmac43456-sdio.bin \
+            brcmfmac43456-sdio.txt radio-country.get radio-country.expected; do
+    path=$profile/$file
+    [ -f "$path" ] && [ ! -L "$path" ] &&
+        [ "$(stat -c '%u:%a:%h' "$path")" = 0:600:1 ] || exit 1
+done
+country=$(cat "$profile/country")
+expected=$(cat "$profile/expected_mac")
+printf '%s\n' "$country" | grep -Eq '^(00|[A-Z]{2})$'
+printf '%s\n' "$expected" | grep -Eq '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'
+grep -qx "country=$country" "$profile/wpa_supplicant.conf"
+
+runtime=/run/k2-unlocked/firmware
+mkdir -p "$runtime/brcm"
+for file in brcmfmac43456-sdio.bin brcmfmac43456-sdio.txt; do
+    cp -- "$profile/$file" "$runtime/brcm/$file"
+done
+printf '%s\n' "$runtime" > /sys/module/firmware_class/parameters/path
+ignore_country_ie=0
+[ "$country" != 00 ] || ignore_country_ie=1
+[ ! -e /sys/module/brcmfmac ] || exit 1
+modprobe brcmfmac feature_disable=0x2000 ignore_country_ie="$ignore_country_ie"
+for attempt in 1 2 3 4 5; do
+    [ ! -r /sys/class/net/wlan0/address ] || break
+    sleep 1
+done
+[ "$(cat /sys/class/net/wlan0/device/modalias)" = sdio:c00v02D0dA9BF ]
+[ "$(basename "$(readlink -f /sys/class/net/wlan0/device/driver)")" = brcmfmac ]
+[ "$(cat /sys/module/brcmfmac/parameters/ignore_country_ie)" = "$(if [ "$country" = 00 ]; then echo Y; else echo N; fi)" ]
+ip link set dev wlan0 down
+iw dev wlan0 link | grep -qx 'Not connected\.'
+iw list | awk '/^Wiphy phy[0-9]+$/ {found=1} /4WAY_HANDSHAKE_STA_PSK/ {bad=1} END {exit !found || bad}'
+if [ "$(cat /sys/class/net/wlan0/address)" != "$expected" ]; then
+    ip link set dev wlan0 address "$expected"
+fi
+[ "$(cat /sys/class/net/wlan0/address)" = "$expected" ]
+iw reg set "$country"
+qualified=
+for attempt in 1 2 3 4 5; do
+    if iw reg get | awk -v wanted="$country" '
+        /^global$/ {section="global"; next}
+        /^phy#[0-9]+/ {section="phy"; managed=($0~/self-managed/); next}
+        /^[[:space:]]*country / {
+            code=$2; sub(/:$/, "", code)
+            if (section=="global") {globals++; if(code!=wanted) bad=1}
+            else if (section=="phy") {if(code!=wanted && (managed || (code!="00" && code!="99"))) bad=1}
+            else bad=1
+        }
+        END {exit (globals!=1 || bad)}'; then
+        qualified=yes
+        break
+    fi
+    sleep 1
+done
+[ "$qualified" = yes ]
+iw dev wlan0 vendor recvbin 0x001018 0x1 "$profile/radio-country.get" >"$runtime/radio-country"
+cmp -s "$profile/radio-country.expected" "$runtime/radio-country"
+rm -- "$runtime/radio-country"

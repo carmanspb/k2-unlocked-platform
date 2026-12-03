@@ -1,0 +1,216 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+"""Prepare an explicitly approved firmware update from a verified local stage."""
+
+import glob
+import json
+import os
+from pathlib import Path
+import pwd
+import runpy
+import stat
+import subprocess
+import sys
+import threading
+
+from maintenance_storage import MaintenanceStorage
+from moonraker_local import query
+from update_boot import JOURNAL, UpdateBoot, boot_template
+from update_download import stage_release
+from update_prepare import prepare, recover_unentered
+from update_release import check_releases
+from update_socket import UpdateState, UpdaterServer
+import pair_storage
+import pair_transaction
+
+HERE = Path(__file__).resolve().parent
+ETC = Path("/etc/k2-unlocked")
+BASE = Path("/mnt/UDISK/.k2-unlocked")
+FACTORY = Path("/run/k2-unlocked/storage/platform/factory-model")
+SERVICES = ("k2-creality-bridge", "k2-moonraker", "k2-klipper")
+REQUIRED_HEATERS = {"extruder", "heater_bed", "heater_generic chamber_heater"}
+require = pair_storage.require
+
+
+def printer_idle():
+    fields = {"webhooks": ["state"], "print_stats": ["state"], "idle_timeout": ["state"],
+              "motion_report": ["live_velocity", "live_extruder_velocity"]}
+    try:
+        inventory = {"heaters": ["available_heaters"]}
+        heaters = query("printer.objects.query", {"objects": inventory},
+                        timeout=5, limit=128 * 1024)["status"]["heaters"]["available_heaters"]
+        if (not isinstance(heaters, list) or len(heaters) > 32
+                or any(not isinstance(name, str) or not name or len(name) > 128 for name in heaters)
+                or len(heaters) != len(set(heaters)) or not REQUIRED_HEATERS <= set(heaters)
+                or fields.keys() & set(heaters) or "heaters" in heaters):
+            return False
+        fields.update(inventory)
+        fields.update({heater: ["target"] for heater in heaters})
+        status = query("printer.objects.query", {"objects": fields}, timeout=5, limit=128 * 1024)["status"]
+        return (
+            status["heaters"]["available_heaters"] == heaters
+            and status["webhooks"]["state"] == "ready"
+            and status["print_stats"]["state"] in ("standby", "complete", "cancelled", "error")
+            and status["idle_timeout"]["state"] in ("Idle", "Ready")
+            and all(type(status["motion_report"][name]) in (int, float)
+                    and abs(status["motion_report"][name]) < 0.001
+                    for name in ("live_velocity", "live_extruder_velocity"))
+            and all(type(status[name]["target"]) in (int, float) and status[name]["target"] == 0
+                    for name in heaters)
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def quiesce(stopped):
+    for service in SERVICES:
+        if Path("/run/openrc/started", service).exists():
+            stopped.append(service)
+            subprocess.run(["/sbin/rc-service", service, "stop"], check=True, timeout=30)
+    require(not any(Path("/run/openrc/started", service).exists() for service in SERVICES),
+            "A printer service is still running")
+
+
+def restore_services(stopped):
+    failed = []
+    for service in reversed(stopped):
+        try:
+            subprocess.run(["/sbin/rc-service", service, "start"], check=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            failed.append(service)
+    require(not failed, "Could not restore services: " + ", ".join(failed))
+
+
+class Inventory:
+    def read(self, path, limit=4096):
+        with Path(path).open("rb") as stream:
+            data = stream.read(limit + 1)
+        require(len(data) <= limit, "Partition attribute exceeds its bound")
+        return data.decode("utf-8").strip()
+
+    def paths(self, pattern):
+        return [Path(name) for name in sorted(glob.glob(pattern))]
+
+
+def installed_state(boot, verifier):
+    subprocess.run([str(HERE / "state-check")], check=True, timeout=10, stdout=subprocess.DEVNULL)
+    mount = BASE.parent.stat()
+    require(mount.st_dev == os.makedev(179, 14), "Update storage is not the verified UDISK")
+    storage = BASE / "system/platform"
+    record = pair_transaction.load(storage, "system.json")
+    identity = json.loads(verifier["bounded"](ETC / "firmware-kernel.json", 8192))
+    provision = runpy.run_path(str(HERE / "provision-settings"))
+    slot = provision["booted_slot"]()
+    backend = boot.backend
+    backend["verify_devices"]()
+    require(backend["selected"](backend["environment"]()) == slot,
+            "Only a confirmed running slot can start an update")
+    version = verifier["bounded"](ETC / "firmware-version", 256).decode("ascii").strip()
+    require(version == record["firmware_version"]
+            and record["kernel_release"] == identity["release"] == os.uname().release,
+            "Installed firmware identity differs from startup provisioning")
+    factory = provision["regular"](FACTORY, private=True).decode("ascii").split()
+    compatible = Path("/proc/device-tree/compatible").read_bytes().split(b"\0", 1)[0]
+    require(len(factory) == 3 and record["model"] == provision["MODELS"].get((*factory, compatible))
+            and factory[1:] == [record["board"], record["structure_revision"]],
+            "Installed firmware does not match the validated factory model")
+    inventory = MaintenanceStorage(Inventory(), {}, slot, None).inventory()
+    pair_storage.validate_partition_map(inventory)
+    return dict(version=version, kernel=identity,
+                target=dict(zip(("model", "board", "structure_revision"), factory, strict=True)),
+                slot=slot, partitions=inventory)
+
+
+def serve():
+    subprocess.run([str(HERE / "state-check")], check=True, timeout=10, stdout=subprocess.DEVNULL)
+    record = pair_transaction.load(BASE / "system/platform", "system.json")
+    state_path = pair_transaction.state_directory(BASE / "update") / "preferences.json"
+    provision = runpy.run_path(str(HERE / "provision-settings"))
+    if os.path.lexists(state_path.parent / JOURNAL) and not os.path.lexists(
+            BASE / "system/platform/update-handoff.json"):
+        try:
+            verifier = runpy.run_path(str(HERE / "update_manifest.py"))
+            boot = UpdateBoot(state_path.parent, boot_template())
+            installed = installed_state(boot, verifier)
+            recover_unentered(state_path.parent, BASE / "system/platform",
+                              (installed["slot"], installed["version"]), boot)
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            print(f"Firmware update recovery remains pending: {error}", file=sys.stderr)
+    automatic = False
+    if provision["exists"](state_path):
+        preference = pair_transaction.load(state_path.parent, state_path.name)
+        require(type(preference.get("automatic")) is bool, "Invalid firmware updater preference")
+        automatic = preference["automatic"]
+    runtime = Path("/run/k2-unlocked/update")
+    provision["directory"](runtime, 0o755)
+    endpoint = runtime / "updater.sock"
+    if provision["exists"](endpoint):
+        previous = endpoint.lstat()
+        require(stat.S_ISSOCK(previous.st_mode) and previous.st_uid == 0, "Unsafe existing updater socket")
+        endpoint.unlink()
+    screen = pwd.getpwnam("touchscreen")
+    def install_selected(release, progress):
+        verifier = runpy.run_path(str(HERE / "update_manifest.py"))
+        progress("downloading", "Downloading firmware", 0)
+        previous = -1
+
+        def download_progress(percent):
+            nonlocal previous
+            if percent > previous:
+                previous = percent
+                progress("downloading", "Downloading firmware", percent)
+
+        digest = stage_release(BASE / "update", release, ETC / "update-trust.pem", verifier, download_progress)
+        progress("preparing", "Preparing your printer for the update", 100)
+        try:
+            install_digest(digest, verifier)
+        except (KeyError, subprocess.SubprocessError) as error:
+            raise ValueError("Unable to prepare maintenance boot") from error
+
+    state = UpdateState(record["model"], record["firmware_version"], automatic,
+                        discover=check_releases,
+                        persist=lambda enabled: provision["publish"](
+                            state_path, (json.dumps({"automatic": enabled}) + "\n").encode()),
+                        publish=lambda metadata: provision["publish"](
+                            runtime / "available.json", (json.dumps(metadata) + "\n").encode(), 0o644),
+                        idle=printer_idle, install=install_selected)
+    state.publish(state.available())
+    previous_umask = os.umask(0o077)
+    try:
+        server = UpdaterServer(endpoint, state, (0, screen.pw_uid))
+    finally:
+        os.umask(previous_umask)
+    with server:
+        os.chown(endpoint, 0, screen.pw_gid)
+        endpoint.chmod(0o660)
+        threading.Thread(target=state.schedule, daemon=True).start()
+        server.serve_forever()
+
+
+def install_digest(digest, verifier):
+    update = BASE / "update"
+    boot = UpdateBoot(update, boot_template())
+    stopped = []
+    prepare(update, BASE / "printer_data/config", digest, ETC / "update-trust.pem",
+            verifier, installed_state(boot, verifier), idle=printer_idle,
+            quiesce=lambda: quiesce(stopped), restore=lambda: restore_services(stopped),
+            arm=lambda state, slot: boot.arm_locked(state, slot, "maintenance"))
+    subprocess.run(["/sbin/reboot"], check=True, timeout=20)
+
+
+def main(args):
+    require(os.geteuid() == 0 and len(args) == 1, "Usage: firmware-update <approved-manifest-sha256>")
+    if args == ["serve"]:
+        serve()
+        return
+    install_digest(args[0], runpy.run_path(str(HERE / "update_manifest.py")))
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        print(f"K2 firmware update stopped: {error}", file=sys.stderr)
+        sys.exit(1)

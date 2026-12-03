@@ -1,0 +1,68 @@
+#!/usr/bin/python3
+"""Play the system startup animation on the local framebuffer."""
+# SPDX-License-Identifier: GPL-2.0-only
+import fcntl
+import mmap
+import os
+from pathlib import Path
+import struct
+import time
+
+from PIL import Image
+
+ASSET = Path('/usr/share/k2-unlocked/boot-splash.gif')
+READY = Path('/run/k2-boot-splash-ready')
+FBIOGET_VSCREENINFO = 0x4600
+
+
+def play(frames, stride, offset, mapping, rotate, pixel_format):
+    deadline = time.monotonic() + 120
+    while not READY.exists() and time.monotonic() < deadline:
+        for index in range(frames.n_frames):
+            if READY.exists() or time.monotonic() >= deadline:
+                return
+            start = time.monotonic()
+            frames.seek(index)
+            image = frames.convert('RGB')
+            if rotate:
+                image = image.transpose(Image.Transpose.ROTATE_270)
+            pixels = image.tobytes('raw', pixel_format)
+            row_bytes = image.width * 4
+            for row in range(image.height):
+                begin = offset + row * stride
+                source = row * row_bytes
+                mapping[begin:begin + row_bytes] = pixels[source:source + row_bytes]
+            duration = max(20, min(1000, frames.info.get('duration', 50))) / 1000
+            time.sleep(max(0, start + duration - time.monotonic()))
+
+
+def main():
+    descriptor = os.open('/dev/fb0', os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW)
+    with os.fdopen(descriptor, 'rb+', buffering=0) as framebuffer, Image.open(ASSET) as frames:
+        info = bytearray(160)  # Linux struct fb_var_screeninfo consists of 40 u32 fields.
+        fcntl.ioctl(framebuffer, FBIOGET_VSCREENINFO, info)
+        values = struct.unpack('=40I', info)
+        width, height, virtual_width, virtual_height, xoffset, yoffset, bpp, grayscale = values[:8]
+        channels = values[8:17]
+        formats = {(16, 8, 0, 8, 8, 0, 0, 8, 0): 'BGRX',
+                   (0, 8, 0, 8, 8, 0, 16, 8, 0): 'RGBX'}
+        pixel_format = formats.get(channels)
+        if (frames.size != (800, 480) or (width, height) not in ((480, 800), (800, 480)) or
+                bpp != 32 or grayscale or values[20] or not pixel_format):
+            return
+        stride = int(Path('/sys/class/graphics/fb0/stride').read_text())
+        if (xoffset + width > virtual_width or yoffset + height > virtual_height or
+                not 4 * (xoffset + width) <= stride <= 16384 or yoffset > 1600):
+            return
+        offset = yoffset * stride + xoffset * 4
+        span = offset + (height - 1) * stride + width * 4
+        with mmap.mmap(framebuffer.fileno(), span, flags=mmap.MAP_SHARED) as mapping:
+            play(frames, stride, offset, mapping, (width, height) == (480, 800), pixel_format)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError):
+        # A headless or unsupported device must still boot normally.
+        pass

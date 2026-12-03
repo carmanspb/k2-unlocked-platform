@@ -1,0 +1,64 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Glue for the distribution storage contract, not a partition installer.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+[ "$#" = 0 ] || exit 64
+[ "$(id -u)" = 0 ] || exit 1
+[ "$(cat /etc/k2-unlocked/image-profile 2>/dev/null)" = system ] || exit 1
+runtime=/run/k2-unlocked
+activate=/usr/libexec/k2-unlocked/storage-activate
+private_file() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%u:%a:%h' "$1")" = 0:600:1 ]
+}
+[ ! -L "$runtime" ] || exit 1
+if [ ! -e "$runtime" ]; then mkdir -m 0755 "$runtime"; fi
+[ -d "$runtime" ] && [ "$(stat -c '%u:%a' "$runtime")" = 0:755 ] || exit 1
+for folder in "$runtime/storage" "$runtime/storage/platform" \
+              "$runtime/storage/private"; do
+    [ ! -L "$folder" ] || exit 1
+    if [ ! -e "$folder" ]; then mkdir -m 0700 "$folder"; fi
+    [ -d "$folder" ] && [ "$(stat -c '%u:%a' "$folder")" = 0:700 ] || exit 1
+done
+[ -f "$activate" ] && [ ! -L "$activate" ] || exit 1
+[ "$(stat -c '%u:%a:%h' "$activate")" = 0:755:1 ] || exit 1
+timeout -k 2 30 "$activate" >/dev/null 2>&1
+/usr/libexec/k2-unlocked/state-check >/dev/null
+hostname "$(cat "$runtime/storage/platform/hostname")"
+
+network="$runtime/storage/platform/network"
+[ ! -L "$network" ] || exit 1
+if [ -e "$network" ]; then
+    [ -d "$network" ] && [ "$(stat -c '%u:%a' "$network")" = 0:700 ] || exit 1
+fi
+
+# Conventional package configuration files stay in their normal formats. Only
+# root-owned configuration from the validated handoff is eligible for import.
+# Never source stock shell scripts or discover other writable directories.
+for name in interfaces wpa_supplicant.conf chrony.conf; do
+    case "$name" in
+        wpa_supplicant.conf) source="$network/$name" ;;
+        *) source="$runtime/storage/platform/network/$name" ;;
+    esac
+    destination="$runtime/$name"
+    [ ! -L "$destination" ] || exit 1
+    if [ -e "$destination" ]; then private_file "$destination" || exit 1; fi
+    if [ -e "$source" ] || [ -L "$source" ]; then
+        private_file "$source" || exit 1
+        [ "$(stat -c '%s' "$source")" -le 65536 ] || exit 1
+        cp -- "$source" "$destination"
+    else
+        case "$name" in
+            interfaces) printf 'auto lo\niface lo inet loopback\n' >"$destination" ;;
+            chrony.conf) cat /etc/chrony/chrony.conf >"$destination" ;;
+            *) rm -f -- "$destination" ;;
+        esac
+    fi
+done
+for folder in "$runtime/web" "$runtime/timelapse" /var/log/k2-unlocked; do
+    [ ! -L "$folder" ] || exit 1
+    if [ ! -e "$folder" ]; then mkdir -m 0755 "$folder"; fi
+    [ -d "$folder" ] && [ "$(stat -c '%u:%a' "$folder")" = 0:755 ] || exit 1
+done
+printf 'platform-storage-prepared\n'

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+# Required by the early eMMC read-only guard.
+CONFIG_BLOCKDEV=y
+
+# Check private SSH provisioning ownership and permissions.
+CONFIG_STAT=y
+CONFIG_FEATURE_STAT_FORMAT=y
+
+# Bound log writers and optional trial probes.
+CONFIG_TIMEOUT=y
+CONFIG_TELNET=y

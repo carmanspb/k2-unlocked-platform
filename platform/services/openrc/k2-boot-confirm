@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+description="Confirm the one-time K2 Unlocked installation boot"
+
+depend() {
+    need k2-storage
+    after k2-startup-checker k2-ssh k2-klipper k2-moonraker k2-camera k2-touchscreen k2-creality-bridge nginx
+}
+
+start() {
+    ebegin "Confirming the trial firmware"
+    /usr/libexec/k2-unlocked/boot-confirm
+    eend $?
+}

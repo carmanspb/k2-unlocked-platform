@@ -1,0 +1,160 @@
+# Build the Platform filesystem
+
+Build the ARMv7 base archive on a Linux development host. The final export
+contains prebuilt dependency environments for Klipper and Moonraker.
+Firmware assembly supplies the application files.
+
+## Before you begin
+
+On Ubuntu, install the host utilities.
+
+```sh
+sudo apt-get update
+sudo apt-get install -y python3 proot qemu-user-static curl xz-utils e2fsprogs
+```
+
+Use Python 3.12 or newer. PRoot needs permission to trace local processes.
+On an x86-64 Linux host, use the Bootlin ARMv7 hard-float musl toolchain
+selected by the [Buildroot profile](../../platform/rootfs/profiles/kernel-test/defconfig).
+An existing toolchain with the same target can supply `ARM_MUSL_CC` instead.
+
+```sh
+toolchain=armv7-eabihf--musl--stable-2024.05-1
+mkdir -p work/cache work/toolchain
+curl -fL "https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/$toolchain.tar.xz" \
+  -o "work/cache/$toolchain.tar.xz"
+printf '%s  %s\n' 5b34157a4c9f53064002f12f57c42836cd551c591a4be6a99b3ee201add506aa \
+  "work/cache/$toolchain.tar.xz" | sha256sum -c - &&
+  tar -xJf "work/cache/$toolchain.tar.xz" -C work/toolchain
+ARM_MUSL_CC="$PWD/work/toolchain/$toolchain/bin/arm-buildroot-linux-musleabihf-gcc"
+```
+
+Run these checks from the repository root before starting the build.
+
+```sh
+python3 --version
+PROOT=$(command -v proot)
+QEMU_ARM=$(command -v qemu-arm-static)
+ARM_MUSL_CC=${ARM_MUSL_CC:-$(command -v arm-linux-musleabihf-gcc)}
+test -x "$PROOT" && test -x "$QEMU_ARM" && test -x "$ARM_MUSL_CC"
+"$ARM_MUSL_CC" -dumpmachine
+```
+
+The compiler target should start with `arm` and end with
+`musleabihf`. Use fresh output directories for each build.
+
+## Build the APK-only target
+
+The builder downloads and verifies the files in
+[`alpine.lock.json`](../../platform/rootfs/profiles/system/alpine.lock.json)
+when you add `--fetch`. Omit that flag when the cache is already populated
+and you want the build to stay offline.
+
+```sh
+python3 platform/build/build-alpine.py \
+  --cache work/cache/alpine --fetch --output work/alpine-bootstrap \
+  --proot "$PROOT" --qemu "$QEMU_ARM"
+```
+
+Use `work/alpine-bootstrap/target/` as the input to the next step. This
+bootstrap build has no component virtual environments.
+
+## Prepare the wheelhouse
+
+The wheel builder's `--fetch` flag fills the build APK and Python
+caches from the URLs and checksums in
+[`python-build-apks.lock.json`](../../platform/rootfs/profiles/system/python-build-apks.lock.json)
+and [`python-inputs.lock.json`](../../platform/rootfs/profiles/system/python-inputs.lock.json).
+Omit it to use a populated cache offline. If an upstream file has moved,
+use a retained copy that matches the lock or review a lock update.
+
+```sh
+python3 platform/build/build-component-wheels.py \
+  --fetch --base-target work/alpine-bootstrap/target \
+  --apk-cache work/cache/wheel-apks --python-cache work/cache/python-inputs \
+  --output work/component-wheels --proot "$PROOT" --qemu "$QEMU_ARM"
+```
+
+The command builds source wheels inside the emulated Alpine target using
+its Python 3.14. See [Python runtime](python-runtime.md) for the optional
+cross-build path.
+
+## Build the filesystem layers
+
+```sh
+python3 platform/build/build-alpine.py \
+  --cache work/cache/alpine --output work/alpine \
+  --proot "$PROOT" --qemu "$QEMU_ARM" \
+  --wheelhouse work/component-wheels/wheels
+```
+
+The Alpine stage checks package versions, Python imports and native libraries,
+the camera codec, nginx, and `taskset` in ARM emulation. Then derive Linux base
+and Platform from the verified archives.
+
+```sh
+python3 platform/build/build-linux-base.py
+python3 platform/build/build-platform.py --cc "$ARM_MUSL_CC"
+```
+
+Each stage writes `rootfs.tar` and `manifest.json` under
+`platform/artifacts/<platform-version>/`. The builders accept
+`--artifacts-root` when you need a separate output location.
+
+| Folder | Contents |
+| --- | --- |
+| `alpine/` | Locked Alpine packages and prebuilt Python environments |
+| `linux-base/` | Alpine plus boot, networking, and password-based SSH |
+| `platform/` | Linux base with K2 startup, storage, and SSH integration for firmware assembly |
+
+## Rebuild after a change
+
+| Change | Start with | Rebuild next |
+| --- | --- | --- |
+| Alpine APK lock or Python dependencies | Alpine. Rebuild the wheelhouse when Python inputs or the wheel build environment change. | Linux base, then Platform |
+| Common boot configuration, base networking, or base SSH | Linux base using the existing Alpine archive | Platform |
+| K2 provisioning, storage integration, or other Platform services | Platform using the existing Linux base archive | Use the new Platform archive in firmware assembly |
+
+Builders require fresh destination directories. Move aside the affected
+output and its downstream outputs before rebuilding. For a separate build,
+use the same `--artifacts-root` at each stage.
+
+## Verify the archives
+
+From the repository root, check the profile, version, and checksum of each
+archive. The command also verifies the checksum link to the parent archive.
+
+```sh
+python3 - <<'PY'
+import sys
+
+sys.path.insert(0, 'platform/build/support')
+from rootfs_layers import artifact_root, read_rootfs, release_version
+
+root = artifact_root()
+parent = None
+for layer, profile in (
+    ('alpine', 'k2-alpine'),
+    ('linux-base', 'k2-linux-base'),
+    ('platform', 'k2-base-system'),
+):
+    _, manifest = read_rootfs(root / layer, profile, release_version())
+    if parent is not None and manifest['parent_rootfs_sha256'] != parent:
+        raise SystemExit(f'{layer} parent checksum differs')
+    parent = manifest['artifacts']['rootfs.tar']['sha256']
+    print(f'{layer}: verified')
+PY
+```
+
+For a custom artifact root, pass its directory as a `Path` to
+`artifact_root()`. Use `tar -tvf` to inspect archive permissions, Python
+environment paths, and OpenRC runlevel links.
+
+- The Alpine build checks the locked package inventory, Python imports and
+  native library loading, nginx, FFmpeg, and `/usr/bin/taskset`.
+- Linux base enables its basic networking and SSH services.
+- Platform enables `k2-storage`, `k2-startup-checker`, and `k2-ssh` in
+  place of the Linux base storage and SSH services.
+
+The Alpine checks run ARM userspace in emulation. A VM boot checks startup
+and runtime behavior with virtual devices.

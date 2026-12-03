@@ -1,0 +1,36 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+# Development comparison only; never opens a watchdog or programs reset registers.
+set -eu
+test_flags=''
+probe_flags=''
+for argument in $(cat /proc/cmdline); do
+    case "$argument" in
+        k2_kernel_test=*) test_flags="$test_flags $argument" ;;
+        k2_restart_probe=*) probe_flags="$probe_flags $argument" ;;
+    esac
+done
+[ "$test_flags" = ' k2_kernel_test=1' ] || exit 1
+[ "$probe_flags" = ' k2_restart_probe=emergency' ] || exit 1
+[ ! -e /operator-checks.enabled ] || exit 1
+[ -r /run/private/kernel-test-final-committed ] || exit 1
+[ "$(cat /run/private/kernel-test-final-committed)" = committed ] || exit 1
+[ -w /proc/sysrq-trigger ] || exit 1
+# A block-backed mount, including a read-only one, is outside this RAM-only probe.
+while read -r device point kind options rest; do
+    case "$kind" in rootfs|ramfs|tmpfs|devtmpfs|proc|sysfs) ;; *) exit 1 ;; esac
+done </proc/mounts
+found=no
+for partition in /sys/class/block/*; do
+    [ -r "$partition/partition" ] || continue
+    [ -r "$partition/ro" ] && [ "$(cat "$partition/ro")" = 1 ] || exit 1
+    found=yes
+done
+[ "$found" = yes ] || exit 1
+[ -r /sys/class/block/mmcblk0p5/ro ] || [ -r /sys/class/block/vda5/ro ] || exit 1
+# procfs invokes emergency_restart: ARM still stops other CPUs and uses its restart chain.
+printf b >/proc/sysrq-trigger
+# A successful reset cannot return here. Let init record failure and try normal reboot.
+exit 1

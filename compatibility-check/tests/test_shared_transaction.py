@@ -1,0 +1,285 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+"""Exercise shared trial orchestration without opening devices or boot files."""
+import importlib.util
+import os
+import struct
+import zlib
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, call, patch
+
+RUNTIME = Path(__file__).resolve().parents[1] / 'runtime'
+with patch.object(sys, 'path', [str(RUNTIME), str(RUNTIME.parents[1] / 'shared'), *sys.path]):
+    import root_slot_evidence as evidence
+    spec = importlib.util.spec_from_file_location('shared_transaction', RUNTIME / 'shared_transaction.py')
+    shared = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(shared)
+
+
+class SharedTransaction(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.state = Path(temporary.name)
+        self.guard = Mock(return_value={'normal_slot': 'A'})
+        self.candidates = {'bootB': {}, 'rootfsB': {}}
+        self.release = '6.18.66-k2unlocked-0.1.0'
+        self.backend = Mock()
+        patcher = patch.object(shared, 'transaction', self.backend)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_invalid_or_unverified_payload_never_arms(self):
+        with self.assertRaisesRegex(ValueError, 'inactive pair'):
+            shared.start(self.state, self.guard, {'bootA': {}, 'rootfsA': {}}, 'k2-plus', self.release, self.backend.arm)
+        self.assertEqual(self.backend.mock_calls, [])
+        self.backend.stage.side_effect = OSError('interrupted write')
+        with self.assertRaisesRegex(OSError, 'interrupted write'):
+            shared.start(self.state, self.guard, self.candidates, 'k2-plus', self.release, self.backend.arm)
+        self.backend.arm.assert_not_called()
+
+    def test_verified_staging_precedes_arming(self):
+        progress = Mock()
+        shared.start(self.state, self.guard, self.candidates, 'k2-plus', self.release, self.backend.arm,
+                     progress=progress)
+        self.assertEqual(self.backend.mock_calls, [
+            call.prepare(self.state, self.guard, initial=self.guard.return_value, progress=progress),
+            call.stage(self.state, self.guard, self.candidates, progress=progress),
+            call.save(self.state, 'shared-trial-request.json', {'slot': 'B', 'mode': 'compatibility-k2-plus', 'kernel_release': self.release}),
+            call.arm('B', 'compatibility-k2-plus'),
+        ])
+        self.guard.assert_called_once_with()
+        messages = [entry.args[0] for entry in progress.call_args_list]
+        self.assertEqual([message[:5] for message in messages if message.startswith('[')], ['[2/4]', '[3/4]', '[4/4]'])
+        self.assertIn('Recording the current slot checksums for backup verification…', messages)
+
+    def test_unresolved_boot_request_prevents_restore(self):
+        path = self.state / 'shared-trial-request.json'
+        path.touch()
+        self.backend.load.return_value = {'slot': 'A', 'mode': 'compatibility-k2-pro', 'kernel_release': self.release}
+        self.backend.guard_context.return_value = {'normal_slot': 'B'}
+        self.backend.reconcile.side_effect = ValueError('RTC request is still active')
+        with self.assertRaisesRegex(ValueError, 'still active'):
+            shared.restore(self.state, self.guard, self.backend.reconcile)
+        self.backend.restore.assert_not_called()
+        self.backend.reconcile.side_effect = None
+        shared.restore(self.state, self.guard, self.backend.reconcile)
+        self.assertEqual(self.backend.mock_calls[-2:], [
+            call.reconcile('A', 'compatibility-k2-pro'), call.restore(self.state, self.guard, progress=None, check_layout=None),
+        ])
+
+    def test_report_requires_verified_stock_and_complete_matching_output(self):
+        request = {'slot': 'B', 'mode': 'compatibility-k2-plus',
+                   'kernel_release': '6.18.66-k2unlocked-0.1.0'}
+        output = (b'K2 compatibility check booted\nmodel=k2-plus\n'
+                  b'kernel=6.18.66-k2unlocked-0.1.0\nroot=/dev/mmcblk0p7\n'
+                  b'Compatibility startup checks completed.\n')
+        with self.assertRaisesRegex(ValueError, 'Stock restoration'):
+            shared.assess(request, output, stock_restored=False)
+        for log, status in ((output, 'passed'), (b'', 'failed'),
+                            (output.replace(b'model=k2-plus', b'model=k2-pro'), 'inconclusive'),
+                            (output.split(b'Compatibility startup')[0], 'inconclusive'),
+                            (output.replace(b'p7', b'p6'), 'failed'),
+                            (output + b'root=/dev/mmcblk0p7\n', 'failed'),
+                            (output + b'[    1.0] Kernel panic\n', 'failed')):
+            with self.subTest(status=status, log=log):
+                self.assertEqual(shared.assess(request, log, stock_restored=True)['status'], status)
+        with self.assertRaisesRegex(ValueError, 'exceeds its bound'):
+            shared.assess(request, bytes(133 * 1024), stock_restored=True)
+
+        journal_state = 'mounted-read-only-journal-recovery-required'
+        for mount, verdict in ((journal_state, 'passed'), ('read-only-mount-failed', 'inconclusive')):
+            result = shared.assess(request, output + f'udisk={mount}\n'.encode(), stock_restored=True)
+            self.assertEqual(result['status'], verdict)
+            self.assertEqual(result['udisk_mount'], mount)
+            self.assertEqual(result['checks']['udisk'], 'passed' if verdict == 'passed' else 'failed')
+
+        earliest = b'checkpoint=ram-workspace\n'
+        early = shared.assess(request, earliest, stock_restored=True)
+        self.assertEqual((early['status'], early['checks']['boot'], early['last_checkpoint']),
+                         ('inconclusive', 'passed', 'ram-workspace'))
+        rejected = shared.assess(request, earliest + b'trial-arguments=invalid\n', stock_restored=True)
+        self.assertEqual((rejected['status'], rejected['reason']), ('failed', 'invalid-trial-arguments'))
+        partial = shared.assess(request, output.split(b'Compatibility startup')[0], stock_restored=True)
+        self.assertEqual(partial['checks']['device_tree'], 'passed')
+        self.assertEqual(partial['checks']['startup'], 'unknown')
+        wrong_slot = shared.assess(request, output.replace(b'p7', b'p6'), stock_restored=True)
+        self.assertEqual(wrong_slot['checks']['test_filesystem'], 'failed')
+        self.assertEqual(wrong_slot['checks']['device_tree'], 'passed')
+
+        found = shared.assess(request, output + b'touchscreen=found\n', stock_restored=True)
+        self.assertEqual(found['checks']['touchscreen_found'], 'passed')
+        for count in (0, 3, 5):
+            tapped = shared.assess(request, output + f'physical-touch-targets-result {count}/5\n'.encode(),
+                                   stock_restored=True)
+            self.assertEqual(tapped['status'], found['status'])
+            self.assertEqual(tapped['touch_targets'], count)
+            self.assertEqual(tapped['checks'].get('touchscreen'), 'passed' if count == 5 else None)
+
+        missing = shared.assess(request, output + b'touchscreen=missing\n', stock_restored=True)
+        self.assertEqual(missing['status'], 'inconclusive')
+        self.assertEqual(missing['reason'], 'touchscreen-not-found')
+        self.assertEqual(missing['checks']['touchscreen_found'], 'failed')
+
+    def test_root_slot_evidence_keeps_only_committed_records(self):
+        image = self.state / 'sparse-root'
+        size = evidence.storage.PAYLOADS['rootfsB'][1]
+        offset = size - evidence.WINDOW
+        with image.open('wb') as device:
+            device.write(b'unchanged-root-image')
+            device.truncate(size)
+
+        def open_fixture(target, normal_slot=None):
+            self.assertEqual(target, 'rootfsB')
+            self.assertIn(normal_slot, (None, 'A'))
+            return os.open(image, os.O_RDONLY if normal_slot is None else os.O_RDWR)
+
+        with patch.object(evidence.storage, 'block_open', side_effect=open_fixture):
+            evidence.reserve(self.state, 'A', {'size': 4096})
+            journal = evidence.transaction.load(self.state, evidence.JOURNAL)
+            nonce = bytes.fromhex(journal['nonce'])
+            with image.open('rb+') as device:
+                self.assertEqual(device.read(20), b'unchanged-root-image')
+                for index, tag in enumerate((nonce, bytes(16), nonce)):
+                    content = (f'checkpoint={index}' + chr(10)).encode()
+                    checksum = zlib.crc32(content) ^ (index == 2)
+                    header = struct.pack('<16s16sII', b'K2ROOTRECv1', tag, len(content), checksum)
+                    device.seek(offset + evidence.PAGE + index * evidence.RECORD)
+                    device.write(header.ljust(evidence.PAGE, bytes(1)) + content)
+            evidence.collect(self.state, 'A')
+            evidence.collect(self.state, 'A')
+        self.assertEqual((self.state / evidence.FILES[0]).read_bytes(), b'checkpoint=0' + bytes([10]))
+        self.assertFalse((self.state / evidence.FILES[1]).exists())
+        self.assertFalse((self.state / evidence.FILES[2]).exists())
+
+    def test_touchscreen_probe_uses_direct_multitouch_capabilities(self):
+        source = (RUNTIME / 'shared-trial/init').read_text()
+        probe = source[source.index('touchscreen_found() ('):source.index('\ntouchscreen=missing')]
+        probe = probe.replace('/sys/class/input', str(self.state))
+        command = ['sh', '-efuc', probe + '\ntouchscreen_found']
+        self.assertEqual(subprocess.run(command).returncode, 1)
+        device = self.state / 'event0/device'
+        (device / 'capabilities').mkdir(parents=True)
+        (device / 'properties').write_text('2\n')
+        (device / 'capabilities/ev').write_text('b\n')
+        (device / 'capabilities/abs').write_text('600000 0\n')
+        self.assertEqual(subprocess.run(command).returncode, 0)
+        (device / 'properties').write_text('1\n')
+        self.assertEqual(subprocess.run(command).returncode, 1)
+
+    def test_persistent_evidence_is_private_bounded_and_link_safe(self):
+        self.backend.state_directory.return_value = self.state
+        log = self.state / 'shared-trial.log'
+        self.assertEqual(shared.read_evidence(self.state), b'')
+        log.write_bytes(b'trial evidence')
+        log.chmod(0o600)
+        self.assertEqual(shared.read_evidence(self.state), b'trial evidence')
+        log.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, 'Unsafe'):
+            shared.read_evidence(self.state)
+        log.chmod(0o600)
+        log.write_bytes(bytes(133 * 1024))
+        with self.assertRaisesRegex(ValueError, 'Unsafe'):
+            shared.read_evidence(self.state)
+        log.rename(self.state / 'other')
+        log.symlink_to('other')
+        with self.assertRaises(OSError):
+            shared.read_evidence(self.state)
+
+    def test_report_waits_for_full_stock_verification_and_can_retry(self):
+        (self.state / 'pair-stage-intent.json').touch()
+        (self.state / 'pair-stage-verified.json').touch()
+        (self.state / 'consent.json').touch()
+        self.backend.state_directory.return_value = self.state
+        self.backend.load.side_effect = [
+            FileNotFoundError, FileNotFoundError, {'slot': 'B', 'mode': 'compatibility-k2-plus', 'kernel_release': self.release},
+        ]
+        verification = Mock(side_effect=[False, True])
+        progress = Mock()
+        with patch.object(shared, 'restore') as recover, patch.object(shared, 'read_evidence', return_value=b''):
+            with self.assertRaisesRegex(ValueError, 'recovery state has been retained'):
+                shared.report(self.state, self.guard, self.backend.reconcile, verification)
+            self.backend.save.assert_not_called()
+            recorded = shared.report(self.state, self.guard, self.backend.reconcile, verification,
+                                     manual_recovery=True, progress=progress)
+            self.assertEqual(recover.call_count, 2)
+        self.assertEqual(progress.call_args_list, [
+            call('Verifying recovery before preparing the report…'),
+            call('Reading the test startup log…'),
+        ])
+        self.assertEqual(recorded['status'], 'failed')
+        self.assertEqual(recorded['reason'], 'missing-trial-evidence')
+        self.assertTrue(recorded['stock_restored'])
+        self.assertTrue(recorded['manual_recovery'])
+        self.assertEqual(recorded['checks']['default_slot'], 'passed')
+        self.assertEqual(recorded['checks']['stock_preflight'], 'passed')
+        self.assertEqual(recorded['checks']['staged'], 'passed')
+        self.assertEqual(recorded['checks']['boot'], 'unknown')
+        self.assertEqual(recorded['checks']['evidence_log'], 'unknown')
+        self.backend.save.assert_called_once_with(self.state, 'shared-trial-result.json', recorded)
+
+    def test_report_with_no_staging_does_not_restore_a_slot(self):
+        self.backend.state_directory.return_value = self.state
+        self.backend.load.side_effect = FileNotFoundError
+        with patch.object(shared, 'restore') as recover:
+            recorded = shared.report(self.state, self.guard, self.backend.reconcile, lambda: True)
+        recover.assert_not_called()
+        self.assertEqual(recorded['reason'], 'trial-not-requested')
+
+    def test_keep_staged_clears_request_without_restoring_and_keeps_its_own_result(self):
+        request = {'slot': 'B', 'mode': 'compatibility-k2-plus', 'kernel_release': self.release}
+        for name in ('pair-stage-verified.json', 'shared-trial-request.json'):
+            (self.state / name).touch()
+        self.backend.state_directory.return_value = self.state
+        self.backend.guard_context.return_value = {'normal_slot': 'A'}
+        self.backend.load.side_effect = [FileNotFoundError, request, request]
+        with patch.object(shared, 'restore') as recover, patch.object(shared, 'read_evidence', return_value=b''):
+            recorded = shared.report(self.state, self.guard, self.backend.reconcile, lambda: True, keep_staged=True)
+        recover.assert_not_called()
+        self.backend.reconcile.assert_called_once_with('B', request['mode'])
+        self.assertFalse(recorded['stock_restored'])
+        self.assertTrue(recorded['test_slot_kept'])
+        self.assertTrue(recorded['temporary_handler_cleared'])
+        self.assertEqual(recorded['checks']['default_slot'], 'passed')
+        self.backend.save.assert_called_once_with(self.state, shared.STAGED_RESULT, recorded)
+
+    def test_report_uses_early_log_when_full_startup_log_is_missing(self):
+        self.backend.state_directory.return_value = self.state
+        self.backend.load.side_effect = [
+            FileNotFoundError, {'slot': 'B', 'mode': 'compatibility-k2-plus', 'kernel_release': self.release},
+        ]
+        checkpoint = self.state / 'shared-checkpoint.log'
+        checkpoint.write_text('checkpoint=ram-workspace\ncheckpoint=trial-arguments\n'
+                              'K2 compatibility check booted\nkernel=' + self.release + '\n')
+        checkpoint.chmod(0o600)
+        result = shared.report(self.state, self.guard, self.backend.reconcile, lambda: True)
+        self.assertEqual(result['status'], 'inconclusive')
+        self.assertEqual(result['last_checkpoint'], 'trial-arguments')
+        self.assertEqual(result['checks']['boot'], 'passed')
+        self.assertEqual(result['checks']['test_filesystem'], 'unknown')
+
+    def test_only_verified_restored_backup_files_are_removed(self):
+        for name in ('pair-stage-intent.json', 'pair-restore-verified.json'):
+            (self.state / name).touch()
+        backup = self.state / 'pair-backup'
+        backup.mkdir(mode=0o700)
+        boot = backup / 'bootB.backup'
+        boot.touch(mode=0o600)
+        unknown = backup / 'other'
+        unknown.touch(mode=0o600)
+        self.backend.state_directory.side_effect = lambda path: path
+        self.backend.load.return_value = {'stock_restored': True}
+        self.backend.guard_context.return_value = {'normal_slot': 'A'}
+        with self.assertRaisesRegex(ValueError, 'Unknown or unsafe'):
+            shared.discard_restored_backups(self.state, self.guard)
+        self.assertTrue(boot.exists())
+        unknown.unlink()
+        shared.discard_restored_backups(self.state, self.guard)
+        shared.discard_restored_backups(self.state, self.guard)
+        self.assertFalse(backup.exists())
+        self.backend.guard_context.assert_called_with(self.state, self.guard, all_payloads=True)

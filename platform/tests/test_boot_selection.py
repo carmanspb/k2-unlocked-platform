@@ -1,0 +1,230 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+"""Validate the paired boot selectors before applying a redundant transaction."""
+
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+ROOT = Path(__file__).resolve().parents[2]
+backend = runpy.run_path(str(ROOT / "platform/services/platform/boot-selection"))
+
+
+class BootSelection(unittest.TestCase):
+    def setUp(self):
+        self.values = {"bootcmd": backend["BOOT_COMMAND"], "boot_normal": backend["NORMAL_ROUTE"],
+                       "boot_partition": "bootA", "root_partition": "rootfsA", "protected": "keep"}
+        self.writes = []
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.runtime = temporary.name
+
+    def test_interrupted_arming_can_restore_only_the_owned_handler(self):
+        template = "setenv bootargs root=${nand_root} ro"
+        self.values.update(boot_fastboot="fastboot", setargs_nand=template)
+        original = self.values.copy()
+        intent = []
+        flag = Mock()
+        flag.read_text.return_value = "0x0"
+        flag.write_text.side_effect = OSError("simulated interruption")
+        options = dict(command=self.command, config="/fixture/config", runtime=self.runtime, flag=flag)
+
+        def journal(record):
+            self.assertEqual(self.values, original)
+            self.assertFalse(self.writes)
+            intent.append(record)
+
+        with self.assertRaisesRegex(OSError, "simulated interruption"):
+            backend["arm_one_shot"]("B", "trial", template, journal, **options)
+        flag.write_text.assert_called_once_with("bootloader\n")
+        self.assertEqual(len(intent), 1)
+        self.assertEqual(set(self.values), set(original))
+        self.assertEqual({key for key in original if original[key] != self.values[key]}, {"boot_fastboot"})
+        self.values["protected"] = "changed externally"
+        with self.assertRaisesRegex(ValueError, "Unrelated boot environment"):
+            backend["restore_one_shot"](intent[0], template, **options)
+        self.assertEqual(len(self.writes), 1)
+        self.values["protected"] = original["protected"]
+        backend["restore_one_shot"](intent[0], template, **options)
+        self.assertEqual(self.values, original)
+        backend["restore_one_shot"](intent[0], template, **options)
+        self.assertEqual(len(self.writes), 2)
+
+    def test_arming_rejects_active_rtc_flag_and_trial_of_default_slot(self):
+        template = "setenv bootargs root=${nand_root} ro"
+        self.values.update(boot_fastboot="fastboot", setargs_nand=template)
+        journal = Mock()
+        flag = Mock()
+        flag.read_text.return_value = "0x5f"
+        options = dict(command=self.command, config="/fixture/config", runtime=self.runtime, flag=flag)
+        for slot, error in (("A", "does not match"), ("B", "already active")):
+            with self.subTest(slot=slot), self.assertRaisesRegex(ValueError, error):
+                backend["arm_one_shot"](slot, "trial", template, journal, **options)
+        self.assertFalse(self.writes)
+        journal.assert_not_called()
+        flag.write_text.assert_not_called()
+
+    def test_maintenance_arming_preserves_default_and_waits_for_rtc_consumption(self):
+        template = "setenv bootargs root=${nand_root} ro"
+        self.values.update(boot_fastboot="fastboot", setargs_nand=template)
+        original = self.values.copy()
+        intent = []
+        flag = Mock()
+        flag.read_text.side_effect = ["0x0", "0x0", "0x5f", "0x5f", "0x0"]
+        options = dict(command=self.command, config="/fixture/config", runtime=self.runtime, flag=flag)
+        backend["arm_one_shot"]("A", "maintenance", template, intent.append, **options)
+        self.assertEqual(backend["selected"](self.values), "A")
+        self.assertIn("k2_maintenance=1", self.values["boot_fastboot"])
+        with self.assertRaisesRegex(ValueError, "still active"):
+            backend["restore_one_shot"](intent[0], template, **options)
+        self.assertEqual(len(self.writes), 1)
+        # Simulate the bootloader consuming the request and restoring the handler.
+        self.values["boot_fastboot"] = "fastboot"
+        backend["restore_one_shot"](intent[0], template, **options)
+        self.assertEqual(self.values, original)
+        self.assertEqual(len(self.writes), 1)
+
+    def test_shared_compatibility_route_can_arm_and_restore_either_inactive_slot(self):
+        for normal, target, model, root in (("A", "B", "k2-plus", "7"), ("B", "A", "k2-pro", "6")):
+            with self.subTest(normal=normal):
+                template = (ROOT / "compatibility-check/runtime/stock-boot-template").read_text().strip()
+                self.values.update(boot_partition="boot" + normal, root_partition="rootfs" + normal,
+                                   boot_fastboot="fastboot", setargs_nand=template)
+                original = self.values.copy()
+                intent = []
+                flag = Mock()
+                flag.read_text.side_effect = ["0x0", "0x0", "0x5f", "0x0"]
+                options = dict(command=self.command, config="/fixture/config", runtime=self.runtime, flag=flag)
+                mode = "compatibility-" + model
+                with self.assertRaisesRegex(ValueError, "inactive slot"):
+                    backend["one_shot_route"](original, normal, mode, template)
+                backend["arm_one_shot"](target, mode, template, intent.append, **options)
+                route = self.values["boot_fastboot"]
+                self.assertIn(f"sunxi_flash read 43000000 boot{target}", route)
+                self.assertIn(f"setenv nand_root /dev/mmcblk0p{root}", route)
+                self.assertIn("setenv rootfstype squashfs; setenv init /sbin/init; setenv rdinit /init; if run setargs_nand", route)
+                self.assertIn(f"${{bootargs}} ro rootwait k2_compatibility=1 k2_compat_model={model}", route)
+                self.assertEqual(backend["selected"](self.values), normal)
+                backend["restore_one_shot"](intent[0], template, **options)
+                self.assertEqual(self.values, original)
+
+    def test_stock_run_trial_preserves_and_restores_the_original_environment(self):
+        template = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text().strip()
+        for model in ('k2-plus', 'k2-pro'):
+            for normal, target, root in (('A', 'B', '7'), ('B', 'A', '6')):
+                with self.subTest(model=model, normal=normal):
+                    self.values.update(boot_fastboot='fastboot', setargs_nand=template,
+                                       boot_partition='boot' + normal, root_partition='rootfs' + normal)
+                    original = self.values.copy()
+                    intents = []
+                    flag = Mock()
+                    flag.read_text.side_effect = ['0x0', '0x0', '0x5f', '0x0', '0x0']
+                    options = dict(command=self.command, config='/fixture/config', runtime=self.runtime, flag=flag)
+                    backend['arm_one_shot'](target, 'compatibility-' + model, template, intents.append,
+                                            stock_run=True, **options)
+                    self.assertEqual(self.values['boot_fastboot'], 'run k2_compat_load k2_compat_boot')
+                    self.assertEqual(self.values['k2_compat_load'], f'sunxi_flash read 43000000 boot{target}')
+                    self.assertIn(f'setenv nand_root /dev/mmcblk0p{root}; setenv rootfstype squashfs; setenv init /sbin/init; '
+                                  'setenv rdinit /init; run setargs_nand;', self.values['k2_compat_boot'])
+                    self.assertIn(f'${{bootargs}} ro rootwait k2_compatibility=1 k2_compat_model={model}',
+                                  self.values['k2_compat_boot'])
+                    self.assertEqual(backend['selected'](self.values), normal)
+                    self.values['k2_compat_load'] = 'unexpected handler'
+                    with self.assertRaisesRegex(ValueError, 'Unrecognized temporary boot route'):
+                        backend['restore_one_shot'](intents[0], template, **options)
+                    self.values['k2_compat_load'] = f'sunxi_flash read 43000000 boot{target}'
+                    backend['restore_one_shot'](intents[0], template, **options)
+                    self.assertEqual(self.values, original)
+
+    def command(self, args):
+        if args[0] == backend["FW_PRINTENV"]:
+            return "\n".join(f"{key}={value}" for key, value in self.values.items())
+        batch = Path(args[-1]).read_text().splitlines()
+        self.writes.append(batch)
+        for line in batch:
+            key, separator, value = line.partition(" ")
+            if separator:
+                self.values[key] = value
+            else:
+                self.values.pop(key, None)
+        return ""
+
+    def promote(self, slot):
+        backend["promote"](slot, self.command, "/fixture/config", self.runtime)
+
+    def test_kernel_and_root_change_in_the_same_batch(self):
+        self.promote("B")
+        self.assertEqual(self.writes, [["boot_partition bootB", "root_partition rootfsB"]])
+        self.assertEqual(self.values["protected"], "keep")
+        self.assertEqual(backend["selected"](self.values), "B")
+        self.promote("B")
+        self.assertEqual(len(self.writes), 1)
+
+    def test_mismatched_route_or_selectors_reject_without_writing(self):
+        for changes in ({"root_partition": "rootfsB"}, {"boot_normal": "unsupported"}):
+            with self.subTest(changes=changes):
+                original = self.values.copy()
+                self.values.update(changes)
+                with self.assertRaises(ValueError):
+                    self.promote("B")
+                self.values = original
+        self.assertFalse(self.writes)
+
+    def test_unrelated_environment_change_fails_readback(self):
+        def command(args):
+            result = self.command(args)
+            if args[0] == backend["FW_SETENV"]:
+                self.values["protected"] = "altered"
+            return result
+
+        with self.assertRaisesRegex(ValueError, "readback differs"):
+            backend["promote"]("B", command, "/fixture/config", self.runtime)
+
+    def test_one_shot_restores_stock_handler_before_transient_slot_arguments(self):
+        template = "setenv bootargs console=ttyS0 root=${nand_root} ro"
+        self.values.update(boot_fastboot="fastboot", setargs_nand=template)
+        route = backend["one_shot_route"](self.values, "B", "maintenance", template)
+        self.assertTrue(route.startswith("if setenv boot_fastboot fastboot; then if saveenv; then "))
+        self.assertIn("sunxi_flash read 43000000 bootB", route)
+        self.assertIn("setenv nand_root /dev/mmcblk0p7", route)
+        self.assertIn("k2_maintenance=1; then bootm", route)
+        self.assertTrue(route.endswith("reset"))
+        trial = backend["one_shot_route"](self.values, "A", "trial", template)
+        self.assertIn("setenv nand_root /dev/mmcblk0p6", trial)
+        self.assertNotIn("k2_maintenance", trial)
+        self.assertIn("k2_update_trial=1; then bootm", trial)
+        for values, qualified in ((dict(self.values, boot_fastboot="custom"), template),
+                                  (self.values, "unqualified")):
+            with self.assertRaises(ValueError):
+                backend["one_shot_route"](values, "B", "trial", qualified)
+
+    def test_failed_environment_restore_or_load_cannot_launch_the_candidate(self):
+        template = "setenv bootargs root=${nand_root} ro"
+        self.values.update(boot_fastboot="fastboot", setargs_nand=template)
+        route = backend["one_shot_route"](self.values, "B", "maintenance", template)
+        fixture = """
+setenv() { printf 'set %s\\n' "$1"; [ "$FAIL_STAGE" != "$1" ]; }
+saveenv() { printf 'save\\n'; [ "$FAIL_STAGE" != save ]; }
+sunxi_flash() { printf 'read\\n'; [ "$FAIL_STAGE" != read ]; }
+run() { printf 'args\\n'; }
+bootm() { printf 'boot\\n'; }
+reset() { printf 'reset\\n'; }
+"""
+        for stage, expected in (
+            ("boot_fastboot", ["set boot_fastboot", "reset"]),
+            ("save", ["set boot_fastboot", "save", "reset"]),
+            ("read", ["set boot_fastboot", "save", "read", "reset"]),
+            ("nand_root", ["set boot_fastboot", "save", "read", "set nand_root", "reset"]),
+            ("bootargs", ["set boot_fastboot", "save", "read", "set nand_root", "args",
+                          "set bootargs", "reset"]),
+            ("", ["set boot_fastboot", "save", "read", "set nand_root", "args",
+                  "set bootargs", "boot", "reset"]),
+        ):
+            with self.subTest(stage=stage):
+                result = subprocess.run(["sh", "-c", f'FAIL_STAGE="$1"\n{fixture}\n{route}', "test", stage],
+                                        check=True, capture_output=True, text=True)
+                self.assertEqual(result.stdout.splitlines(), expected)

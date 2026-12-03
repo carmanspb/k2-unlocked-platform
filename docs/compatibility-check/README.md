@@ -1,0 +1,82 @@
+# K2 kernel compatibility check
+
+Use this reference to understand what the check tells you before trying
+K2 Unlocked firmware. The check starts from loaded stock Creality firmware.
+For the steps to run it, see the
+[printer owner's guide](../user-guide/kernel-compatibility.md).
+
+## Release assets
+
+| File | Purpose |
+| --- | --- |
+| `kernel-test.py` | The owner launcher for setup, start, and report. It verifies and installs the release files under `bundle/`. |
+| `kernel-test.zip` | Contains the check tool and release manifest. A bundle eligible to boot the check includes the exact shared kernel, matching test filesystem, and supported stock boot profile. |
+| `kernel-test.zip.sha256` | Contains the ZIP digest the launcher verifies before unpacking. |
+
+See [Package the K2 kernel compatibility check](../development/compatibility-build.md)
+for the build command and output paths.
+
+## Why run the check?
+
+The check lets you find boot or hardware compatibility problems before you
+install K2 Unlocked firmware. It verifies whether the selected kernel starts
+on your printer and completes the release's checks. A pass applies to that
+kernel, printer, and set of checks.
+
+## What the check verifies
+
+| Stage | Evidence |
+| --- | --- |
+| Before reboot | The tool checks model and stock boot inputs, confirms the running slot matches the default boot slot, verifies the package, and reads back the staged payloads. |
+| During startup | The bundled runtime checks the running kernel release, selected device tree, and expected read-only root filesystem. It records online CPU cores, visible memory, and a bounded kernel log. |
+| Back on stock firmware | The report checks that the original default boot slot is still selected and verifies restoration before backup cleanup. |
+
+The startup runtime detects the touchscreen and displays five targets in
+sequence for up to five minutes. The report records how many registered.
+An attempted tap that does not register indicates a touch input failure.
+If you skip the targets, touch input remains inconclusive. The recorded
+count cannot distinguish a skipped tap from an unregistered attempt, and
+the optional tap check does not change the kernel verdict.
+
+The trial also checks whether UDISK mounts read-only with journal replay
+disabled. A successful mount passes. The report notes an unclean ext4
+filesystem separately.
+
+## How the check reduces risk
+
+1. The installer verifies the downloaded files. Before staging, the tool checks
+   that the release supports your printer and stock firmware, then asks you
+   to acknowledge the risks.
+2. The tool backs up the inactive firmware payloads and verifies the staged
+   writes before requesting a one-time boot. The tool checks which slot is
+   running and confirms that it matches the default boot slot. If that slot
+   is A, it stages B. If it is B, it stages A. The starting slot stays the
+   default. The tool uses the existing
+   bootloader's settings for the temporary request. The bootloader itself,
+   partition layout, and factory identity storage stay intact.
+3. After the original firmware returns, the report restores and verifies the
+   inactive payloads before removing the backups.
+
+A package without an enabled stock boot profile can be inspected without starting
+a trial.
+
+## What can still go wrong?
+
+> [!WARNING]
+> The check writes to the printer's storage and boots a kernel on real
+> hardware. A failure can cause data loss, prevent the printer from booting,
+> or damage hardware. If the bootloader consumed the one-time request and
+> the stock boot path still works, a power cycle should start stock Creality.
+> Follow the recovery guide if it does not return.
+
+Keep the original test folder until restoration is verified. See
+[Recover after the check](../user-guide/kernel-compatibility.md#recovery) if the printer fails
+to return or the report cannot finish.
+
+## Result meanings
+
+| Result | Meaning |
+| --- | --- |
+| Passed | The checks completed for this kernel and printer. |
+| Failed | The tool recorded a fault or a result that disagreed with the expected boot. |
+| Inconclusive | The tool could not gather enough reliable evidence. |

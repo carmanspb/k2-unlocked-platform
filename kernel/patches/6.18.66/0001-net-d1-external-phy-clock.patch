@@ -1,0 +1,33 @@
+Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com (K2 Unlocked changes)
+Source: https://github.com/carmanspb/k2-unlocked-platform
+Upstream Linux source: https://github.com/gregkh/linux/tree/v6.18.66
+
+Subject: [PATCH 1/2] net: stmmac: enable optional D1 external PHY reference clock
+
+Enable the optional CCU reference before MAC/MDIO probing. Use device-
+managed clock acquisition so failure and unbind release it; leave other
+variants alone.
+
+---
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwmac-sun8i.c b/drivers/net/ethernet/stmicro/stmmac/dwmac-sun8i.c
+--- a/drivers/net/ethernet/stmicro/stmmac/dwmac-sun8i.c
++++ b/drivers/net/ethernet/stmicro/stmmac/dwmac-sun8i.c
+@@ -1200,6 +1200,18 @@
+ 	if (ret)
+ 		return ret;
+ 
++	/* D1 boards may source an external PHY reference from the CCU. */
++	if (of_device_is_compatible(dev->of_node, "allwinner,sun20i-d1-emac")) {
++		struct clk *phy_ref;
++
++		phy_ref = devm_clk_get_optional_enabled(dev, "ephy");
++		if (IS_ERR(phy_ref)) {
++			ret = dev_err_probe(dev, PTR_ERR(phy_ref),
++					    "Cannot enable external PHY reference clock\n");
++			goto dwmac_syscon;
++		}
++	}
++
+ 	ret = stmmac_pltfr_probe(pdev, plat_dat, &stmmac_res);
+ 	if (ret)
+ 		goto dwmac_syscon;

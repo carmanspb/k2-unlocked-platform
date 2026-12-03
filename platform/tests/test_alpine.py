@@ -1,0 +1,302 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+"""Boundaries for the package-based normal system builder."""
+import argparse
+import copy
+import importlib.util
+import io
+import json
+import os
+import runpy
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location('alpine_build', ROOT / 'platform/build/build-alpine.py')
+build = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(build)
+from rootfs_layers import publish_rootfs, read_rootfs
+from rootfs_tree import package_ownership
+
+
+class AlpineBuild(unittest.TestCase):
+    def test_lock_has_required_runtime_and_no_privileged_or_application_packages(self):
+        lock = build.read_lock(build.LOCK)
+        names = {item['name'] for item in lock['packages']}
+        self.assertTrue({'apk-tools', 'openrc', 'dropbear', 'dropbear-openrc',
+                         'ifupdown-ng', 'wpa_supplicant', 'chrony', 'nano',
+                         'zip', 'unzip', 'ca-certificates', 'python3', 'nginx', 'nginx-openrc',
+                         'libsodium', 'tzdata', 'libjpeg-turbo', 'openblas', 'libgfortran',
+                         'py3-numpy', 'py3-scipy', 'py3-typing-extensions', 'py3-pillow',
+                         'py3-tornado', 'py3-yaml', 'py3-zeroconf', 'ffmpeg', 'wireless-tools', 'util-linux-misc'} <= names)
+        self.assertIn('util-linux-misc', lock['requested'])
+        self.assertFalse({'sudo', 'busybox-suid', 'klipper', 'moonraker', 'systemd'} & names)
+
+    def test_python_runtime_must_match_locked_version_architecture_and_normal_gil(self):
+        lock = build.read_lock(build.LOCK)
+        version = next(item['version'].split('-r')[0] for item in lock['packages'] if item['name'] == 'python3')
+        info = {'version': version, 'abi': 'cpython-' + ''.join(version.split('.')[:2]) + '-arm-linux-musleabihf',
+                'pointer_bytes': 4, 'gil_disabled': 0, 'zip_sqlite_threads_tls_checked': True}
+        build.check_python_runtime(info, lock)
+        for change in ({'version': '3.9.12'}, {'abi': 'cpython-314-x86_64-linux-gnu'},
+                       {'pointer_bytes': 8}, {'gil_disabled': 1}, {'zip_sqlite_threads_tls_checked': False}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                build.check_python_runtime(dict(info, **change), lock)
+
+    def test_lock_rejects_missing_dependencies_wrong_arch_duplicates_and_paths(self):
+        lock = build.read_lock(build.LOCK)
+        variants = []
+        value = copy.deepcopy(lock)
+        value['packages'][0]['arch'] = 'aarch64'
+        variants.append(value)
+        value = copy.deepcopy(lock)
+        value['packages'].append(value['packages'][0])
+        variants.append(value)
+        value = copy.deepcopy(lock)
+        value['requested'].append('missing-package')
+        variants.append(value)
+        value = copy.deepcopy(lock)
+        value['base']['file'] = '../outside'
+        variants.append(value)
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'lock.json'
+            for value in variants:
+                path.write_text(json.dumps(value))
+                with self.assertRaises(ValueError):
+                    build.read_lock(path)
+
+    def test_cache_rejects_corrupt_inputs_and_symlinks_without_network(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = Path(temporary)
+            file = cache / 'input.apk'
+            file.write_bytes(b'locked input')
+            item = dict(file=file.name, sha256=build.digest(file), url='https://invalid.example/input.apk')
+            self.assertEqual(build.cached(item, cache, False), file)
+            file.write_bytes(b'corruption')
+            with self.assertRaisesRegex(ValueError, 'checksum'):
+                build.cached(item, cache, False)
+            file.unlink()
+            file.symlink_to(cache / 'elsewhere')
+            with self.assertRaisesRegex(ValueError, 'symlink'):
+                build.cached(item, cache, False)
+
+    def test_cache_download_verifies_before_publishing_and_can_retry(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            source = directory / 'source.apk'
+            source.write_bytes(b'locked input')
+            item = dict(file='input.apk', sha256=build.digest(source), url=source.as_uri())
+            with self.assertRaisesRegex(ValueError, 'checksum'):
+                build.cached(dict(item, sha256='0' * 64), directory, True)
+            self.assertEqual(list(directory.iterdir()), [source])
+            cached = build.cached(item, directory, True)
+            self.assertEqual(cached.read_bytes(), source.read_bytes())
+            source.unlink()
+            self.assertEqual(build.cached(item, directory, False), cached)
+
+    def test_extract_accepts_target_links_but_refuses_traversal(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            archive = base / 'rootfs.tar'
+            with tarfile.open(archive, 'w') as out:
+                link = tarfile.TarInfo('bin/sh')
+                link.type, link.linkname = tarfile.SYMTYPE, '/bin/busybox'
+                out.addfile(link)
+            target = base / 'target'
+            target.mkdir()
+            build.extract_base(archive, target)
+            self.assertEqual(os.readlink(target / 'bin/sh'), '/bin/busybox')
+            with tarfile.open(archive, 'w') as out:
+                item = tarfile.TarInfo('../escaped')
+                item.size = 1
+                out.addfile(item, io.BytesIO(b'x'))
+            with self.assertRaises(tarfile.FilterError):
+                build.extract_base(archive, target)
+            self.assertFalse((base / 'escaped').exists())
+
+    def test_layer_requires_matching_profile_version_and_archive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = Path(temporary)
+            archive = workspace / 'input.tar'
+            archive.write_bytes(b'exported rootfs')
+            folder = workspace / 'alpine'
+            version = '0.1.0-alpha.1'
+            publish_rootfs(archive, dict(schema=1, profile='k2-alpine', contains_credentials=False,
+                                         contains_printer_identity=False), folder, version)
+            exported, _ = read_rootfs(folder, 'k2-alpine', version)
+            for profile, other_version in (('k2-linux-base', version), ('k2-alpine', '0.1.1')):
+                with self.subTest(profile=profile, version=other_version), self.assertRaises(ValueError):
+                    read_rootfs(folder, profile, other_version)
+            exported.write_bytes(b'corrupted rootfs')
+            with self.assertRaises(ValueError):
+                read_rootfs(folder, 'k2-alpine', version)
+
+    def test_configuration_keeps_service_accounts_but_disables_interactive_login(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            for folder in ('etc/init.d', 'etc/network', 'etc/apk', 'etc/conf.d', 'etc/nginx/http.d', 'var/log'):
+                (target / folder).mkdir(parents=True)
+            services = ('devfs', 'dmesg', 'mdev', 'hwdrivers', 'modules', 'sysctl',
+                        'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd', 'networking',
+                        'chronyd', 'killprocs', 'mount-ro')
+            for name in services:
+                (target / 'etc/init.d' / name).write_text('packaged service\n')
+            (target / 'etc/passwd').write_text('root:x:0:0:root:/root:/bin/sh\nchrony:x:100:101:NTP:/dev/null:/bin/sh\n')
+            (target / 'etc/group').write_text('root:x:0:root\nchrony:x:101:chrony\n')
+            (target / 'etc/shadow').write_text('root::20000:0:99999:7:::\nchrony:*:20000:0:99999:7:::\n')
+            (target / 'var/log/apk.log').write_text('build timestamp\n')
+            default_site = target / 'etc/nginx/http.d/default.conf'
+            default_site.write_text('server { listen 80 default_server; }\n')
+            build.configure_alpine(target, {'openrc', 'dropbear'})
+            linux_base = runpy.run_path(str(ROOT / 'platform/build/build-linux-base.py'))
+            platform = runpy.run_path(str(ROOT / 'platform/build/build-platform.py'))
+            linux_base['configure'](target, None)
+            for name in ('k2-minimal-storage', 'k2-minimal-ssh'):
+                self.assertTrue((target / 'etc/runlevels/default' / name).is_symlink())
+            self.assertIn('k2-minimal-storage', (target / 'etc/conf.d/networking').read_text())
+            self.assertFalse((target / 'etc/init.d/k2-startup-checker').exists())
+            self.assertFalse((target / 'usr/libexec/k2-unlocked/trial-storage').exists())
+            with patch.dict(platform['configure'].__globals__, install_helpers=lambda *_: {}):
+                platform['configure'](target, argparse.Namespace(cc='unused'))
+            for name in ('k2-minimal-storage', 'k2-minimal-ssh'):
+                self.assertFalse(os.path.lexists(target / 'etc/runlevels/default' / name))
+            self.assertIn('k2-storage', (target / 'etc/conf.d/networking').read_text())
+            self.assertFalse(default_site.exists())
+            self.assertIn('chrony:x:100:101:NTP:/dev/null:/sbin/nologin', (target / 'etc/passwd').read_text())
+            self.assertIn('root:x:0:0:root:/root:/bin/sh', (target / 'etc/passwd').read_text())
+            for name, number in {'klipper': 410, 'moonraker': 411, 'touchscreen': 412,
+                                 'camera': 413, 'creality-bridge': 414}.items():
+                self.assertIn(f'{name}:x:{number}:{number}:{name}:/dev/null:/sbin/nologin',
+                              (target / 'etc/passwd').read_text().splitlines())
+                self.assertIn(f'{name}:x:{number}:', (target / 'etc/group').read_text().splitlines())
+                self.assertIn(f'{name}:!:0:0:99999:7:::', (target / 'etc/shadow').read_text().splitlines())
+            self.assertTrue(all(row.split(':')[1] == '!' for row in (target / 'etc/shadow').read_text().splitlines()))
+            self.assertNotIn('getty', (target / 'etc/inittab').read_text())
+            banner = (target / 'etc/motd').read_text()
+            self.assertIn('\x1b[1;36m██', banner)
+            self.assertIn('\x1b[1;97mFully open • Tuned for Efficiency • Community driven\x1b[0m', banner)
+            lines = banner.splitlines()
+            title_width = max(len(line.removeprefix('\x1b[1;36m').removesuffix('\x1b[0m'))
+                              for line in lines[1:6])
+            divider = lines[8]
+            self.assertEqual(divider.strip(), '─' * (title_width * 3 // 4))
+            self.assertLessEqual(abs((len(divider) - len(divider.lstrip())) - (title_width - len(divider))), 1)
+            self.assertNotIn('CFS', banner)
+            self.assertNotIn('K2 Plus', banner)
+            self.assertNotIn('setup-alpine', banner)
+            footer = (target / 'etc/profile.d/50-k2-login.sh').read_text()
+            self.assertIn("PS1='\\u@\\h:\\w\\$ '", footer)
+            self.assertIn('Based on Alpine Linux $(cat /etc/alpine-release)', footer)
+            self.assertIn('Linux kernel $(uname -r)', footer)
+            self.assertLess(footer.index('Linux kernel'), footer.index('Guides: [link coming soon]'))
+            self.assertFalse((target / 'etc/runlevels/default/dropbear').is_symlink())
+            self.assertTrue((target / 'etc/runlevels/default/k2-ssh').is_symlink())
+            self.assertTrue((target / 'etc/runlevels/default/k2-startup-checker').is_symlink())
+            self.assertIn('need k2-storage', (target / 'etc/init.d/k2-startup-checker').read_text())
+            self.assertEqual((target / 'etc/k2-unlocked/default-root.sha512').stat().st_mode & 0o777, 0o600)
+            self.assertFalse(any((target / 'etc/k2-unlocked/defaults').iterdir()))
+            self.assertTrue((target / 'etc/runlevels/boot/k2-boot-splash').is_symlink())
+            self.assertTrue((target / 'etc/runlevels/default/k2-boot-splash-finish').is_symlink())
+            self.assertEqual((target / 'usr/libexec/k2-unlocked/boot-splash').stat().st_mode & 0o777, 0o755)
+            self.assertTrue((target / 'usr/share/k2-unlocked/boot-splash.gif').read_bytes().startswith(b'GIF89a'))
+            self.assertTrue((target / 'etc/runlevels/sysinit/mdev').is_symlink())
+            self.assertEqual((target / 'etc/k2-unlocked/image-profile').read_text(), 'system\n')
+            for folder in ('usr/lib/k2-unlocked/klipper', 'usr/lib/k2-unlocked/moonraker',
+                           'usr/lib/k2-unlocked/touchscreen', 'usr/lib/k2-unlocked/camera',
+                           'usr/lib/k2-unlocked/creality-bridge', 'var/www/fluidd', 'var/www/mainsail'):
+                self.assertEqual(list((target / folder).iterdir()), [])
+                self.assertEqual((target / 'root' / Path(folder).name).readlink(), Path('/') / folder)
+            self.assertEqual((target / 'root/printer_data').readlink(), Path('/mnt/UDISK/.k2-unlocked/printer_data'))
+            self.assertEqual((target / 'root').stat().st_mode & 0o777, 0o700)
+            self.assertEqual(list((target / 'mnt/UDISK').iterdir()), [])
+            self.assertEqual((target / 'etc/apk/world').read_text(), 'dropbear\nopenrc\n')
+            self.assertFalse((target / 'var/log/apk.log').exists())
+            mounts = [line.split() for line in (target / 'etc/fstab').read_text().splitlines() if not line.startswith('#')]
+            self.assertEqual([(row[0], row[1], row[2]) for row in mounts],
+                             [('tmpfs', '/tmp', 'tmpfs'), ('tmpfs', '/var/log', 'tmpfs')])
+            self.assertIn('mode=1777', mounts[0][3])
+
+    def test_export_normalizes_host_identity_and_times_and_preserves_links(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            target = base / 'target'
+            target.mkdir()
+            (target / 'lib/apk/db').mkdir(parents=True)
+            (target / 'lib/apk/db/installed').write_text('')
+            source = target / 'file'
+            source.write_bytes(b'repeatable content')
+            (target / 'link').symlink_to('/file')
+            first, second = base / 'first.tar', base / 'second.tar'
+            build.export_tar(target, first)
+            os.utime(source, (123456, 123456))
+            build.export_tar(target, second)
+            self.assertEqual(build.digest(first), build.digest(second))
+            with tarfile.open(first) as archive:
+                for item in archive:
+                    self.assertEqual((item.uid, item.gid, item.mtime, item.uname, item.gname), (0, 0, 0, '', ''))
+                self.assertEqual(archive.getmember('link').linkname, '/file')
+
+    def test_export_omits_build_inputs_and_normalizes_venv_permissions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / 'target'
+            database = target / 'lib/apk/db/installed'
+            database.parent.mkdir(parents=True)
+            database.touch()
+            venv = target / 'usr/lib/k2-unlocked/venvs/klipper'
+            venv.mkdir(parents=True)
+            config = venv / 'pyvenv.cfg'
+            config.write_text('include-system-site-packages = true\n')
+            for path in (venv, venv.parent, venv.parent.parent):
+                path.chmod(0o700)
+            config.chmod(0o600)
+            executable = venv / 'script'
+            executable.touch()
+            executable.chmod(0o700)
+            library = venv / 'module.so'
+            library.touch()
+            library.chmod(0o660)
+            for name in ('ffi.h', 'compile.c', 'cache.pyc'):
+                (venv / name).touch()
+            archive = root / 'rootfs.tar'
+            build.export_tar(target, archive, omit=build.development_headers(target) + build.venv_build_files(target))
+            with tarfile.open(archive) as tar:
+                entry = tar.getmember(config.relative_to(target).as_posix())
+                self.assertEqual((entry.uid, entry.gid, entry.mode), (0, 0, 0o644))
+                for path in (venv, venv.parent, venv.parent.parent, executable):
+                    self.assertEqual(tar.getmember(path.relative_to(target).as_posix()).mode, 0o755)
+                self.assertEqual(tar.getmember(library.relative_to(target).as_posix()).mode, 0o644)
+                self.assertFalse(any(path.endswith(('ffi.h', 'compile.c', 'cache.pyc')) for path in tar.getnames()))
+
+    def test_export_preserves_packaged_service_ownership_without_host_ids(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            target = base / 'target'
+            (target / 'lib/apk/db').mkdir(parents=True)
+            database = target / 'lib/apk/db/installed'
+            database.write_text('P:fixture\nF:var/lib/service\nM:100:101:750\nR:state\na:100:101:600\n')
+            directory = target / 'var/lib/service'
+            directory.mkdir(parents=True, mode=0o750)
+            directory.chmod(0o750)
+            (directory / 'state').write_bytes(b'fixture')
+            archive = base / 'rootfs.tar'
+            build.export_tar(target, archive)
+            with tarfile.open(archive) as source:
+                for name in ('var/lib/service', 'var/lib/service/state'):
+                    item = source.getmember(name)
+                    self.assertEqual((item.uid, item.gid, item.uname, item.gname), (100, 101, '', ''))
+                self.assertEqual(source.getmember('var/lib/service').mode, 0o750)
+                self.assertEqual(source.getmember('lib/apk/db/installed').uid, 0)
+            for data in ('F:../outside\nM:100:101:750\n',
+                         'F:var/lib/service\nM:100:101:750\nM:102:103:750\n'):
+                database.write_text(data)
+                with self.assertRaises(ValueError):
+                    package_ownership(target)
+
+
+if __name__ == '__main__':
+    unittest.main()

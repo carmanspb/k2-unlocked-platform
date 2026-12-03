@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+umask 077
+/bin/mount -t tmpfs -o size=16m,mode=0700 tmpfs /tmp
+/bin/mkdir /tmp/k2-control-root
+/bin/cp -a /mnt/UDISK/k2-unlocked-stock-control/root/. /tmp/k2-control-root/
+/bin/cp /mnt/UDISK/k2-unlocked-stock-control/finish /tmp/k2-control-finish
+# Exec closes the script file on shared storage before the RAM stage unmounts it.
+exec /bin/sh /tmp/k2-control-finish

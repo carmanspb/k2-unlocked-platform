@@ -1,0 +1,20 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+description="K2 Unlocked firmware update coordination"
+command="/usr/libexec/k2-unlocked/firmware-update"
+command_args="serve"
+command_background="yes"
+pidfile="/run/k2-firmware-update.pid"
+extra_commands="install_update"
+description_install_update="Install the explicitly approved staged firmware digest"
+
+depend() {
+    need k2-startup-checker networking
+    after k2-klipper k2-moonraker k2-creality-bridge
+}
+
+install_update() {
+    /usr/libexec/k2-unlocked/firmware-update "$@"
+}

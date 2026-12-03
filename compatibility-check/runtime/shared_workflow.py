@@ -1,0 +1,566 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+"""Stock CLI adapter for a physically qualified shared-image trial."""
+import datetime
+import io
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import stat
+import subprocess
+import sys
+import time
+import zipfile
+
+import baseline
+import kernel_test
+import pair_storage as storage
+import pair_transaction as transaction
+import shared_transaction
+import root_slot_evidence
+import stock_helpers as stock_workflow
+from progress_display import KEEP_STAGED_REPORT_STAGES, REPORT_STAGES, announce
+
+PURPOSE = 'shared-kernel-compatibility-trial'
+BOOT_STATE = 'boot-state-before-restore.json'
+STAGING_DIAGNOSTICS = 'staging-diagnostics.json'
+RECOVERY_TIMING = 'recovery-timing.json'
+
+
+def inputs(package):
+    package = transaction.state_directory(package)
+    test_directory = Path('/mnt/UDISK/k2-unlocked/kernel-test')
+    storage.require(package in (test_directory, test_directory / 'bundle'),
+                    'Shared trials require the default private UDISK installation')
+    release = stock_workflow.read_json(package / 'release.json')
+    stock = baseline.Stock()
+    model = kernel_test.shared_preflight(release, stock)
+    storage.require(model in release.get('trial_models', []), 'This bundle does not offer a trial for this model')
+    return release, model, (package / 'stock-boot-template').read_text().rstrip('\n')
+
+
+def stock_boot_command(args):
+    command, *parameters = args
+    name = Path(command).name
+    storage.require(name in ('fw_printenv', 'fw_setenv'), 'Unexpected boot environment command')
+    path = next((candidate for candidate in (Path('/usr/sbin') / name, Path('/usr/bin') / name)
+                 if candidate.is_file()), None)
+    storage.require(path is not None, 'Stock boot environment tool is unavailable')
+    return subprocess.run([str(path), *parameters], check=True, text=True, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, timeout=12).stdout
+
+
+def check_stock_storage(package, partitions):
+    labels = storage.validate_partition_map(partitions)
+    expected_starts = {'bootA': '94208', 'bootB': '126976', 'rootfsA': '159744', 'rootfsB': '774144'}
+    storage.require(all(partitions[labels[label]]['start'] == start for label, start in expected_starts.items()),
+                    'Unsupported stock slot offsets')
+    storage.require('UDISK' in labels, 'Missing stock UDISK partition')
+    udisk = partitions[labels['UDISK']]
+    info = Path('/dev', labels['UDISK']).lstat()
+    device = os.makedev(*map(int, udisk['dev'].split(':')))
+    storage.require(stat.S_ISBLK(info.st_mode) and info.st_rdev == device == package.stat().st_dev,
+                    'Trial installation is outside the stock UDISK filesystem')
+
+
+def guard(package, state, model, *, inventory=True):
+    stock = baseline.Stock()
+    current = baseline.capture(stock)
+    original = transaction.load(state, 'shared-stock.json')
+    expected = original['stock']
+    storage.require(not current['errors'] and all(current[key] == expected[key]
+                    for key in ('model', 'compatible', 'kernel', 'partitions')),
+                    'Running stock firmware or geometry changed since preflight')
+    check_stock_storage(package, current['partitions'])
+    storage.require(current['serial_number'] == original['serial_number'],
+                    'Trial state belongs to a different printer')
+    current_model = kernel_test.shared_preflight(stock_workflow.read_json(package / 'release.json'), stock)
+    storage.require(current_model == model, 'Stock model changed during the trial')
+    mounted, held = storage.block_usage(stock)
+    layout = storage.qualify_layout(current['partitions'], expected['partitions'],
+                                    original['normal_slot'], current['root'],
+                                    current['boot_settings'], mounted, held)
+    storage.require(baseline.tree_fingerprint(Path('/sys/firmware/fdt').read_bytes())
+                    == expected['tree_fingerprint'], 'Stock hardware tree changed')
+    stock_workflow.idle()
+    sample = dict(normal_slot=layout['normal_slot'], serial_number=current['serial_number'],
+                  layout_sha256=layout['layout_sha256'])
+    if inventory:
+        signatures = transaction.inventory_hashes(progress=stock_workflow.trial_progress)
+        storage.require(signatures['boot' + layout['normal_slot']] == expected['active_boot_sha256'],
+                        'Original boot payload changed')
+        sample['payload_sha256'] = signatures
+    return sample
+
+
+def check_logging_parent(package):
+    transaction.state_directory(package.parent)
+    if package.name == 'bundle':
+        transaction.state_directory(package.parent.parent)
+
+
+def preflight(package, state):
+    release, model, template = inputs(package)
+    boot = runpy.run_path(str(package / 'boot-selection.py'))
+    config = package / 'fw_env.config'
+    boot['verify_devices'](config)
+    config_values = boot['environment'](command=stock_boot_command, config=config)
+    normal = boot['selected'](config_values)
+    stock = baseline.capture()
+    inactive = storage.pair(normal)[0][-1]
+    boot['one_shot_route'](config_values, inactive, 'compatibility-' + model, template, stock_run=True)
+    storage.require(not stock['errors'], 'Incomplete stock baseline: ' + ', '.join(stock['errors']))
+    check_stock_storage(package, stock['partitions'])
+    snapshot = {key: stock[key] for key in ('model', 'compatible', 'kernel', 'partitions')}
+    snapshot['active_boot_sha256'] = stock['kernel_sha256']['boot' + normal]
+    snapshot['tree_fingerprint'] = baseline.tree_fingerprint(Path('/sys/firmware/fdt').read_bytes())
+    storage.require(boot['RTC_FLAG'].read_text().strip() == '0x0',
+                    'Unexpected stock one-time boot state')
+    transaction.save(state, 'shared-stock.json', {'serial_number': stock['serial_number'],
+                     'normal_slot': normal, 'stock': snapshot, 'environment_sha256': boot['environment_digest'](config_values)})
+    stock_workflow.trial_progress('Verifying the stock firmware and slot layout before asking for approval…')
+    guard(package, state, model)
+    kernel_test.shared_payloads(package, release, normal)
+    return dict(safe_to_trial=True, model=model, serial_number=stock['serial_number'],
+                mac_address=stock['network']['wlan0']['address'], kernel_build=release['kernel']['release'])
+
+
+def reuse_preflight(package, state):
+    """Read-only checks before asking to replace a previously staged trial."""
+    release, model, _ = inputs(package)
+    state = transaction.state_directory(state)
+    original = transaction.load(state, 'shared-stock.json')
+    request = transaction.load(state, 'shared-trial-request.json')
+    context = transaction.checked_sample(transaction.load(state, 'pair-context.json'))
+    storage.require(request.get('slot') == storage.pair(original['normal_slot'])[0][-1] and
+                    request.get('mode') == 'compatibility-' + model and
+                    context['normal_slot'] == original['normal_slot'] and
+                    (state / 'pair-backup').is_dir() and
+                    transaction.load(state, 'pair-stage-verified.json') == {'verified': True} and
+                    (state / 'pair-stage-intent.json').is_file() and
+                    not any((state / name).exists() or (state / name).is_symlink() for name in
+                            ('pair-restore-intent.json', 'pair-restore-verified.json', 'pair-next-stage-intent.json')),
+                    'A completed staged trial and its original backups are required')
+    boot = runpy.run_path(str(package / 'boot-selection.py'))
+    config = package / 'fw_env.config'
+    boot['verify_devices'](config)
+    storage.require(boot['RTC_FLAG'].read_text().strip() == '0x0', 'A one-time boot request is still active')
+    values = boot['environment'](command=stock_boot_command, config=config)
+    storage.require(boot['selected'](values) == original['normal_slot'], 'Original slot is no longer the default')
+    transaction.guard_context(state, lambda: guard(package, state, model))
+    kernel_test.shared_payloads(package, release, original['normal_slot'])
+    stock = baseline.Stock()
+    mac = stock.read('/sys/class/net/wlan0/address').strip()
+    return dict(safe_to_trial=True, model=model, serial_number=original['serial_number'],
+                mac_address=mac, kernel_build=release['kernel']['release'])
+
+
+def prepare_reuse(package, state):
+    _, model, template = inputs(package)
+    original = transaction.load(state, 'shared-stock.json')
+    request = transaction.load(state, 'shared-trial-request.json')
+    intent = transaction.load(state, 'shared-boot-intent.json')
+    storage.require((intent['slot'], intent['mode']) == (request['slot'], request['mode']) and
+                    intent['environment_sha256'] == original['environment_sha256'],
+                    'Previous boot intent does not match the original trial')
+    boot = runpy.run_path(str(package / 'boot-selection.py'))
+    config = package / 'fw_env.config'
+    boot['verify_devices'](config)
+    stock_workflow.idle()
+    # A prior report may already have cleared the handler. The same recovery
+    # helper verifies either state against the immutable original fingerprint.
+    boot['restore_one_shot'](intent, template, command=stock_boot_command, config=config, runtime=str(state))
+    stock_workflow.trial_progress('Previous temporary handler cleared. The original slot remains the default.')
+    for name in ('pair-stage-verified.json', 'consent.json', 'shared-boot-intent.json', 'shared-trial-request.json',
+                 STAGING_DIAGNOSTICS, BOOT_STATE, RECOVERY_TIMING, root_slot_evidence.JOURNAL,
+                 shared_transaction.STAGED_RESULT, 'shared-trial-result.json',
+                 *('pair-write-' + item + '.json' for item in storage.pair(original['normal_slot'])),
+                 *root_slot_evidence.FILES, *('.' + name + '.tmp' for name in root_slot_evidence.FILES)):
+        path = state / name
+        if not path.exists() and not path.is_symlink():
+            continue
+        info = path.lstat()
+        storage.require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1,
+                        'Unexpected previous trial file: ' + name)
+        path.unlink()
+    storage.sync_directory(state)
+
+
+def start(package, state, receipt, *, reuse_staged=False):
+    started = time.monotonic()
+    timings = {}
+    progress = stock_workflow.trial_progress
+    release, model, template = inputs(package)
+    original = transaction.load(state, 'shared-stock.json')
+    storage.require(receipt.get('accepted') is True and receipt.get('purpose') == PURPOSE
+                    and receipt.get('serial_number') == original['serial_number']
+                    and receipt.get('model') == model and receipt.get('kernel_build') == release['kernel']['release']
+                    and receipt.get('candidate_sha256') == release['kernel']['sha256']
+                    and receipt.get('rootfs_candidate_sha256') == release['files']['rootfs.squashfs'],
+                    'Consent does not match the shared candidate pair')
+    boot = runpy.run_path(str(package / 'boot-selection.py'))
+    config = package / 'fw_env.config'
+    boot['verify_devices'](config)
+    storage.require(boot['environment_digest'](boot['environment'](command=stock_boot_command, config=config)) == original['environment_sha256'],
+                    'Stock boot environment changed after preflight')
+    candidates = kernel_test.shared_payloads(package, release, original['normal_slot'])
+
+    def check_boot_settings():
+        storage.require(boot['RTC_FLAG'].read_text().strip() == '0x0' and
+                        boot['environment_digest'](boot['environment'](command=stock_boot_command, config=config)) == original['environment_sha256'],
+                        'Stock boot environment or one-time request changed')
+
+    def check():
+        check_logging_parent(package)
+        sample = guard(package, state, model)
+        check_boot_settings()
+        return sample
+
+    def arm(slot, mode):
+        # Record only the arguments the trial owns. Stock bootargs can contain identifiers.
+        transaction.save(state, STAGING_DIAGNOSTICS, {
+            'trial_slot': slot,
+            'payloads': {name: item['sha256'] for name, item in candidates.items()},
+            'intended_boot_arguments': {
+                'root': '/dev/mmcblk0p' + {'A': '6', 'B': '7'}[slot],
+                'rootfstype': 'squashfs', 'init': '/sbin/init', 'rdinit': '/init',
+            },
+            'seconds_before_arming': round(time.monotonic() - started, 2),
+            **timings,
+        })
+        check_logging_parent(package)
+        stock_workflow.idle()
+        check_boot_settings()
+        progress('Reserving a small evidence area in the test slot…')
+        root_slot_evidence.reserve(state, original['normal_slot'], candidates['rootfs' + slot])
+        progress('Saving and reading back the one-time boot request…')
+        boot['arm_one_shot'](slot, mode, template,
+                             lambda intent: transaction.save(state, 'shared-boot-intent.json', intent),
+                             command=stock_boot_command, config=config, runtime=str(state), stock_run=True)
+
+    shared_transaction.start(state, check, candidates,
+                             model, release['kernel']['release'], arm, progress=progress, timings=timings,
+                             reuse_staged=reuse_staged)
+    progress('One-time boot request verified.')
+    progress('Restarting the printer now.')
+    subprocess.Popen(['/sbin/reboot'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+    return 0
+
+
+def show_report(result, *, restored=False, color=False, output=None):
+    if output is None:
+        output = stock_workflow.trial_progress
+    colors = {'passed': '32', 'failed': '31', 'inconclusive': '38;5;208'}
+
+    def emphasize(text, status):
+        return f'\033[{colors[status]}m{text}\033[0m' if color else text
+
+    status = result['status']
+    output('Kernel compatibility result: ' + emphasize(status.upper(), status))
+    reasons = {
+        'missing-trial-evidence': 'Test environment startup could not be confirmed. No startup logs were recorded.',
+        'startup-not-confirmed': 'The startup log did not confirm that the test environment started.',
+        'invalid-trial-arguments': 'The test environment started but rejected the boot arguments.',
+        'incomplete-trial-evidence': 'The startup log is missing some required checks.',
+        'unsafe-trial-evidence': 'The startup log could not be verified.',
+        'trial-not-requested': 'A test boot was never requested.',
+        'trial-fault-observed': 'The startup log reported a kernel fault.',
+        'device-tree-not-verified': 'The test could not verify the expected device tree.',
+        'udisk-not-verified': 'The test could not verify the read-only UDISK mount.',
+        'touchscreen-not-found': 'The test kernel did not find a touchscreen input device.',
+        'trial-identity-mismatch': 'The startup log reported an unexpected kernel or test slot.',
+    }
+    if result['reason'] in reasons:
+        prefix = emphasize('X', 'failed') + ' ' if status == 'failed' else ''
+        output(prefix + reasons[result['reason']])
+    if result.get('udisk_mount') == 'mounted-read-only-journal-recovery-required':
+        output('UDISK mounted read-only with journal replay disabled. The ext4 superblock indicated that the filesystem was not clean.')
+    checkpoint = shared_transaction.CHECKPOINTS.get(result.get('last_checkpoint'))
+    if status != 'passed' and checkpoint:
+        output('Last recorded step: ' + checkpoint + '.')
+
+    checks = {'default_slot': 'passed', 'inactive_slot': 'passed' if restored else 'unknown'}
+    if result['reason'] == 'shared-kernel-startup-confirmed':
+        checks.update(dict.fromkeys(('boot', 'kernel_version', 'device_tree', 'test_filesystem', 'evidence_log'),
+                                    'passed'))
+    checks.update(result.get('checks', {}))
+    labels = {
+        'stock_preflight': 'Printer model and boot setup',
+        'staged': 'Test files staged and verified in the inactive slot',
+        'boot': 'Test environment started with a RAM workspace',
+        'kernel_version': 'K2 Unlocked kernel started',
+        'test_filesystem': 'Test filesystem mounted read-only',
+        'device_tree': 'Correct device tree selected',
+        'touchscreen_found': 'Touchscreen found',
+        'touchscreen': 'Touchscreen input verified',
+        'udisk': 'UDISK read-only mount',
+        'evidence_log': 'System behavior and startup evidence logs saved',
+    }
+    markers = {'passed': ('✓', 'Passed'), 'failed': ('X', 'Failed'), 'unknown': ('–', 'Unverified')}
+    for key, label in labels.items():
+        outcome = checks.get(key, 'unknown')
+        mark, description = markers[outcome]
+        line_status = 'inconclusive' if outcome == 'unknown' else outcome
+        if key == 'boot' and outcome == 'unknown' and result['reason'] in (
+                'missing-trial-evidence', 'startup-not-confirmed'):
+            line_status, description = 'failed', 'Could not confirm'
+        if key == 'touchscreen' and outcome == 'unknown':
+            count = result.get('touch_targets')
+            if count == 0:
+                description = 'No target taps registered'
+            elif count is not None:
+                description = f'{count}/5 target taps registered'
+            else:
+                description = 'Not recorded' if checks.get('boot') == 'passed' else 'Not run'
+        output('  ' + emphasize(f'{mark} {label} ({description})', line_status))
+    if checks['default_slot'] == 'passed' and checks['inactive_slot'] == 'passed':
+        output('Original default boot slot preserved. Inactive slot restored and verified.')
+    if result.get('test_slot_kept'):
+        output('The slot you started from remains the default. Temporary boot handler cleared.')
+        output('The test image and its backups were kept. Run --report to restore the test slot.')
+
+
+def results_directory(package):
+    return (package.parent if package.name == 'bundle' else package) / 'results'
+
+
+def capture_boot_state(state, boot, config, original, template):
+    try:
+        transaction.load(state, BOOT_STATE)
+    except FileNotFoundError:
+        pass
+    else:
+        return
+
+    snapshot = {'default_slot_before_trial': original['normal_slot']}
+    try:
+        request = transaction.load(state, 'shared-trial-request.json')
+    except FileNotFoundError:
+        request = {}
+    slot = request.get('slot') if isinstance(request, dict) else None
+    snapshot['trial_slot'] = slot if slot in ('A', 'B') else None
+    try:
+        flag = boot['RTC_FLAG'].read_text().strip()
+        snapshot['rtc_request'] = {'0x0': 'clear', '0x5f': 'set'}.get(flag, 'unexpected')
+    except OSError:
+        snapshot['rtc_request'] = 'unavailable'
+    try:
+        values = boot['environment'](command=stock_boot_command, config=config)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        snapshot['boot_environment'] = 'unavailable'
+    else:
+        matches_stock = boot['environment_digest'](values) == original['environment_sha256']
+        snapshot['boot_environment'] = 'matches-stock' if matches_stock else 'changed'
+        snapshot['temporary_route_matches_request'] = False
+        if not matches_stock and snapshot['trial_slot']:
+            stock = dict(values, boot_fastboot=boot['STOCK_FASTBOOT'])
+            for key in boot['STOCK_RUN_KEYS']:
+                stock.pop(key, None)
+            if boot['environment_digest'](stock) == original['environment_sha256']:
+                try:
+                    route = boot['one_shot_route'](stock, snapshot['trial_slot'], request.get('mode'),
+                                                  template, stock_run=True)
+                except ValueError:
+                    pass
+                else:
+                    snapshot['temporary_route_matches_request'] = values == dict(stock, **route)
+    transaction.save(state, BOOT_STATE, snapshot)
+
+
+def save_results(package, state, result, kernel, serial):
+    kept = result.get('test_slot_kept') is True
+    if kept:
+        storage.require(result.get('temporary_handler_cleared') is True and
+                        result.get('checks', {}).get('default_slot') == 'passed',
+                        'Original default and temporary handler cleanup must verify before saving results')
+    else:
+        storage.require(result.get('stock_restored') is True, 'Stock restoration must verify before saving results')
+    storage.require(re.fullmatch(r'[0-9A-Fa-f]{14}', serial), 'Invalid saved serial number')
+    storage.require(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-k2unlocked-[0-9]+\.[0-9]+\.[0-9]+', kernel),
+                    'Invalid kernel release for the report')
+    journal = shared_transaction.STAGED_RESULT if kept else 'shared-trial-result.json'
+    timestamp = datetime.datetime.fromtimestamp((state / journal).stat().st_mtime,
+                                                datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    suffix = '-staged' if kept else ''
+    filename = f'compatibility-check-{kernel}-sn{serial[-4:]}-{timestamp}{suffix}.zip'
+    results = results_directory(package)
+    results.mkdir(mode=0o700, exist_ok=True)
+    results = transaction.state_directory(results)
+    archive = results / filename
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, 'w') as bundle:
+        summary = []
+        show_report(result, output=summary.append)
+        bundle.writestr(zipfile.ZipInfo('summary.txt'), '\n'.join(summary) + '\n',
+                        compress_type=zipfile.ZIP_DEFLATED)
+        bundle.writestr(zipfile.ZipInfo('result.json'),
+                        json.dumps(dict(result, kernel=kernel), indent=2, sort_keys=True) + '\n',
+                        compress_type=zipfile.ZIP_DEFLATED)
+        for name in (BOOT_STATE, STAGING_DIAGNOSTICS, RECOVERY_TIMING):
+            try:
+                diagnostics = transaction.load(state, name)
+            except FileNotFoundError:
+                continue
+            bundle.writestr(zipfile.ZipInfo(name), json.dumps(diagnostics, indent=2, sort_keys=True) + '\n')
+        for name, options in (('startup.log', {}), ('early-startup.log', {'early': True}),
+                              ('device-tree-checkpoint.log', {'device_tree': True})):
+            try:
+                log = shared_transaction.read_evidence(state, **options)
+            except (OSError, ValueError):
+                continue
+            if not log:
+                continue
+            log = re.sub(rb'(?im)^.*(?:kernel command line|command line):.*$', b'[boot arguments omitted]', log)
+            log = re.sub(re.escape(serial.encode()), b'[serial omitted]', log, flags=re.IGNORECASE)
+            log = re.sub(rb'(?i)(?:[0-9a-f]{2}:){5}[0-9a-f]{2}', b'[MAC omitted]', log)
+            bundle.writestr(zipfile.ZipInfo(name), log, compress_type=zipfile.ZIP_DEFLATED)
+    content = data.getvalue()
+    if archive.exists() or archive.is_symlink():
+        with os.fdopen(os.open(archive, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            storage.require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+                            and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1
+                            and info.st_size == len(content) and stream.read(len(content)) == content,
+                            'An existing results archive does not match this run')
+    else:
+        transaction.publish(results, filename, content)
+    return archive
+
+
+def discard_unstarted(state):
+    if state.exists() or state.is_symlink():
+        state = transaction.state_directory(state)
+        if {entry.name for entry in state.iterdir()} <= {'shared-stock.json'}:
+            remove_finished_state(state)
+
+
+def remove_finished_state(state):
+    retired = state.with_name('.finished-state')
+    allowed = {
+        '.shared-checkpoint.log.tmp', '.shared-trial.log.tmp', 'consent.json', 'issue.zip',
+        'pair-context.json', 'pair-restore-intent.json',
+        'pair-restore-verified.json', 'pair-stage-intent.json', 'pair-stage-verified.json', 'pair-next-stage-intent.json',
+        'pair-write-bootA.json', 'pair-write-bootB.json', 'pair-write-rootfsA.json', 'pair-write-rootfsB.json',
+        'shared-boot-intent.json', 'shared-stock.json', 'shared-trial-request.json',
+        'shared-trial-result.json', 'shared-trial.log', 'shared-checkpoint.log',
+        'shared-device-tree.log', '.shared-device-tree.log.tmp', BOOT_STATE, STAGING_DIAGNOSTICS, RECOVERY_TIMING,
+        shared_transaction.STAGED_RESULT, root_slot_evidence.JOURNAL,
+    }
+
+    def working_files(directory):
+        files = list(directory.iterdir())
+        for entry in files:
+            info = entry.lstat()
+            storage.require(entry.name in allowed and stat.S_ISREG(info.st_mode)
+                            and info.st_uid == os.geteuid() and info.st_nlink == 1,
+                            'Unexpected working file; results saved and working files retained')
+        return files
+
+    if state.exists():
+        state = transaction.state_directory(state)
+        storage.require(not retired.exists() and not retired.is_symlink(), 'Previous results cleanup is pending')
+        storage.require(not (state / 'pair-backup').exists(), 'Recovery backups are still present')
+        working_files(state)
+        state.rename(retired)
+        storage.sync_directory(retired.parent)
+    if retired.exists() or retired.is_symlink():
+        retired = transaction.state_directory(retired)
+        for entry in working_files(retired):
+            entry.unlink()
+        retired.rmdir()
+        storage.sync_directory(retired.parent)
+
+
+def report(package, state, manual_recovery=False, keep_staged=False):
+    progress = stock_workflow.trial_progress
+    progress("Reading the saved compatibility test record…")
+    release, model, template = inputs(package)
+    if not state.exists() and not state.is_symlink():
+        storage.require(not keep_staged, 'No staged compatibility trial was found')
+        remove_finished_state(state)
+        results = results_directory(package)
+        if results.is_dir():
+            results = transaction.state_directory(results)
+            archives = sorted(path for path in results.glob('compatibility-check-*.zip')
+                              if path.is_file() and not path.is_symlink() and not path.name.endswith('-staged.zip'))
+            if archives:
+                progress('Found a saved report. Reading the results archive…')
+                archive = archives[-1]
+                try:
+                    with zipfile.ZipFile(archive) as bundle:
+                        storage.require(bundle.getinfo('result.json').file_size <= 16384, 'Invalid saved result')
+                        result = json.loads(bundle.read('result.json'))
+                except (zipfile.BadZipFile, KeyError) as error:
+                    raise ValueError('Invalid saved compatibility results archive') from error
+                show_report(result, color=sys.stdout.isatty() and 'NO_COLOR' not in os.environ)
+                progress(f'Results saved to {archive}')
+                return 0 if result['status'] == 'passed' else 1
+        raise ValueError('No compatibility check has started')
+    boot = runpy.run_path(str(package / 'boot-selection.py'))
+    config = package / 'fw_env.config'
+    boot['verify_devices'](config)
+    original = transaction.load(state, 'shared-stock.json')
+
+    def reconcile(slot, mode):
+        try:
+            intent = transaction.load(state, 'shared-boot-intent.json')
+        except FileNotFoundError:
+            storage.require(verify_environment(), 'Unowned stock boot request')
+            return
+        storage.require((intent['slot'], intent['mode']) == (slot, mode), 'Boot journal disagrees with trial')
+        boot['restore_one_shot'](intent, template, command=stock_boot_command, config=config, runtime=str(state))
+        storage.require(verify_environment(), 'Original stock boot settings did not verify')
+
+    def verify_environment():
+        values = boot['environment'](command=stock_boot_command, config=config)
+        return (boot['RTC_FLAG'].read_text().strip() == '0x0' and
+                boot['environment_digest'](values) == original['environment_sha256'])
+
+    def check():
+        return guard(package, state, model)
+
+    def check_layout():
+        return guard(package, state, model, inventory=False)
+
+    def verify_stock():
+        check_layout()
+        return verify_environment()
+
+    # Capture the temporary route before recovery changes the evidence.
+    progress('Checking the boot slot and storage layout before collecting diagnostics…')
+    check_layout()
+    progress('Capturing boot diagnostics before restoration…')
+    capture_boot_state(state, boot, config, original, template)
+    progress('Reading any startup evidence from the test slot…')
+    try:
+        root_slot_evidence.collect(state, original['normal_slot'])
+    except (OSError, ValueError, KeyError, TypeError):
+        progress('Could not read test slot evidence. Continuing with the saved records…')
+    announce(KEEP_STAGED_REPORT_STAGES if keep_staged else REPORT_STAGES, 'recover', progress)
+    recovery_started = time.monotonic()
+    result = shared_transaction.report(state, check, reconcile, verify_stock,
+                                       manual_recovery=manual_recovery, keep_staged=keep_staged,
+                                       progress=progress, check_layout=check_layout)
+    if not keep_staged and not (state / RECOVERY_TIMING).exists():
+        transaction.save(state, RECOVERY_TIMING, {'recovery_seconds': round(time.monotonic() - recovery_started, 2)})
+    announce(REPORT_STAGES, 'archive', progress)
+    restored = (state / 'pair-restore-verified.json').is_file()
+    archive = save_results(package, state, result, release['kernel']['release'], original['serial_number'])
+    if keep_staged:
+        show_report(result, color=sys.stdout.isatty() and 'NO_COLOR' not in os.environ)
+        progress(f'Results saved to {archive}')
+        return 0 if result['status'] == 'passed' else 1
+    if (state / 'pair-backup').exists():
+        progress('Results archived. Removing the verified recovery backups…')
+    # Keep the backups until the ZIP is durably saved.
+    shared_transaction.discard_restored_backups(state, check, check_layout=check_layout)
+    progress('Removing temporary test files…')
+    transaction.discard_pending(state, 'pair-next-stage-intent.json')
+    remove_finished_state(state)
+    show_report(result, restored=restored, color=sys.stdout.isatty() and 'NO_COLOR' not in os.environ)
+    progress(f'Results saved to {archive}')
+    return 0 if result['status'] == 'passed' else 1

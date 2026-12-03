@@ -1,0 +1,33 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+export PATH=/bin
+set -eu
+[ "$interface" = wlan0 ] || exit 1
+# Reject DHCP text that is not an IPv4 literal; never execute supplied text.
+valid_ip() {
+    case "$1" in ''|*[!0-9.]*|.*|*.) return 1 ;; esac
+    original=$1
+    set -- $(echo "$1" | tr . ' ')
+    [ "$#" = 4 ] || return 1
+    for octet; do
+        [ "${#octet}" -le 3 ] && [ "$octet" -le 255 ] || return 1
+    done
+}
+case "$1" in
+    deconfig) ifconfig wlan0 0.0.0.0 ;;
+    bound|renew)
+        valid_ip "$ip" && valid_ip "$subnet" || exit 1
+        ifconfig wlan0 "$ip" netmask "$subnet"
+        set -- ${router:-}
+        if [ "$#" -gt 0 ] && valid_ip "$1"; then route add default gw "$1" dev wlan0; fi
+        # /etc is the initramfs only. No stock partition is mounted.
+        : >/etc/resolv.conf
+        for server in ${dns:-}; do
+            valid_ip "$server" || continue
+            printf 'nameserver %s\n' "$server" >>/etc/resolv.conf
+        done
+        echo network-DHCP-configured
+        ;;
+esac

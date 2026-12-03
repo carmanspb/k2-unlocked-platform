@@ -1,0 +1,72 @@
+Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com (K2 Unlocked changes)
+Source: https://github.com/carmanspb/k2-unlocked-platform
+Upstream Linux source: https://github.com/gregkh/linux/tree/v6.18.66
+
+Subject: [PATCH 2/2] dt-bindings: net: allow the D1 external PHY reference clock
+
+Allow an optional ephy clock for D1 while retaining the existing single-
+clock limits for other variants and the A523 mbus requirement.
+
+---
+diff --git a/Documentation/devicetree/bindings/net/allwinner,sun8i-a83t-emac.yaml b/Documentation/devicetree/bindings/net/allwinner,sun8i-a83t-emac.yaml
+--- a/Documentation/devicetree/bindings/net/allwinner,sun8i-a83t-emac.yaml
++++ b/Documentation/devicetree/bindings/net/allwinner,sun8i-a83t-emac.yaml
+@@ -62,7 +62,7 @@
+     minItems: 1
+     items:
+       - const: stmmaceth
+-      - const: mbus
++      - enum: [mbus, ephy]
+ 
+   phy-supply:
+     description: PHY regulator
+@@ -95,6 +95,25 @@
+       properties:
+         compatible:
+           contains:
++            const: allwinner,sun20i-d1-emac
++    then:
++      properties:
++        clock-names:
++          minItems: 1
++          items:
++            - const: stmmaceth
++            - const: ephy
++    else:
++      properties:
++        clock-names:
++          minItems: 1
++          items:
++            - const: stmmaceth
++            - const: mbus
++  - if:
++      properties:
++        compatible:
++          contains:
+             enum:
+               - allwinner,sun8i-a83t-emac
+               - allwinner,sun8i-h3-emac
+@@ -245,11 +264,19 @@
+         - power-domains
+     else:
+       properties:
+-        clocks:
+-          maxItems: 1
+-        clock-names:
+-          maxItems: 1
+         power-domains: false
++      if:
++        properties:
++          compatible:
++            not:
++              contains:
++                const: allwinner,sun20i-d1-emac
++      then:
++        properties:
++          clocks:
++            maxItems: 1
++          clock-names:
++            maxItems: 1
+ 
+ 
+ unevaluatedProperties: false
