@@ -168,6 +168,12 @@ class AlpineBuild(unittest.TestCase):
                 self.assertFalse(os.path.lexists(target / 'etc/runlevels/default' / name))
             self.assertIn('k2-storage', (target / 'etc/conf.d/networking').read_text())
             self.assertFalse(default_site.exists())
+            nginx_temp = target / 'etc/nginx/http.d/00-k2-scratch.conf'
+            self.assertEqual(nginx_temp.read_text().splitlines(), [
+                f'{name}_temp_path /mnt/UDISK/.k2-unlocked/scratch/nginx/{name};'
+                for name in ('client_body', 'fastcgi', 'proxy', 'scgi', 'uwsgi')
+            ])
+            self.assertIn('rc_need="k2-storage"', (target / 'etc/conf.d/nginx').read_text())
             self.assertIn('chrony:x:100:101:NTP:/dev/null:/sbin/nologin', (target / 'etc/passwd').read_text())
             self.assertIn('root:x:0:0:root:/root:/bin/sh', (target / 'etc/passwd').read_text())
             for name, number in {'klipper': 410, 'moonraker': 411, 'touchscreen': 412,

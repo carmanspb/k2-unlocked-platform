@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import grp
 import os
 from pathlib import Path
+import pwd
 import stat
 import subprocess
 import sys
@@ -47,6 +48,19 @@ def prepare_uploads(udisk_fd, klipper_gid, root_uid=0):
             permissions(gcodes, root_uid, klipper_gid, 0o2775)
 
 
+def prepare_scratch(udisk_fd, nginx_account, moonraker_account, root_uid=0, root_gid=0):
+    with directory('.k2-unlocked', udisk_fd) as state:
+        with directory('scratch', state, create=0o755) as scratch:
+            permissions(scratch, root_uid, root_gid, 0o755)
+            with directory('nginx', scratch, create=0o700) as nginx:
+                permissions(nginx, *nginx_account, 0o700)
+                for name in ('client_body', 'fastcgi', 'proxy', 'scgi', 'uwsgi'):
+                    with directory(name, nginx, create=0o700) as temp:
+                        permissions(temp, *nginx_account, 0o700)
+            with directory('timelapse', scratch, create=0o700) as timelapse:
+                permissions(timelapse, *moonraker_account, 0o700)
+
+
 def main():
     if os.geteuid() != 0:
         raise ValueError('Application storage setup requires root')
@@ -58,6 +72,10 @@ def main():
         if os.fstat(udisk).st_dev != os.fstat(verified).st_dev:
             raise ValueError('UDISK differs from the verified Platform storage')
         prepare_uploads(udisk, grp.getgrnam('klipper').gr_gid)
+        nginx = pwd.getpwnam('nginx')
+        moonraker = pwd.getpwnam('moonraker')
+        prepare_scratch(udisk, (nginx.pw_uid, nginx.pw_gid),
+                        (moonraker.pw_uid, moonraker.pw_gid))
 
 
 if __name__ == '__main__':
