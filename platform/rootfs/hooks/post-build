@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# The external toolchain installs a GDB helper containing build-host paths.
+set -eu
+[ "$#" = 1 ] || exit 64
+target=$1
+[ -d "$target/usr" ] && [ ! -L "$target/usr" ] || exit 1
+[ -d "$target/usr/lib" ] && [ ! -L "$target/usr/lib" ] || exit 1
+for helper in "$target"/usr/lib/libstdc++.so.*-gdb.py; do
+    [ ! -L "$helper" ] || exit 1
+    [ -e "$helper" ] || continue
+    [ -f "$helper" ] || exit 1
+    rm -- "$helper"
+done

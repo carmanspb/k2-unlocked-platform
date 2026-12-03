@@ -1,0 +1,50 @@
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/common.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/common.c
+@@ -49,6 +49,10 @@
+ static int brcmf_feature_disable;
+ module_param_named(feature_disable, brcmf_feature_disable, int, 0);
+ MODULE_PARM_DESC(feature_disable, "Disable features");
++
++static bool brcmf_ignore_country_ie;
++module_param_named(ignore_country_ie, brcmf_ignore_country_ie, bool, 0444);
++MODULE_PARM_DESC(ignore_country_ie, "Ignore access-point country hints");
+ 
+ static char brcmf_firmware_path[BRCMF_FW_ALTPATH_LEN];
+ module_param_string(alternative_fw_path, brcmf_firmware_path,
+@@ -528,6 +532,7 @@
+ 	/* start by using the module parameters */
+ 	settings->p2p_enable = !!brcmf_p2p_enable;
+ 	settings->feature_disable = brcmf_feature_disable;
++	settings->ignore_country_ie = brcmf_ignore_country_ie;
+ 	settings->fcmode = brcmf_fcmode;
+ 	settings->roamoff = !!brcmf_roamoff;
+ 	settings->iapp = !!brcmf_iapp_enable;
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/common.h
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/common.h
+@@ -35,6 +35,7 @@
+  *
+  * @p2p_enable: Legacy P2P0 enable (old wpa_supplicant).
+  * @feature_disable: Feature_disable bitmask.
++ * @ignore_country_ie: Keep access-point hints from replacing regulatory policy.
+  * @fcmode: FWS flow control.
+  * @roamoff: Firmware roaming off?
+  * @ignore_probe_fail: Ignore probe failure.
+@@ -45,6 +46,7 @@
+ struct brcmf_mp_device {
+ 	bool		p2p_enable;
+ 	unsigned int	feature_disable;
++	bool		ignore_country_ie;
+ 	int		fcmode;
+ 	bool		roamoff;
+ 	bool		iapp;
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
+@@ -8372,6 +8372,8 @@
+ 	brcmf_dbg(INFO, "Registering custom regulatory\n");
+ 	wiphy->reg_notifier = brcmf_cfg80211_reg_notifier;
+ 	wiphy->regulatory_flags |= REGULATORY_CUSTOM_REG;
++	if (cfg->pub->settings->ignore_country_ie)
++		wiphy->regulatory_flags |= REGULATORY_COUNTRY_IE_IGNORE;
+ 	wiphy_apply_custom_regulatory(wiphy, &brcmf_regdom);
+ 
+ 	/* firmware defaults to 40MHz disabled in 2G band. We signal

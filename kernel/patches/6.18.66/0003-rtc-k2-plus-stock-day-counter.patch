@@ -1,0 +1,80 @@
+--- a/drivers/rtc/rtc-sun6i.c
++++ b/drivers/rtc/rtc-sun6i.c
+@@ -140,6 +140,9 @@
+ };
+ 
+ #define RTC_LINEAR_DAY	BIT(0)
++#define RTC_K2_PLUS_DAY	BIT(1)
++/* Stock day 1 is 2020-01-01; preserve its physical counter. */
++#define RTC_K2_PLUS_OFFSET	1577750400LL
+ 
+ struct sun6i_rtc_dev {
+ 	struct rtc_device *rtc;
+@@ -472,13 +475,14 @@
+ 		 (time != readl(chip->base + SUN6I_RTC_HMS)));
+ 
+ 	if (chip->flags & RTC_LINEAR_DAY) {
+-		/*
+-		 * Newer chips store a linear day number, the manual
+-		 * does not mandate any epoch base. The BSP driver uses
+-		 * the UNIX epoch, let's just copy that, as it's the
+-		 * easiest anyway.
+-		 */
+-		rtc_time64_to_tm((date & 0xffff) * SECS_PER_DAY, rtc_tm);
++		time64_t seconds = (date & 0xffff) * (time64_t)SECS_PER_DAY;
++
++		if (chip->flags & RTC_K2_PLUS_DAY) {
++			if (!(date & 0xffff))
++				return -EINVAL;
++			seconds += RTC_K2_PLUS_OFFSET;
++		}
++		rtc_time64_to_tm(seconds, rtc_tm);
+ 	} else {
+ 		rtc_tm->tm_mday = SUN6I_DATE_GET_DAY_VALUE(date);
+ 		rtc_tm->tm_mon  = SUN6I_DATE_GET_MON_VALUE(date) - 1;
+@@ -537,7 +541,9 @@
+ 				  SUN6I_TIME_SET_MIN_VALUE(alrm_tm->tm_min)  |
+ 				  SUN6I_TIME_SET_HOUR_VALUE(alrm_tm->tm_hour);
+ 		/* The division will cut off the H:M:S part of alrm_tm. */
+-		counter_val = div_u64(rtc_tm_to_time64(alrm_tm), SECS_PER_DAY);
++		counter_val = div_u64(time_set -
++			((chip->flags & RTC_K2_PLUS_DAY) ? RTC_K2_PLUS_OFFSET : 0),
++			SECS_PER_DAY);
+ 	} else {
+ 		/* The alarm register holds the number of seconds left. */
+ 		time64_t time_now;
+@@ -607,7 +613,9 @@
+ 
+ 	if (chip->flags & RTC_LINEAR_DAY) {
+ 		/* The division will cut off the H:M:S part of rtc_tm. */
+-		date = div_u64(rtc_tm_to_time64(rtc_tm), SECS_PER_DAY);
++		date = div_u64(rtc_tm_to_time64(rtc_tm) -
++			((chip->flags & RTC_K2_PLUS_DAY) ? RTC_K2_PLUS_OFFSET : 0),
++			SECS_PER_DAY);
+ 	} else {
+ 		rtc_tm->tm_year -= SUN6I_YEAR_OFF;
+ 		rtc_tm->tm_mon += 1;
+@@ -786,6 +794,9 @@
+ 	platform_set_drvdata(pdev, chip);
+ 
+ 	chip->flags = (unsigned long)of_device_get_match_data(&pdev->dev);
++	if ((chip->flags & RTC_LINEAR_DAY) &&
++	    of_machine_is_compatible("creality,k2plus"))
++		chip->flags |= RTC_K2_PLUS_DAY;
+ 
+ 	chip->irq = platform_get_irq(pdev, 0);
+ 	if (chip->irq < 0)
+@@ -833,8 +844,11 @@
+ 		return PTR_ERR(chip->rtc);
+ 
+ 	chip->rtc->ops = &sun6i_rtc_ops;
+-	if (chip->flags & RTC_LINEAR_DAY)
+-		chip->rtc->range_max = (65536 * SECS_PER_DAY) - 1;
++	if (chip->flags & RTC_K2_PLUS_DAY) {
++		chip->rtc->range_min = RTC_K2_PLUS_OFFSET + SECS_PER_DAY;
++		chip->rtc->range_max = 7226582399LL; /* 2198-12-31 */
++	} else if (chip->flags & RTC_LINEAR_DAY)
++		chip->rtc->range_max = (65536LL * SECS_PER_DAY) - 1;
+ 	else
+ 		chip->rtc->range_max = 2019686399LL; /* 2033-12-31 23:59:59 */
+ 

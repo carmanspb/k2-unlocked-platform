@@ -1,0 +1,18 @@
+# Platform documentation
+
+Printer owners can start with the user guides. Developers can use the
+technical references to understand the system and the development guides to
+build and verify it.
+
+| Section | What you'll find |
+| --- | --- |
+| [Kernel](kernel/README.md) | Supported kernel targets, board selection, boot image, and module layout. |
+| [K2 Unlocked Platform](platform/README.md) | Base filesystem, exported artifacts, and runtime responsibilities. |
+| [K2 kernel compatibility check](compatibility-check/README.md) | Release contents, trial lifecycle, and result meanings. |
+| [Recovery](user-guide/kernel-compatibility.md#recovery) | How the normal boot route is preserved and where to find recovery procedures. |
+| [User guides](user-guide/README.md) | Run the check or recover after it. |
+| [Architecture](development/README.md#architecture-references) | Boot lifecycle, storage, firmware assembly, and service startup. |
+| [Development](development/README.md) | Build, assemble, validate, and prepare releases. |
+
+The [repository layout](architecture/repository-layout.md) explains where
+sources and build artifacts live.

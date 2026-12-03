@@ -1,0 +1,275 @@
+"""Coordinate a shared-image trial using the guarded paired storage transaction."""
+import os
+import re
+import stat
+import sys
+import time
+
+import pair_storage as storage
+import pair_transaction as transaction
+from progress_display import START_STAGES, announce
+
+CHECKPOINTS = {
+    'ram-workspace': 'Created the RAM workspace',
+    'trial-arguments': 'Verified the one-time boot arguments',
+    'kernel-version': 'Verified the K2 Unlocked kernel version',
+    'read-only-filesystem': 'Verified the read-only test filesystem',
+    'device-tree': 'Verified the selected device tree',
+}
+STAGED_RESULT = 'shared-staged-result.json'
+
+
+def start(state, guard, candidates, model, kernel_release, arm, *, progress=None, timings=None, reuse_staged=False):
+    """Back up and verify both writes before allowing the one-time boot request."""
+    if model not in ('k2-plus', 'k2-pro'):
+        raise ValueError('Unsupported compatibility model')
+    route = 'compatibility-' + model
+    announce(START_STAGES, 'backup', progress)
+    if progress:
+        progress('Recording the current slot checksums for backup verification…')
+    started = time.monotonic()
+    original = guard()
+    normal_slot = original['normal_slot']
+    if normal_slot not in ('A', 'B'):
+        raise ValueError('Unknown normal slot')
+    slot = 'B' if normal_slot == 'A' else 'A'
+    if set(candidates) != {'boot' + slot, 'rootfs' + slot}:
+        raise ValueError('Compatibility payloads must target the inactive pair')
+
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-k2unlocked-[0-9]+\.[0-9]+\.[0-9]+', kernel_release):
+        raise ValueError('Invalid shared kernel release')
+    if reuse_staged:
+        if progress:
+            progress('Reusing the original test slot backup. Its checksums will be verified before staging.')
+    else:
+        transaction.prepare(state, guard, initial=original, progress=progress)
+    if timings is not None:
+        timings['backup_seconds'] = round(time.monotonic() - started, 2)
+    announce(START_STAGES, 'stage', progress)
+    if progress:
+        guidance = ('Go to the printer now to watch it boot and check the new kernel. '
+                    'The printer will restart automatically after the final checks.')
+        if sys.stdout.isatty() and 'NO_COLOR' not in os.environ:
+            guidance = '\033[1;32m' + guidance + '\033[0m'
+        progress('\n\n' + guidance + '\n')
+    started = time.monotonic()
+    if reuse_staged:
+        transaction.stage(state, guard, candidates, progress=progress, staged_baseline=original)
+    else:
+        transaction.stage(state, guard, candidates, progress=progress)
+    if timings is not None:
+        timings['staging_seconds'] = round(time.monotonic() - started, 2)
+    announce(START_STAGES, 'boot', progress)
+    # Staging has already verified the written files and checked the slots.
+    # Journal the intended slot before changing the temporary boot route.
+    request = {'slot': slot, 'mode': route, 'kernel_release': kernel_release}
+    transaction.save(state, 'shared-trial-request.json', request)
+    arm(slot, route)
+
+
+def clear_trial_request(state, guard, reconcile, *, progress=None, check_layout=None):
+    """Reconcile the owned boot request while preserving the default slot."""
+    path = state / 'shared-trial-request.json'
+    if path.exists():
+        request = transaction.load(state, path.name)
+        if (not isinstance(request, dict) or set(request) != {'slot', 'mode', 'kernel_release'} or
+                request['slot'] not in ('A', 'B') or
+                request['mode'] not in ('compatibility-k2-plus', 'compatibility-k2-pro')):
+            raise ValueError('Invalid compatibility boot request')
+        if progress:
+            progress('Checking the boot slot and storage layout before clearing the test request…')
+        current = (transaction.guard_recovery_layout(state, check_layout) if check_layout
+                   else transaction.guard_context(state, guard))
+        if request['slot'] == current['normal_slot']:
+            raise ValueError('Compatibility boot request names the normal slot')
+        if progress:
+            progress('Clearing any remaining temporary boot settings…')
+        reconcile(request['slot'], request['mode'])
+
+
+def restore(state, guard, reconcile, *, progress=None, check_layout=None):
+    """Clear the temporary route before restoring verified backups."""
+    clear_trial_request(state, guard, reconcile, progress=progress, check_layout=check_layout)
+    return transaction.restore(state, guard, progress=progress, check_layout=check_layout)
+
+
+def assess(request, log, *, stock_restored):
+    """Classify bounded trial output after stock restoration has been verified."""
+    if stock_restored is not True:
+        raise ValueError('Stock restoration must verify before reporting a trial result')
+    if request['slot'] not in ('A', 'B') or request['mode'] not in (
+            'compatibility-k2-plus', 'compatibility-k2-pro'):
+        raise ValueError('Invalid shared trial request')
+    if not isinstance(log, bytes) or len(log) > 132 * 1024:
+        raise ValueError('Shared trial log exceeds its bound')
+    lines = log.decode('utf-8', errors='replace').splitlines()
+    expected = {'model': request['mode'].removeprefix('compatibility-'),
+                'kernel': request['kernel_release'],
+                'root': '/dev/mmcblk0p' + {'A': '6', 'B': '7'}[request['slot']]}
+    fields = {'model': 'device_tree', 'kernel': 'kernel_version', 'root': 'test_filesystem'}
+    checks = {}
+    for field, value in expected.items():
+        observed = [line.partition('=')[2] for line in lines if line.startswith(field + '=')]
+        checks[fields[field]] = 'passed' if observed == [value] else 'failed' if observed else 'unknown'
+    tree_mismatch = 'The selected device tree disagrees with the stock model.' in lines
+    fault = any(marker in line for line in lines for marker in ('Kernel panic', 'Oops:', 'BUG:', 'WARNING: CPU:'))
+    complete = 'Compatibility startup checks completed.' in lines
+    checks['boot'] = ('passed' if 'K2 compatibility check booted' in lines or 'checkpoint=ram-workspace' in lines
+                      else 'unknown')
+    checks['startup'] = 'passed' if complete else 'unknown'
+    checks['kernel_log'] = 'failed' if fault else 'passed' if complete and '--- kernel log ---' in lines else 'unknown'
+    checks['evidence_log'] = 'passed' if log else 'unknown'
+    touchscreen = [line for line in lines if line.startswith('touchscreen=')]
+    checks['touchscreen_found'] = ('passed' if touchscreen == ['touchscreen=found']
+                                   else 'failed' if touchscreen == ['touchscreen=missing']
+                                   else 'unknown')
+    udisk = [line.partition('=')[2] for line in lines if line.startswith('udisk=')]
+    udisk_statuses = {
+        'mounted-read-only': 'passed',
+        'mounted-read-only-journal-recovery-required': 'passed',
+        'read-only-mount-failed': 'failed',
+    }
+    checks['udisk'] = udisk_statuses.get(udisk[0], 'unknown') if len(udisk) == 1 else 'unknown'
+    if tree_mismatch:
+        checks['device_tree'] = 'failed'
+    if fault:
+        status, reason = 'failed', 'trial-fault-observed'
+    elif not log:
+        status, reason = 'failed', 'missing-trial-evidence'
+    elif checks['boot'] != 'passed':
+        status, reason = 'failed', 'startup-not-confirmed'
+    elif 'trial-arguments=invalid' in lines:
+        status, reason = 'failed', 'invalid-trial-arguments'
+    elif 'K2 compatibility check booted' not in lines:
+        status, reason = 'inconclusive', 'incomplete-trial-evidence'
+    elif any(checks[key] == 'failed' for key in ('kernel_version', 'test_filesystem')):
+        status, reason = 'failed', 'trial-identity-mismatch'
+    elif checks['device_tree'] != 'passed':
+        status, reason = 'inconclusive', 'device-tree-not-verified'
+    elif checks['touchscreen_found'] == 'failed':
+        status, reason = 'inconclusive', 'touchscreen-not-found'
+    elif any(checks[key] == 'unknown' for key in ('boot', 'startup', *fields.values())):
+        status, reason = 'inconclusive', 'incomplete-trial-evidence'
+    elif udisk and checks['udisk'] != 'passed':
+        status, reason = 'inconclusive', 'udisk-not-verified'
+    else:
+        status, reason = 'passed', 'shared-kernel-startup-confirmed'
+    result = {'status': status, 'reason': reason, 'checks': checks}
+    touch_counts = [int(match[1]) for line in lines
+                    if (match := re.fullmatch(r'physical-touch-targets-result ([0-5])/5', line))]
+    if len(touch_counts) == 1:
+        result['touch_targets'] = touch_counts[0]
+        if touch_counts[0] == 5:
+            checks['touchscreen'] = 'passed'
+    if len(udisk) == 1 and udisk[0] in udisk_statuses:
+        result['udisk_mount'] = udisk[0]
+    checkpoints = [line.partition('=')[2] for line in lines if line.startswith('checkpoint=')]
+    last = next((name for name in reversed(checkpoints) if name in CHECKPOINTS), None)
+    if last:
+        result['last_checkpoint'] = last
+    return result
+
+
+def read_evidence(state, *, early=False, device_tree=False):
+    """Read the bounded private log written by the trial rootfs."""
+    state = transaction.state_directory(state)
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        name = 'shared-device-tree.log' if device_tree else 'shared-checkpoint.log' if early else 'shared-trial.log'
+        descriptor = os.open(state / name, flags)
+    except FileNotFoundError:
+        return b''
+    with os.fdopen(descriptor, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or
+                info.st_nlink != 1 or info.st_mode & 0o077 or info.st_size > 132 * 1024):
+            raise ValueError('Unsafe shared trial log')
+        log = stream.read(132 * 1024 + 1)
+        if len(log) != info.st_size:
+            raise ValueError('Shared trial log changed during retrieval')
+        return log
+
+
+def report(state, guard, reconcile, verify_stock, *, manual_recovery=False, keep_staged=False,
+           progress=None, check_layout=None):
+    """Restore owned state and publish the result while the command holds its lock."""
+    state = transaction.state_directory(state)
+    name = STAGED_RESULT if keep_staged else 'shared-trial-result.json'
+    try:
+        saved = transaction.load(state, name)
+    except FileNotFoundError:
+        saved = None
+    if keep_staged:
+        if (not (state / 'pair-stage-verified.json').is_file() or
+                not (state / 'shared-trial-request.json').is_file() or
+                (state / 'pair-restore-intent.json').exists()):
+            raise ValueError('Keeping the test slot requires completed staging and no restoration in progress')
+        clear_trial_request(state, guard, reconcile, progress=progress, check_layout=check_layout)
+    elif (state / 'pair-stage-intent.json').exists():
+        if saved is None:
+            restore(state, guard, reconcile, progress=progress, check_layout=check_layout)
+        else:
+            if progress:
+                progress("Rechecking the previously restored slot against the saved hashes…")
+            transaction.guard_context(state, guard, all_payloads=True)
+    if progress:
+        progress('Verifying the original default and cleared temporary boot settings…' if keep_staged else
+                 'Verifying recovery before preparing the report…')
+    if verify_stock() is not True:
+        raise ValueError('Stock verification failed; recovery state has been retained')
+    stock_checks = {
+        'stock_preflight': 'passed' if (state / 'consent.json').is_file() else 'unknown',
+        'staged': 'passed' if (state / 'pair-stage-verified.json').is_file() else 'unknown',
+        'default_slot': 'passed',
+        'inactive_slot': 'passed' if (state / 'pair-restore-verified.json').is_file() else 'unknown',
+    }
+    if saved is not None:
+        return dict(saved, checks={**saved.get('checks', {}), **stock_checks})
+
+    if progress:
+        progress("Reading the test startup log…")
+    try:
+        request = transaction.load(state, 'shared-trial-request.json')
+    except FileNotFoundError:
+        result = {'status': 'inconclusive', 'reason': 'trial-not-requested'}
+    else:
+        try:
+            log = read_evidence(state) or read_evidence(state, device_tree=True) or read_evidence(state, early=True)
+        except (OSError, ValueError):
+            result = {'status': 'inconclusive', 'reason': 'unsafe-trial-evidence'}
+        else:
+            result = assess(request, log, stock_restored=True)
+    result.setdefault('checks', {}).update(stock_checks)
+    result.update(stock_restored=not keep_staged, manual_recovery=bool(manual_recovery))
+    if keep_staged:
+        result.update(test_slot_kept=True, temporary_handler_cleared=True)
+    transaction.save(state, name, result)
+    return result
+
+
+def discard_restored_backups(state, guard, *, check_layout=None):
+    """Remove only owned backup files after the durable verified report."""
+    state = transaction.state_directory(state)
+    if not (state / 'pair-stage-intent.json').is_file():
+        return
+    result = transaction.load(state, 'shared-trial-result.json')
+    if result.get('stock_restored') is not True or not (state / 'pair-restore-verified.json').is_file():
+        raise ValueError('Verified restoration and report required before deleting backups')
+    context = (transaction.guard_recovery_layout(state, check_layout) if check_layout
+               else transaction.guard_context(state, guard, all_payloads=True))
+    backup = state / 'pair-backup'
+    if not backup.exists() and not backup.is_symlink():
+        return
+    backup = transaction.state_directory(backup)
+    inactive = 'B' if context['normal_slot'] == 'A' else 'A'
+    allowed = {'boot' + inactive + '.backup', 'rootfs' + inactive + '.backup', 'verified.json'}
+    files = list(backup.iterdir())
+    for path in files:
+        info = path.lstat()
+        if (path.name not in allowed or not stat.S_ISREG(info.st_mode) or
+                info.st_uid != os.geteuid() or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+            raise ValueError('Unknown or unsafe shared trial backup file')
+    for path in files:
+        path.unlink()
+    backup.rmdir()
+    storage.sync_directory(state)

@@ -1,0 +1,30 @@
+#!/bin/sh
+# Fixed GET-only requests for the pinned brcmfmac vendor ABI. Never set country.
+set -eu
+[ "$#" = 0 ] || exit 64
+[ "$(cat /sys/class/net/wlan0/address)" = "$(cat /wireless.expected-mac)" ] || exit 1
+case "$(cat /sys/class/net/wlan0/flags)" in
+    0x*[02468aAcCeE]) ;;
+    *) exit 1 ;;
+esac
+umask 077
+for query in domain country clmver; do
+    (
+        fetch() {
+            if [ "$query" = domain ]; then
+                timeout -k 2 8 /bin/iw reg get
+            else
+                timeout -k 2 8 /bin/iw dev wlan0 vendor recv 0x001018 0x1 "/wireless-$query.get"
+            fi
+        }
+        if fetch; then
+            echo complete >"/run/private/regulatory-$query.status"
+        else
+            echo unavailable >"/run/private/regulatory-$query.status"
+        fi
+    ) 2>&1 | head -c 8192 >"/run/private/regulatory-$query.txt"
+    echo "--- wireless regulatory $query ---"
+    cat "/run/private/regulatory-$query.txt"
+    printf '\n--- wireless regulatory %s end ---\n' "$query"
+    echo "wireless-regulatory-$query-$(cat "/run/private/regulatory-$query.status")"
+done

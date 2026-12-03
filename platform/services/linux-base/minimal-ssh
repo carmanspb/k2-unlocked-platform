@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -eu
+umask 077
+runtime=/run/k2-unlocked/minimal
+key=$runtime/host-key
+if [ ! -e "$key" ]; then
+    dropbearkey -t ed25519 -f "$key" >/dev/null 2>&1
+fi
+password=/etc/k2-unlocked/default-root.sha512
+grep -Eq '^\$6\$[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{86}$' "$password"
+if ! findmnt -rn --mountpoint /etc/shadow >/dev/null; then
+    awk -F: 'NR==FNR {hash=$0; next} BEGIN {OFS=":"} $1=="root" {$2=hash} {print}' \
+        "$password" /etc/shadow >"$runtime/shadow"
+    mount --bind "$runtime/shadow" /etc/shadow
+    mount -o remount,bind,ro "$runtime/shadow" /etc/shadow
+fi

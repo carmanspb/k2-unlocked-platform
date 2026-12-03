@@ -1,0 +1,10 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+umask 077
+if /usr/bin/python3 -I /usr/libexec/k2-unlocked/maintenance-bootstrap.py; then
+    /sbin/reboot -f || :
+fi
+echo 'K2 maintenance stopped. Power cycle to exit maintenance.' >/dev/console || :
+while :; do sleep 60; done

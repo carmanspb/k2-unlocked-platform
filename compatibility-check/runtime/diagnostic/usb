@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -eu
+export PATH=/bin
+mount -t configfs configfs /sys/kernel/config
+# The diagnostic image must own a fresh gadget, never replace another gadget.
+g=/sys/kernel/config/usb_gadget/k2diagnostic
+mkdir "$g"
+echo 0x0525 >"$g/idVendor"
+echo 0xa4a6 >"$g/idProduct"
+mkdir "$g/strings/0x409"
+echo k2-diagnostic >"$g/strings/0x409/serialnumber"
+echo 'K2 Unlocked' >"$g/strings/0x409/manufacturer"
+echo 'Kernel diagnostic logs' >"$g/strings/0x409/product"
+mkdir "$g/configs/c.1"
+mkdir "$g/functions/gser.usb0"
+ln -s "$g/functions/gser.usb0" "$g/configs/c.1/gser.usb0"
+for attempt in 1 2 3 4 5; do
+    set -- /sys/class/udc/*
+    if [ "$#" = 1 ] && [ -d "$1" ]; then
+        echo "${1##*/}" >"$g/UDC"
+        exit 0
+    fi
+    sleep 1
+done
+echo 'USB device controller unavailable or ambiguous' >&2
+exit 1

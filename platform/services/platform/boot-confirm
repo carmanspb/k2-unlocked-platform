@@ -1,0 +1,196 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Confirm a provisional boot using the persistent installation handoff."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+
+from trial_confirmation import ConfirmationIO, Trial, confirm
+
+LIBEXEC = Path(__file__).resolve().parent
+provision = runpy.run_path(str(LIBEXEC / "provision-settings"))
+PLATFORM = Path("/mnt/UDISK/.k2-unlocked/system/platform")
+RUNTIME = Path("/run/k2-unlocked")
+IMAGE = Path("/etc/k2-unlocked")
+OPENRC_STARTED = Path("/run/openrc/started")
+ALLOWED_SERVICES = {"k2-klipper", "k2-moonraker", "k2-camera", "k2-touchscreen",
+                    "k2-creality-bridge", "nginx"}
+HANDOFF_FIELDS = {"schema", "phase", "manifest_sha256", "from_version", "version",
+                  "target_slot", "kernel_release"}
+
+
+def terminate(message):
+    raise ValueError(message)
+
+
+def command(args):
+    try:
+        result = subprocess.run(args, capture_output=True, text=True, timeout=12)
+    except subprocess.TimeoutExpired:
+        terminate(f"Command timed out: {Path(args[0]).name}")
+    if result.returncode:
+        terminate(f"Command failed: {Path(args[0]).name}")
+    return result.stdout.strip()
+
+
+def running_identity():
+    return (provision["booted_slot"](),
+            provision["regular"](IMAGE / "firmware-version").decode("ascii").strip(),
+            os.uname().release)
+
+
+def default_slot():
+    return command([str(LIBEXEC / "boot-selection"), "default"])
+
+
+def select_default(slot):
+    command([str(LIBEXEC / "boot-selection"), "promote", slot])
+
+
+def trial_argument():
+    return provision["trial_boot"]()
+
+
+def health(trial, readiness):
+    marker = PLATFORM / "applied-firmware-version"
+    try:
+        if provision["regular"](marker, private=True) != (trial.version + "\n").encode():
+            return "configuration-not-applied"
+    except (OSError, ValueError):
+        return "configuration-not-applied"
+    try:
+        services = provision["regular"](readiness).decode("ascii").splitlines()
+    except (OSError, ValueError):
+        return "invalid-readiness-list"
+    if not set(services) <= ALLOWED_SERVICES or len(services) != len(set(services)):
+        return "invalid-readiness-list"
+    # OpenRC runs this service after the application start jobs. Its started
+    # records indicate successful startup even if an application later fails.
+    for service in ("k2-ssh", *services):
+        if not (OPENRC_STARTED / service).exists():
+            return service + "-not-ready"
+    return None
+
+
+def record(path, values, mode=0o600):
+    provision["publish"](path, (json.dumps(values, sort_keys=True) + "\n").encode(), mode)
+
+
+def reconcile_trial(platform, trial):
+    update = platform.parent.parent / "update"
+    journal = update / "boot-request.json"
+    if not provision["exists"](journal):
+        return
+    if running_identity() != (trial.slot, trial.version, trial.kernel):
+        return
+    from update_boot import UpdateBoot, boot_template
+    UpdateBoot(update, boot_template()).reconcile(trial.slot, "trial")
+
+
+def run(platform, runtime, readiness):
+    handoff_path = platform / "update-handoff.json"
+    if not provision["exists"](handoff_path):
+        return "idle"
+    handoff = json.loads(provision["regular"](handoff_path, private=True))
+    if (not isinstance(handoff, dict) or set(handoff) != HANDOFF_FIELDS
+            or type(handoff["schema"]) is not int or handoff["schema"] != 1
+            or handoff["phase"] != "trial-armed"):
+        terminate("Invalid trial handoff")
+    target = handoff["target_slot"]
+    trial = Trial(handoff["manifest_sha256"], target, "A" if target == "B" else "B",
+                  handoff["version"], handoff["kernel_release"])
+    provision["directory"](runtime, 0o755)
+    receipt = platform / "boot-confirmation.json"
+    phase = "trial-armed"
+    if provision["exists"](receipt):
+        previous = json.loads(provision["regular"](receipt, private=True))
+        if previous["attempt"] == trial.attempt:
+            phase = previous["phase"]
+    if phase == "trial-armed" and running_identity() == (trial.slot, trial.version, trial.kernel):
+        if not trial_argument():
+            terminate("The running firmware lacks the one-time trial boot argument")
+    reconcile_trial(platform, trial)
+
+    def status(state, reason):
+        return {"schema": 1, "attempt": trial.attempt, "phase": state, "reason": reason,
+                "version": trial.version, "target_slot": trial.slot}
+
+    def publish_status(state, reason):
+        public = {"attempt_id": trial.attempt, "kind": "install" if handoff["from_version"] is None else "update",
+                  "state": state if state in ("confirmed", "failed") else "pending"}
+        if state == "failed":
+            from update_report import failure_report
+            messages = {"configuration-not-applied": "The firmware settings could not be applied.",
+                        "k2-ssh-not-ready": "The SSH service did not start."}
+            for service in sorted(ALLOWED_SERVICES):
+                messages[service + "-not-ready"] = f"The {service} service did not start."
+            public["message"] = messages.get(reason, "The firmware could not pass boot confirmation.")
+            try:
+                next_slot = default_slot()
+            except (OSError, ValueError):
+                next_slot = None
+            update = platform.parent.parent / "update"
+            public["fallback_verified"] = next_slot == trial.fallback
+            checks = {"boot-confirmation": "failed"}
+            if reason in messages:
+                checks[reason] = "failed"
+            try:
+                report = failure_report(update, trial.attempt, handoff["from_version"], trial.version,
+                                        "confirm-boot", True, next_slot, checks)
+                public["report_path"] = str(report)
+            except (OSError, ValueError) as error:
+                print(f"Could not save boot confirmation report: {error}", file=sys.stderr)
+        record(runtime / "installation.json", public, 0o644)
+
+    def finish_confirmed():
+        if handoff["from_version"] is not None:
+            from update_prepare import retire_confirmed
+            base = platform.parent.parent
+            retire_confirmed(base / "update", base / "printer_data/config/backups",
+                             trial.attempt, trial.version, trial.slot)
+        handoff_path.unlink()
+        directory = os.open(platform, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        command(["/sbin/rc-update", "del", "k2-boot-confirm", "default"])
+
+    io = ConfirmationIO(
+        running_identity=running_identity, default_slot=default_slot,
+        check_health=lambda: health(trial, readiness), set_default=select_default,
+        persist=lambda state, reason: record(receipt, status(state, reason)),
+        publish=publish_status,
+        disable=finish_confirmed,
+    )
+    if phase == "failed":
+        publish_status("failed", previous.get("reason"))
+        return "failed"
+    return confirm(trial, phase, io)
+
+
+def main():
+    if os.geteuid() != 0:
+        terminate("Boot confirmation requires root")
+    command([str(LIBEXEC / "state-check")])
+    lock = os.open(PLATFORM / "boot-confirmation.lock",
+                   os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return run(PLATFORM, RUNTIME / "update", IMAGE / "confirmation-services")
+    finally:
+        os.close(lock)
+
+
+if __name__ == "__main__":
+    try:
+        outcome = main()
+        sys.exit(1 if outcome in ("failed", "promoting") else 0)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
+        print(f"K2 boot confirmation failed: {error}", file=sys.stderr)
+        sys.exit(1)

@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Sourced by the initramfs PID 1.
+read_boot_request() {
+    boot_root=
+    boot_mode=normal
+    boot_compat_model=
+    for argument do
+        case "$argument" in
+            root=/dev/mmcblk0p6|root=/dev/mmcblk0p7)
+                [ -z "$boot_root" ] || return 1
+                boot_root=${argument#root=}
+                ;;
+            root=*) return 1 ;;
+            k2_maintenance=1)
+                [ "$boot_mode" = normal ] || return 1
+                boot_mode=maintenance
+                ;;
+            k2_update_trial=1)
+                [ "$boot_mode" = normal ] || return 1
+                boot_mode=trial
+                ;;
+            k2_compatibility=1)
+                [ "$boot_mode" = normal ] || return 1
+                boot_mode=compatibility
+                ;;
+            k2_compat_model=k2-plus|k2_compat_model=k2-pro)
+                [ -z "$boot_compat_model" ] || return 1
+                boot_compat_model=${argument#*=}
+                ;;
+            k2_compatibility|k2_compatibility=*|k2_compat_model|k2_compat_model=*) return 1 ;;
+            k2_maintenance|k2_maintenance=*|k2_update_trial|k2_update_trial=*) return 1 ;;
+        esac
+    done
+    [ -n "$boot_root" ] || return 1
+    if [ "$boot_mode" = compatibility ]; then
+        [ -n "$boot_compat_model" ]
+    else
+        [ -z "$boot_compat_model" ]
+    fi
+}

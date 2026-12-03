@@ -1,0 +1,132 @@
+# Build the K2 kernel
+
+Use this guide to build a shared K2 Plus and K2 Pro boot image and its modules
+on a Linux development host. See the [kernel reference](../kernel/README.md)
+for board selection and the boot format.
+
+## Before you begin
+
+On Ubuntu, install the kernel and audit prerequisites.
+
+```sh
+sudo apt-get update
+sudo apt-get install -y build-essential patch python3 python3-venv \
+  gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf \
+  flex bison bc libssl-dev libelf-dev kmod
+python3 --version
+arm-linux-gnueabihf-gcc -dumpmachine
+python3 -m venv work/kernel-audit
+work/kernel-audit/bin/python -m pip install unicorn==2.1.4
+```
+
+Use Python 3.12 or newer. The ARM compiler should report
+`arm-linux-gnueabihf`. The builder verifies the pinned Linux archive
+before extraction. The builder applies the patch set under
+`kernel/patches/6.18.66/` for this Linux source version.
+
+## Build
+
+1. Use the checked-in `kernel/VERSION` for a first build. Change it when
+   preparing a new kernel version. Platform userspace has its own
+   `platform/VERSION`.
+2. Build the shared image from the repository root.
+
+   ```sh
+   python3 kernel/build/build-kernel.py --shared --fetch --output work/kernel --jobs 4
+   ```
+
+   The default cache is `work/cache/`. For an offline build, omit
+   `--fetch` and use the cached archive, or pass a verified local path
+   with `--source-archive`. Use `--reuse` only with this builder's
+   existing output directory. For a signed firmware candidate, see
+   [installer handoff](../architecture/firmware-assembly.md#installer-handoff)
+   before building the final kernel.
+
+3. In `kernel/artifacts/<kernel-release>/`, confirm that the versioned boot image,
+   `modules.tar`, `kernel.config`, and `manifest.json` are present. A rebuild
+   replaces that release's directory after compilation. `--output` holds
+   the source and build workspace.
+
+## Kernel build checklist
+
+- Build one shared image with the K2 Plus and K2 Pro device trees embedded.
+  The release folder contains the image, `kernel.config`, `modules.tar`,
+  and `manifest.json`. The manifest records the image and module archive
+  checksums. The matching compressed ELF is at
+  `<output>/build/arch/arm/boot/compressed/vmlinux`. Use the same image
+  SHA-256 for compatibility testing and firmware assembly.
+- Read the selected compression and `CONFIG_INITRAMFS_SOURCE` in
+  `manifest.json` under `boot_config`. Before rebuilding the same version
+  for comparison, save the existing release folder and its matching ELF
+  outside the build and artifact directories. A different `--output`
+  separates the compile workspace. A same-version build replaces its
+  artifact folder.
+- Review `CONFIG_ARM_APPENDED_DTB`, `CONFIG_ARM_ATAG_DTB_COMPAT`,
+  and the command-line configuration. Keep `CONFIG_CMDLINE_FORCE` disabled in
+  the shared build so U-Boot can supply the target root and init settings for
+  each boot path.
+- Check that GPT, Sunxi MMC, devtmpfs, and SquashFS with gzip support are
+  built in. The compatibility filesystem must mount before userspace can
+  load modules. Verify `CONFIG_BLK_DEV_WRITE_MOUNTED=y` for the bounded evidence
+  writer, which writes outside the mounted SquashFS.
+- For a build with a maintenance initramfs, verify that its `/init` recognizes
+  the compatibility flags, mounts the test root read-only, and hands off to
+  `/sbin/init`. Without that initramfs, Linux mounts the test root directly.
+- Run the selector audit below against the exact image and matching ELF.
+  Verify the real U-Boot handoff and startup on hardware before qualifying
+  the image. An offline selector pass covers tree selection and argument
+  preservation under the modeled inputs.
+
+## Verify the build
+
+Run the artifact audit against the image and ELF from the same build. It
+checks the resolved kernel config, build manifest, and both compiled device
+trees. It then emulates the ARM selector code for valid, conflicting, and
+malformed inputs. This audit requires no VM boot.
+
+```sh
+release=$(cat work/kernel/build/include/config/kernel.release)
+image="kernel/artifacts/$release/$release.img"
+work/kernel-audit/bin/python kernel/tests/audit-shared-boot.py \
+  --image "$image" \
+  --compressed-elf work/kernel/build/arch/arm/boot/compressed/vmlinux
+```
+
+The audit checks these properties of the build.
+
+- **Resolved config.** Appended DTB support, ATAG-to-DTB handoff, and
+  bootloader command-line handling are built in. Forced kernel arguments
+  are disabled. GPT, MMC and MMC block, Sunxi MMC, devtmpfs and its
+  automount, SquashFS with gzip, and writes outside a mounted block
+  filesystem for the bounded evidence writer are built in.
+- **Compiled trees.** Both board identities, the eMMC controller and its
+  supplies, the Goodix I²C address and interrupt/reset wiring, and each
+  board's panel and regulator references match the expected layout.
+- **ARM selector.** Unknown and near-match panel tokens take the default
+  Plus route. A recognized Pro identity or panel selects Pro when the
+  other hint disagrees. A truncated embedded Pro tree leaves the default
+  appended tree intact. Valid handoffs preserve the supplied boot arguments.
+- **Artifact identity.** The compressed ELF matches the image. The
+  manifest's boot settings and digests agree with the config, image,
+  compressed kernel, and embedded trees.
+
+The [maintenance init host test](../../platform/tests/test_maintenance_bootstrap.py)
+runs the compatibility boot-argument parser and init script with stubbed
+mount and `switch_root` commands. It verifies the read-only SquashFS mount
+request and the handoff to `/sbin/init`. Follow the
+[installer handoff](../architecture/firmware-assembly.md#installer-handoff)
+to verify the module archive and the kernel digest used in assembly.
+
+Apply [hardware acceptance criteria](kernel-validation.md)
+before qualifying the build on a printer.
+
+## Kernel source map
+
+| Change | Source |
+| --- | --- |
+| Shared kernel options | [k2_defconfig](../../kernel/configs/k2_defconfig) supplies the starting config for the standard shared image. |
+| Board wiring | [K2 Plus DTS](../../kernel/dts/k2-plus.dts) and [K2 Pro DTS](../../kernel/dts/k2-pro.dts) describe each board. |
+| Early board selection | [ARM selector](../../kernel/boot/k2-device-tree.h) chooses the embedded tree from the bootloader handoff. |
+| K2 driver code | [Kernel drivers](../../kernel/drivers/) contains board-specific driver source. |
+| Changes to upstream Linux | [Linux 6.18.66 patches](../../kernel/patches/6.18.66/) contains the patches applied by the [support script](../../kernel/build/apply-kernel-support.py). |
+| Developer diagnostics | [diagnostic_defconfig](../../kernel/configs/diagnostic_defconfig) supplies the base for `diagnostic` and `minimal-ssh`. The [minimal Linux fragment](../../kernel/configs/minimal_linux.fragment) adds the options specific to `minimal-ssh`. The compatibility bundle uses the standard shared kernel. |

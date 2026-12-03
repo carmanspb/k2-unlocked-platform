@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Bug reports and improvement requests
+    url: https://github.com/carmanspb/k2-unlocked/issues/new/choose
+    about: Report all K2 Unlocked issues in the main tracker, including platform issues.
+  - name: Questions and discussions
+    url: https://github.com/carmanspb/k2-unlocked/discussions
+    about: Ask setup questions or discuss ideas in K2 Unlocked.

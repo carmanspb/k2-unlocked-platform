@@ -1,0 +1,10 @@
+--- a/drivers/watchdog/sunxi_wdt.c
++++ b/drivers/watchdog/sunxi_wdt.c
+@@ -298,5 +298,6 @@
+ 	watchdog_init_timeout(&sunxi_wdt->wdt_dev, timeout, dev);
+ 	watchdog_set_nowayout(&sunxi_wdt->wdt_dev, nowayout);
+-	watchdog_set_restart_priority(&sunxi_wdt->wdt_dev, 128);
++	watchdog_set_restart_priority(&sunxi_wdt->wdt_dev,
++		IS_ENABLED(CONFIG_K2_WATCHDOG_FIRST) ? 255 : 128);
+ 
+ 	watchdog_set_drvdata(&sunxi_wdt->wdt_dev, sunxi_wdt);

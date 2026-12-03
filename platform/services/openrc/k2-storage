@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-only
+description="Validate the distribution's selected K2 Unlocked platform settings"
+
+depend() {
+    need localmount
+    use logger
+    after bootmisc
+    before networking k2-ssh chronyd
+}
+
+start() {
+    ebegin "Preparing platform settings"
+    /usr/libexec/k2-unlocked/storage-prepare >/dev/null 2>&1
+    eend $? "Platform settings unavailable; remote access remains disabled"
+}
+
+# System shutdown does not disable features, rotate settings or remove secrets.
+# The distribution must quiesce consumers before explicitly changing state.

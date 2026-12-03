@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# No getty, automatic swap, filesystem repair, rcS or printer applications.
+::sysinit:/usr/sbin/k2-minimal-init
+::shutdown:/bin/umount -a -r
