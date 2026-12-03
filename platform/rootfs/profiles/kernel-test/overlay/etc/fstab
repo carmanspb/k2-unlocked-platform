@@ -1,0 +1,2 @@
+# Root is mounted read-only by the qualified kernel handoff.
+# Runtime mounts are explicit in k2-minimal-init; no stock partitions are mounted.

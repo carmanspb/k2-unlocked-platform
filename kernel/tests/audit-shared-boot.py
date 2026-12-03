@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Execute the built ARM device-tree selector with modeled stock handoffs."""
+import argparse
+import hashlib
+import json
+import re
+from pathlib import Path
+import runpy
+import struct
+import subprocess
+import tempfile
+
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_ARM
+from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_R4, UC_ARM_REG_R7, UC_ARM_REG_R8
+
+ROOT = Path(__file__).resolve().parents[2]
+PAGE = 2048
+LOAD = 0x40008000
+PRO_PANEL = 'lcm_id=st7701_9bit_mipi_tjc_480_800'
+
+
+def properties(description):
+    return {(path, name): bytes.fromhex(value) for path, name, value in description['properties']}
+
+
+def check_config(image, payload, tree):
+    config = (image.parent / 'kernel.config').read_bytes()
+    settings = dict(re.findall(r'^(CONFIG_\w+)=(.*)$', config.decode(), re.M))
+    required = (
+        'ARM_APPENDED_DTB', 'ARM_ATAG_DTB_COMPAT',
+        'ARM_ATAG_DTB_COMPAT_CMDLINE_FROM_BOOTLOADER', 'EFI_PARTITION',
+        'MMC', 'MMC_BLOCK', 'MMC_SUNXI', 'DEVTMPFS', 'DEVTMPFS_MOUNT',
+        'SQUASHFS', 'SQUASHFS_ZLIB', 'BLK_DEV_WRITE_MOUNTED',
+    )
+    missing = [symbol for symbol in required if settings.get('CONFIG_' + symbol) != 'y']
+    if missing or settings.get('CONFIG_CMDLINE_FORCE', 'n') != 'n':
+        raise ValueError(f'Shared kernel boot config mismatch. Required built-ins missing: {missing}. '
+                         f"CONFIG_CMDLINE_FORCE={settings.get('CONFIG_CMDLINE_FORCE', 'n')}")
+    manifest = json.loads((image.parent / 'manifest.json').read_text())
+    compression = re.findall(r'^CONFIG_KERNEL_(GZIP|BZIP2|LZMA|XZ|LZO|LZ4|ZSTD|UNCOMPRESSED)=y$',
+                             config.decode(), re.M)
+    if len(compression) != 1 or manifest['boot_config'] != {
+            'compression': compression[0].lower(),
+            'initramfs_source': json.loads(settings.get('CONFIG_INITRAMFS_SOURCE', '""'))}:
+        raise ValueError('Boot config in manifest does not match the resolved kernel config')
+    for name, data, expected in (
+            (image.name, image.read_bytes(), manifest['files'][image.name]),
+            ('kernel.config', config, manifest['files']['kernel.config']),
+            ('zImage', payload, manifest['zimage_sha256']),
+            ('embedded device trees', tree, manifest['dtb_sha256'])):
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError(f'Artifact digest does not match the build manifest: {name}')
+
+
+def check_board(tree, model, panel, panel_supplies):
+    def expect(path, prop, value):
+        if tree.get((path, prop)) != value:
+            raise ValueError(f'{model}: unexpected {prop} at {path}')
+
+    def supply(path, prop, regulator):
+        phandle = tree.get((regulator, 'phandle'))
+        if phandle is None:
+            raise ValueError(f'{model}: missing regulator phandle at {regulator}')
+        expect(path, prop, phandle)
+
+    expected_board = ('creality,' + model).encode()
+    other_board = b'creality,k2pro' if model == 'k2plus' else b'creality,k2plus'
+    compatible = tree['/', 'compatible'].split(b'\0')
+    if expected_board not in compatible or other_board in compatible:
+        raise ValueError(f'{model}: invalid board identity')
+    emmc = '/soc/mmc@4022000'
+    expect('/aliases', 'mmc0', emmc.encode() + b'\0')
+    expect(emmc, 'status', b'okay\0')
+    expect(emmc, 'non-removable', b'')
+    expect(emmc, 'bus-width', struct.pack('>I', 4))
+    if b'allwinner,sun20i-d1-emmc' not in tree[emmc, 'compatible'].split(b'\0'):
+        raise ValueError(f'{model}: unexpected eMMC controller')
+    supply(emmc, 'vmmc-supply', '/regulator-3v3')
+    supply(emmc, 'vqmmc-supply', '/regulator-1v8')
+    bus = '/soc/i2c@2502c00'
+    touch = bus + '/touchscreen@14'
+    expect(bus, 'status', b'okay\0')
+    expect(touch, 'compatible', b'goodix,gt911\0')
+    expect(touch, 'reg', struct.pack('>I', 0x14))
+    expect(touch, 'interrupts', struct.pack('>3I', 4, 15, 2))
+    gpio = tree['/soc/pinctrl@2000000', 'phandle']
+    expect(touch, 'interrupt-parent', gpio)
+    expect(touch, 'reset-gpios', gpio + struct.pack('>3I', 4, 14, 0))
+    supply(touch, 'AVDD28-supply', '/regulator-3v3')
+    supply(touch, 'VDDIO-supply', '/regulator-3v3')
+    expect(panel, 'compatible', expected_board + b'-panel\0')
+    for prop in panel_supplies:
+        supply(panel, prop, '/regulator-3v3')
+
+
+def audit(image, compressed_elf):
+    boot = image.read_bytes()
+    payload = boot[PAGE:PAGE + struct.unpack_from('<I', boot, 8)[0]]
+    end = struct.unpack_from('<I', payload, 44)[0]
+    tree = payload[end:]
+    check_config(image, payload[:end], tree)
+    passed = struct.unpack_from('<Q', boot, 1652)[0]
+    with tempfile.TemporaryDirectory() as directory:
+        raw = Path(directory) / 'zImage'
+        subprocess.run(['arm-linux-gnueabihf-objcopy', '-O', 'binary', '-R', '.comment', '-S',
+                        str(compressed_elf), str(raw)], check=True)
+        if raw.read_bytes() != payload[:end]:
+            raise ValueError('Compressed ELF does not match the shared kernel image')
+
+    nm = subprocess.check_output(['arm-linux-gnueabihf-nm', '-an', str(compressed_elf)], text=True)
+    symbols = {name: int(address, 16) for address, _, name in
+               (row.split() for row in nm.splitlines() if len(row.split()) == 3)}
+    if symbols['_edata'] != end:
+        raise ValueError('ARM appended device-tree boundary differs from the build')
+    prepare = runpy.run_path(str(ROOT / 'compatibility-check/support/prepare-diagnostic.py'))
+    baseline = runpy.run_path(str(ROOT / 'shared/baseline.py'))
+    parse_tree = baseline['tree_description']
+    plus = properties(parse_tree(tree))
+    embedded = plus['/', 'creality,k2pro-dtb']
+    pro = properties(parse_tree(embedded))
+    check_board(plus, 'k2plus', '/panel', ('power-supply',))
+    dsi = '/soc/dsi@5450000'
+    if pro.get((dsi, 'status')) != b'okay\0':
+        raise ValueError('K2 Pro DSI controller is disabled')
+    check_board(pro, 'k2pro', dsi + '/panel@0', ('VCC-supply', 'IOVCC-supply'))
+    print('Both compiled device trees match the expected board wiring')
+
+    if tree.count(embedded) != 1:
+        raise ValueError('Cannot isolate the embedded K2 Pro tree')
+    # Keep the enclosing FDT valid while making its embedded FDT claim absent bytes.
+    truncated = embedded[:4] + struct.pack('>I', len(embedded) + 1) + embedded[8:]
+    malformed = payload[:end] + tree.replace(embedded, truncated, 1)
+    cases = (
+        ('Plus handoff', tree, '', 'creality,k2plus', payload),
+        ('unknown panel', tree, ' lcm_id=unrecognized', 'creality,k2plus', payload),
+        ('near-match panel token', tree, ' x' + PRO_PANEL, 'creality,k2plus', payload),
+        ('Plus identity with Pro panel', tree, ' ' + PRO_PANEL, 'creality,k2pro', payload),
+        ('Pro identity with non-Pro panel', embedded, ' lcm_id=unrecognized', 'creality,k2pro', payload),
+        ('truncated embedded Pro tree', tree, ' ' + PRO_PANEL, None, malformed),
+    )
+    for label, incoming_tree, panel, expected, test_payload in cases:
+        command = ('root=/dev/mmcblk0p7 rootfstype=squashfs init=/sbin/init '
+                   'k2_compatibility=1 k2_compat_model=k2-plus k2_slot_log=1' + panel)
+        incoming = prepare['appended_slot_log_tree'](incoming_tree, command_line=command)
+        machine = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+        machine.mem_map(0x40000000, 0x3000000)
+        machine.mem_write(LOAD, test_payload)
+        machine.mem_write(passed, incoming)
+        machine.reg_write(UC_ARM_REG_R4, LOAD | 1)
+        machine.reg_write(UC_ARM_REG_R7, 0x1029)
+        machine.reg_write(UC_ARM_REG_R8, passed)
+        stop = LOAD + symbols['dtb_check_done']
+        machine.emu_start(LOAD + symbols['restart'], stop, count=5000000)
+        address = machine.reg_read(UC_ARM_REG_R8)
+        if machine.reg_read(UC_ARM_REG_PC) != stop or address != LOAD + end:
+            raise ValueError('ARM selector did not hand off the appended tree')
+        size = int.from_bytes(machine.mem_read(address + 4, 4), 'big')
+        selected_bytes = bytes(machine.mem_read(address, size))
+        if expected is None:
+            if selected_bytes != malformed[end:]:
+                raise ValueError('Invalid Pro tree changed the default appended tree')
+            print(f'{label}: selector left the appended tree unchanged')
+            continue
+        selected = properties(parse_tree(selected_bytes))
+        if (expected.encode() not in selected[('/', 'compatible')].split(b'\0') or
+                selected.get(('/chosen', 'bootargs')) != command.encode() + b'\0' or
+                ('/', 'creality,k2pro-dtb') in selected):
+            raise ValueError(f'Unexpected selection or boot arguments for {label}')
+        print(f'{label}: {expected} selected with boot arguments preserved')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--image', type=Path, required=True)
+    parser.add_argument('--compressed-elf', type=Path, required=True)
+    args = parser.parse_args()
+    audit(args.image, args.compressed_elf)

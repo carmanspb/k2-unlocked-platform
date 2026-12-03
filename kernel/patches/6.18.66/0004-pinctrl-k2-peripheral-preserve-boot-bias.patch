@@ -1,0 +1,18 @@
+--- a/drivers/pinctrl/sunxi/pinctrl-sunxi.c
++++ b/drivers/pinctrl/sunxi/pinctrl-sunxi.c
+@@ -705,6 +705,15 @@
+ 	if (!pctl->desc->io_bias_cfg_variant)
+ 		return 0;
+ 
++	/* Preserve stock bank bias, including the shared PD22 CPU PWM pad. */
++	if (IS_ENABLED(CONFIG_K2_PERIPHERAL_DIAGNOSTICS) &&
++	    of_machine_is_compatible("creality,k2plus")) {
++		unsigned int boot_bank = (pin - pctl->desc->pin_base) / PINS_PER_BANK;
++
++		if (boot_bank == 1 || boot_bank == 3 || boot_bank == 4)
++			return 0;
++	}
++
+ 	uV = regulator_get_voltage(supply);
+ 	if (uV < 0)
+ 		return uV;

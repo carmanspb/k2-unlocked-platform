@@ -1,0 +1,80 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+[ "$#" = 0 ] || exit 64
+[ "$(id -u)" = 0 ] || exit 1
+[ "$(cat /etc/k2-unlocked/image-profile 2>/dev/null)" = system ] || exit 1
+/usr/libexec/k2-unlocked/state-check >/dev/null
+runtime=/run/k2-unlocked/ssh
+secrets=/run/k2-unlocked/storage/private
+[ ! -L "$runtime" ] || exit 1
+if [ ! -e "$runtime" ]; then mkdir -m 0700 "$runtime"; fi
+[ -d "$runtime" ] && [ "$(stat -c '%u:%a' "$runtime")" = 0:700 ] || exit 1
+key=$secrets/dropbear_ed25519_host_key
+private_file() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%u:%a:%h' "$1")" = 0:600:1 ]
+}
+lock=$secrets/ssh-prepare.lock
+[ ! -L "$lock" ] || exit 1
+if [ -e "$lock" ]; then private_file "$lock" || exit 1; fi
+exec 8>>"$lock"
+timeout -k 1 3 flock 8 || exit 1
+# Only Dropbear's numeric temporary names are eligible for interrupted-write
+# cleanup. Never unlink another hard link or replace a published host key.
+for pending in "$key".tmp*; do
+    [ -e "$pending" ] || [ -L "$pending" ] || continue
+    suffix=${pending#"$key".tmp}
+    case "$suffix" in ''|*[!0-9]*) exit 1 ;; esac
+    [ -f "$pending" ] && [ ! -L "$pending" ] || exit 1
+    [ "$(stat -c '%u:%a' "$pending")" = 0:600 ] || exit 1
+    links=$(stat -c '%h' "$pending")
+    if [ "$links" = 2 ]; then
+        [ -f "$key" ] && [ ! -L "$key" ] || exit 1
+        [ "$(stat -c '%d:%i' "$pending")" = "$(stat -c '%d:%i' "$key")" ] || exit 1
+    else
+        [ "$links" = 1 ] || exit 1
+    fi
+    rm -- "$pending"
+done
+[ ! -L "$key" ] || exit 1
+bootstrap=$secrets/ssh-bootstrap
+if [ -e "$bootstrap" ] || [ -L "$bootstrap" ]; then
+    private_file "$bootstrap" && [ "$(cat "$bootstrap")" = first-boot ] || exit 1
+fi
+if [ ! -e "$key" ]; then
+    [ -f "$bootstrap" ] || exit 1
+    # The pinned dropbearkey uses an exclusive file and atomic publication.
+    timeout -k 2 10 /usr/bin/dropbearkey -t ed25519 -f "$key" >/dev/null 2>&1
+fi
+private_file "$key" || exit 1
+[ "$(stat -c '%s' "$key")" -le 8192 ] || exit 1
+[ "$(od -An -tx1 -N15 "$key" | tr -d ' \n')" = 0000000b7373682d65643235353139 ] || exit 1
+/usr/bin/dropbearkey -y -f "$key" >/dev/null 2>&1
+rm -f -- "$bootstrap"
+shadow=$runtime/shadow
+for file in "$shadow" "$runtime/password" "$runtime/shadow.next"; do
+    [ ! -L "$file" ] || exit 1
+    if [ -e "$file" ]; then private_file "$file" || exit 1; fi
+done
+cp "$secrets/root-password.sha512" "$runtime/password"
+chmod 0600 "$runtime/password"
+grep -Eq '^\$6\$[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{86}$' "$runtime/password"
+awk -F: 'NR==FNR {if(NR!=1) exit 1; hash=$0; next}
+    BEGIN {OFS=":"} $1=="root" {$2=hash; roots++} {print}
+    END {if(roots!=1) exit 1}' "$runtime/password" /etc/shadow >"$runtime/shadow.next"
+chmod 0600 "$runtime/shadow.next"
+# An existing bind is replaced only when it is our own previous RAM shadow.
+# BusyBox mountpoint only recognizes directories. findmnt also identifies the
+# file bind mount, which must be removed before its backing inode is replaced.
+if findmnt -rn --mountpoint /etc/shadow >/dev/null; then
+    private_file "$shadow" || exit 1
+    [ "$(stat -c '%d:%i' /etc/shadow)" = "$(stat -c '%d:%i' "$shadow")" ] || exit 1
+    umount /etc/shadow
+fi
+mv -T "$runtime/shadow.next" "$shadow"
+mount --bind "$shadow" /etc/shadow
+mount -o remount,bind,ro "$shadow" /etc/shadow
+rm -f "$runtime/password"
+printf 'platform-ssh-prepared\n'

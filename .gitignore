@@ -1,0 +1,7 @@
+/work/
+/.serena/
+__pycache__/
+
+/kernel/artifacts/
+/compatibility-check/artifacts/
+/platform/artifacts/

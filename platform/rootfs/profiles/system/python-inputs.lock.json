@@ -1,0 +1,348 @@
+{
+  "arch": "armv7",
+  "environments": {
+    "klipper": {
+      "inputs": [
+        {
+          "filename": "aenum-3.1.17-py3-none-any.whl",
+          "name": "aenum",
+          "sha256": "8b883a37a04e74cc838ac442bdd28c266eae5bbf13e1342c7ef123ed25230139",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/48/8d/1fe30c6fd8999b9d462547c4a1bb6690bda24af38f2913c4bec7decb81f2/aenum-3.1.17-py3-none-any.whl",
+          "version": "3.1.17"
+        },
+        {
+          "filename": "cffi-2.1.1.tar.gz",
+          "name": "cffi",
+          "sha256": "dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc826a000712be",
+          "type": "sdist",
+          "url": "https://files.pythonhosted.org/packages/9e/ef/008a1939e372c06329a3fce4279c02f328488f3526744906eeec3da7ad5f/cffi-2.1.1.tar.gz",
+          "version": "2.1.1"
+        },
+        {
+          "filename": "greenlet-3.3.2.tar.gz",
+          "name": "greenlet",
+          "sha256": "2eaf067fc6d886931c7962e8c6bede15d2f01965560f3359b27c80bde2d151f2",
+          "type": "sdist",
+          "url": "https://files.pythonhosted.org/packages/a3/51/1664f6b78fc6ebbd98019a1fd730e83fa78f2db7058f72b1463d3612b8db/greenlet-3.3.2.tar.gz",
+          "version": "3.3.2"
+        },
+        {
+          "filename": "Jinja2-2.11.3-py2.py3-none-any.whl",
+          "name": "Jinja2",
+          "sha256": "03e47ad063331dd6a3f04a43eddca8a966a26ba0c5b7207a9a9e4e08f1b29419",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/7e/c2/1eece8c95ddbc9b1aeb64f5783a9e07a286de42191b7204d67b7496ddf35/Jinja2-2.11.3-py2.py3-none-any.whl",
+          "version": "2.11.3"
+        },
+        {
+          "filename": "MarkupSafe-1.1.1.tar.gz",
+          "name": "MarkupSafe",
+          "sha256": "29872e92839765e546828bb7754a68c418d927cd064fd4708fab9fe9c8bb116b",
+          "type": "sdist",
+          "url": "https://files.pythonhosted.org/packages/b9/2e/64db92e53b86efccfaea71321f597fa2e1b2bd3853d8ce658568f7a13094/MarkupSafe-1.1.1.tar.gz",
+          "version": "1.1.1"
+        },
+        {
+          "filename": "msgspec-0.19.0.tar.gz",
+          "name": "msgspec",
+          "sha256": "604037e7cd475345848116e89c553aa9a233259733ab51986ac924ab1b976f8e",
+          "type": "sdist",
+          "url": "https://files.pythonhosted.org/packages/cf/9b/95d8ce458462b8b71b8a70fa94563b2498b89933689f3a7b8911edfae3d7/msgspec-0.19.0.tar.gz",
+          "version": "0.19.0"
+        },
+        {
+          "filename": "pycparser-3.12-py3-none-any.whl",
+          "name": "pycparser",
+          "sha256": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl",
+          "version": "3.12"
+        },
+        {
+          "filename": "pyserial-3.4-py2.py3-none-any.whl",
+          "name": "pyserial",
+          "sha256": "e0770fadba80c31013896c7e6ef703f72e7834965954a78e71a3049488d4d7d8",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/0d/e4/2a744dd9e3be04a0c0907414e2a01a7c88bb3915cbe3c8cc06e209f59c30/pyserial-3.4-py2.py3-none-any.whl",
+          "version": "3.4"
+        },
+        {
+          "filename": "python-can-3.3.4.tar.gz",
+          "name": "python-can",
+          "sha256": "2d3c223b7adc4dd46ce258d4a33b7e0dbb6c339e002faa40ee4a69d5fdce9449",
+          "type": "sdist",
+          "url": "https://files.pythonhosted.org/packages/97/dd/5e5ae96db41ba57dde127e0600c3d324239ed692e167296c5fdb992cbf41/python-can-3.3.4.tar.gz",
+          "version": "3.3.4"
+        },
+        {
+          "filename": "setuptools-78.1.1-py3-none-any.whl",
+          "name": "setuptools",
+          "sha256": "c3a9c4211ff4c309edb8b8c4f1cbfa7ae324c4ba9f91ff254e3d305b9fd54561",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/90/99/158ad0609729111163fc1f674a5a42f2605371a4cf036d0441070e2f7455/setuptools-78.1.1-py3-none-any.whl",
+          "version": "78.1.1"
+        },
+        {
+          "filename": "wrapt-1.17.3-py3-none-any.whl",
+          "name": "wrapt",
+          "sha256": "7171ae35d2c33d326ac19dd8facb1e82e5fd04ef8c6c0e394d7af55a55051c22",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/1f/f6/a933bd70f98e9cf3e08167fc5cd7aaaca49147e48411c0bd5ae701bb2194/wrapt-1.17.3-py3-none-any.whl",
+          "version": "1.17.3"
+        }
+      ],
+      "repository": "carmanspb/k2-unlocked-klipper",
+      "requirements_path": "scripts/klippy-requirements.txt",
+      "revision": "47b584e5b3a3cb3f77ee8bfeddd3b783e4414163"
+    },
+    "moonraker": {
+      "apk_dependencies": {
+        "PyYAML": "6.0.3",
+        "ifaddr": "0.2.0",
+        "pillow": "12.2.0",
+        "tornado": "6.5.5",
+        "zeroconf": "0.147.2"
+      },
+      "inputs": [
+        {
+          "filename": "aiofiles-25.1.0-py3-none-any.whl",
+          "name": "aiofiles",
+          "sha256": "abe311e527c862958650f9438e859c1fa7568a141b22abcd015e120e86a85695",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/bc/8a/340a1555ae33d7354dbca4faa54948d76d89a27ceef032c8c3bc661d003e/aiofiles-25.1.0-py3-none-any.whl",
+          "version": "25.1.0"
+        },
+        {
+          "filename": "apprise-1.13.0-py3-none-any.whl",
+          "name": "apprise",
+          "sha256": "cc8f4e2b138a46ff0397f649d73622ab268ddb94a0954399ff318a29a30146c8",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/c6/ab/199a88aa1cee354a0e9bc0d9fce9d14969214e3c95b466d75d63756112c5/apprise-1.13.0-py3-none-any.whl",
+          "version": "1.13.0"
+        },
+        {
+          "filename": "certifi-2026.11.20-py3-none-any.whl",
+          "name": "certifi",
+          "sha256": "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl",
+          "version": "2026.11.20"
+        },
+        {
+          "filename": "charset_normalizer-3.5.3-cp314-cp314-musllinux_1_2_armv7l.whl",
+          "name": "charset-normalizer",
+          "sha256": "ddea089587432e3df6771a4a405ef249cc9727f7becb1de3f00ab571b2432002",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/01/0e/9f259d7b12c7d707c2784deef221cef368b10a37b5dc56bc49f818116ddf/charset_normalizer-3.5.3-cp314-cp314-musllinux_1_2_armv7l.whl",
+          "version": "3.5.3"
+        },
+        {
+          "filename": "click-8.5.1-py3-none-any.whl",
+          "name": "click",
+          "sha256": "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl",
+          "version": "8.5.1"
+        },
+        {
+          "filename": "dbus_fast-5.0.22.tar.gz",
+          "name": "dbus-fast",
+          "sha256": "34dc67d7d21a12399828dd13e63b352750580beea54ea7c729e708f2d2905fef",
+          "type": "sdist",
+          "url": "https://files.pythonhosted.org/packages/aa/db/b621610e50b1bc46ff63534d75239553c1bf33256de6096b58214fd9808a/dbus_fast-5.0.22.tar.gz",
+          "version": "5.0.22"
+        },
+        {
+          "filename": "distro-1.9.0-py3-none-any.whl",
+          "name": "distro",
+          "sha256": "7bffd925d65168f85027d8da9af6bddab658135b840670a223589bc0c8ef02b2",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/12/b3/231ffd4ab1fc9d679809f356cebee130ac7daa00d6d6f3206dd4fd137e9e/distro-1.9.0-py3-none-any.whl",
+          "version": "1.9.0"
+        },
+        {
+          "filename": "idna-3.20-py3-none-any.whl",
+          "name": "idna",
+          "sha256": "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/58/a2/bb081bab032533a855d44de1d56f8e8426114ff1ba5d1f07a438a0a654f8/idna-3.20-py3-none-any.whl",
+          "version": "3.20"
+        },
+        {
+          "filename": "importlib_metadata-9.0.0-py3-none-any.whl",
+          "name": "importlib_metadata",
+          "sha256": "2d21d1cc5a017bd0559e36150c21c830ab1dc304dedd1b7ea85d20f45ef3edd7",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/38/3d/2d244233ac4f76e38533cfcb2991c9eb4c7bf688ae0a036d30725b8faafe/importlib_metadata-9.0.0-py3-none-any.whl",
+          "version": "9.0.0"
+        },
+        {
+          "filename": "inotify_simple-2.0.1-py3-none-any.whl",
+          "name": "inotify-simple",
+          "sha256": "e5da495f2064889f8e68b67f9358b0d102e03b783c2d42e5b8e132ab859a5d8a",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/e3/86/8be1ac7e90f80b413e81f1e235148e8db771218886a2353392f02da01be3/inotify_simple-2.0.1-py3-none-any.whl",
+          "version": "2.0.1"
+        },
+        {
+          "filename": "jinja2-3.1.6-py3-none-any.whl",
+          "name": "Jinja2",
+          "sha256": "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl",
+          "version": "3.1.6"
+        },
+        {
+          "filename": "ldap3-2.9.1-py2.py3-none-any.whl",
+          "name": "ldap3",
+          "sha256": "5869596fc4948797020d3f03b7939da938778a0f9e2009f7a072ccf92b8e8d70",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/4e/f6/71d6ec9f18da0b2201287ce9db6afb1a1f637dedb3f0703409558981c723/ldap3-2.9.1-py2.py3-none-any.whl",
+          "version": "2.9.1"
+        },
+        {
+          "filename": "libnacl-2.1.0-py3-none-any.whl",
+          "name": "libnacl",
+          "sha256": "a8546b221afe8b72b6a9f298cd92a4c1f90570d7b5baa295acb1913644e230a5",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/ad/ce/85fa0276de7303b44fef63e07c14d618b8630bbe41c7dd7e34db246eab8d/libnacl-2.1.0-py3-none-any.whl",
+          "version": "2.1.0"
+        },
+        {
+          "filename": "markdown-3.11.4-py3-none-any.whl",
+          "name": "Markdown",
+          "sha256": "2e30b19cead1968f391206e184ca67dfe6805c2eb8f383fb07b4dc90f8288075",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/61/54/188fcc228c71a4ae33244008af08c2e7b1945b657390f56d82dfbe4059f0/markdown-3.11.4-py3-none-any.whl",
+          "version": "3.11.4"
+        },
+        {
+          "filename": "markupsafe-3.0.4-cp314-cp314-musllinux_1_2_armv7l.whl",
+          "name": "MarkupSafe",
+          "sha256": "340cbb1957ba99929cbf19a75626d36ba1ae21d1730b287d1cf7f824a20c4fc7",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/1c/65/db101cce51b7ba4864ac491a9859d297dd1adf0e55b103fee9db9c47c527/markupsafe-3.0.4-cp314-cp314-musllinux_1_2_armv7l.whl",
+          "version": "3.0.4"
+        },
+        {
+          "filename": "oauthlib-4.0.1-py3-none-any.whl",
+          "name": "oauthlib",
+          "sha256": "498a298876e996301950a5b053d12c31628bb7b895db03666430c69ce182eb61",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/df/ef/3b8adde1b32a6f540758bff734d3442c621734c83708e5f02b0ba2f43b84/oauthlib-4.0.1-py3-none-any.whl",
+          "version": "4.0.1"
+        },
+        {
+          "filename": "paho_mqtt-2.1.0-py3-none-any.whl",
+          "name": "paho-mqtt",
+          "sha256": "6db9ba9b34ed5bc6b6e3812718c7e06e2fd7444540df2455d2c51bd58808feee",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/c4/cb/00451c3cf31790287768bb12c6bec834f5d292eaf3022afc88e14b8afc94/paho_mqtt-2.1.0-py3-none-any.whl",
+          "version": "2.1.0"
+        },
+        {
+          "filename": "preprocess_cancellation-0.2.1-py3-none-any.whl",
+          "name": "preprocess_cancellation",
+          "sha256": "1b7e7f63057d09d3f85bd545c28700afdadc350be3380a1f7e5ff9f4cefea129",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/32/24/498d0e7fffbe3da1b2d1495f5b901a34768cb3d55e74da862635757139be/preprocess_cancellation-0.2.1-py3-none-any.whl",
+          "version": "0.2.1"
+        },
+        {
+          "filename": "pyasn1-0.6.5-py3-none-any.whl",
+          "name": "pyasn1",
+          "sha256": "4017b0fce125096b8573b39c989fdb1a4b19cf761e683398184550fea0e66587",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/19/1f/3eefd5c84c35cae44549ce1c7f7e58f7945b34f5a6bce07a135438522073/pyasn1-0.6.5-py3-none-any.whl",
+          "version": "0.6.5"
+        },
+        {
+          "filename": "pyserial-3.4-py2.py3-none-any.whl",
+          "name": "pyserial",
+          "sha256": "e0770fadba80c31013896c7e6ef703f72e7834965954a78e71a3049488d4d7d8",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/0d/e4/2a744dd9e3be04a0c0907414e2a01a7c88bb3915cbe3c8cc06e209f59c30/pyserial-3.4-py2.py3-none-any.whl",
+          "version": "3.4"
+        },
+        {
+          "filename": "python_periphery-2.4.1-py2.py3-none-any.whl",
+          "name": "python-periphery",
+          "sha256": "8ab14002e7520966fae7a3b9c56d98ddaf4c1b78c5f5b2c7153cedc3846fd56a",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/0a/b8/423ab1d47cb61efc54461107177abb69a1390ac84885eff3ba83a00fd8f4/python_periphery-2.4.1-py2.py3-none-any.whl",
+          "version": "2.4.1"
+        },
+        {
+          "filename": "requests-2.34.2-py3-none-any.whl",
+          "name": "requests",
+          "sha256": "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl",
+          "version": "2.34.2"
+        },
+        {
+          "filename": "requests_oauthlib-2.0.0-py2.py3-none-any.whl",
+          "name": "requests-oauthlib",
+          "sha256": "7dd8a5c40426b779b0868c404bdef9768deccf22749cde15852df527e6269b36",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/3b/5d/63d4ae3b9daea098d5d6f5da83984853c1bbacd5dc826764b249fe119d24/requests_oauthlib-2.0.0-py2.py3-none-any.whl",
+          "version": "2.0.0"
+        },
+        {
+          "filename": "smart_open-10.0.1-py3-none-any.whl",
+          "name": "smart_open",
+          "sha256": "5ef2d1b2326dd798eb5d95d5746efeec6f57f52d883caf9edd7edea0c8a0279b",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/1c/c0/dbf2a0666e7a0403f2254af59970b6621c127e7ad0db62428a262138564b/smart_open-10.0.1-py3-none-any.whl",
+          "version": "10.0.1"
+        },
+        {
+          "filename": "streaming_form_data-2.1.0.tar.gz",
+          "name": "streaming-form-data",
+          "sha256": "2c5c81fc9c451ea133083bc6da959f87e9b91fba3effe99411f1f90461ea7c5b",
+          "type": "sdist",
+          "url": "https://files.pythonhosted.org/packages/dc/fd/d49f3b4e6258e865566fd8aa3da9966f47ca5a7d7fd8ca181f8209010605/streaming_form_data-2.1.0.tar.gz",
+          "version": "2.1.0"
+        },
+        {
+          "filename": "urllib3-2.8.0-py3-none-any.whl",
+          "name": "urllib3",
+          "sha256": "0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl",
+          "version": "2.8.0"
+        },
+        {
+          "filename": "wrapt-2.5.2-py3-none-any.whl",
+          "name": "wrapt",
+          "sha256": "61eb54e9540ea522c2c4752a57549a83d3c67e6704ed708403d28e067aaf90f0",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/77/8b/1ea57b936b70f98e8e7620a352578096d778dbee95b262f73c066d210ffb/wrapt-2.5.2-py3-none-any.whl",
+          "version": "2.5.2"
+        },
+        {
+          "filename": "zipp-4.1.2-py3-none-any.whl",
+          "name": "zipp",
+          "sha256": "b30cb6cd253122169c47de245ca24a86bac2a5d3802ba15bf7ba6414eb9e144d",
+          "type": "bdist_wheel",
+          "url": "https://files.pythonhosted.org/packages/b8/44/7bd2007260da11cccca29ba2d4c345f1287aa663db38ee7cefeabf6386a5/zipp-4.1.2-py3-none-any.whl",
+          "version": "4.1.2"
+        }
+      ],
+      "repository": "carmanspb/k2-unlocked-moonraker",
+      "requirements_path": "scripts/moonraker-requirements.txt",
+      "revision": "176377730713243079b93f1dc6cb796b04409ae7"
+    }
+  },
+  "installer": {
+    "filename": "pip-26.1.2-py3-none-any.whl",
+    "name": "pip",
+    "sha256": "382ff9f685ee3bc25864f820aa50505825f10f5458ffff07e30a6d96e5715cab",
+    "type": "bdist_wheel",
+    "url": "https://files.pythonhosted.org/packages/5d/95/6b5cb3461ea5673ba0995989746db58eb18b91b54dbf331e72f569540946/pip-26.1.2-py3-none-any.whl",
+    "version": "26.1.2"
+  },
+  "python": "3.14",
+  "schema": 1
+}

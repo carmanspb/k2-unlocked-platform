@@ -1,0 +1,421 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Provision the K2 Unlocked tree on a verified UDISK mount."""
+import grp
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+ROOT_UID = 0
+ROOT_GID = 0
+UDISK = Path('/mnt/UDISK')
+IMAGE = Path('/etc/k2-unlocked')
+RUNTIME = Path('/run/k2-unlocked')
+WEB_ROOTS = ('/var/www/fluidd', '/var/www/mainsail')
+# Match the qualified stock model/board/revision and the running device tree.
+MODELS = {('F008', 'CR0CN240319C13', '0', b'creality,k2plus'): 'k2-plus'}
+COMPONENTS = {
+    'camera/camera.json': ('camera.json', 'camera'),
+    'creality-bridge/bridge.json': ('creality-bridge.json', 'creality-bridge'),
+    'moonraker/moonraker.conf': ('moonraker.conf', 'moonraker'),
+    'touchscreen/native-screen.cfg': ('native-screen.cfg', 'touchscreen'),
+}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def directory(path, mode=None, gid=None, uid=None):
+    uid = ROOT_UID if uid is None else uid
+    gid = ROOT_GID if gid is None else gid
+    if not exists(path) and mode is not None:
+        path.mkdir(mode=mode)
+        os.chown(path, uid, gid, follow_symlinks=False)
+        path.chmod(mode)
+    info = path.lstat()
+    require(stat.S_ISDIR(info.st_mode), f'Expected a real directory: {path.name}')
+    if mode is not None:
+        require((info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (uid, gid, mode),
+                f'Unexpected directory ownership or mode: {path.name}')
+
+
+def regular(path, private=False):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1,
+                f'Expected a regular unlinked file: {path.name}')
+        if private:
+            require(info.st_uid == ROOT_UID and stat.S_IMODE(info.st_mode) == 0o600,
+                    f'Invalid protected file permissions: {path.name}')
+        data = stream.read(4 * 1024 * 1024 + 1)
+        require(len(data) <= 4 * 1024 * 1024, f'Oversized provisioning file: {path.name}')
+        return data
+
+
+def exists(path):
+    return path.exists() or path.is_symlink()
+
+
+def publish(path, data, mode=0o600, uid=None, gid=None):
+    uid = ROOT_UID if uid is None else uid
+    gid = ROOT_GID if gid is None else gid
+    fd, temporary_name = tempfile.mkstemp(prefix='.k2-copy-', dir=path.parent)
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            os.fchown(stream.fileno(), uid, gid)
+            os.fchmod(stream.fileno(), mode)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def link(path, target):
+    if not exists(path):
+        path.symlink_to(target)
+    require(path.is_symlink() and str(path.readlink()) == str(target),
+            f'Conflicting navigation path: {path.name}')
+
+
+def first_boot_tree(base):
+    # The stock-side developer bootstrap stages the image and Wi-Fi profile
+    # before Platform has created its persistent state.
+    staging = {
+        'developer-boot': None,
+        'wifi-radio': None,
+        'system': {'platform': {'wifi': None, 'update-handoff.json': 'private-file'}},
+        'update': {'boot-request.json': 'private-file'},
+    }
+
+    def matches(path, allowed):
+        for child in path.iterdir():
+            if child.name not in allowed:
+                return False
+            children = allowed[child.name]
+            if children == 'private-file':
+                regular(child, private=True)
+                continue
+            if not stat.S_ISDIR(child.lstat().st_mode):
+                return False
+            if children is not None and not matches(child, children):
+                return False
+        return True
+
+    return matches(base, staging)
+
+
+def storage(udisk, image, runtime):
+    base = udisk / '.k2-unlocked'
+    if not exists(base):
+        base.mkdir(mode=0o711)
+    directory(base)
+    require(base.stat().st_uid == ROOT_UID and not base.stat().st_mode & 0o022,
+            'Invalid K2 Unlocked storage ownership')
+    fresh = base / '.provisioning-new'
+    if not exists(fresh) and first_boot_tree(base):
+        publish(fresh, b'first-boot\n')
+    initializing = exists(fresh)
+    if initializing:
+        require(regular(fresh, private=True) == b'first-boot\n', 'Invalid first-boot state')
+    system = base / 'system'
+    platform = system / 'platform'
+    if initializing and exists(system):
+        directory(system)
+        info = system.stat()
+        require((info.st_uid, info.st_gid) == (ROOT_UID, ROOT_GID) and
+                stat.S_IMODE(info.st_mode) in (0o700, 0o711),
+                'Invalid first-boot system directory ownership or mode')
+        system.chmod(0o711)
+    directory(system, 0o711 if initializing else None)
+    for path in (platform, platform / 'network', platform / 'private'):
+        directory(path, 0o700)
+    # Only these per-device seed files are initialized on first boot.
+    if initializing:
+        for name, data in (
+            ('schema', b'2\n'), ('hostname', b'k2-unlocked\n'),
+            ('private/root-password.sha512', regular(image / 'default-root.sha512')),
+        ):
+            destination = platform / name
+            if not exists(destination):
+                publish(destination, data)
+        private = platform / 'private'
+        bootstrap = private / 'ssh-bootstrap'
+        if not exists(private / 'dropbear_ed25519_host_key') and not exists(bootstrap):
+            publish(bootstrap, b'first-boot\n')
+    selection = platform / 'web-current'
+    if initializing and not exists(selection):
+        link(selection, WEB_ROOTS[0])
+    if selection.is_symlink() and str(selection.readlink()) in WEB_ROOTS:
+        web = runtime / 'web'
+        directory(web, 0o755)
+        current = web / 'current'
+        require(not exists(current) or current.is_symlink(), 'Conflicting runtime web root')
+        if not current.is_symlink() or current.readlink() != selection.readlink():
+            pending = web / '.current-next'
+            if pending.is_symlink():
+                pending.unlink()
+            pending.symlink_to(selection.readlink())
+            pending.replace(current)
+    else:
+        print('K2 web selection is missing or invalid; explicit repair is needed.', file=sys.stderr)
+    return base, platform, initializing
+
+
+def templates(defaults, model):
+    for name in ('klipper', 'klipper/models', 'camera', 'creality-bridge', 'moonraker', 'touchscreen'):
+        directory(defaults / name)
+    files = {'printer.cfg': (defaults / 'klipper/models' / (model + '.cfg'), 'klipper')}
+    for source in sorted((defaults / 'klipper').iterdir()):
+        if source.suffix == '.cfg' and source.name != 'printer.cfg':
+            files[source.name] = (source, 'klipper')
+    for source, (name, owner) in COMPONENTS.items():
+        files[name] = (defaults / source, owner)
+    return {name: (regular(source), owner) for name, (source, owner) in files.items()}
+
+
+def verify_includes(files):
+    for name, contents in files.items():
+        if not name.endswith('.cfg'):
+            continue
+        for include in re.findall(rb'^\s*\[include\s+([^\]]+)\]', contents, re.MULTILINE):
+            path = include.decode('ascii').strip()
+            require(path in files, f'Missing or unsupported bundled Klipper include: {path}')
+
+
+def persistent_layout(udisk, base, accounts):
+    # Root owns the boundary. Only the config directory is writable by its
+    # intended editors; application databases and credentials have separate owners.
+    base.chmod(0o711)
+    data = base / 'printer_data'
+    config = data / 'config'
+    editor = accounts['moonraker']
+    editors = grp.getgrnam('k2-config').gr_gid
+    directory(data, 0o755)
+    directory(config, 0o2770, editors, editor)
+    directory(config / 'backups', 0o750, editors)
+    database = accounts['moonraker']
+    directory(data / 'database', 0o700, database, database)
+    directory(base / 'update', 0o700)
+    directory(base / 'update/pending', 0o700)
+    # Bridge state uses a root-owned parent so file editor access cannot follow it.
+    directory(base / 'system/creality-bridge-state', 0o700,
+              accounts['creality-bridge'], accounts['creality-bridge'])
+    for name in ('gcodes', 'timelapse'):
+        directory(udisk / 'printer_data')
+        shared = udisk / 'printer_data' / name
+        directory(shared)
+        link(data / name, shared)
+    link(data / 'logs', '/var/log/k2-unlocked')
+    return config
+
+
+def booted_slot():
+    roots = [arg[5:] for arg in Path('/proc/cmdline').read_text().split() if arg.startswith('root=')]
+    slots = {'/dev/mmcblk0p6': 'A', '/dev/mmcblk0p7': 'B'}
+    require(len(roots) == 1 and roots[0] in slots, 'Unknown booted root slot')
+    device = Path(roots[0]).stat()
+    require(stat.S_ISBLK(device.st_mode) and device.st_rdev == Path('/').stat().st_dev,
+            'Boot arguments disagree with the root mount')
+    return slots[roots[0]]
+
+
+def trial_boot():
+    arguments = Path('/proc/cmdline').read_text().split()
+    markers = [argument for argument in arguments
+               if argument == 'k2_update_trial' or argument.startswith('k2_update_trial=')]
+    return markers == ['k2_update_trial=1']
+
+
+def update_handoff(path, previous, incoming, running_slot, kernel):
+    handoff = json.loads(regular(path, private=True))
+    fields = {'schema', 'phase', 'manifest_sha256', 'from_version', 'version', 'target_slot', 'kernel_release'}
+    require(isinstance(handoff, dict) and set(handoff) == fields and
+            type(handoff['schema']) is int and handoff['schema'] == 1 and
+            handoff['phase'] == 'trial-armed', 'Invalid updater handoff')
+    digest = handoff['manifest_sha256']
+    require(isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{64}', digest), 'Invalid installer digest')
+    require(handoff['from_version'] == previous and handoff['version'] == incoming
+            and handoff['target_slot'] == running_slot() and handoff['kernel_release'] == kernel,
+            'Updater handoff does not match the booted firmware')
+    return handoff
+
+
+def backed_up_configs(update, handoff, conflicts):
+    receipt_path = update / 'config-backup.json'
+    if not exists(receipt_path):
+        return set()
+    request = json.loads(regular(update / 'request.json', private=True))
+    receipt = json.loads(regular(receipt_path, private=True))
+    require((request['manifest_sha256'], request['version'], request['slot'])
+            == (handoff['manifest_sha256'], handoff['version'], handoff['target_slot'])
+            and receipt['sha256'] == request['backup_sha256']
+            and type(receipt['size']) is int and 0 < receipt['size'] <= 64 * 1024 * 1024,
+            'Invalid settings backup receipt')
+    fd = os.open(update / 'config-backup.tar', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == ROOT_UID and info.st_nlink == 1
+                and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size == receipt['size']
+                and hashlib.file_digest(stream, 'sha256').hexdigest() == receipt['sha256'],
+                'Settings backup does not match its receipt')
+        stream.seek(0)
+        covered = set()
+        with tarfile.open(fileobj=stream, mode='r:') as archive:
+            for entry in archive:
+                name = entry.name.removeprefix('config/')
+                data = conflicts.get(name)
+                if (entry.name == f'config/{name}' and data is not None and entry.isfile()
+                        and entry.size == len(data) and archive.extractfile(entry).read() == data):
+                    covered.add(name)
+        return covered
+
+
+def save_conflicting_configs(config, update, handoff, conflicts):
+    if not conflicts:
+        return
+    if 'creality-bridge.json' in conflicts:
+        name = 'creality-bridge.json'
+        bridge = json.loads(conflicts[name])
+        require(isinstance(bridge, dict) and isinstance(bridge.get('cloud', {}), dict),
+                'Invalid Creality Bridge config')
+        if 'registration_key' in bridge.get('cloud', {}):
+            del bridge['cloud']['registration_key']
+            conflicts[name] = (json.dumps(bridge, indent=2) + '\n').encode()
+    covered = backed_up_configs(update, handoff, conflicts)
+    if covered == conflicts.keys():
+        return
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode='w', format=tarfile.USTAR_FORMAT) as archive:
+        for name in sorted(conflicts.keys() - covered):
+            data = conflicts[name]
+            entry = tarfile.TarInfo(f'config/{name}')
+            entry.size, entry.mode = len(data), 0o600
+            archive.addfile(entry, io.BytesIO(data))
+    data = out.getvalue()
+    digest = hashlib.sha256(data).hexdigest()
+    destination = config / 'backups' / f'conflicts-{digest}.tar'
+    publish(destination, data)
+
+
+def provision(udisk, image, runtime, compatible, accounts, running_slot=booted_slot, trial=trial_boot):
+    defaults = image / 'defaults'
+    directory(defaults)
+    identity = image / 'firmware-version'
+    base = udisk / '.k2-unlocked'
+    directory(base)
+    fresh = base / '.provisioning-new'
+    # The dependency-only image provisions storage on a clean boot without
+    # claiming that application defaults were deployed.
+    if not exists(identity) and not any(defaults.iterdir()):
+        if exists(fresh):
+            require(regular(fresh, private=True) == b'first-boot\n', 'Invalid first-boot state')
+            persistent_layout(udisk, base, accounts)
+        return
+    version = regular(identity)
+    require(re.fullmatch(rb'[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}\n', version),
+            'Invalid installed firmware identity')
+    platform = base / 'system/platform'
+    marker = platform / 'applied-firmware-version'
+    current = regular(marker, private=True) if exists(marker) else None
+    kernel = os.uname().release
+    update = current is not None and current != version
+    if update:
+        handoff = platform / 'update-handoff.json'
+        require(exists(handoff), 'Firmware version changed without an updater handoff')
+        require(trial(), 'Firmware version changed outside a one-time trial boot')
+        trial_handoff = update_handoff(handoff, current.decode('ascii').strip(), version.decode('ascii').strip(),
+                                       running_slot, kernel)
+    elif current is None:
+        require(regular(fresh, private=True) == b'first-boot\n',
+                'Existing settings have no trusted first-boot or updater state')
+        handoff = platform / 'update-handoff.json'
+        if exists(handoff):
+            require(trial(), 'First-install handoff requires a one-time trial boot')
+            update_handoff(handoff, None, version.decode('ascii').strip(), running_slot, kernel)
+    factory = regular(runtime / 'storage/platform/factory-model', private=True).decode('ascii').split()
+    model = MODELS.get((*factory, compatible().split(b'\0', 1)[0]))
+    require(model is not None, 'Unsupported or inconsistent factory model, board or revision')
+    bundle = templates(defaults, model)
+    verify_includes({name: data for name, (data, _) in bundle.items()})
+
+    config = persistent_layout(udisk, base, accounts)
+    editors = grp.getgrnam('k2-config').gr_gid
+    # Validate every existing managed path before replacing the first file.
+    replace = set()
+    conflicts = {}
+    for name, (contents, _) in bundle.items():
+        path = config / name
+        if exists(path):
+            prior = regular(path)
+            require(current is not None or prior == contents, f'First boot conflicts with existing {name}')
+            if update and prior != contents:
+                replace.add(name)
+                conflicts[name] = prior
+        elif current is not None and not update:
+            raise ValueError(f'Required config is missing: {name}')
+        else:
+            replace.add(name)
+    if update:
+        save_conflicting_configs(config, base / 'update', trial_handoff, conflicts)
+    for name, (contents, owner) in bundle.items():
+        path = config / name
+        if name in replace:
+            publish(path, contents, 0o660, accounts[owner], editors)
+        if update or current is None:
+            require(regular(path) == contents, f'Configuration readback failed: {name}')
+    system_record = platform / 'system.json'
+    if update or current is None or not exists(system_record):
+        record = {'schema': 1, 'model': model, 'board': factory[1], 'structure_revision': factory[2],
+                  'firmware_version': version.decode('ascii').strip(), 'kernel_release': kernel}
+        publish(system_record, (json.dumps(record, sort_keys=True) + '\n').encode())
+    if update or current is None:
+        publish(marker, version)
+    if exists(fresh):
+        fresh.unlink()
+
+
+def main():
+    require(os.geteuid() == 0, 'Provisioning requires root')
+    require(regular(IMAGE / 'image-profile') == b'system\n', 'Expected Platform system image')
+    require(len(sys.argv) == 2, 'Expected prepare-storage or deploy')
+    if sys.argv[1] == 'prepare-storage':
+        subprocess.run(['/bin/findmnt', '-rn', '--mountpoint', str(UDISK), '-t', 'ext4'],
+                       check=True, stdout=subprocess.DEVNULL)
+        storage(UDISK, IMAGE, RUNTIME)
+    elif sys.argv[1] == 'deploy':
+        subprocess.run(['/usr/libexec/k2-unlocked/state-check'], check=True, stdout=subprocess.DEVNULL)
+        # Use the same verified filesystem that backs the platform handoff.
+        require(UDISK.stat().st_dev == (RUNTIME / 'storage/platform').stat().st_dev,
+                'UDISK differs from the validated storage handoff')
+        accounts = {name: pwd.getpwnam(name).pw_uid for name in ('klipper', 'moonraker', 'camera', 'touchscreen', 'creality-bridge')}
+        provision(UDISK, IMAGE, RUNTIME, Path('/proc/device-tree/compatible').read_bytes, accounts)
+    else:
+        raise ValueError('Unknown provisioning action')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        print(f'K2 provisioning failed: {error}', file=sys.stderr)
+        sys.exit(1)
