@@ -26,9 +26,13 @@ and modules, application files, and printer configuration defaults.
 | Alpine | Locked Alpine APKs and ARM wheelhouse | `alpine/` with runtime packages and Python environments |
 | Linux base | Alpine archive | `linux-base/` with OpenRC boot, basic networking, and Dropbear |
 | Platform | Linux base archive | `platform/` with the K2 filesystem layout and services |
+| Developer Boot | Platform archive and matching kernel | `developer-boot/` with a ZIP for staging one boot into the inactive slot |
 
-Each layer writes a `rootfs.tar` and `manifest.json`. Firmware assembly
-uses the archive from `platform/`.
+The first three layers write a `rootfs.tar` and `manifest.json`. Firmware assembly
+uses the archive from `platform/`. Developer Boot reuses its layout, storage,
+SSH, and splash services. It creates missing persistent directories and links
+without deploying application defaults. The trial ZIP leaves out the updater
+and boot confirmation.
 
 ## Firmware assembly input
 

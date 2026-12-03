@@ -222,9 +222,14 @@ def persistent_layout(udisk, base, accounts):
     # Bridge state uses a root-owned parent so file editor access cannot follow it.
     directory(base / 'system/creality-bridge-state', 0o700,
               accounts['creality-bridge'], accounts['creality-bridge'])
+    shared_data = udisk / 'printer_data'
+    if not exists(shared_data):
+        directory(shared_data, 0o755)
+    directory(shared_data)
     for name in ('gcodes', 'timelapse'):
-        directory(udisk / 'printer_data')
-        shared = udisk / 'printer_data' / name
+        shared = shared_data / name
+        if not exists(shared):
+            directory(shared, 0o755)
         directory(shared)
         link(data / name, shared)
     link(data / 'logs', '/var/log/k2-unlocked')
@@ -399,12 +404,19 @@ def provision(udisk, image, runtime, compatible, accounts, running_slot=booted_s
 def main():
     require(os.geteuid() == 0, 'Provisioning requires root')
     require(regular(IMAGE / 'image-profile') == b'system\n', 'Expected Platform system image')
-    require(len(sys.argv) == 2, 'Expected prepare-storage or deploy')
-    if sys.argv[1] == 'prepare-storage':
+    require(len(sys.argv) == 2, 'Expected prepare-storage, prepare-trial-storage or deploy')
+    action = sys.argv[1]
+    if action == 'prepare-trial-storage':
+        require(regular(IMAGE / 'minimal-linux') == b'minimal-linux\n',
+                'Expected Developer Boot image')
+    if action in ('prepare-storage', 'prepare-trial-storage'):
         subprocess.run(['/bin/findmnt', '-rn', '--mountpoint', str(UDISK), '-t', 'ext4'],
                        check=True, stdout=subprocess.DEVNULL)
-        storage(UDISK, IMAGE, RUNTIME)
-    elif sys.argv[1] == 'deploy':
+        base, _, _ = storage(UDISK, IMAGE, RUNTIME)
+        if action == 'prepare-trial-storage':
+            accounts = {name: pwd.getpwnam(name).pw_uid for name in ('moonraker', 'creality-bridge')}
+            persistent_layout(UDISK, base, accounts)
+    elif action == 'deploy':
         subprocess.run(['/usr/libexec/k2-unlocked/state-check'], check=True, stdout=subprocess.DEVNULL)
         # Use the same verified filesystem that backs the platform handoff.
         require(UDISK.stat().st_dev == (RUNTIME / 'storage/platform').stat().st_dev,

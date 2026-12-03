@@ -14,18 +14,41 @@ TEMPLATE = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text(
 
 
 class StageOnce(unittest.TestCase):
+    def test_stock_wifi_uses_the_reference_radio_firmware_and_calibration(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            wifi_profile = runpy.run_path(str(TOOLS / 'stage-once.py'))['wifi_profile']
+        namespace = wifi_profile.__globals__
+        firmware = Path('/lib/firmware/fw_bcm43456c5_ag.bin')
+        calibration = Path('/lib/firmware/nvram_ap6256.txt')
+        inputs = {namespace['STOCK_CONFIG']: b'country=US\n',
+                  firmware: b'firmware', calibration: b'# AP6256_NVRAM\nmacaddr=old\nboardrev=1\n'}
+        stock = Mock()
+        stock.read.side_effect = ['02:00:00:00:00:01', '']
+        with (patch.object(Path, 'exists', return_value=True),
+              patch.object(Path, 'is_file', autospec=True, side_effect=inputs.__contains__),
+              patch.object(namespace['shutil'], 'which', return_value='/usr/sbin/iw'),
+              patch.object(namespace['subprocess'], 'run',
+                           return_value=Mock(stdout=b'Connected to fixture\n\tSSID: fixture\n')),
+              patch.dict(namespace, read_private=lambda path, limit: inputs[path],
+                         network_config=Mock(return_value=b'network'),
+                         stock_command=Mock(return_value='US (US/34) fixture\n'))):
+            seeds = wifi_profile(stock)
+        self.assertEqual(seeds['brcmfmac43456-sdio.bin'], b'firmware')
+        self.assertIn(b'boardrev=1\nmacaddr=02:00:00:00:00:01\nccode=US\nregrev=34\n',
+                      seeds['brcmfmac43456-sdio.txt'])
+
     def test_developer_boot_route_uses_ext4_and_preserves_the_default(self):
         for origin, target, root in (('A', 'B', 7), ('B', 'A', 6)):
             with self.subTest(origin=origin):
                 stock = dict(bootcmd=BOOT['BOOT_COMMAND'], boot_normal=BOOT['NORMAL_ROUTE'],
                              boot_partition='boot' + origin, root_partition='rootfs' + origin,
                              boot_fastboot=BOOT['STOCK_FASTBOOT'], setargs_nand=TEMPLATE)
-                route = BOOT['one_shot_route'](stock, target, 'developer', TEMPLATE)
-                self.assertIn('boot' + target, route)
-                self.assertIn(f'nand_root /dev/mmcblk0p{root}', route)
-                self.assertIn('setenv rootfstype ext4', route)
-                self.assertIn(f'k2_dev_origin={origin}', route)
-                self.assertEqual(BOOT['selected'](dict(stock, boot_fastboot=route)), origin)
+                route = BOOT['one_shot_route'](stock, target, 'developer', TEMPLATE, stock_run=True)
+                self.assertIn('boot' + target, route['k2_compat_load'])
+                self.assertIn(f'nand_root /dev/mmcblk0p{root}', route['k2_compat_boot'])
+                self.assertIn('setenv rootfstype ext4', route['k2_compat_boot'])
+                self.assertIn(f'k2_dev_origin={origin}', route['k2_compat_boot'])
+                self.assertEqual(BOOT['selected'](dict(stock, **route)), origin)
                 with self.assertRaisesRegex(ValueError, 'inactive slot'):
                     BOOT['one_shot_route'](stock, origin, 'developer', TEMPLATE)
 
@@ -75,4 +98,5 @@ class StageOnce(unittest.TestCase):
                 self.assertEqual([call.args[0] for call in history.mock_calls[:2]],
                                  ['boot' + target, 'rootfs' + target])
                 self.assertEqual(history.arm.call_args.args[:2], (target, 'developer'))
+                self.assertTrue(history.arm.call_args.kwargs['stock_run'])
                 self.assertEqual((state / 'wifi/wpa_supplicant.conf').stat().st_mode & 0o777, 0o600)

@@ -83,10 +83,33 @@ def wifi_profile(stock):
     roots = [Path('/lib/firmware/brcm'), Path('/usr/lib/firmware/brcm')]
     if firmware.startswith('/'):
         roots.insert(0, Path(firmware) / 'brcm')
-    for name in RADIO_FILES:
-        path = next((root / name for root in roots if (root / name).is_file()), None)
-        require(path is not None, 'Cannot locate the active Broadcom firmware and calibration files')
-        seeds[name] = read_private(path, 4 * 1024 * 1024)
+    standard = {
+        name: next((root / name for root in roots if (root / name).is_file()), None)
+        for name in RADIO_FILES
+    }
+    if all(standard.values()):
+        for name, path in standard.items():
+            seeds[name] = read_private(path, 4 * 1024 * 1024)
+    else:
+        require(not any(standard.values()), 'The local Broadcom firmware pair is incomplete')
+        stock_firmware = Path('/lib/firmware/fw_bcm43456c5_ag.bin')
+        stock_nvram = Path('/lib/firmware/nvram_ap6256.txt')
+        require(stock_firmware.is_file() and stock_nvram.is_file(),
+                'Cannot locate the active Broadcom firmware and calibration files')
+        mapping = re.fullmatch(r'[A-Z]{2} \(([A-Z0-9]{2,3})/([0-9]{1,5})\) [^\r\n]+',
+                               stock_command(['wl', 'country']).strip())
+        require(mapping is not None and int(mapping[2]) <= 65535,
+                'Cannot determine the active stock Broadcom country mapping')
+        nvram = read_private(stock_nvram, 65536)
+        require(nvram.startswith(b'#') and b'AP6256_NVRAM' in nvram,
+                'Expected AP6256 stock calibration')
+        # Preserve board calibration and use the active radio identity and country mapping.
+        lines = [line for line in nvram.splitlines()
+                 if not re.match(rb'\s*(macaddr|ccode|regrev)\s*=', line)]
+        lines.extend((b'macaddr=' + mac.encode(), b'ccode=' + mapping[1].encode(),
+                      b'regrev=' + mapping[2].encode()))
+        seeds[RADIO_FILES[0]] = read_private(stock_firmware, 4 * 1024 * 1024)
+        seeds[RADIO_FILES[1]] = b'\n'.join(lines) + b'\n'
     return seeds
 
 
@@ -159,8 +182,7 @@ def stage(directory, digest, boot, config, template, *, check):
     values, layout = inventory(stock, boot, config)
     normal = layout['normal_slot']
     target = storage.pair(normal)[0][-1]
-    boot['one_shot_route'](values, target, 'developer', template)
-    require(not any(key in values for key in boot['STOCK_RUN_KEYS']), 'An existing compatibility handler is present')
+    boot['one_shot_route'](values, target, 'developer', template, stock_run=True)
     require(not os.path.lexists(STATE), 'A developer trial is pending. Return to the default slot and run --cleanup')
     candidates = payloads(directory, digest, normal)
     # A standard Creality or K2 Unlocked session must confirm idle and zero
@@ -193,7 +215,7 @@ def stage(directory, digest, boot, config, template, *, check):
     boot['arm_one_shot'](target, 'developer', template,
                          lambda intent: transaction.save(STATE, 'boot-intent.json', intent),
                          command=stock_command, config=config, runtime=str(STATE),
-                         expected_environment=values)
+                         expected_environment=values, stock_run=True)
     os.sync()
     print(f'Restarting into slot {target} once. Slot {normal} remains the default.', flush=True)
     stock_command(['reboot'])

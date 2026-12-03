@@ -57,6 +57,25 @@ class ProvisionSettings(unittest.TestCase):
     def storage(self):
         provisioning.storage(self.udisk, self.image, self.runtime)
 
+    def test_developer_startup_creates_layout_without_deploying_defaults(self):
+        (self.image / 'image-profile').write_text('system\n')
+        (self.image / 'minimal-linux').write_text('minimal-linux\n')
+        (self.udisk / 'printer_data/timelapse').rmdir()
+        with (patch.multiple(provisioning, IMAGE=self.image, UDISK=self.udisk, RUNTIME=self.runtime),
+              patch.object(provisioning.os, 'geteuid', return_value=0),
+              patch.object(provisioning.pwd, 'getpwnam', return_value=SimpleNamespace(pw_uid=os.getuid())),
+              patch.object(provisioning.sys, 'argv', ['provision-settings', 'prepare-trial-storage']),
+              patch.object(provisioning.subprocess, 'run')):
+            provisioning.main()
+            self.assertEqual({path.name for path in self.config.iterdir()}, {'backups'})
+            self.assertEqual((self.config.parent / 'gcodes').resolve(), self.udisk / 'printer_data/gcodes')
+            self.assertTrue((self.config.parent / 'timelapse').is_dir())
+            config = self.config / 'printer.cfg'
+            config.write_text('existing settings\n')
+            provisioning.main()
+            self.assertEqual(config.read_text(), 'existing settings\n')
+        self.assertFalse((self.platform / 'applied-firmware-version').exists())
+
     def deploy(self, trial=True):
         provisioning.provision(self.udisk, self.image, self.runtime,
                                lambda: b'creality,k2plus\0allwinner,sun8i-t113s\0', self.accounts,
