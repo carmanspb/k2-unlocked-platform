@@ -10,7 +10,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'support'))
 from derive_rootfs import build_layer
 from rootfs_layers import ROOT
-from rootfs_tree import configure_linux, enable_services
+from linux_layout import configure_linux, enable_services
 
 SOURCE = ROOT / 'platform/services/linux-base'
 

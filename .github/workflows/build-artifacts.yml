@@ -1,0 +1,92 @@
+name: Build Platform artifacts
+on:
+  workflow_call:
+    inputs:
+      release-version:
+        description: Explicit release version on main
+        type: string
+        default: ''
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    name: Build and verify artifacts
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate release version
+        if: inputs.release-version != ''
+        env:
+          RELEASE_VERSION: ${{ inputs.release-version }}
+        run: python3 .github/scripts/build-artifacts.py validate-release "$RELEASE_VERSION"
+      - name: Verify Platform
+        uses: ./.github/actions/platform-tests
+        timeout-minutes: 10
+      - name: Fetch the latest verified develop artifacts for reuse
+        if: inputs.release-version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if run_id=$(gh run list --workflow develop-build.yml --branch develop --event push \
+            --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty') &&
+            [[ -n "$run_id" ]]; then
+            mkdir -p work/ci
+            if gh run download "$run_id" --name platform-artifacts --dir work/ci/candidate-download; then
+              mv work/ci/candidate-download work/ci/candidate
+            else
+              echo "Develop artifacts unavailable. Using caches or rebuilding."
+            fi
+          fi
+      - name: Cache pinned downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            work/cache
+            work/ci/downloads/alpine
+            work/ci/downloads/wheel-apks
+            work/ci/downloads/python-inputs
+            work/ci/downloads/*.tar.xz
+            work/ci/downloads/pip
+          key: platform-downloads-ubuntu26-${{ hashFiles('kernel/build/**', 'platform/rootfs/profiles/system/*.lock.json', '.github/scripts/build-platform.sh') }}
+          restore-keys: platform-downloads-ubuntu26-
+      - name: Kernel
+        uses: ./.github/actions/platform-layer
+        with:
+          layer: kernel
+      - name: Alpine wheelhouse
+        uses: actions/cache@v4
+        with:
+          path: work/ci/downloads/wheelhouse
+          key: platform-armv7-wheels-ubuntu26-${{ hashFiles('platform/rootfs/profiles/system/*.lock.json', 'platform/build/build-component-wheels.py', 'platform/build/support/runtime_python.py', '.github/scripts/build-alpine.sh') }}
+      - name: Alpine
+        uses: ./.github/actions/platform-layer
+        with:
+          layer: alpine
+      - name: Linux base
+        uses: ./.github/actions/platform-layer
+        with:
+          layer: linux-base
+      - name: Platform
+        uses: ./.github/actions/platform-layer
+        with:
+          layer: platform
+      - name: Developer boot
+        uses: ./.github/actions/platform-layer
+        with:
+          layer: developer-boot
+      - name: Collect the build and its source identity
+        run: python3 .github/scripts/build-artifacts.py bundle work/ci/export
+      - name: Attach artifacts to the workflow run
+        uses: actions/upload-artifact@v4
+        with:
+          name: platform-artifacts
+          path: work/ci/export/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 14

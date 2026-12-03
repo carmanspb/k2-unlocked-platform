@@ -1,0 +1,13 @@
+name: Platform host tests
+description: Run the kernel, compatibility, and Platform host regression suites
+runs:
+  using: composite
+  steps:
+    - name: Host runtime test dependencies
+      shell: bash
+      run: |
+        source .github/scripts/host-tools.sh
+        ensure_packages busybox dropbear-bin python3-pil squashfs-tools gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
+    - name: Host regression tests
+      shell: bash
+      run: python3 -m unittest discover -s tests -v
