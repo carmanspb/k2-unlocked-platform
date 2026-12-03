@@ -11,7 +11,8 @@ and files generated at startup.
 | `/mnt/UDISK/.k2-unlocked/system/` | Persistent Platform state and private application state. |
 | `/mnt/UDISK/printer_data/` | Existing shared G-code and finished timelapses, reached through links. |
 | `/var/www/fluidd/`, `/var/www/mainsail/` | Static web clients supplied at assembly. |
-| `/run/k2-unlocked/`, `/var/log/k2-unlocked/` | Runtime state and logs recreated at startup. |
+| `/mnt/UDISK/.k2-unlocked/printer_data/logs/` | Persistent application logs. Each service writes to its own directory, with shared log access for Moonraker. |
+| `/run/k2-unlocked/`, `/var/log/` | RAM-backed runtime state and system logs recreated at startup. |
 
 The persistent configuration includes the selected Klipper model file as
 `printer.cfg`, shared Klipper includes, `moonraker.conf`, `native-screen.cfg`,
