@@ -33,7 +33,8 @@ def check_config(image, payload, tree):
         'ARM_APPENDED_DTB', 'ARM_ATAG_DTB_COMPAT',
         'ARM_ATAG_DTB_COMPAT_CMDLINE_FROM_BOOTLOADER', 'EFI_PARTITION',
         'MMC', 'MMC_BLOCK', 'MMC_SUNXI', 'DEVTMPFS', 'DEVTMPFS_MOUNT',
-        'SQUASHFS', 'SQUASHFS_ZLIB', 'BLK_DEV_WRITE_MOUNTED',
+        'SQUASHFS', 'SQUASHFS_ZLIB', 'SQUASHFS_ZSTD',
+        'BLK_DEV_LOOP', 'OVERLAY_FS', 'BLK_DEV_WRITE_MOUNTED',
     )
     missing = [symbol for symbol in required if settings.get('CONFIG_' + symbol) != 'y']
     if missing or settings.get('CONFIG_CMDLINE_FORCE', 'n') != 'n':

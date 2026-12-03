@@ -107,17 +107,46 @@ Each stage writes `rootfs.tar` and `manifest.json` under
 | `linux-base/` | Alpine plus boot, networking, and password-based SSH |
 | `platform/` | Linux base with K2 startup, storage, and SSH integration for firmware assembly |
 
-Build the Developer Boot ZIP from that Platform archive and the matching
-kernel artifact directory. The builder carries over the Platform startup
-services and omits settings deployment, update, and boot confirmation
-services.
+Build the Developer Boot ZIP from the Platform archive and a shared
+kernel. The default format is ext4.
 
 ```sh
 python3 platform/build/build-developer-boot.py --kernel "$KERNEL_ARTIFACT_DIR"
 ```
 
-The ZIP is written to `platform/artifacts/<platform-version>/developer-boot/`.
-For a printer trial, follow [hardware validation](kernel-validation.md#developer-base-image-boot).
+The standard shared kernel has built-in loop support for both formats.
+For the SquashFS variant, use that same kernel and pass `--squashfs`.
+
+```sh
+python3 kernel/build/build-kernel.py --shared --fetch --output work/shared-kernel
+python3 platform/build/build-developer-boot.py --kernel "$KERNEL_ARTIFACT_DIR" --squashfs --cc "$ARM_MUSL_CC"
+```
+
+Both ZIPs are written to `platform/artifacts/<platform-version>/developer-boot/`.
+The SquashFS ZIP has `-squashfs` in its filename. Its 300 MiB rootfs slot image
+contains a read-only SquashFS base and a 128 MiB ext4 image for the writable
+layer. Alpine sees their merged root
+through OverlayFS. APK files and its database persist in that slot's
+writable layer across reboots. Writing a full replacement slot image
+replaces the writable layer along with the compressed base.
+
+### SquashFS slot packer
+
+The standalone packer takes a complete root filesystem tar after assembly
+has added its applications, dependencies, and modules. Run it with an
+ARM musl compiler and the `sqfstar`, `mke2fs`, and `e2fsck` host tools.
+
+```sh
+python3 platform/build/build-slot-rootfs.py \
+  --rootfs-tar "$ASSEMBLED_ROOTFS_TAR" --output "$SLOT_IMAGE" --cc "$ARM_MUSL_CC"
+```
+
+The packer writes the slot image and prints its layout and image sizes as
+JSON. The Platform archive remains the input to firmware assembly. See the
+[firmware assembly contract](../architecture/firmware-assembly.md#squashfs-root-slot)
+for how assembly uses the slot image. Release CI
+uses the default ext4 Developer Boot format. For a printer trial, follow
+[hardware validation](kernel-validation.md#developer-base-image-boot).
 
 ## Rebuild after a change
 
