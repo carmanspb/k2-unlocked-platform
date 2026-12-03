@@ -230,7 +230,12 @@ def persistent_layout(udisk, base, accounts):
             directory(shared, 0o755)
         directory(shared)
         link(data / name, shared)
-    link(data / 'logs', '/var/log/k2-unlocked')
+    logs = data / 'logs'
+    if logs.is_symlink() and str(logs.readlink()) == '/var/log/k2-unlocked':
+        logs.unlink()
+    directory(logs, 0o2750, editors)
+    for name, uid in accounts.items():
+        directory(logs / name, 0o2770, editors, uid)
     return config
 
 
@@ -412,7 +417,7 @@ def main():
                        check=True, stdout=subprocess.DEVNULL)
         base, _, _ = storage(UDISK, IMAGE, RUNTIME)
         if action == 'prepare-trial-storage':
-            accounts = {name: pwd.getpwnam(name).pw_uid for name in ('moonraker', 'creality-bridge')}
+            accounts = {name: pwd.getpwnam(name).pw_uid for name in ('klipper', 'moonraker', 'camera', 'touchscreen', 'creality-bridge')}
             persistent_layout(UDISK, base, accounts)
     elif action == 'deploy':
         subprocess.run(['/usr/libexec/k2-unlocked/state-check'], check=True, stdout=subprocess.DEVNULL)
