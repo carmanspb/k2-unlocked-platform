@@ -1,6 +1,7 @@
 """Exercise candidate reuse and verification without building on the runner."""
 import importlib.util
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -12,6 +13,24 @@ SPEC.loader.exec_module(ci)
 
 
 class CandidateReuse(unittest.TestCase):
+    def test_kernel_inputs_include_boot_image_packer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shared = root / 'shared'
+            shared.mkdir()
+            packer = shared / 'boot_image.py'
+            packer.write_text('# first packer\n')
+
+            def git(*args):
+                subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
+
+            git('init', '-q')
+            git('add', 'shared/boot_image.py')
+            with patch.object(ci, 'ROOT', root):
+                original = ci.fingerprint('kernel')
+                packer.write_text('# updated packer\n')
+                self.assertNotEqual(ci.fingerprint('kernel'), original)
+
     def test_uses_only_exact_candidate_inputs_and_preserves_provenance(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
