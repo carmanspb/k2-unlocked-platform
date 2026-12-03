@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Assemble a minimal developer Linux image from verified local artifacts."""
+"""Package shared K2 startup services for one developer boot."""
 import argparse
 import io
 import json
@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE / 'support'))
 from rootfs_layers import artifact_root, digest, read_rootfs, release_version
+from platform_services import firmware_only_paths
 DEVELOPER = ROOT / 'platform/slot-trial'
 BOOT_TOOL = ROOT / 'platform/services/platform/boot-selection'
 TEMPLATE = ROOT / 'compatibility-check/runtime/stock-boot-template'
@@ -26,7 +27,10 @@ def build_rootfs(base, modules, output):
     with tarfile.open(output, 'w') as target:
         with tarfile.open(base) as archive:
             names = set()
+            excluded = firmware_only_paths()
             for item in archive:
+                if item.name in excluded:
+                    continue
                 names.add(item.name)
                 target.addfile(item, archive.extractfile(item) if item.isfile() else None)
         with tarfile.open(modules) as archive:
@@ -45,7 +49,7 @@ def build_rootfs(base, modules, output):
                     names.add(item.name)
         for name, contents, mode in (
             ('etc/k2-unlocked/minimal-linux', b'minimal-linux\n', 0o644),
-            ('usr/libexec/k2-unlocked/trial-storage', (DEVELOPER / 'trial-storage').read_bytes(), 0o755),
+            ('usr/libexec/k2-unlocked/storage-activate', (DEVELOPER / 'trial-storage').read_bytes(), 0o755),
         ):
             info = tarfile.TarInfo(name)
             info.mode = mode
@@ -59,7 +63,7 @@ def build(kernel, artifacts_root=None):
     output = artifacts / 'developer-boot' / f'k2-linux-base-trial-{version}.zip'
     if output.exists() or output.is_symlink():
         raise ValueError('Developer boot ZIP already exists. Move it aside before rebuilding.')
-    rootfs, linux_base = read_rootfs(artifacts / 'linux-base', 'k2-linux-base', version)
+    rootfs, platform = read_rootfs(artifacts / 'platform', 'k2-base-system', version)
     kernel_manifest = json.loads((kernel / 'manifest.json').read_text())
     release_builder = runpy.run_path(str(ROOT / 'compatibility-check/build/release-package.py'))
     _, boot, _, release = release_builder['read_shared_kernel'](kernel)
@@ -84,7 +88,7 @@ def build(kernel, artifacts_root=None):
         subprocess.run(['e2fsck', '-fn', str(image)], check=True, capture_output=True)
         (staged / 'boot.img').write_bytes(boot)
         manifest = dict(schema=1, profile='minimal-linux', platform_version=version, kernel_release=release,
-                        linux_base_sha256=linux_base['artifacts']['rootfs.tar']['sha256'],
+                        platform_rootfs_sha256=platform['artifacts']['rootfs.tar']['sha256'],
                         files={name: digest(staged / name) for name in ('boot.img', 'rootfs.ext4')})
         (staged / 'minimal-image.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
         shutil.copyfile(DEVELOPER / 'stage-once.py', staged / 'stage-once.py')
@@ -118,7 +122,7 @@ def main():
     try:
         build(args.kernel, args.artifacts_root)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
-        parser.exit(1, f'Minimal Linux build failed: {error}\n')
+        parser.exit(1, f'Developer Boot build failed: {error}\n')
 
 
 if __name__ == '__main__':

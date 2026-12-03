@@ -44,6 +44,10 @@ for name in interfaces wpa_supplicant.conf chrony.conf; do
     destination="$runtime/$name"
     [ ! -L "$destination" ] || exit 1
     if [ -e "$destination" ]; then private_file "$destination" || exit 1; fi
+    # Developer activation writes the staged network profile directly to RAM.
+    if [ -f /etc/k2-unlocked/minimal-linux ] && [ "$name" != chrony.conf ]; then
+        continue
+    fi
     if [ -e "$source" ] || [ -L "$source" ]; then
         private_file "$source" || exit 1
         [ "$(stat -c '%s' "$source")" -le 65536 ] || exit 1

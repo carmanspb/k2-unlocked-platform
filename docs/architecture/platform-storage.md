@@ -31,7 +31,8 @@ cannot start.
 
 The startup checker uses the verified UDISK mount and bundled defaults.
 It creates the managed data directories and links for G-code, timelapses,
-and logs. The Platform archive supplies `/root/printer_data`, which points
+and logs. If a shared directory is missing, it creates the empty directory.
+The Platform archive supplies `/root/printer_data`, which points
 to the persistent printer data directory.
 
 ## Provisioning decisions

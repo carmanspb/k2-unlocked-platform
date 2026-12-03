@@ -107,6 +107,18 @@ Each stage writes `rootfs.tar` and `manifest.json` under
 | `linux-base/` | Alpine plus boot, networking, and password-based SSH |
 | `platform/` | Linux base with K2 startup, storage, and SSH integration for firmware assembly |
 
+Build the Developer Boot ZIP from that Platform archive and the matching
+kernel artifact directory. The builder carries over the Platform startup
+services and omits settings deployment, update, and boot confirmation
+services.
+
+```sh
+python3 platform/build/build-developer-boot.py --kernel "$KERNEL_ARTIFACT_DIR"
+```
+
+The ZIP is written to `platform/artifacts/<platform-version>/developer-boot/`.
+For a printer trial, follow [hardware validation](kernel-validation.md#developer-base-image-boot).
+
 ## Rebuild after a change
 
 | Change | Start with | Rebuild next |

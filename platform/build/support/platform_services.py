@@ -20,6 +20,20 @@ UPDATE_BOOT_SOURCES = (
     ROOT / 'shared/pair_transaction.py',
 )
 
+FIRMWARE_ONLY_SERVICES = ('k2-startup-checker', 'k2-boot-confirm', 'k2-firmware-update')
+FIRMWARE_ONLY_HELPERS = ('boot-confirm', 'boot-selection', 'firmware-update',
+                         'trial_confirmation.py', 'moonraker_local.py')
+
+
+def firmware_only_paths():
+    return {
+        *(f'etc/init.d/{name}' for name in FIRMWARE_ONLY_SERVICES),
+        *(f'etc/runlevels/default/{name}' for name in FIRMWARE_ONLY_SERVICES),
+        *(f'usr/libexec/k2-unlocked/{name}' for name in FIRMWARE_ONLY_HELPERS),
+        *(f'usr/libexec/k2-unlocked/{source.name}' for source in UPDATE_BOOT_SOURCES),
+        'etc/k2-unlocked/fw_env.config',
+    }
+
 
 def source_inputs():
     return (
@@ -125,13 +139,9 @@ def install_helpers(target, compiler):
     data = helper.read_bytes()
     if len(data) < 52 or data[:6] != b'\x7fELF\x01\x01' or struct.unpack_from('<H', data, 18)[0] != 40:
         raise ValueError('Storage checker must be an ARM32 executable')
-    for name in ('ssh-prepare', 'storage-prepare', 'provision-settings', 'boot-confirm', 'boot-selection',
-                 'firmware-update'):
+    for name in ('ssh-prepare', 'storage-prepare', 'provision-settings', *FIRMWARE_ONLY_HELPERS):
         shutil.copyfile(ROOT / 'platform/services/platform' / name, destination / name)
-        (destination / name).chmod(0o755)
-    for name in ('trial_confirmation.py', 'moonraker_local.py'):
-        shutil.copyfile(ROOT / 'platform/services/platform' / name, destination / name)
-        (destination / name).chmod(0o644)
+        (destination / name).chmod(0o644 if name.endswith('.py') else 0o755)
     for source in UPDATE_BOOT_SOURCES:
         shutil.copyfile(source, destination / source.name)
         (destination / source.name).chmod(0o644)
