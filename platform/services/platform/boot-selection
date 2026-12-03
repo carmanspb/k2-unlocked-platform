@@ -110,8 +110,9 @@ def one_shot_route(values, slot, mode, qualified_template, *, stock_run=False):
             argument_setup = "setenv rootfstype squashfs; setenv init /sbin/init; setenv rdinit /init; "
             markers[mode] = f"ro rootwait k2_compatibility=1 k2_compat_model={compatibility[mode]}"
     if stock_run:
-        require(mode in compatibility and not any(key in values for key in STOCK_RUN_KEYS),
-                "Stock-run trial requires compatibility mode and an unused handler")
+        require((mode in compatibility or mode == "developer") and
+                not any(key in values for key in STOCK_RUN_KEYS),
+                "Stock-run trial requires compatibility or developer mode and an unused handler")
         return {
             "boot_fastboot": "run k2_compat_load k2_compat_boot",
             "k2_compat_load": f"sunxi_flash read 43000000 boot{slot}",
