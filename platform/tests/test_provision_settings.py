@@ -67,11 +67,28 @@ class ProvisionSettings(unittest.TestCase):
             self.assertEqual({path.name for path in self.config.iterdir()}, {'backups'})
             self.assertEqual((self.config.parent / 'gcodes').resolve(), self.udisk / 'printer_data/gcodes')
             self.assertTrue((self.config.parent / 'timelapse').is_dir())
+            logs = self.config.parent / 'logs'
+            self.assertTrue(logs.is_dir())
+            self.assertFalse(logs.is_symlink())
+            self.assertEqual((logs / 'moonraker').stat().st_mode & 0o7777, 0o2770)
             config = self.config / 'printer.cfg'
             config.write_text('existing settings\n')
             provisioning.main()
             self.assertEqual(config.read_text(), 'existing settings\n')
         self.assertFalse((self.platform / 'applied-firmware-version').exists())
+
+    def test_legacy_ram_log_link_becomes_a_persistent_directory(self):
+        self.deploy()
+        logs = self.config.parent / 'logs'
+        for child in logs.iterdir():
+            child.rmdir()
+        logs.rmdir()
+        logs.symlink_to('/var/log/k2-unlocked')
+        self.deploy()
+        archive = logs / 'moonraker/moonraker.log.1'
+        archive.write_text('retained log')
+        self.deploy()
+        self.assertEqual(archive.read_text(), 'retained log')
 
     def deploy(self, trial=True):
         provisioning.provision(self.udisk, self.image, self.runtime,
