@@ -20,8 +20,11 @@ See the [storage handoff](../architecture/platform-storage.md#storage-handoff).
 
 Root handles system administration. Platform supplies separate non-login
 accounts for Klipper, Moonraker, touchscreen, camera, and Creality Bridge.
-System packages retain their own identities, including nginx. The `k2-config` group gives these five application accounts shared access
-to printer configuration. The config directory belongs to Moonraker and
+System packages retain their own identities, including nginx. At image build,
+all five application accounts join `k2-config` to access printer settings.
+Moonraker joins `klipper` for the Klipper socket and shared G-code access.
+Klipper joins `dialout` for the serial bus. Camera and touchscreen join
+`video`, and touchscreen also joins `input`. The config directory belongs to Moonraker and
 `k2-config` with mode `2770`. Moonraker owns its database directory with
 mode `0700`. nginx serves the static web files, and the Cartographer plugin
 runs in Klipper's service context.

@@ -146,7 +146,9 @@ class AlpineBuild(unittest.TestCase):
             for name in services:
                 (target / 'etc/init.d' / name).write_text('packaged service\n')
             (target / 'etc/passwd').write_text('root:x:0:0:root:/root:/bin/sh\nchrony:x:100:101:NTP:/dev/null:/bin/sh\n')
-            (target / 'etc/group').write_text('root:x:0:root\nchrony:x:101:chrony\n')
+            (target / 'etc/group').write_text('root:x:0:root\nchrony:x:101:chrony\n'
+                                                   'dialout:x:20:root\n'
+                                                   'video:x:27:root\ninput:x:97:\n')
             (target / 'etc/shadow').write_text('root::20000:0:99999:7:::\nchrony:*:20000:0:99999:7:::\n')
             (target / 'var/log/apk.log').write_text('build timestamp\n')
             default_site = target / 'etc/nginx/http.d/default.conf'
@@ -172,8 +174,18 @@ class AlpineBuild(unittest.TestCase):
                                  'camera': 413, 'creality-bridge': 414}.items():
                 self.assertIn(f'{name}:x:{number}:{number}:{name}:/dev/null:/sbin/nologin',
                               (target / 'etc/passwd').read_text().splitlines())
-                self.assertIn(f'{name}:x:{number}:', (target / 'etc/group').read_text().splitlines())
+                member = 'moonraker' if name == 'klipper' else ''
+                self.assertIn(f'{name}:x:{number}:{member}',
+                              (target / 'etc/group').read_text().splitlines())
                 self.assertIn(f'{name}:!:0:0:99999:7:::', (target / 'etc/shadow').read_text().splitlines())
+            groups = dict((fields[0], set(fields[3].split(',')))
+                          for fields in (line.split(':') for line
+                                         in (target / 'etc/group').read_text().splitlines()))
+            self.assertEqual(groups['k2-config'],
+                             {'klipper', 'moonraker', 'touchscreen', 'camera', 'creality-bridge'})
+            self.assertEqual(groups['dialout'], {'root', 'klipper'})
+            self.assertEqual(groups['video'], {'root', 'camera', 'touchscreen'})
+            self.assertEqual(groups['input'], {'touchscreen'})
             self.assertTrue(all(row.split(':')[1] == '!' for row in (target / 'etc/shadow').read_text().splitlines()))
             self.assertNotIn('getty', (target / 'etc/inittab').read_text())
             banner = (target / 'etc/motd').read_text()
