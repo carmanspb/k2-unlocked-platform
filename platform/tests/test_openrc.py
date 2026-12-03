@@ -26,6 +26,7 @@ class OpenRCStorage(unittest.TestCase):
         for name, text in {
             'storage-activate': '#!/bin/sh\n[ "${K2_DENY_ACTIVATION:-0}" = 0 ]\n',
             'state-check': '#!/bin/sh\n[ "${K2_DENY_STATE:-0}" = 0 ]\n',
+            'prepare-application-storage': '#!/bin/sh\nexit 0\n',
         }.items():
             path = self.helpers / name
             path.write_text(text)
