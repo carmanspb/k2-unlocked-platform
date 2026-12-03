@@ -63,6 +63,13 @@ def configure_platform(target):
     asset = target / 'usr/share/k2-unlocked/boot-splash.gif'
     asset.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / 'platform/rootfs/profiles/system/assets/boot-splash.gif', asset)
+    nginx_temp = target / 'etc/nginx/http.d/00-k2-scratch.conf'
+    nginx_temp.write_text(''.join(
+        f'{name}_temp_path /mnt/UDISK/.k2-unlocked/scratch/nginx/{name};\n'
+        for name in ('client_body', 'fastcgi', 'proxy', 'scgi', 'uwsgi')
+    ))
+    with (target / 'etc/conf.d/nginx').open('a') as nginx_openrc:
+        nginx_openrc.write('\nrc_need="k2-storage"\n')
     (target / 'etc/hostname').write_text('k2-unlocked\n')
     title = (
         '██   ██ ██████          ██    ██ ███    ██ ██       ██████   ██████ ██   ██ ███████ ██████',
