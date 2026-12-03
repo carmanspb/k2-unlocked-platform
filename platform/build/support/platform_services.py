@@ -139,7 +139,8 @@ def install_helpers(target, compiler):
     data = helper.read_bytes()
     if len(data) < 52 or data[:6] != b'\x7fELF\x01\x01' or struct.unpack_from('<H', data, 18)[0] != 40:
         raise ValueError('Storage checker must be an ARM32 executable')
-    for name in ('ssh-prepare', 'storage-prepare', 'provision-settings', *FIRMWARE_ONLY_HELPERS):
+    for name in ('ssh-prepare', 'storage-prepare', 'prepare-application-storage',
+                 'provision-settings', *FIRMWARE_ONLY_HELPERS):
         shutil.copyfile(ROOT / 'platform/services/platform' / name, destination / name)
         (destination / name).chmod(0o644 if name.endswith('.py') else 0o755)
     for source in UPDATE_BOOT_SOURCES:

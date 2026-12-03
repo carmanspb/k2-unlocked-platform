@@ -9,6 +9,11 @@ CONFIG_GROUP = 'k2-config'
 CONFIG_GID = 415
 APPLICATION_IDS = {'klipper': 410, 'moonraker': 411, 'touchscreen': 412,
                    'camera': 413, 'creality-bridge': 414}
+DEVICE_GROUP_MEMBERS = {
+    'dialout': ('klipper',),
+    'video': ('camera', 'touchscreen'),
+    'input': ('touchscreen',),
+}
 
 
 def extract_base(archive, target, *, preserve_modes=False):
@@ -32,7 +37,8 @@ def application_account_entries():
     return {
         'passwd': [f'{name}:x:{number}:{number}:{name}:/dev/null:/sbin/nologin'
                    for name, number in APPLICATION_IDS.items()],
-        'group': [f'{name}:x:{number}:' for name, number in APPLICATION_IDS.items()] +
+        'group': [f'{name}:x:{number}:' + ('moonraker' if name == 'klipper' else '')
+                  for name, number in APPLICATION_IDS.items()] +
                  [f'{CONFIG_GROUP}:x:{CONFIG_GID}:' + ','.join(APPLICATION_IDS)],
         'shadow': [f'{name}:!:0:0:99999:7:::' for name in APPLICATION_IDS],
     }
@@ -54,9 +60,24 @@ def add_application_accounts(target):
                 raise ValueError('Packaged account conflicts with reserved application identity: ' + fields[0])
             if database == 'group' and set(fields[3].split(',')) & APPLICATION_IDS.keys():
                 raise ValueError('Packaged group already grants access to an application account: ' + fields[0])
+        if database == 'group':
+            lines = add_device_group_members(lines)
         databases[path] = lines + additions
     for path, lines in databases.items():
         path.write_text('\n'.join(lines) + '\n')
+
+
+def add_device_group_members(lines):
+    pending = dict(DEVICE_GROUP_MEMBERS)
+    result = []
+    for line in lines:
+        group, password, gid, members = line.split(':')
+        wanted = pending.pop(group, ())
+        members = ','.join(dict.fromkeys(filter(None, (*members.split(','), *wanted))))
+        result.append(':'.join((group, password, gid, members)))
+    if pending:
+        raise ValueError('Packaged device group missing: ' + ', '.join(sorted(pending)))
+    return result
 
 
 def installed_packages(target):
@@ -115,6 +136,17 @@ def validate_target(target, expected, *, linux_base=False):
         installed = [line for line in lines if line.partition(':')[0] in (APPLICATION_IDS.keys() | {CONFIG_GROUP})]
         if sorted(installed) != sorted(expected_entries):
             raise ValueError('Application service account contract differs in /etc/' + database)
+        if database == 'group':
+            for line in lines:
+                name, _, _, members = line.split(':')
+                if name in APPLICATION_IDS or name == CONFIG_GROUP:
+                    continue
+                installed = set(members.split(',')) & APPLICATION_IDS.keys()
+                if installed != set(DEVICE_GROUP_MEMBERS.get(name, ())):
+                    raise ValueError('Unexpected service membership in group ' + name)
+            if any(not any(line.startswith(name + ':') for line in lines)
+                   for name in DEVICE_GROUP_MEMBERS):
+                raise ValueError('Packaged device group missing')
 
 
 
