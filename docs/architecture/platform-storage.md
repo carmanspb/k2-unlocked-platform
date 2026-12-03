@@ -32,6 +32,12 @@ cannot start.
 The startup checker uses the verified UDISK mount and bundled defaults.
 It creates the managed data directories and links for G-code, timelapses,
 and logs. If a shared directory is missing, it creates the empty directory.
+After validating the storage handoff, `k2-storage` prepares
+`/mnt/UDISK/printer_data/gcodes` as `root:klipper` with mode `2775`.
+Moonraker uses its `klipper` group membership to upload files. The setgid bit
+makes newly created files inherit the group. Existing entries retain their
+owners and modes.
+
 The Platform archive supplies `/root/printer_data`, which points
 to the persistent printer data directory.
 

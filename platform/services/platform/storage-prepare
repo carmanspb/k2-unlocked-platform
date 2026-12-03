@@ -25,6 +25,7 @@ done
 [ "$(stat -c '%u:%a:%h' "$activate")" = 0:755:1 ] || exit 1
 timeout -k 2 30 "$activate" >/dev/null 2>&1
 /usr/libexec/k2-unlocked/state-check >/dev/null
+/usr/libexec/k2-unlocked/prepare-application-storage
 hostname "$(cat "$runtime/storage/platform/hostname")"
 
 network="$runtime/storage/platform/network"
