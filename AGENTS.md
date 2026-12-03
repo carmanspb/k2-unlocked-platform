@@ -5,7 +5,7 @@ Platform is part of K2 Unlocked. Follow the [main AGENTS.md](https://github.com/
 ## Platform-specific rules
 
 - Keep the kernel, device trees, root filesystem, OS builds, and boot integration here. Distribution assembly and approved OTA releases belong to K2 Unlocked. Check the [platform layout](docs/architecture/repository-layout.md) for source placement and installed-path ownership.
-- Verify that `origin` identifies `carmanspb/k2-unlocked-platform`. Confirm the remote default branch for standalone PRs and use the dependency branch for stacked PRs.
+- Verify that `origin` identifies `carmanspb/k2-unlocked-platform`. Fetch `origin/develop` before starting new development work. Create standalone development branches from `origin/develop` and target `develop` for their PRs. Use the dependency branch as the base for stacked work.
 - For platform behavior changes, run `python3 -m unittest discover -s tests -v` from the repository root. Use the prerequisites in [CONTRIBUTING.md](CONTRIBUTING.md) and the [CI workflow](.github/workflows/verify.yml). For kernel source or configuration changes, run the matching build from the [kernel build guide](docs/development/kernel-build.md).
 - Use the [hardware validation procedure](docs/development/kernel-validation.md) for authorized live checks. Preserve the stock boot and recovery paths, printer identity, calibration, and user data. Report host verification separately from printer results.
 - Follow the [platform documentation guide](.agents/documentation.md) for where to place architecture, development, and recovery guidance.
