@@ -64,12 +64,12 @@
     },
     {
       "arch": "armv7",
-      "file": "apk-tools-3.0.9-r0.apk",
+      "file": "apk-tools-3.0.11-r0.apk",
       "license": "GPL-2.0-only",
       "name": "apk-tools",
-      "sha256": "2ac1a0c9e158503e515d52be355904f1850e38bea336909ed66560330405f9ed",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/apk-tools-3.0.9-r0.apk",
-      "version": "3.0.9-r0"
+      "sha256": "e155a1afcf38304eb71dc6a915fd143759802dadbf60cd96ec4f9a3cdb4b049d",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/apk-tools-3.0.11-r0.apk",
+      "version": "3.0.11-r0"
     },
     {
       "arch": "armv7",
@@ -100,39 +100,39 @@
     },
     {
       "arch": "armv7",
-      "file": "busybox-1.37.0-r31.apk",
+      "file": "busybox-1.37.0-r32.apk",
       "license": "GPL-2.0-only",
       "name": "busybox",
-      "sha256": "032c499bfa5ea22944fc8ffce2aa5d0603f1f8810f91b73c453d053692fe2f32",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/busybox-1.37.0-r31.apk",
-      "version": "1.37.0-r31"
+      "sha256": "17d41cd9aabb845169822287dacdee49c38b54250708d8e6218dcdca13a25a19",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/busybox-1.37.0-r32.apk",
+      "version": "1.37.0-r32"
     },
     {
       "arch": "noarch",
-      "file": "busybox-binsh-1.37.0-r31.apk",
+      "file": "busybox-binsh-1.37.0-r32.apk",
       "license": "GPL-2.0-only",
       "name": "busybox-binsh",
-      "sha256": "8d2751fc05267dba06c962879c2242ca3a01a4971e72a46a2540360b00387c64",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/busybox-binsh-1.37.0-r31.apk",
-      "version": "1.37.0-r31"
+      "sha256": "ffb2d841125e675dd4f94e506336ccf393a0bf71be6ebfeef1630bf5c509724c",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/busybox-binsh-1.37.0-r32.apk",
+      "version": "1.37.0-r32"
     },
     {
       "arch": "noarch",
-      "file": "busybox-mdev-openrc-1.37.0-r31.apk",
+      "file": "busybox-mdev-openrc-1.37.0-r32.apk",
       "license": "GPL-2.0-only",
       "name": "busybox-mdev-openrc",
-      "sha256": "3a16ff31e98cc46bf40f02ef51a327b74ea2e7024b9c9980cf956571971ec9e2",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/busybox-mdev-openrc-1.37.0-r31.apk",
-      "version": "1.37.0-r31"
+      "sha256": "1b0fda2b081fcf45c8fc2116093002ace05877fd8569dfdbad038a1749a2511a",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/busybox-mdev-openrc-1.37.0-r32.apk",
+      "version": "1.37.0-r32"
     },
     {
       "arch": "noarch",
-      "file": "busybox-openrc-1.37.0-r31.apk",
+      "file": "busybox-openrc-1.37.0-r32.apk",
       "license": "GPL-2.0-only",
       "name": "busybox-openrc",
-      "sha256": "9c03426af5102e2b66889da6e633f039e461acb4b03cf8f80a72076392ee57ec",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/busybox-openrc-1.37.0-r31.apk",
-      "version": "1.37.0-r31"
+      "sha256": "da20cac7a1fa0ccfe4d5378c6210d66a6a64cbd391666a89d20608f1b433a622",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/busybox-openrc-1.37.0-r32.apk",
+      "version": "1.37.0-r32"
     },
     {
       "arch": "armv7",
@@ -262,75 +262,75 @@
     },
     {
       "arch": "armv7",
-      "file": "ffmpeg-8.1.3-r0.apk",
+      "file": "ffmpeg-8.1.4-r0.apk",
       "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
       "name": "ffmpeg",
-      "sha256": "07cd95fc0db5dac01281a23bf4ba5c1269b9f534b6c697b11892396c33c21b6a",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/ffmpeg-8.1.3-r0.apk",
-      "version": "8.1.3-r0"
+      "sha256": "60e1e2d66d0ecaf5ac2c112f1a64b08aaf2ff13887b6ab7e300175eafc756434",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/ffmpeg-8.1.4-r0.apk",
+      "version": "8.1.4-r0"
     },
     {
       "arch": "armv7",
-      "file": "ffmpeg-libavcodec-8.1.3-r0.apk",
+      "file": "ffmpeg-libavcodec-8.1.4-r0.apk",
       "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
       "name": "ffmpeg-libavcodec",
-      "sha256": "6a18ff4deca6e68f9a0e9fd8d4a2e4aa106aefe47d42b6a822ddb158a07b45ff",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/ffmpeg-libavcodec-8.1.3-r0.apk",
-      "version": "8.1.3-r0"
+      "sha256": "d26b192fb7cfbbcb61ab117e7f050ef6b46f36f689ea389862b3e3def7ebe3db",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/ffmpeg-libavcodec-8.1.4-r0.apk",
+      "version": "8.1.4-r0"
     },
     {
       "arch": "armv7",
-      "file": "ffmpeg-libavdevice-8.1.3-r0.apk",
+      "file": "ffmpeg-libavdevice-8.1.4-r0.apk",
       "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
       "name": "ffmpeg-libavdevice",
-      "sha256": "64f797c9da94ae5b88036ec4cd0b194655698b532e8d69bb9ec6bbb2b8f96d5e",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/ffmpeg-libavdevice-8.1.3-r0.apk",
-      "version": "8.1.3-r0"
+      "sha256": "df8c8c82fb15910380e170c7a20032f4959499bc5dd7ac71c17c5660bba41f95",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/ffmpeg-libavdevice-8.1.4-r0.apk",
+      "version": "8.1.4-r0"
     },
     {
       "arch": "armv7",
-      "file": "ffmpeg-libavfilter-8.1.3-r0.apk",
+      "file": "ffmpeg-libavfilter-8.1.4-r0.apk",
       "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
       "name": "ffmpeg-libavfilter",
-      "sha256": "cdb4a12e959c42776852beecf4878cebc972f321ea38c0f72fd7c998970abf35",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/ffmpeg-libavfilter-8.1.3-r0.apk",
-      "version": "8.1.3-r0"
+      "sha256": "3502d1c1c0aab1402ac4f22057d91c03b921c63a9db6a46f7bf706b4b8cecacd",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/ffmpeg-libavfilter-8.1.4-r0.apk",
+      "version": "8.1.4-r0"
     },
     {
       "arch": "armv7",
-      "file": "ffmpeg-libavformat-8.1.3-r0.apk",
+      "file": "ffmpeg-libavformat-8.1.4-r0.apk",
       "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
       "name": "ffmpeg-libavformat",
-      "sha256": "f3973fda63efd352d8fae13414b70a82082f07414510e1fbefbedb4de2aed9d1",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/ffmpeg-libavformat-8.1.3-r0.apk",
-      "version": "8.1.3-r0"
+      "sha256": "53dfda4f98570a646e962329a95ae43c1134eead1485eafbeb15e4c05d8e263a",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/ffmpeg-libavformat-8.1.4-r0.apk",
+      "version": "8.1.4-r0"
     },
     {
       "arch": "armv7",
-      "file": "ffmpeg-libavutil-8.1.3-r0.apk",
+      "file": "ffmpeg-libavutil-8.1.4-r0.apk",
       "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
       "name": "ffmpeg-libavutil",
-      "sha256": "26c815b388dc799a6dd697a9d53047b25eb0e3ae838b60643dd2c04241ca95ff",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/ffmpeg-libavutil-8.1.3-r0.apk",
-      "version": "8.1.3-r0"
+      "sha256": "f072cca9cb1cc6aa3f430525b1553ac6a3072774e2990e5b604c2d61dc92de31",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/ffmpeg-libavutil-8.1.4-r0.apk",
+      "version": "8.1.4-r0"
     },
     {
       "arch": "armv7",
-      "file": "ffmpeg-libswresample-8.1.3-r0.apk",
+      "file": "ffmpeg-libswresample-8.1.4-r0.apk",
       "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
       "name": "ffmpeg-libswresample",
-      "sha256": "cbc44e15b00953fc301c45f5c6a529b0e553771aff1f79c93dffc45d4c141a5c",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/ffmpeg-libswresample-8.1.3-r0.apk",
-      "version": "8.1.3-r0"
+      "sha256": "a3008fe602c1ea532e1e305069d0c9e4d4ffe47eca4046770037f597c1100d1e",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/ffmpeg-libswresample-8.1.4-r0.apk",
+      "version": "8.1.4-r0"
     },
     {
       "arch": "armv7",
-      "file": "ffmpeg-libswscale-8.1.3-r0.apk",
+      "file": "ffmpeg-libswscale-8.1.4-r0.apk",
       "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
       "name": "ffmpeg-libswscale",
-      "sha256": "8b6f981bdde3dfc73eeed5f314c55f6d0fcf341ba97cebafefa1da2ac7ac0269",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/ffmpeg-libswscale-8.1.3-r0.apk",
-      "version": "8.1.3-r0"
+      "sha256": "653099f9d9b8c35ff8701d8161009b44bd9a68f582c3d7d8d1004f271602e40c",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/ffmpeg-libswscale-8.1.4-r0.apk",
+      "version": "8.1.4-r0"
     },
     {
       "arch": "armv7",
@@ -532,12 +532,12 @@
     },
     {
       "arch": "armv7",
-      "file": "libapk-3.0.9-r0.apk",
+      "file": "libapk-3.0.11-r0.apk",
       "license": "GPL-2.0-only",
       "name": "libapk",
-      "sha256": "bfaf739d2489f8cea9d0d9de43616ba1726b57a290a01c7df844ffbf01590601",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libapk-3.0.9-r0.apk",
-      "version": "3.0.9-r0"
+      "sha256": "39cd9ed7dc677fe0033de0b21b78e31cc131dcd4827631ccaac5224d8aafc884",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/libapk-3.0.11-r0.apk",
+      "version": "3.0.11-r0"
     },
     {
       "arch": "armv7",
@@ -1324,21 +1324,21 @@
     },
     {
       "arch": "armv7",
-      "file": "nginx-1.30.8-r0.apk",
+      "file": "nginx-1.30.8-r1.apk",
       "license": "BSD-2-Clause",
       "name": "nginx",
-      "sha256": "779acf49ea39527ae26dbb80c0d09d6836d20544b7ab5eead51149c8910a6042",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/nginx-1.30.8-r0.apk",
-      "version": "1.30.8-r0"
+      "sha256": "098c7c6a754994dc22ccfe468e3ebbee92e1b154674fcf5ca1398e83def60416",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/nginx-1.30.8-r1.apk",
+      "version": "1.30.8-r1"
     },
     {
       "arch": "armv7",
-      "file": "nginx-openrc-1.30.8-r0.apk",
+      "file": "nginx-openrc-1.30.8-r1.apk",
       "license": "BSD-2-Clause",
       "name": "nginx-openrc",
-      "sha256": "c43fd6698419f03db6a537c9ac36d48b920b5972964f9c172390fbc59e2880ad",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/nginx-openrc-1.30.8-r0.apk",
-      "version": "1.30.8-r0"
+      "sha256": "7db440f3828edcbebbe7c6fb6e07541fc620cfb0a278f9f6894712279fc1e887",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/nginx-openrc-1.30.8-r1.apk",
+      "version": "1.30.8-r1"
     },
     {
       "arch": "armv7",
@@ -1747,12 +1747,12 @@
     },
     {
       "arch": "armv7",
-      "file": "ssl_client-1.37.0-r31.apk",
+      "file": "ssl_client-1.37.0-r32.apk",
       "license": "GPL-2.0-only",
       "name": "ssl_client",
-      "sha256": "42e661d791c381b5ea24a44842e3cc1127793158254376212aebc26c52a0fecd",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/ssl_client-1.37.0-r31.apk",
-      "version": "1.37.0-r31"
+      "sha256": "274086f583b91b199d33fd2cc6e174bad55abd0a797edc25470579c7b6e97772",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/ssl_client-1.37.0-r32.apk",
+      "version": "1.37.0-r32"
     },
     {
       "arch": "armv7",
