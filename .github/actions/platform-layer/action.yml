@@ -1,0 +1,25 @@
+name: Build Platform layer
+description: Restore, verify, or build one Platform artifact layer
+inputs:
+  layer:
+    required: true
+    description: Artifact layer to build
+runs:
+  using: composite
+  steps:
+    - name: Calculate layer inputs
+      id: inputs
+      shell: bash
+      env:
+        LAYER: ${{ inputs.layer }}
+      run: python3 .github/scripts/build-artifacts.py cache "$LAYER" >> "$GITHUB_OUTPUT"
+    - name: Restore exact layer
+      uses: actions/cache@v4
+      with:
+        path: ${{ steps.inputs.outputs.path }}
+        key: ${{ steps.inputs.outputs.key }}
+    - name: Verify or build layer
+      shell: bash
+      env:
+        LAYER: ${{ inputs.layer }}
+      run: python3 .github/scripts/build-artifacts.py ensure "$LAYER"

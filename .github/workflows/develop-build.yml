@@ -1,0 +1,10 @@
+name: Develop build
+on:
+  push:
+    branches: [develop]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  candidate:
+    uses: ./.github/workflows/build-artifacts.yml
