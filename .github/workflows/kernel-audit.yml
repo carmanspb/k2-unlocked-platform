@@ -1,0 +1,24 @@
+name: Shared ARM kernel audit
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Cache pinned Linux source and audit wheel
+        uses: actions/cache@v4
+        with:
+          path: |
+            work/cache
+            work/ci/downloads/pip
+          key: platform-kernel-inputs-ubuntu26-${{ hashFiles('kernel/build/**', '.github/scripts/build-kernel.sh') }}
+      - name: Build and audit the shared kernel
+        uses: ./.github/actions/platform-layer
+        with:
+          layer: kernel
