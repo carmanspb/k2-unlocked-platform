@@ -1,0 +1,221 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+set -efu
+export PATH=/bin
+umask 077
+
+logging=0
+evidence_failed=0
+last_evidence_failed=0
+evidence_reason=unknown
+checking_arguments=0
+log=/run/compatibility.log
+
+screen_stage() {
+    [ -c /dev/fb0 ] || return 0
+    mkdir -p /run/private || return 0
+    printf '%s\n' "$*" >/run/private/screen-stage || return 0
+    timeout -k 1 3 /bin/k2-splash --splash >/dev/null 2>&1 || :
+}
+
+evidence_failure_reason() {
+    case "$1" in 124|137) printf 'timeout\n'; return ;; esac
+    if grep -q '^UDISK needs stock filesystem recovery:' "$2"; then
+        printf 'journal\n'
+    elif grep -Eq '^(expected exactly one UDISK partition|UDISK is not internal MMC|UDISK block node mismatch|partition parent|device numbers):' "$2"; then
+        printf 'device\n'
+    elif grep -Eq '^(protect non-log partition|verify partition protection|protect UDISK inspection):' "$2"; then
+        printf 'protection\n'
+    elif grep -q '^read-only UDISK mount:' "$2"; then
+        printf 'inspect\n'
+    elif grep -Eq '^(logging UDISK mount|enable UDISK log writes):' "$2"; then
+        printf 'writable\n'
+    elif grep -q '^UDISK free space:' "$2"; then
+        printf 'space\n'
+    elif grep -Eq '^(private logging directory|unverified shared trial state|test bundle path):' "$2"; then
+        printf 'folder\n'
+    elif grep -Eq '^(create private trial log|flush private trial log|publish shared trial log|log write):' "$2"; then
+        printf 'write\n'
+    else
+        printf 'unknown\n'
+    fi
+}
+
+persist_snapshot() {
+    last_evidence_failed=0
+    case "$1" in
+        shared-checkpoint) record=0 ;;
+        shared-device-tree) record=1 ;;
+        shared-trial) record=2 ;;
+        *) return 1 ;;
+    esac
+    if timeout -k 2 25 /bin/k2-root-evidence "$record" <"$log" 2>/run/evidence-writer.log; then
+        printf 'evidence-write-succeeded=%s\n' "$1" >>"$log"
+    else
+        writer_status=$?
+        evidence_failed=1
+        last_evidence_failed=1
+        evidence_reason=$(evidence_failure_reason "$writer_status" /run/evidence-writer.log)
+        printf 'Could not save compatibility evidence (%s).\n' "$1"
+        printf 'evidence-write-failed=%s exit=%s reason=%s\n' "$1" "$writer_status" "$evidence_reason" >>"$log"
+        head -c 2048 /run/evidence-writer.log >>"$log" || :
+        printf '\n' >>"$log"
+    fi
+}
+
+checkpoint() {
+    printf 'checkpoint=%s\n' "$1"
+    printf 'checkpoint=%s\n' "$1" >>"$log"
+    if read -r uptime idle_time </proc/uptime; then
+        printf 'checkpoint-uptime=%s %s\n' "$1" "$uptime" >>"$log"
+    fi
+}
+
+stop() {
+    if [ "$logging" -eq 1 ]; then
+        if [ "$checking_arguments" -eq 1 ]; then
+            printf '%s\n' 'trial-arguments=invalid' >>"$log"
+        fi
+        persist_snapshot shared-trial
+    fi
+    if [ "$evidence_failed" -eq 1 ]; then screen_stage logstopped "$evidence_reason"; else screen_stage trialstopped; fi
+    printf '%s\n' 'K2 compatibility check stopped. Power cycle to return to stock.'
+    while :; do sleep 60; done
+}
+trap stop EXIT
+printf '%s\n' 'K2 compatibility: entered the test startup script.'
+
+if [ ! -r /proc/self/mounts ]; then
+    mount -t proc -o nosuid,nodev,noexec proc /proc
+fi
+if ! grep -Eq '^[^ ]+ /sys sysfs ' /proc/self/mounts; then
+    mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+fi
+mount -t tmpfs -o size=4m,mode=0700,nosuid,nodev,noexec tmpfs /run
+checkpoint ram-workspace
+screen_stage starting
+grep -Eq '^([^ ]+) / squashfs ro([, ]|$)' /proc/mounts
+screen_stage rootmounted
+logging=1
+persist_snapshot shared-checkpoint
+if [ "$last_evidence_failed" -eq 1 ]; then
+    screen_stage logcontinue "$evidence_reason"
+    sleep 2
+fi
+
+trial=
+expected=
+root=
+rootfstype=
+init=
+rdinit=
+checking_arguments=1
+for argument in $(cat /proc/cmdline); do
+    case "$argument" in
+        k2_compatibility=1) [ -z "$trial" ]; trial=1 ;;
+        k2_compatibility|k2_compatibility=*) exit 1 ;;
+        k2_compat_model=k2-plus|k2_compat_model=k2-pro)
+            [ -z "$expected" ]
+            expected=${argument#*=} ;;
+        k2_compat_model|k2_compat_model=*) exit 1 ;;
+        root=/dev/mmcblk0p6|root=/dev/mmcblk0p7)
+            [ -z "$root" ]
+            root=${argument#*=} ;;
+        root=*) exit 1 ;;
+        rootfstype=squashfs) [ -z "$rootfstype" ]; rootfstype=1 ;;
+        rootfstype=*) exit 1 ;;
+        init=/sbin/init) [ -z "$init" ]; init=1 ;;
+        init=*) exit 1 ;;
+        rdinit=/init) [ -z "$rdinit" ]; rdinit=1 ;;
+        rdinit=*) exit 1 ;;
+    esac
+done
+[ "$trial" = 1 ] && [ -n "$expected" ] && [ -n "$root" ] &&
+    [ "$rootfstype" = 1 ] && [ "$init" = 1 ] && [ "$rdinit" = 1 ] || exit 1
+checking_arguments=0
+checkpoint trial-arguments
+printf '%s\n' 'K2 compatibility check booted' >>"$log"
+running_kernel=$(uname -r)
+printf 'kernel=%s\n' "$running_kernel" >>"$log"
+screen_stage kernelcheck
+
+[ "$running_kernel" = "$(cat /etc/kernel-release)" ]
+checkpoint kernel-version
+printf 'root=%s\n' "$root" >>"$log"
+checkpoint read-only-filesystem
+compatible=$(tr '\000' '\n' </proc/device-tree/compatible | head -n 1)
+case "$expected:$compatible" in
+    k2-plus:creality,k2plus|k2-pro:creality,k2pro) ;;
+    *) printf '%s\n' 'The selected device tree disagrees with the stock model.' >>"$log"; exit 1 ;;
+esac
+printf 'model=%s\n' "$expected" >>"$log"
+checkpoint device-tree
+persist_snapshot shared-device-tree
+if [ "$last_evidence_failed" -eq 1 ]; then
+    screen_stage logcontinue "$evidence_reason"
+    sleep 2
+fi
+screen_stage touchdetect
+
+touchscreen_found() (
+    set +f
+    for event in /sys/class/input/event*/device; do
+        [ -r "$event/properties" ] && [ -r "$event/capabilities/ev" ] &&
+            [ -r "$event/capabilities/abs" ] || continue
+        properties=$(cat "$event/properties")
+        events=$(cat "$event/capabilities/ev")
+        # A direct multitouch device has INPUT_PROP_DIRECT, EV_ABS and
+        # ABS_MT_POSITION_X/Y. On ARMv7 the ABS mask uses 32-bit words.
+        [ "$((0x$properties & 2))" -ne 0 ] && [ "$((0x$events & 8))" -ne 0 ] || continue
+        set -- $(cat "$event/capabilities/abs")
+        [ "$#" -eq 2 ] && [ "$((0x$1 & 0x600000))" -eq "$((0x600000))" ] && return 0
+    done
+    return 1
+)
+
+touchscreen=missing
+for attempt in 1 2 3 4 5; do
+    if touchscreen_found; then
+        touchscreen=found
+        break
+    fi
+    [ "$attempt" -eq 5 ] || sleep 1
+done
+
+# Optional input check. Keep the output bounded and continue on timeout.
+if [ "$touchscreen" = found ]; then
+    timeout -k 1 299 /bin/k2-splash --touch-targets >>"$log" ||
+        printf '%s\n' 'touch-target-check-unavailable' >>"$log"
+fi
+
+screen_stage udiskcheck
+if timeout -k 2 15 /bin/k2-persist probe-udisk >/run/udisk-check.log 2>/run/udisk-check.err; then
+    cat /run/udisk-check.log >>"$log"
+else
+    printf '%s\n' 'udisk=read-only-mount-failed' >>"$log"
+    head -c 2048 /run/udisk-check.err >>"$log" || :
+    printf '\n' >>"$log"
+fi
+screen_stage gathering
+{
+    printf 'cpu_online='
+    head -c 128 /sys/devices/system/cpu/online
+    grep '^MemTotal:' /proc/meminfo
+    printf 'touchscreen=%s\n' "$touchscreen"
+    printf '%s\n' '--- kernel log ---'
+    dmesg | head -c 122880
+    printf '\n%s\n' 'Compatibility startup checks completed.'
+} >>"$log"
+cat "$log"
+screen_stage saving
+persist_snapshot shared-trial
+logging=0
+if [ "$evidence_failed" -eq 1 ]; then
+    screen_stage logreturn "$evidence_reason"
+    sleep 3
+else
+    screen_stage returning
+fi
+reboot -f

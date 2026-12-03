@@ -1,0 +1,349 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform-research
+export PATH=/bin
+umask 077
+# Capture stderr before device discovery or mounts. This file stays outside HTTP.
+exec >>/startup.log 2>&1
+persist=''
+flush_startup() {
+    [ -n "$persist" ] || return 0
+    if ! k2-persist startup "$persist" </startup.log; then
+        echo 'persistent-startup-write-failed' >/dev/console || :
+        persist=''
+    fi
+}
+log() {
+    echo "$*"
+    # USB/RAM diagnostics must survive an unavailable UART console.
+    echo "$*" >/dev/console || :
+    if [ -d /run/report ]; then echo "$*" >>/run/report/progress.log; fi
+    if [ -n "$persist" ]; then
+        if ! echo "$*" | k2-persist note "$persist"; then
+            echo 'persistent-progress-write-failed' >/dev/console || :
+            persist=''
+        fi
+        flush_startup
+    fi
+}
+trap 'log "diagnostic-init-stopped"; while :; do sleep 60; done' EXIT
+set -eu
+log 'diagnostic-init-entered'
+mount -t devtmpfs devtmpfs /dev
+log 'device-filesystem-mounted'
+# Public summaries remain readable; the existing startup file stays mode 0600.
+umask 022
+mkdir -p /proc /sys /run
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs -o size=8m,mode=0755 tmpfs /run
+mkdir -m 0755 /run/report
+mkdir -m 0700 /run/private
+log 'diagnostic-init-started'
+uname -r >/run/report/kernel.txt
+log "kernel-release-$(cat /run/report/kernel.txt)"
+kernel_test=no
+restart_probe=no
+watchdog_expiry=no
+for argument in $(cat /proc/cmdline); do
+    [ "$argument" != 'k2_kernel_test=1' ] || kernel_test=yes
+    [ "$argument" != 'k2_restart_probe=emergency' ] || restart_probe=yes
+    [ "$argument" != 'k2_restart_probe=watchdog-expiry' ] || watchdog_expiry=yes
+done
+operator_checks=no
+if [ "$kernel_test" = yes ] && [ -r /operator-checks.enabled ]; then operator_checks=yes; fi
+if [ "$kernel_test" = yes ]; then
+    if [ "$watchdog_expiry" = yes ]; then log 'kernel-test-reset-method-watchdog-expiry'; fi
+    if [ "$restart_probe" = yes ]; then
+        log 'kernel-test-reset-method-emergency'
+        if [ -w /proc/sysrq-trigger ]; then log 'kernel-test-sysrq-available'; fi
+    fi
+    # Independent deadline: even a failed optional probe must not extend the trial.
+    (
+        trap - EXIT
+        (
+            if [ "$operator_checks" = yes ]; then sleep 300; else sleep 90; fi
+            echo reached >/run/private/kernel-test-deadline
+        ) &
+        deadline_pid=$!
+        while [ ! -r /run/private/kernel-test-checks-complete ] && [ ! -r /run/private/kernel-test-deadline ]; do sleep 1; done
+        kill "$deadline_pid" 2>/dev/null || :
+        wait "$deadline_pid" 2>/dev/null || :
+        if [ -r /run/private/kernel-test-checks-complete ]; then
+            echo 'kernel-test-return-after-checks' >>/startup.log
+        else
+            echo 'kernel-test-deadline-reached' >>/startup.log
+        fi
+        echo 'kernel-test-reboot-requested' >>/startup.log
+        if [ "$watchdog_expiry" = yes ]; then
+            /watchdog-expiry &
+            for attempt in 1 2 3; do
+                [ ! -s /run/private/watchdog-expiry-ready ] || break
+                sleep 1
+            done
+            if [ -s /run/private/watchdog-expiry-ready ]; then
+                cat /run/private/watchdog-expiry-ready >>/startup.log
+            else
+                echo 'watchdog-expiry-activation-unavailable' >>/startup.log
+            fi
+        fi
+        if (umask 077; { printf '%s\n' '--- startup ---'; head -c 131072 /startup.log;
+            printf '%s\n' '--- kernel ---'; dmesg | head -c 524288;
+            } >/run/private/slotlog-final.log); then
+            if timeout -k 2 20 k2-slotlog final </run/private/slotlog-final.log; then
+                echo committed >/run/private/kernel-test-final-committed
+            fi
+        fi
+        if [ "$watchdog_expiry" = yes ]; then
+            # Keep IRQs, CPUs and devices running. Do not mix a reboot syscall into this experiment.
+            while :; do sleep 5; done
+        fi
+        if [ "$restart_probe" = yes ]; then
+            # The helper refuses unless logs are flushed and every partition is protected.
+            /emergency-restart || echo 'kernel-test-emergency-restart-refused-or-returned' >>/startup.log
+        fi
+        # No stock services or writable filesystems are started in this mode.
+        # reboot -f syncs and invokes the kernel restart path directly from PID 1's child.
+        reboot -f
+        echo 'kernel-test-reboot-returned-manual-power-cycle-required' >>/startup.log
+    ) &
+fi
+# Read-only registration/state evidence must reach the earliest saved checkpoint.
+if [ -x /watchdog-status ]; then
+    if ! timeout -k 2 3 /watchdog-status; then log 'watchdog-status-unavailable'; fi
+fi
+# Capture early diagnostics before optional USB setup or storage preparation.
+# An unarmed or unavailable B-tail logger must never block the remaining reports.
+if [ -x /bin/k2-slotlog ]; then
+    if (umask 077; { printf '%s\n' '--- startup ---' && cat /startup.log &&
+        printf '%s\n' '--- kernel ---' && dmesg; } >/run/private/slotlog-snapshot.log); then
+        if k2-slotlog record </run/private/slotlog-snapshot.log; then
+            echo committed >/run/private/slotlog-early-committed
+            log 'slot-log-snapshot-committed'
+        else
+            log 'slot-log-unavailable'
+        fi
+    else
+        log 'slot-log-snapshot-unavailable'
+    fi
+fi
+if { [ "$kernel_test" != yes ] || [ "$operator_checks" = yes ]; } && timeout -k 2 15 /usb; then
+    k2-persist usb &
+    log 'usb-log-stream-started'
+else
+    log 'usb-log-setup-unavailable'
+fi
+# Preserve every failed attempt in RAM; never relax the storage safeguards.
+if [ "$kernel_test" != yes ]; then
+for attempt in 1 2 3 4 5; do
+    log "storage-prepare-attempt-$attempt"
+    if persist=$(k2-persist prepare); then break; fi
+    persist=''
+    log "storage-prepare-failed-$attempt"
+    sleep 1
+done
+fi
+if [ -n "$persist" ]; then
+    k2-persist note "$persist" </run/report/progress.log || persist=''
+    flush_startup
+fi
+if [ -n "$persist" ]; then
+    k2-persist follow "$persist" &
+    logger_pid=$!
+    log 'persistent-logging-started'
+else
+    log 'persistent-logging-unavailable'
+fi
+printf 'K2 Unlocked initial diagnostic\n' >/run/report/index.html
+printf 'Read kernel.txt, inventory.txt and progress.log. Private logs are retrieved through stock SSH after rollback.\n' >>/run/report/index.html
+{
+    echo 'Model:'
+    if [ -r /proc/device-tree/model ]; then tr -d '\000' </proc/device-tree/model; echo; fi
+    echo 'Bound drivers and bus addresses:'
+    for bus in platform sdio usb mdio_bus i2c spi; do
+        for p in /sys/bus/"$bus"/drivers/*; do
+            for device in "$p"/*; do
+                [ -L "$device" ] && [ -d "$device" ] || continue
+                [ "${device##*/}" = module ] && continue
+                echo "$bus ${p##*/}: ${device##*/}"
+            done
+        done
+    done
+    # Explicit status attributes only: never dump uevents, serials, MAC/IP addresses,
+    # NVMEM, firmware, registers or USB role-changing action attributes.
+    echo 'CPU online:'
+    head -c 256 /sys/devices/system/cpu/online || :
+    echo 'Clock source:'
+    head -c 256 /sys/devices/system/clocksource/clocksource0/current_clocksource || :
+    echo 'SDIO product IDs:'
+    for p in /sys/bus/sdio/devices/*; do
+        [ -d "$p" ] || continue
+        echo "${p##*/}"
+        for field in vendor device class; do
+            [ -r "$p/$field" ] || continue
+            printf '%s ' "$field"; head -c 256 "$p/$field" || :
+        done
+    done
+    echo 'Partition read-only flags:'
+    for p in /sys/class/block/*; do
+        [ -r "$p/partition" ] || continue
+        printf '%s ' "${p##*/}"; cat "$p/ro"
+    done
+    echo 'Network interface names:'
+    for p in /sys/class/net/*; do [ -d "$p" ] && echo "${p##*/}"; done
+    echo 'I2C adapters:'
+    for p in /sys/bus/i2c/devices/i2c-*; do
+        [ -r "$p/name" ] || continue
+        printf '%s ' "${p##*/}"; head -c 256 "$p/name" || :
+    done
+    echo 'Declared touch clients (no bus scan):'
+    for p in /sys/bus/i2c/devices/*-0014; do
+        [ -r "$p/name" ] || continue
+        printf '%s ' "${p##*/}"; head -c 256 "$p/name" || :
+        if [ -d "$p/driver" ]; then echo 'touch-client-driver-bound'; else echo 'touch-client-driver-unbound'; fi
+    done
+} >/run/report/inventory.txt
+# The USB stream reads startup.log independently of shared storage. Include the
+# bounded inventory there so an unavailable network/storage cannot hide it.
+echo '--- inventory ---'
+head -c 32768 /run/report/inventory.txt || :
+echo '--- inventory end ---'
+(umask 077; dmesg >/run/private/dmesg.txt)
+if [ -n "$persist" ]; then
+    { echo 'Kernel:'; cat /run/report/kernel.txt; cat /run/report/inventory.txt; } | k2-persist note "$persist" || persist=''
+fi
+log 'basic-inventory-complete'
+if [ -x /bin/k2-peripherals ] && [ "$operator_checks" != yes ]; then
+    if ! timeout -k 2 20 /bin/k2-peripherals; then
+        log 'peripheral-checks-timeout-or-failed'
+    fi
+fi
+httpd -f -p 8080 -h /run/report -u 65534:65534 &
+log 'report-server-started'
+log 'diagnostic-startup-complete'
+# This private expectation is present only in an explicit wireless diagnostic.
+# Never print either address, change an address, or bring the wireless link up.
+if [ -r /wireless.expected-mac ]; then
+    (
+        trap - EXIT
+        identity_ok=no
+        interface_down=no
+        for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if [ -r /sys/class/net/wlan0/address ]; then
+                if [ "$(cat /sys/class/net/wlan0/address)" = "$(cat /wireless.expected-mac)" ]; then
+                    identity_ok=yes
+                    echo 'wireless-stock-identity-match' >>/startup.log
+                else
+                    echo 'wireless-stock-identity-mismatch' >>/startup.log
+                fi
+                if [ -r /sys/class/net/wlan0/flags ]; then
+                    flags=$(cat /sys/class/net/wlan0/flags)
+                    # Minimal ash has no arithmetic expansion; IFF_UP is bit 0.
+                    case "$flags" in
+                        0x*[02468aAcCeE]) interface_down=yes; echo 'wireless-interface-down' >>/startup.log ;;
+                        0x*[13579bBdDfF]) echo 'wireless-interface-unexpectedly-up' >>/startup.log ;;
+                        *) echo 'wireless-interface-state-unavailable' >>/startup.log ;;
+                    esac
+                fi
+                if [ "$identity_ok" = yes ] && [ "$interface_down" = yes ] && [ -x /bin/iw ]; then
+                    umask 077
+                    (
+                        if timeout -k 2 8 /bin/iw phy 2>&1; then
+                            echo complete >/run/private/wireless-query-status
+                        else
+                            echo unavailable >/run/private/wireless-query-status
+                        fi
+                    ) | head -c 32768 >/run/private/wireless-capabilities.txt
+                    echo '--- wireless capabilities ---' >>/startup.log
+                    cat /run/private/wireless-capabilities.txt >>/startup.log
+                    echo '--- wireless capabilities end ---' >>/startup.log
+                    if [ "$(cat /run/private/wireless-query-status)" = complete ]; then
+                        echo 'wireless-capabilities-command-complete' >>/startup.log
+                    else
+                        echo 'wireless-capabilities-unavailable' >>/startup.log
+                    fi
+                    if [ -x /wireless-regulatory ]; then
+                        /wireless-regulatory >>/startup.log 2>&1
+                    fi
+                fi
+                exit 0
+            fi
+            sleep 1
+        done
+        echo 'wireless-interface-unavailable' >>/startup.log
+    ) &
+    wireless_pid=$!
+fi
+# Sample only the declared SoC zone. Never write thermal policy, trip points,
+# emulation attributes or cooling devices, and never expose calibration/fuses.
+(
+    trap - EXIT
+    for sample in 1 2 3 4; do
+        found=no
+        for zone in /sys/class/thermal/thermal_zone*; do
+            [ -r "$zone/type" ] && [ -r "$zone/temp" ] || continue
+            [ "$(cat "$zone/type")" = cpu-thermal ] || continue
+            value=$(head -c 32 "$zone/temp") || continue
+            digits=$value
+            case "$digits" in -*) digits=${digits#-} ;; esac
+            case "$digits" in
+                ''|*[!0-9]*) continue ;;
+            esac
+            printf 'cpu-temperature-mC %s %s %s\n' "$sample" "${zone##*/}" "$value" >>/startup.log
+            found=yes
+        done
+        [ "$found" = yes ] || echo "cpu-temperature-unavailable $sample" >>/startup.log
+        [ "$sample" = 4 ] || sleep 5
+    done
+) &
+thermal_pid=$!
+# Read only RTC time; never set the clock, alarms or general-purpose storage.
+(
+    trap - EXIT
+    for sample in 1 2 3 4; do
+        found=no
+        for rtc in /sys/class/rtc/rtc*; do
+            [ -r "$rtc/name" ] && [ -r "$rtc/since_epoch" ] || continue
+            [ "$(cat "$rtc/name")" = 'sun6i-rtc 7090000.rtc' ] || continue
+            value=$(head -c 32 "$rtc/since_epoch") || continue
+            case "$value" in ''|*[!0-9]*) continue ;; esac
+            printf 'rtc-since-epoch %s %s %s\n' "$sample" "${rtc##*/}" "$value" >>/startup.log
+            found=yes
+        done
+        [ "$found" = yes ] || echo "rtc-time-unavailable $sample" >>/startup.log
+        [ "$sample" = 4 ] || sleep 5
+    done
+) &
+rtc_pid=$!
+if [ "$kernel_test" = yes ]; then
+    if [ "$operator_checks" != yes ]; then log 'kernel-test-no-network-activation'; fi
+    if [ -n "${wireless_pid:-}" ]; then wait "$wireless_pid" || log 'wireless-query-failed'; fi
+    wait "$thermal_pid" || log 'thermal-query-failed'
+    wait "$rtc_pid" || log 'rtc-query-failed'
+    if [ "$operator_checks" = yes ]; then
+        # Both jobs are bounded and share the independent 300-second deadline.
+        echo inspected >/run/private/wireless-inspection-complete
+        timeout -k 2 140 /network-check &
+        network_pid=$!
+        timeout -k 2 200 /bin/k2-peripherals --operator &
+        peripheral_pid=$!
+        wait "$network_pid" || log 'operator-network-check-failed'
+        wait "$peripheral_pid" || log 'operator-peripheral-check-failed'
+    fi
+    log 'kernel-test-checks-complete'
+    echo complete >/run/private/kernel-test-checks-complete
+elif [ -d /sys/class/net/eth0 ]; then
+    ifconfig eth0 up
+    if ! udhcpc -f -q -n -i eth0 -s /dhcp -t 5 -T 3; then log 'wired-dhcp-failed'; fi
+else
+    log 'wired-interface-unavailable'
+fi
+while :; do
+    sleep 5
+    flush_startup
+    if [ -n "$persist" ] && ! kill -0 "$logger_pid" 2>/dev/null; then
+        log 'persistent-kernel-logger-stopped'
+        persist=''
+    fi
+done

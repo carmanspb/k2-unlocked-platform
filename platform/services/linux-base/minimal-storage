@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -eu
+umask 077
+mkdir -p /run/k2-unlocked/minimal
+printf 'auto lo\niface lo inet loopback\n' >/run/k2-unlocked/interfaces
+trial=/usr/libexec/k2-unlocked/trial-storage
+if [ -x "$trial" ]; then
+    "$trial"
+fi
+if [ -e /sys/class/net/eth0 ] && ! grep -qx 'auto wlan0' /run/k2-unlocked/interfaces; then
+    printf 'auto eth0\niface eth0 inet dhcp\n' >>/run/k2-unlocked/interfaces
+fi

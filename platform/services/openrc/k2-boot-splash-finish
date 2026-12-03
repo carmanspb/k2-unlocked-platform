@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-only
+description="Finish the K2 Unlocked startup animation"
+
+depend() {
+    after k2-storage networking k2-ssh chronyd
+}
+
+start() {
+    ebegin "Completing the boot splash"
+    touch /run/k2-boot-splash-ready
+    eend $?
+}

@@ -1,0 +1,104 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+# Fail-closed base startup. Private network/SSH provisioning is a separate stage.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+ssh_banner_ready() {
+    # A live PID is insufficient: verify a bounded local SSH identification.
+    # No username, password or command is sent to the server.
+    sleep 3 | timeout -k 1 4 telnet 127.0.0.1 2222 >/run/private/ssh-banner 2>&1 || :
+    grep -q '^SSH-2.0-dropbear_' /run/private/ssh-banner
+}
+# Refuse accidental execution on the build host or an unrelated kernel.
+[ "$(uname -r)" = 6.18.66-k2-unlocked-minimal ] || exit 1
+[ "$(id -u)" = 0 ] || exit 1
+if [ "$$" = 1 ]; then
+    [ "$#" = 0 ] || exit 1
+    printf 'minimal-linux-unique-init-entered\n'
+    exec /sbin/init
+fi
+if [ "${1:-}" = --ssh ]; then
+    profile=/etc/k2-unlocked/private
+    [ -d "$profile" ] && [ ! -L "$profile" ] || exit 1
+    [ "$(stat -c '%u:%a' "$profile")" = 0:700 ] || exit 1
+    [ -f /run/private/storage-ready ] && [ "$(cat /run/private/storage-ready)" = protected ] || exit 1
+    [ -f /run/private/network-ready ] || exit 1
+    [ "$(cat /run/private/network-ready)" = qualified ] || exit 1
+    for name in ssh_password_hash ssh_host_ed25519_key; do
+        [ -f "$profile/$name" ] && [ ! -L "$profile/$name" ] || exit 1
+        [ "$(stat -c '%u:%a' "$profile/$name")" = 0:600 ] || exit 1
+    done
+    [ ! -e /run/private/ssh-home ] || exit 1
+    [ ! -e "$profile/authorized_keys" ] || exit 1
+    grep -Eq '^\$6\$[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{86}$' "$profile/ssh_password_hash" || exit 1
+    mkdir /run/private/ssh-home
+    chmod 0700 /run/private/ssh-home
+    cp "$profile/ssh_host_ed25519_key" /run/private/ssh-host-key
+    chmod 0600 /run/private/ssh-host-key
+    awk -F: 'NR==FNR {if(NR!=1) exit 1; hash=$0; next}
+        BEGIN {OFS=":"} $1=="root" {$2=hash; roots++} {print}
+        END {if(roots!=1) exit 1}' "$profile/ssh_password_hash" /etc/shadow >/run/private/ssh-shadow
+    chmod 0600 /run/private/ssh-shadow
+    mount --bind /run/private/ssh-shadow /etc/shadow
+    mount --bind /run/private/ssh-home /root
+    # Password-only login; public-key authentication is disabled in the build.
+    # Credentials, account changes and host keys remain in the trial RAM view.
+    /usr/sbin/dropbear -F -E -j -k -p 22 -p 2222 \
+        -r /run/private/ssh-host-key -P /run/private/ssh.pid \
+        >/run/log/ssh.log 2>&1 &
+    daemon=$!
+    sleep 1
+    kill -0 "$daemon"
+    awk '$4=="0A" {
+        split($2, address, ":")
+        if (address[2]=="0016") print "minimal-linux-ssh-listener-22"
+        if (address[2]=="08AE") print "minimal-linux-ssh-listener-2222"
+    }' /proc/net/tcp /proc/net/tcp6 >>/run/log/startup.log 2>/dev/null || :
+    if ssh_banner_ready; then
+        printf 'minimal-linux-ssh-loopback-qualified\n' >>/run/log/startup.log
+    else
+        printf 'minimal-linux-ssh-loopback-failed\n' >>/run/log/startup.log
+        exit 1
+    fi
+    printf 'minimal-linux-ssh-ready\n' >>/run/log/startup.log
+    exit 0
+fi
+[ "$#" = 0 ] || exit 1
+mount -t proc -o nosuid,nodev,noexec proc /proc
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+if ! grep -q ' /dev devtmpfs ' /proc/mounts; then
+    mount -t devtmpfs -o mode=0755,nosuid devtmpfs /dev
+fi
+mount -t tmpfs -o mode=0755,nosuid,nodev,size=32m tmpfs /run
+mount -t tmpfs -o mode=1777,nosuid,nodev,size=16m tmpfs /tmp
+mkdir -p /dev/pts /run/private /run/log
+chmod 0700 /run/private
+mount -t devpts -o nosuid,noexec,gid=5,mode=0620,ptmxmode=0666 devpts /dev/pts
+printf 'kernel-release-%s\n' "$(uname -r)" >/run/log/startup.log
+printf 'minimal-linux-rootfs-entered\n' >>/run/log/startup.log
+log_target=''
+if [ -x /usr/sbin/k2-minimal-trial ] && /usr/sbin/k2-minimal-trial --start; then
+    log_target=$(cat /run/private/log-target)
+    [ "$log_target" = /dev/mmcblk0p5 ] || [ "$log_target" = /dev/vda5 ] || exit 1
+fi
+# The validated logger protects every non-log partition before returning.
+# Generic startup has no exception and protects the whole eMMC device as well.
+for node in /dev/mmcblk0 /dev/mmcblk0p* /dev/vda /dev/vda[0-9]*; do
+    [ -b "$node" ] || continue
+    case "$log_target:$node" in
+        /dev/mmcblk0p5:/dev/mmcblk0|/dev/mmcblk0p5:/dev/mmcblk0p5|/dev/vda5:/dev/vda|/dev/vda5:/dev/vda5) continue ;;
+    esac
+    blockdev --setro "$node"
+    [ "$(blockdev --getro "$node")" = 1 ] || exit 1
+done
+printf 'protected\n' >/run/private/storage-ready
+ifconfig lo 127.0.0.1 netmask 255.0.0.0 up
+printf 'minimal-linux-loopback-ready\n' >>/run/log/startup.log
+printf 'minimal-linux-base-ready\n' >>/run/log/startup.log
+if [ -f /etc/k2-unlocked/private/network-profile ] && [ -x /usr/sbin/k2-minimal-network ]; then
+    timeout -k 2 70 /usr/sbin/k2-minimal-network >/dev/null 2>&1 &
+fi
+printf 'Base startup ready; networking requires a validated private profile.\n'

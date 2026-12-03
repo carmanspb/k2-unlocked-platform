@@ -1,0 +1,42 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+set -efu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+umask 077
+stop() {
+    printf '%s\n' "K2 boot stopped: early init could not safely continue" >/dev/console || :
+    while :; do sleep 60; done
+}
+trap stop EXIT
+
+mount -t devtmpfs -o nosuid devtmpfs /dev
+mount -t proc -o nosuid,nodev,noexec proc /proc
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+. /usr/libexec/k2-unlocked/boot-arguments
+# The supported boot arguments are whitespace-delimited. Globbing is off.
+read_boot_request $(cat /proc/cmdline)
+
+if [ "$boot_mode" = maintenance ]; then
+    exec /usr/libexec/k2-unlocked/maintenance-entry
+fi
+
+for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    [ ! -L "$boot_root" ] && [ -b "$boot_root" ] && break
+    sleep 1
+done
+[ ! -L "$boot_root" ] && [ -b "$boot_root" ]
+if [ "$boot_mode" = compatibility ]; then
+    mount -t squashfs -o ro,nosuid,nodev "$boot_root" /newroot
+else
+    mount -t ext4 -o rw "$boot_root" /newroot
+fi
+[ -x /newroot/sbin/init ]
+for dir in dev proc sys; do
+    [ ! -L "/newroot/$dir" ] && [ -d "/newroot/$dir" ]
+done
+for dir in dev proc sys; do
+    mount --move "/$dir" "/newroot/$dir"
+done
+exec switch_root /newroot /sbin/init

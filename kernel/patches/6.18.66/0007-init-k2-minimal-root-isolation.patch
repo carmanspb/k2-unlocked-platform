@@ -1,0 +1,78 @@
+Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com (K2 Unlocked changes)
+Source: https://github.com/carmanspb/k2-unlocked-platform
+Upstream Linux source: https://github.com/gregkh/linux/tree/v6.18.66
+
+--- a/init/main.c
++++ b/init/main.c
+@@ -16,6 +16,7 @@
+ #include <linux/export.h>
+ #include <linux/extable.h>
+ #include <linux/module.h>
++#include <linux/k2-root-policy.h>
+ #include <linux/proc_fs.h>
+ #include <linux/binfmts.h>
+ #include <linux/kernel.h>
+@@ -161,6 +162,7 @@
+ #endif
+ 
+ static char *execute_command;
++static bool k2_minimal_bad_init;
+ static char *ramdisk_execute_command = "/init";
+ 
+ /*
+@@ -605,6 +607,9 @@
+ {
+ 	unsigned int i;
+ 
++	if (IS_ENABLED(CONFIG_K2_MINIMAL_ROOT_GUARD) &&
++	    !k2_minimal_init_allowed(str))
++		k2_minimal_bad_init = true;
+ 	execute_command = str;
+ 	/*
+ 	 * In case LILO is going to boot us with default command line,
+@@ -622,6 +627,8 @@
+ {
+ 	unsigned int i;
+ 
++	if (IS_ENABLED(CONFIG_K2_MINIMAL_ROOT_GUARD))
++		k2_minimal_bad_init = true;
+ 	ramdisk_execute_command = str;
+ 	/* See "auto" comment in init_setup */
+ 	for (i = 1; i <= MAX_INIT_ARGS; i++)
+@@ -1479,6 +1486,10 @@
+ 	 */
+ 	wait_for_completion(&kthreadd_done);
+ 
++	if (IS_ENABLED(CONFIG_K2_MINIMAL_ROOT_GUARD) &&
++	    (k2_minimal_bad_init || !k2_minimal_init_allowed(execute_command)))
++		panic("K2 minimal init policy rejected boot arguments");
++
+ 	kernel_init_freeable();
+ 	/* need to finish all async __init code before freeing the memory */
+ 	async_synchronize_full();
+--- a/init/do_mounts.c
++++ b/init/do_mounts.c
+@@ -1,5 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ #include <linux/module.h>
++#include <linux/of.h>
++#include <linux/k2-root-policy.h>
+ #include <linux/sched.h>
+ #include <linux/ctype.h>
+ #include <linux/fd.h>
+@@ -387,6 +389,15 @@
+ 
+ void __init mount_root(char *root_device_name)
+ {
++	if (IS_ENABLED(CONFIG_K2_MINIMAL_ROOT_GUARD)) {
++		if (!k2_minimal_root_allowed(
++			of_machine_is_compatible("creality,k2plus"),
++			of_machine_is_compatible("linux,dummy-virt"),
++			MAJOR(ROOT_DEV), MINOR(ROOT_DEV), root_device_name,
++			root_mountflags & MS_RDONLY, root_fs_names))
++			panic("K2 minimal root policy rejected mount");
++		pr_info("K2 minimal root policy accepted read-only external root\n");
++	}
+ 	switch (ROOT_DEV) {
+ 	case Root_NFS:
+ 		mount_nfs_root();

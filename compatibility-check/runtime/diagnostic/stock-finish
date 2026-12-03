@@ -1,0 +1,8 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+/bin/umount /mnt/UDISK
+exec /usr/sbin/chroot /tmp/k2-control-root /bin/busybox sh /init

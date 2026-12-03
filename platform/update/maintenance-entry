@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+umask 077
+if /usr/bin/python3 -I /usr/libexec/k2-unlocked/maintenance-bootstrap.py; then
+    /sbin/reboot -f || :
+fi
+echo 'K2 maintenance stopped. Power cycle to exit maintenance.' >/dev/console || :
+while :; do sleep 60; done

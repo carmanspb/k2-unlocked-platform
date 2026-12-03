@@ -1,0 +1,48 @@
+Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com (K2 Unlocked changes)
+Source: https://github.com/carmanspb/k2-unlocked-platform
+Upstream Linux source: https://github.com/gregkh/linux/tree/v6.18.66
+
+diff --git a/arch/arm/boot/compressed/head.S b/arch/arm/boot/compressed/head.S
+--- a/arch/arm/boot/compressed/head.S
++++ b/arch/arm/boot/compressed/head.S
+@@ -384,7 +384,11 @@
+ 		be32tocpu r5, r1
+ 		dbgadtb	r6, r5
+ 		/* 50% DTB growth should be good enough */
++#ifdef CONFIG_K2_BOARD_SUPPORT
++		add	r5, r5, r5
++#else
+ 		add	r5, r5, r5, lsr #1
++#endif
+ 		/* preserve 64-bit alignment */
+ 		add	r5, r5, #7
+ 		bic	r5, r5, #7
+diff --git a/arch/arm/boot/compressed/atags_to_fdt.c b/arch/arm/boot/compressed/atags_to_fdt.c
+--- a/arch/arm/boot/compressed/atags_to_fdt.c
++++ b/arch/arm/boot/compressed/atags_to_fdt.c
+@@ -127,6 +127,10 @@
+  *    = 1 -> bad ATAG (may retry with another possible ATAG pointer)
+  *    < 0 -> error from libfdt
+  */
++#ifdef CONFIG_K2_BOARD_SUPPORT
++#include "k2-device-tree.h"
++#endif
++
+ int atags_to_fdt(void *atag_list, void *fdt, int total_space)
+ {
+ 	struct tag *atag = atag_list;
+@@ -141,8 +145,12 @@
+ 		return 1;
+ 
+ 	/* if we get a DTB here we're done already */
+-	if (*(__be32 *)atag_list == cpu_to_fdt32(FDT_MAGIC))
+-	       return 0;
++	if (*(__be32 *)atag_list == cpu_to_fdt32(FDT_MAGIC)) {
++#ifdef CONFIG_K2_BOARD_SUPPORT
++		k2_select_device_tree(atag_list, fdt, total_space);
++#endif
++		return 0;
++	}
+ 
+ 	/* validate the ATAG */
+ 	if (atag->hdr.tag != ATAG_CORE ||

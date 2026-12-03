@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+"""Install a public kernel-test release bundle using stock Python's standard library."""
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+
+DEFAULT_REPOSITORY = 'carmanspb/k2-unlocked-platform'
+TEST_DIRECTORY = Path('/mnt/UDISK/k2-unlocked/kernel-test')
+DEFAULT_DIRECTORY = str(TEST_DIRECTORY / 'bundle')
+ASSET = 'kernel-test.zip'
+MAX_DOWNLOAD = 64 * 1024 * 1024
+MAX_UNPACKED = 128 * 1024 * 1024
+
+
+def checked_name(name):
+    path = PurePosixPath(name)
+    if (not name or '\\' in name or '\x00' in name or path.is_absolute() or
+            any(part in ('', '.', '..') for part in name.split('/'))):
+        raise ValueError('Unsafe bundle path')
+    return path
+
+
+def validate_manifest(manifest, release, repository):
+    if (manifest.get('schema') != 1 or manifest.get('tool') != 'kernel-test' or
+            manifest.get('release') != release or manifest.get('repository') != repository):
+        raise ValueError('Bundle does not match the requested repository and release')
+    files = manifest.get('files')
+    if not isinstance(files, dict) or not {'kernel-test', 'kernel_test.py', 'WARNING.txt'} <= files.keys():
+        raise ValueError('Bundle is missing its entry point, runtime or warning')
+    for name, digest in files.items():
+        checked_name(name)
+        if name == 'release.json' or not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest):
+            raise ValueError('Invalid bundle file manifest')
+    return files
+
+
+def unpack_bundle(archive, destination, release, repository):
+    """Extract only manifest-listed regular files into a new private directory."""
+    with zipfile.ZipFile(archive) as bundle:
+        entries = bundle.infolist()
+        names = [entry.filename for entry in entries]
+        if len(entries) > 512 or len(names) != len(set(names)):
+            raise ValueError('Too many or duplicate bundle entries')
+        if sum(entry.file_size for entry in entries) > MAX_UNPACKED:
+            raise ValueError('Bundle exceeds the unpacked size limit')
+        for entry in entries:
+            checked_name(entry.filename)
+            kind = stat.S_IFMT(entry.external_attr >> 16)
+            if (entry.is_dir() or kind not in (0, stat.S_IFREG) or entry.flag_bits & 1 or
+                    entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
+                raise ValueError('Bundle must contain unencrypted regular files only')
+        if 'release.json' not in names or bundle.getinfo('release.json').file_size > 256 * 1024:
+            raise ValueError('Missing or oversized release manifest')
+        manifest_data = bundle.read('release.json')
+        manifest = json.loads(manifest_data)
+        files = validate_manifest(manifest, release, repository)
+        if set(names) != set(files) | {'release.json'}:
+            raise ValueError('Bundle contains unlisted or missing files')
+        destination.mkdir(mode=0o700)
+        for name, expected in files.items():
+            target = destination.joinpath(*checked_name(name).parts)
+            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            digest = hashlib.sha256()
+            with bundle.open(name) as source, target.open('xb') as stream:
+                for block in iter(lambda: source.read(128 * 1024), b''):
+                    digest.update(block)
+                    stream.write(block)
+            if digest.hexdigest() != expected:
+                raise ValueError('Bundle checksum mismatch: ' + name)
+            executable = name == 'kernel-test' or bool((bundle.getinfo(name).external_attr >> 16) & 0o111)
+            target.chmod(0o700 if executable else 0o600)
+        (destination / 'release.json').write_bytes(manifest_data)
+        (destination / 'release.json').chmod(0o600)
+    return manifest
+
+
+def download(url, target, limit):
+    request = urllib.request.Request(url, headers={'User-Agent': 'K2-Unlocked-kernel-test'})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response, target.open('xb') as stream:
+            if urllib.parse.urlparse(response.geturl()).scheme != 'https':
+                raise ValueError('Refusing a non-HTTPS download redirect')
+            length = response.headers.get('Content-Length', '')
+            expected = int(length) if length.isdecimal() else 0
+            interactive = sys.stdout.isatty()
+            last_percent = -1
+            total = 0
+            while True:
+                block = response.read(128 * 1024)
+                if not block:
+                    break
+                total += len(block)
+                if total > limit:
+                    raise ValueError('Release download exceeds the size limit')
+                stream.write(block)
+                if interactive and expected:
+                    percent = min(total * 100 // expected, 100)
+                    if percent != last_percent:
+                        blocks = percent // 5
+                        print(f'\rDownloading {target.name} [{"#" * blocks}{"-" * (20 - blocks)}] {percent:3d}%',
+                              end='', flush=True)
+                        last_percent = percent
+            if last_percent >= 0:
+                print()
+            print(f'Downloaded {target.name} ({total} bytes).', flush=True)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            raise ValueError('Requested release asset is unavailable; check the release tag and publication status') from error
+        raise ValueError('Release download failed with HTTP ' + str(error.code)) from error
+    except urllib.error.URLError as error:
+        raise ValueError('HTTPS download failed; check connectivity and trusted CA certificates') from error
+
+
+def copy_archive(source, target):
+    """Copy a separately obtained ZIP or stdin with the same download bound."""
+    if str(source) == '-':
+        context = contextlib.nullcontext(sys.stdin.buffer)
+    else:
+        descriptor = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_DOWNLOAD:
+                raise ValueError('Use a bounded regular ZIP file')
+            context = os.fdopen(descriptor, 'rb')
+        except BaseException:
+            os.close(descriptor)
+            raise
+    with context as incoming, target.open('xb') as outgoing:
+        total = 0
+        while True:
+            block = incoming.read(128 * 1024)
+            if not block:
+                break
+            total += len(block)
+            if total > MAX_DOWNLOAD:
+                raise ValueError('Local ZIP exceeds the size limit')
+            outgoing.write(block)
+
+
+def latest_release(repository):
+    if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository):
+        raise ValueError('Repository must be owner/name')
+    url = 'https://api.github.com/repos/' + repository + '/releases?per_page=100'
+    request = urllib.request.Request(url, headers={'Accept': 'application/vnd.github+json',
+                                                   'User-Agent': 'K2-Unlocked-kernel-test'})
+    limit = 4 * 1024 * 1024
+    with urllib.request.urlopen(request, timeout=30) as response:
+        if response.geturl() != url:
+            raise ValueError('Unexpected GitHub release metadata redirect')
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError('GitHub release metadata exceeds the size limit')
+    releases = json.loads(data)
+    if not isinstance(releases, list):
+        raise ValueError('Invalid GitHub release metadata')
+    required = {'kernel-test.py', ASSET, ASSET + '.sha256'}
+    candidates = []
+    for release in releases:
+        tag = release.get('tag_name')
+        published = release.get('published_at')
+        if (release.get('draft') is False and isinstance(tag, str) and
+                re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}', tag) and isinstance(published, str) and published and
+                required <= {asset.get('name') for asset in release.get('assets', [])
+                             if asset.get('state') == 'uploaded'}):
+            candidates.append((published, tag))
+    if not candidates:
+        raise ValueError('No published GitHub release contains a complete kernel-test bundle')
+    return max(candidates)[1]
+
+
+def install(release, repository, directory, source_archive=None, expected_sha256=None):
+    automatic = release is None
+    if not automatic and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}', release):
+        raise ValueError('Use a release tag without slashes')
+    if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository):
+        raise ValueError('Repository must be owner/name')
+    if source_archive is not None:
+        if automatic:
+            raise ValueError('--archive requires an explicit --release')
+        if not isinstance(expected_sha256, str) or not re.fullmatch('[0-9a-f]{64}', expected_sha256):
+            raise ValueError('A separately obtained archive requires its explicit SHA-256')
+    elif expected_sha256 is not None:
+        raise ValueError('--sha256 requires --archive')
+    destination = directory.expanduser().absolute()
+    if destination.exists() or destination.is_symlink():
+        raise ValueError('Installation directory already exists; keep it for --report and recovery')
+    if destination == Path(DEFAULT_DIRECTORY):
+        parents = [destination.parent]
+        if destination == TEST_DIRECTORY / 'bundle':
+            parents.insert(0, TEST_DIRECTORY.parent)
+            if any((TEST_DIRECTORY / name).exists() or (TEST_DIRECTORY / name).is_symlink()
+                   for name in ('state', 'kernel-test.lock', 'release.json')):
+                raise ValueError('A previous flat installation exists; keep it until recovery and reporting are complete')
+        for parent in parents:
+            parent.mkdir(mode=0o700, exist_ok=True)
+            info = parent.lstat()
+            if (not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or
+                    stat.S_IMODE(info.st_mode) != 0o700):
+                raise ValueError(f'{parent} must be a root-owned directory with permissions 0700')
+    if automatic:
+        release = latest_release(repository)
+    destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    base = 'https://github.com/' + repository + '/releases/download/' + urllib.parse.quote(release, safe='') + '/'
+    with tempfile.TemporaryDirectory(prefix='.kernel-test-install-', dir=str(destination.parent)) as temporary:
+        temporary = Path(temporary)
+        archive, checksum = temporary / ASSET, temporary / (ASSET + '.sha256')
+        if source_archive is None:
+            download(base + ASSET + '.sha256', checksum, 1024)
+            line = checksum.read_text(encoding='ascii').strip()
+            match = re.fullmatch(r'([0-9a-f]{64})  kernel-test\.zip', line)
+            if not match:
+                raise ValueError('Invalid release checksum file')
+            download(base + ASSET, archive, MAX_DOWNLOAD)
+            expected_sha256 = match[1]
+        else:
+            copy_archive(source_archive, archive)
+        digest = hashlib.sha256()
+        with archive.open('rb') as source:
+            for block in iter(lambda: source.read(128 * 1024), b''):
+                digest.update(block)
+        if digest.hexdigest() != expected_sha256:
+            raise ValueError('Downloaded ZIP checksum mismatch')
+        staged = temporary / 'package'
+        manifest = unpack_bundle(archive, staged, release, repository)
+        if destination == TEST_DIRECTORY / 'bundle' and manifest.get('bundle_layout') != 1:
+            raise ValueError('This release uses an older launcher and folder layout')
+        if automatic and (manifest.get('workflow_qualified') is not True or
+                          manifest.get('trial_kind') != 'shared-kernel-rootfs'):
+            raise ValueError('The latest kernel-test bundle does not offer a qualified boot workflow')
+        # Reserve the final directory without replacing an existing installation.
+        destination.mkdir(mode=0o700)
+        try:
+            for child in staged.iterdir():
+                child.rename(destination / child.name)
+        except BaseException:
+            shutil.rmtree(destination)
+            raise
+    return manifest, destination
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_mutually_exclusive_group()
+    for name in ('info', 'preflight', 'start', 'report'):
+        actions.add_argument('--' + name, action='store_const', const='--' + name, dest='action')
+    parser.add_argument('--manual-recovery', action='store_true')
+    parser.add_argument('--reuse-staged', action='store_true', help='Developer start: reuse the original verified backup')
+    parser.add_argument('--keep-staged', action='store_true', help='Developer report: leave the test slot staged')
+    parser.add_argument('--release', help='Exact release tag; defaults to the newest published kernel-test bundle')
+    parser.add_argument('--archive', type=Path, help='Separately obtained ZIP; use - to read stdin')
+    parser.add_argument('--sha256', help='Required SHA-256 for --archive')
+    parser.add_argument('--repository', default=DEFAULT_REPOSITORY)
+    parser.add_argument('--directory', type=Path, default=Path(DEFAULT_DIRECTORY))
+    args = parser.parse_args()
+    if args.manual_recovery and args.action != '--report':
+        parser.error('--manual-recovery requires --report')
+    if args.reuse_staged and args.action != '--start':
+        parser.error('--reuse-staged requires --start')
+    if args.keep_staged and args.action != '--report':
+        parser.error('--keep-staged requires --report')
+    if (args.action is None and not (args.release or args.archive or args.sha256)
+            and args.directory.is_dir()):
+        args.action = '--info'
+    if args.action:
+        if args.release or args.archive or args.sha256:
+            parser.error('Release and archive selection apply only to setup')
+        entry = args.directory.expanduser().absolute() / 'kernel-test'
+        if not entry.exists() and not entry.is_symlink():
+            parser.exit(1, 'Bundle missing. Run the launcher without options to set up the check.\n')
+        info = entry.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022
+                or any(parent.is_symlink() for parent in entry.parents)):
+            parser.exit(1, 'Unsafe bundle launcher path. Keep the original recovery files.\n')
+        options = [args.action, *(['--manual-recovery'] if args.manual_recovery else [])]
+        if args.keep_staged:
+            options.append('--keep-staged')
+        if args.reuse_staged:
+            options.append('--reuse-staged')
+        try:
+            sys.exit(subprocess.call([str(entry), *options]))
+        except KeyboardInterrupt:
+            sys.exit(130)
+    try:
+        manifest, directory = install(args.release, args.repository, args.directory, args.archive, args.sha256)
+    except (OSError, ValueError, zipfile.BadZipFile) as error:
+        parser.exit(1, 'Setup failed: ' + str(error) + '\nNo kernel was staged or boot settings changed.\n')
+    print('Installed kernel-test ' + manifest['release'] + ' in ' + str(directory))
+    print('Run python3 kernel-test.py --info to review the check.')
+    if manifest.get('workflow_qualified') is not True or manifest.get('trial_kind') != 'shared-kernel-rootfs':
+        print('This bundle supplies setup tools only; it cannot start a kernel trial.')
+
+
+if __name__ == '__main__':
+    main()

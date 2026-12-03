@@ -1,0 +1,41 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+# Explicit development-only expiry test. The kernel driver supplies its existing timeout.
+set -eu
+test_flags=''
+probe_flags=''
+for argument in $(cat /proc/cmdline); do
+    case "$argument" in
+        k2_kernel_test=*) test_flags="$test_flags $argument" ;;
+        k2_restart_probe=*) probe_flags="$probe_flags $argument" ;;
+    esac
+done
+[ "$test_flags" = ' k2_kernel_test=1' ] || exit 1
+[ "$probe_flags" = ' k2_restart_probe=watchdog-expiry' ] || exit 1
+[ ! -e /operator-checks.enabled ] || exit 1
+[ "$(cat /sys/class/watchdog/watchdog0/identity)" = sunxi-wdt ] || exit 1
+[ "$(cat /sys/class/watchdog/watchdog0/state)" = inactive ] || exit 1
+[ "$(cat /sys/class/watchdog/watchdog0/nowayout)" = 0 ] || exit 1
+[ "$(cat /sys/class/watchdog/watchdog0/timeout)" = 16 ] || exit 1
+[ /sys/class/watchdog/watchdog0/device -ef /sys/bus/platform/devices/20500a0.watchdog ] || exit 1
+while read -r device point kind options rest; do
+    case "$kind" in rootfs|ramfs|tmpfs|devtmpfs|proc|sysfs) ;; *) exit 1 ;; esac
+done </proc/mounts
+found=no
+for partition in /sys/class/block/*; do
+    [ -r "$partition/partition" ] || continue
+    if [ "${partition##*/}" = mmcblk0p5 ]; then
+        [ "$(cat "$partition/ro")" = 0 ] || exit 1
+        found=yes
+    else
+        [ "$(cat "$partition/ro")" = 1 ] || exit 1
+    fi
+done
+[ "$found" = yes ] || exit 1
+# The early record must already have validated this boot's marked log window.
+[ -r /run/private/slotlog-early-committed ] || exit 1
+umask 077
+(set -C; printf 'checked\n' >/run/private/watchdog-expiry-preflight)
+exec /bin/k2-watchdog-expiry
