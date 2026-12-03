@@ -5,7 +5,8 @@ import struct
 import subprocess
 
 from rootfs_layers import ROOT, digest
-from rootfs_tree import RUNTIME_PREFIX, enable_services
+from rootfs_tree import RUNTIME_PREFIX
+from linux_layout import enable_services
 
 UPDATE_BOOT_SOURCES = (
     ROOT / 'platform/update/update_boot.py',
