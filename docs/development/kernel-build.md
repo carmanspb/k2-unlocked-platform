@@ -97,8 +97,9 @@ The audit checks these properties of the build.
 - **Resolved config.** Appended DTB support, ATAG-to-DTB handoff, and
   bootloader command-line handling are built in. Forced kernel arguments
   are disabled. GPT, MMC and MMC block, Sunxi MMC, devtmpfs and its
-  automount, SquashFS with gzip, and writes outside a mounted block
-  filesystem for the bounded evidence writer are built in.
+  automount, SquashFS with gzip and Zstd, loop devices, OverlayFS, and
+  writes outside a mounted block filesystem for the bounded evidence writer
+  are built in.
 - **Compiled trees.** Both board identities, the eMMC controller and its
   supplies, the Goodix I²C address and interrupt/reset wiring, and each
   board's panel and regulator references match the expected layout.

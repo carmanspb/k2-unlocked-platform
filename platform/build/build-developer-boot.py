@@ -18,6 +18,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE / 'support'))
 from rootfs_layers import artifact_root, digest, read_rootfs, release_version
 from platform_services import firmware_only_paths
+from slot_rootfs import build_slot_rootfs
 DEVELOPER = ROOT / 'platform/slot-trial'
 BOOT_TOOL = ROOT / 'platform/services/platform/boot-selection'
 TEMPLATE = ROOT / 'compatibility-check/runtime/stock-boot-template'
@@ -57,10 +58,11 @@ def build_rootfs(base, modules, output):
             target.addfile(info, io.BytesIO(contents))
 
 
-def build(kernel, artifacts_root=None):
+def build(kernel, artifacts_root=None, overlay_compiler=None):
     version = release_version()
     artifacts = artifact_root(artifacts_root)
-    output = artifacts / 'developer-boot' / f'k2-linux-base-trial-{version}.zip'
+    variant = '-squashfs' if overlay_compiler else ''
+    output = artifacts / 'developer-boot' / f'k2-linux-base-trial{variant}-{version}.zip'
     if output.exists() or output.is_symlink():
         raise ValueError('Developer boot ZIP already exists. Move it aside before rebuilding.')
     rootfs, platform = read_rootfs(artifacts / 'platform', 'k2-base-system', version)
@@ -74,6 +76,9 @@ def build(kernel, artifacts_root=None):
             'CONFIG_CMDLINE_FORCE=y' in config.read_text().splitlines() or
             kernel_manifest.get('initramfs_sha256') is not None):
         raise ValueError('Developer image needs matching modules and a shared kernel that uses bootloader root arguments')
+    if overlay_compiler and not {'CONFIG_BLK_DEV_LOOP=y', 'CONFIG_SQUASHFS_ZSTD=y',
+                                 'CONFIG_OVERLAY_FS=y', 'CONFIG_DEVTMPFS_MOUNT=y'} <= set(config.read_text().splitlines()):
+        raise ValueError('Use a current shared kernel with built-in loop, Zstd SquashFS, OverlayFS, and devtmpfs support')
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.trial-', dir=output.parent) as directory:
         work = Path(directory)
@@ -82,12 +87,16 @@ def build(kernel, artifacts_root=None):
         tar = work / 'rootfs.tar'
         build_rootfs(rootfs, modules, tar)
         image = staged / 'rootfs.ext4'
-        with image.open('xb') as stream:
-            stream.truncate(300 * 1024 * 1024)
-        subprocess.run(['mke2fs', '-q', '-F', '-t', 'ext4', '-m', '0', '-d', str(tar), str(image)], check=True)
-        subprocess.run(['e2fsck', '-fn', str(image)], check=True, capture_output=True)
+        layout = {}
+        if overlay_compiler:
+            layout = build_slot_rootfs(tar, image, overlay_compiler)
+        else:
+            with image.open('xb') as stream:
+                stream.truncate(300 * 1024 * 1024)
+            subprocess.run(['mke2fs', '-q', '-F', '-t', 'ext4', '-m', '0', '-d', str(tar), str(image)], check=True)
+            subprocess.run(['e2fsck', '-fn', str(image)], check=True, capture_output=True)
         (staged / 'boot.img').write_bytes(boot)
-        manifest = dict(schema=1, profile='minimal-linux', platform_version=version, kernel_release=release,
+        manifest = dict(schema=1, profile='minimal-linux', platform_version=version, kernel_release=release, **layout,
                         platform_rootfs_sha256=platform['artifacts']['rootfs.tar']['sha256'],
                         files={name: digest(staged / name) for name in ('boot.img', 'rootfs.ext4')})
         (staged / 'minimal-image.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
@@ -118,9 +127,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--artifacts-root', type=Path, help='Override the parent of the version directories')
     parser.add_argument('--kernel', type=Path, required=True, help='Shared kernel artifacts')
+    parser.add_argument('--squashfs', action='store_true',
+                        help='Use a compressed base and a 128 MiB slot-local writable layer')
+    parser.add_argument('--cc', type=Path, help='ARM musl compiler required by --squashfs')
     args = parser.parse_args()
+    if args.squashfs and args.cc is None:
+        parser.error('--squashfs requires --cc')
+    if args.cc is not None and not args.squashfs:
+        parser.error('--cc requires --squashfs')
     try:
-        build(args.kernel, args.artifacts_root)
+        build(args.kernel, args.artifacts_root, args.cc)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
         parser.exit(1, f'Developer Boot build failed: {error}\n')
 
