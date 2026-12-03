@@ -81,6 +81,9 @@ if [ -e "$wifi" ] || [ -L "$wifi" ]; then
     mkdir -p "$runtime/firmware/brcm"
     for file in brcmfmac43456-sdio.bin brcmfmac43456-sdio.txt; do
         cp "$wifi/$file" "$runtime/firmware/brcm/"
+        # This trial is qualified for K2 Plus. Expose its staged firmware
+        # and calibration under the names requested by the board's driver.
+        ln -sfn "$file" "$runtime/firmware/brcm/${file%.*}.creality,k2plus.${file##*.}"
     done
     cp "$wifi/wpa_supplicant.conf" /run/k2-unlocked/wpa_supplicant.conf
     printf '%s\n' "$runtime/firmware" >/sys/module/firmware_class/parameters/path
