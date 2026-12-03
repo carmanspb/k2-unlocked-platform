@@ -42,6 +42,7 @@ SOURCES = {
                  'platform/rootfs/profiles/system/assets', 'platform/rootfs/profiles/system/native',
                  '.github/scripts/build-platform.sh', DERIVE, TREE, LINUX_LAYOUT, LAYERS, *PAIR),
     'developer-boot': ('platform/build/build-developer-boot.py', 'platform/slot-trial',
+                       'platform/build/support/slot_rootfs.py', 'platform/build/support/slot-overlay-init.c',
                        'platform/services/platform/boot-selection', 'compatibility-check/build',
                        'compatibility-check/runtime/stock-boot-template', 'shared/baseline.py',
                        'shared/stock_helpers.py', LAYERS, *PAIR),
