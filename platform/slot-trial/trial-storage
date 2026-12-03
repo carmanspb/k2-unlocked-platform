@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
 set -efu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
 partition_matches() {
     sys=/sys/class/block/mmcblk0p$1
@@ -42,9 +43,22 @@ if ! mountpoint -q /mnt/UDISK; then
     mount -t ext4 -o nodev,nosuid,noexec /dev/mmcblk0p14 /mnt/UDISK
 fi
 awk -v dev="$(cat /sys/class/block/mmcblk0p14/dev)" '
-    $5=="/mnt/UDISK" && $3==dev && $4=="/" && $6 ~ /^rw(,|$)/ {found++}
-    END {exit found!=1}' /proc/self/mountinfo
+    $5=="/mnt/UDISK" {
+        count++
+        if ($3==dev && $4=="/" && $6 ~ /^rw(,|$)/ &&
+            ("," $6 ",") ~ /,nodev,/ && ("," $6 ",") ~ /,nosuid,/ &&
+            ("," $6 ",") ~ /,noexec,/)
+            for (i=7;i<NF;i++) if ($i=="-" && $(i+1)=="ext4") found++
+    }
+    END {exit !(count==1 && found==1)}' /proc/self/mountinfo
+/usr/libexec/k2-unlocked/provision-settings prepare-trial-storage
+backing=/mnt/UDISK/.k2-unlocked/system/platform
+mount --bind "$backing" /run/k2-unlocked/storage/platform
+mount --bind "$backing/private" /run/k2-unlocked/storage/private
+
 runtime=/run/k2-unlocked/minimal
+mkdir -p "$runtime"
+printf 'auto lo\niface lo inet loopback\n' >/run/k2-unlocked/interfaces
 
 trial=/mnt/UDISK/.k2-unlocked-minimal-trial
 wifi=$trial/wifi
@@ -77,4 +91,6 @@ if [ -e "$wifi" ] || [ -L "$wifi" ]; then
     ip link set dev wlan0 address "$mac"
     iw reg set "$country"
     printf 'auto wlan0\niface wlan0 inet dhcp\n    wifi-config-path /run/k2-unlocked/wpa_supplicant.conf\n' >>/run/k2-unlocked/interfaces
+elif [ -e /sys/class/net/eth0 ]; then
+    printf 'auto eth0\niface eth0 inet dhcp\n' >>/run/k2-unlocked/interfaces
 fi
