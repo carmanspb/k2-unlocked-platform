@@ -205,6 +205,17 @@ def stage(directory, digest, boot, config, template, *, check, boot_staged=False
           flush=True)
     if check:
         return
+    if boot_staged:
+        print(f'Verifying the existing inactive slot {target} payloads without rewriting them.', flush=True)
+        for name, _source, size, expected in candidates:
+            require(inventory(stock, boot, config) == (values, layout),
+                    'Default slot or storage changed while verifying')
+            with os.fdopen(storage.block_open(name), 'rb') as payload:
+                require(storage.stream_digest(payload, size) == expected,
+                        f'Existing inactive payload differs: {name}. For a previously booted '
+                        'writable root, use a reviewed snapshot and its manifest.')
+        require(inventory(stock, boot, config) == (values, layout),
+                'Default slot or storage changed before publishing trial state')
     STATE.mkdir(mode=0o700)
     if seeds:
         # Record ownership before publishing the profile consumed by k2-dev-wifi.
@@ -212,17 +223,13 @@ def stage(directory, digest, boot, config, template, *, check, boot_staged=False
         stock_wifi.publish_staged_profile(UDISK, seeds)
     storage.sync_directory(STATE)
     storage.sync_directory(UDISK)
-    if boot_staged:
-        print(f'Verifying the existing inactive slot {target} payloads without rewriting them.', flush=True)
-    else:
+    if not boot_staged:
         print(f'Replacing the inactive slot {target} kernel and root filesystem.', flush=True)
-    for name, source, size, expected in candidates:
-        require(inventory(stock, boot, config) == (values, layout), 'Default slot or storage changed while staging')
-        if boot_staged:
-            with os.fdopen(storage.block_open(name), 'rb') as payload:
-                require(storage.stream_digest(payload, size) == expected, f'Existing inactive payload differs: {name}')
-        else:
-            transaction.write_payload(name, normal, source, size, expected, progress=lambda message: print(message, flush=True))
+        for name, source, size, expected in candidates:
+            require(inventory(stock, boot, config) == (values, layout),
+                    'Default slot or storage changed while staging')
+            transaction.write_payload(name, normal, source, size, expected,
+                                      progress=lambda message: print(message, flush=True))
     require(inventory(stock, boot, config) == (values, layout), 'Boot state changed before arming the trial')
     boot['arm_one_shot'](target, 'developer', template,
                          lambda intent: transaction.save(STATE, 'boot-intent.json', intent),
@@ -263,7 +270,8 @@ def main():
     action.add_argument('--check', action='store_true', help='Read-only preflight')
     action.add_argument('--overwrite-inactive', action='store_true', help='Replace the inactive slot and reboot once')
     action.add_argument('--boot-staged', action='store_true',
-                        help='Verify the inactive slot payloads and reboot once without rewriting them')
+                        help='Boot byte-matching inactive payloads once without writing them. '
+                             'Use a reviewed snapshot for a previously booted writable root.')
     action.add_argument('--cleanup', action='store_true', help='Clear the finished trial after returning to the default')
     parser.add_argument('image', type=Path, nargs='?')
     parser.add_argument('--sha256', help='Reviewed SHA-256 of minimal-image.json')
