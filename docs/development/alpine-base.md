@@ -163,6 +163,36 @@ through OverlayFS. APK files and its database persist in that slot's
 writable layer across reboots. Writing a full replacement slot image
 replaces the writable layer along with the compressed base.
 
+### Build Developer Boot with a startup report
+
+Use `--startup-report` when you need to diagnose startup without a working
+SSH connection. Reuse the verified Platform archive, services package, and
+shared kernel. From the repository root, run the ext4 diagnostic build.
+
+```sh
+python3 platform/build/build-developer-boot.py \
+  --kernel "$KERNEL_ARTIFACT_DIR" --services-package "$SERVICES_PACKAGE" \
+  --startup-report
+```
+
+The ZIP name includes `-startup-report`. To collect the same report with a
+SquashFS slot, also pass `--squashfs --cc "$ARM_MUSL_CC"` and install the
+SquashFS host tools described in the previous section. If the Platform
+archive is in a custom output directory, pass the same `--artifacts-root`
+used to build it.
+
+Stage the ZIP using the normal one-time Developer Boot procedure. After
+verifying storage and protecting the default slot, the collector starts
+independently of networking and Dropbear. It samples OpenRC status, Wi-Fi
+association, interface addresses, and the port 22 listener about every
+10 seconds for two minutes. It records selected error markers and keeps
+the full OpenRC log in RAM.
+
+Read `/mnt/UDISK/.k2-developer-report.*/startup.txt` during the trial or after
+returning to Creality. Choose the report directory for the trial you ran.
+The file is root-readable only. Remove interface addresses before sharing
+the report outside the printer's support group.
+
 ### Verify the services package digest
 
 Set `ARTIFACT_DIR` to the versioned build output directory and
