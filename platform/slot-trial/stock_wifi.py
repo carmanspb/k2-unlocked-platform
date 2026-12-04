@@ -16,17 +16,37 @@ import pair_transaction as transaction
 STOCK_CONFIG = Path('/etc/wifi/wpa_supplicant/wpa_supplicant.conf')
 RADIO = ('country', 'expected_mac', 'brcmfmac43456-sdio.bin', 'brcmfmac43456-sdio.txt',
          'radio-country.get', 'radio-country.expected')
+RADIO_COUNTRY_REQUEST = struct.pack('<5I', 262, 12, 20, 0, 0) + b'country\0'
 INTERFACES = (b'auto lo\niface lo inet loopback\nauto wlan0\niface wlan0 inet dhcp\n'
               b'    wifi-config-path /run/k2-unlocked/wpa_supplicant.conf\n')
 
 
 def radio_country_files(country, code, revision):
     """Encode the brcmfmac country query and the observed stock mapping."""
-    request = struct.pack('<5I', 262, 12, 20, 0, 0) + b'country\0'
     payload = country.ljust(4, b'\0') + struct.pack('<I', revision) + code.ljust(4, b'\0')
     # The response carries the data attribute followed by its length.
     expected = struct.pack('<2H', 16, 2) + payload + struct.pack('<3H', 6, 1, 12) + b'\0\0'
-    return {'radio-country.get': request, 'radio-country.expected': expected}
+    return {'radio-country.get': RADIO_COUNTRY_REQUEST, 'radio-country.expected': expected}
+
+
+def radio_country_readback(iw):
+    """Capture the country mapping from a running brcmfmac interface."""
+    with tempfile.TemporaryDirectory(prefix='k2-radio-country-') as directory:
+        request = Path(directory) / 'radio-country.get'
+        request.write_bytes(RADIO_COUNTRY_REQUEST)
+        reply = subprocess.run(
+            [iw, 'dev', 'wlan0', 'vendor', 'recvbin', '0x001018', '0x1', str(request)],
+            check=True, capture_output=True, timeout=5,
+        ).stdout
+    storage.require(len(reply) == 24, 'Unexpected Broadcom radio country reply size')
+    country, revision, code = struct.unpack_from('<4sI4s', reply, 4)
+    country, code = country.rstrip(b'\0'), code.rstrip(b'\0')
+    storage.require(re.fullmatch(rb'[A-Z0-9]{2}', country)
+                    and re.fullmatch(rb'[A-Z0-9]{2,3}', code) and revision <= 65535,
+                    'Invalid Broadcom radio country mapping')
+    files = radio_country_files(country, code, revision)
+    storage.require(files['radio-country.expected'] == reply, 'Invalid Broadcom radio country reply')
+    return files
 
 
 def quoted(value):

@@ -59,6 +59,37 @@ class StageOnce(unittest.TestCase):
             wifi.clean_staged_profile(udisk, record)
             self.assertFalse(profile.exists())
 
+    def test_alpine_wifi_reads_broadcom_country_without_stock_wl(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            wifi_profile = runpy.run_path(str(TOOLS / 'stage-once.py'))['wifi_profile']
+        namespace = wifi_profile.__globals__
+        stock_wifi = namespace['stock_wifi']
+        country_files = stock_wifi.radio_country_files(b'US', b'US', 34)
+        firmware = Path('/lib/firmware/brcm')
+        inputs = {Path('/run/k2-unlocked/wpa_supplicant.conf'): b'country=US\n',
+                  **{firmware / name: b'firmware' for name in namespace['RADIO_FILES']}}
+        stock = Mock()
+        stock.read.side_effect = ['02:00:00:00:00:01', '']
+
+        def run(args, **_kwargs):
+            if args[-1] == 'link':
+                return Mock(stdout=b'Connected to fixture\n\tSSID: fixture\n')
+            self.assertEqual(args[3:7], ['vendor', 'recvbin', '0x001018', '0x1'])
+            self.assertEqual(Path(args[-1]).read_bytes(), country_files['radio-country.get'])
+            return Mock(stdout=country_files['radio-country.expected'])
+
+        with (patch.object(Path, 'exists', return_value=True),
+              patch.object(Path, 'is_file', autospec=True, side_effect=inputs.__contains__),
+              patch.object(namespace['shutil'], 'which',
+                           side_effect=lambda name, **_: '/usr/sbin/iw' if name == 'iw' else None),
+              patch.object(namespace['subprocess'], 'run', side_effect=run),
+              patch.dict(namespace, read_private=lambda path, limit: inputs[path],
+                         network_config=Mock(return_value=b'network'),
+                         stock_command=Mock(side_effect=AssertionError('stock-only command')))):
+            seeds = wifi_profile(stock)
+        self.assertEqual(seeds['radio-country.expected'], country_files['radio-country.expected'])
+        self.assertEqual(seeds['brcmfmac43456-sdio.bin'], b'firmware')
+
     def test_developer_boot_route_uses_ext4_and_preserves_the_default(self):
         for origin, target, root in (('A', 'B', 7), ('B', 'A', 6)):
             with self.subTest(origin=origin):
