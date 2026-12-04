@@ -1,5 +1,7 @@
-# Platform service sources
+# Platform boot integration
 
-`openrc/` contains service definitions. `platform/` contains the helpers
-those services invoke on the installed system. For service dependencies and
-access rules, see the [Platform services reference](../../docs/development/platform-services.md).
+This directory contains the scripts and OpenRC definitions shipped by the
+Platform build. See [Platform services](../../docs/development/platform-services.md)
+for the intended service design and
+[Application service integration](../../docs/development/application-service-integration.md)
+for application OpenRC and account requirements.

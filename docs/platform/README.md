@@ -52,12 +52,11 @@ how these files are paired with the kernel and application artifacts.
 
 ## What runs on the printer
 
-- [Storage and startup provisioning](../architecture/platform-storage.md)
+- [Platform storage integration](../architecture/platform-storage.md)
   maps image defaults, persistent printer data, and runtime files.
-- [OpenRC service ordering](../development/platform-services.md#boot-services)
+- [Platform services and startup dependencies](../development/platform-services.md)
   describes the storage, networking, SSH, and application dependencies.
-- [Accounts and SSH](../development/platform-services.md) covers service
-  identities and Dropbear provisioning.
+- [Application service integration](../development/application-service-integration.md) covers OpenRC definitions and service accounts.
 - [Networking and time](../development/platform-networking.md) covers the
   generated configuration and network checks.
 - [Python runtime](../development/python-runtime.md) lists the installed
