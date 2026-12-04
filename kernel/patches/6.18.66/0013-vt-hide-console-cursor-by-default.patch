@@ -1,0 +1,18 @@
+Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com (K2 Unlocked changes)
+Source: https://github.com/carmanspb/k2-unlocked-platform
+Upstream Linux source: https://github.com/gregkh/linux/tree/v6.18.66
+
+--- a/drivers/tty/vt/vt.c
++++ b/drivers/tty/vt/vt.c
+@@ -1095,9 +1095,9 @@
+ 		goto err_free;
+ 
+ 	/* If no drivers have overridden us and the user didn't pass a
+-	   boot option, default to displaying the cursor */
++	   boot option, keep the cursor hidden on the K2 touchscreen. */
+ 	if (global_cursor_default == -1)
+-		global_cursor_default = 1;
++		global_cursor_default = 0;
+ 
+ 	vc_init(vc, 1);
+ 	vcs_make_sysfs(currcons);
