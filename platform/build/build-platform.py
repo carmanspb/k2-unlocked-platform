@@ -9,16 +9,20 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'support'))
 from derive_rootfs import build_layer
 from platform_services import configure_platform, install_helpers, source_inputs
+from service_package import service_digest
 
 
 def configure(target, args):
-    configure_platform(target)
+    configure_platform(target, args.services_package)
     compiler = install_helpers(target, args.cc)
     return {'build_profile': 'system', 'compiler': compiler,
+            'platform_services_sha256': service_digest(args.services_package),
             'scope': 'K2 Unlocked Platform for firmware assembly.'}
 
 
 def arguments(parser):
+    parser.add_argument('--services-package', type=Path, required=True,
+                        help='Pinned Platform Services Linux ARMv7 package')
     parser.add_argument('--cc', required=True, help='ARM Linux musl cross compiler')
 
 

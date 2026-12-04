@@ -8,7 +8,7 @@ from Alpine Linux 3.24.4.
 
 | Area | What the base includes |
 | --- | --- |
-| System startup | OpenRC, BusyBox, apk, and K2 services for storage setup, first-boot provisioning, and the boot splash. |
+| System startup | OpenRC, BusyBox, apk, the K2 boot splash, and boot/update integration. |
 | Storage and logging | Filesystem and mount tools, RAM-backed temporary files and bounded system logs, and helpers for preparing persistent printer data. |
 | Networking and time | Ethernet and Wi-Fi configuration, DHCP tooling, `wpa_supplicant`, wireless regulatory data, and Chrony time synchronization. |
 | SSH and permissions | Dropbear password login for root, per-printer host-key setup, and separate non-login accounts for Klipper, Moonraker, touchscreen, camera, and Creality Bridge. |

@@ -92,9 +92,15 @@ The Alpine stage checks package versions, Python imports and native libraries,
 the camera codec, nginx, and `taskset` in ARM emulation. Then derive Linux base
 and Platform from the verified archives.
 
+Download the ARMv7 package from the Platform Services CI run pinned in
+[the package lock](../../platform/rootfs/profiles/system/platform-services.lock.json).
+Set `SERVICES_PACKAGE` to the path to the downloaded tarball. Both builders
+verify its SHA-256 against the lock and record it in their manifests.
+
 ```sh
 python3 platform/build/build-linux-base.py
-python3 platform/build/build-platform.py --cc "$ARM_MUSL_CC"
+python3 platform/build/build-platform.py \
+  --services-package "$SERVICES_PACKAGE" --cc "$ARM_MUSL_CC"
 ```
 
 Each stage writes `rootfs.tar` and `manifest.json` under
@@ -105,13 +111,15 @@ Each stage writes `rootfs.tar` and `manifest.json` under
 | --- | --- |
 | `alpine/` | Locked Alpine packages and prebuilt Python environments |
 | `linux-base/` | Alpine with packaged OpenRC boot and networking services |
-| `platform/` | Linux base with K2 startup, storage, and SSH integration for firmware assembly |
+| `platform/` | Linux base with the K2 splash and boot integration for firmware assembly |
 
-Build the Developer Boot ZIP from the Platform archive and a shared
-kernel. The default format is ext4.
+Build the Developer Boot ZIP from the Platform archive, the same services
+package, and a shared kernel. The builder adds the Developer Boot services
+before it creates the slot image. The default format is ext4.
 
 ```sh
-python3 platform/build/build-developer-boot.py --kernel "$KERNEL_ARTIFACT_DIR"
+python3 platform/build/build-developer-boot.py --kernel "$KERNEL_ARTIFACT_DIR" \
+  --services-package "$SERVICES_PACKAGE"
 ```
 
 The standard shared kernel has built-in loop support for both formats.
@@ -119,7 +127,8 @@ For the SquashFS variant, use that same kernel and pass `--squashfs`.
 
 ```sh
 python3 kernel/build/build-kernel.py --shared --fetch --output work/shared-kernel
-python3 platform/build/build-developer-boot.py --kernel "$KERNEL_ARTIFACT_DIR" --squashfs --cc "$ARM_MUSL_CC"
+python3 platform/build/build-developer-boot.py --kernel "$KERNEL_ARTIFACT_DIR" \
+  --services-package "$SERVICES_PACKAGE" --squashfs --cc "$ARM_MUSL_CC"
 ```
 
 Both ZIPs are written to `platform/artifacts/<platform-version>/developer-boot/`.

@@ -169,18 +169,26 @@ class AlpineBuild(unittest.TestCase):
                              Path('/etc/init.d/localmount'))
             self.assertFalse((target / 'etc/init.d/k2-startup-checker').exists())
             self.assertFalse((target / 'usr/libexec/k2-unlocked/trial-storage').exists())
-            with patch.dict(platform['configure'].__globals__, install_helpers=lambda *_: {}):
-                platform['configure'](target, argparse.Namespace(cc='unused'))
+            files = {
+                'usr/sbin/k2-bootsplash': (b'ARM splash executable', 0o755),
+                'etc/init.d/k2-bootsplash': (b'OpenRC splash definition', 0o755),
+                'usr/share/k2-unlocked/boot-splash.gif': (b'GIF89a', 0o644),
+            }
+            with (patch.dict(platform['configure'].__globals__, install_helpers=lambda *_: {},
+                             service_digest=lambda _: 'test digest'),
+                  patch('platform_services.service_files', return_value=files) as service_files):
+                platform['configure'](target, argparse.Namespace(cc='unused', services_package=Path('unused')))
+            service_files.assert_called_once_with(Path('unused'), ('k2-bootsplash',))
             for name in ('k2-minimal-storage', 'k2-minimal-ssh'):
                 self.assertFalse(os.path.lexists(target / 'etc/runlevels/default' / name))
-            self.assertIn('k2-storage', (target / 'etc/conf.d/networking').read_text())
+            self.assertFalse((target / 'etc/conf.d/networking').exists())
             self.assertFalse(default_site.exists())
             nginx_temp = target / 'etc/nginx/http.d/00-k2-scratch.conf'
             self.assertEqual(nginx_temp.read_text().splitlines(), [
                 f'{name}_temp_path /mnt/UDISK/.k2-unlocked/scratch/nginx/{name};'
                 for name in ('client_body', 'fastcgi', 'proxy', 'scgi', 'uwsgi')
             ])
-            self.assertIn('rc_need="k2-storage"', (target / 'etc/conf.d/nginx').read_text())
+            self.assertIn('rc_need="k2-data-layout"', (target / 'etc/conf.d/nginx').read_text())
             self.assertIn('chrony:x:100:101:NTP:/dev/null:/sbin/nologin', (target / 'etc/passwd').read_text())
             self.assertIn('root:x:0:0:root:/root:/bin/sh', (target / 'etc/passwd').read_text())
             for name, number in {'klipper': 410, 'moonraker': 411, 'touchscreen': 412,
@@ -219,14 +227,14 @@ class AlpineBuild(unittest.TestCase):
             self.assertIn('Linux kernel $(uname -r)', footer)
             self.assertLess(footer.index('Linux kernel'), footer.index('Guides: [link coming soon]'))
             self.assertFalse((target / 'etc/runlevels/default/dropbear').is_symlink())
-            self.assertTrue((target / 'etc/runlevels/default/k2-ssh').is_symlink())
-            self.assertTrue((target / 'etc/runlevels/default/k2-startup-checker').is_symlink())
-            self.assertIn('need k2-storage', (target / 'etc/init.d/k2-startup-checker').read_text())
+            for service in ('k2-storage', 'k2-ssh', 'k2-startup-checker', 'k2-system', 'k2-data-layout',
+                            'k2-network', 'k2-dev-wifi', 'k2-application-settings'):
+                self.assertFalse((target / 'etc/init.d' / service).exists())
             self.assertEqual((target / 'etc/k2-unlocked/default-root.sha512').stat().st_mode & 0o777, 0o600)
             self.assertFalse(any((target / 'etc/k2-unlocked/defaults').iterdir()))
-            self.assertTrue((target / 'etc/runlevels/boot/k2-boot-splash').is_symlink())
-            self.assertTrue((target / 'etc/runlevels/default/k2-boot-splash-finish').is_symlink())
-            self.assertEqual((target / 'usr/libexec/k2-unlocked/boot-splash').stat().st_mode & 0o777, 0o755)
+            self.assertTrue((target / 'etc/runlevels/boot/k2-bootsplash').is_symlink())
+            self.assertFalse((target / 'etc/runlevels/default/k2-boot-splash-finish').is_symlink())
+            self.assertEqual((target / 'usr/sbin/k2-bootsplash').stat().st_mode & 0o777, 0o755)
             self.assertTrue((target / 'usr/share/k2-unlocked/boot-splash.gif').read_bytes().startswith(b'GIF89a'))
             self.assertTrue((target / 'etc/runlevels/sysinit/mdev').is_symlink())
             self.assertEqual((target / 'etc/k2-unlocked/image-profile').read_text(), 'system\n')
