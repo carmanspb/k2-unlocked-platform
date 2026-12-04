@@ -148,6 +148,36 @@ class StageOnce(unittest.TestCase):
             transaction.write_payload.assert_not_called()
             self.assertEqual(boot['arm_one_shot'].call_args.args[:2], ('A', 'developer'))
 
+    def test_boot_staged_rejects_changed_root_before_publishing_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+                stage = runpy.run_path(str(TOOLS / 'stage-once.py'))['stage']
+            namespace = stage.__globals__
+            root = Path(directory)
+            boot_image = root / 'boot'
+            rootfs = root / 'rootfs'
+            boot_image.write_bytes(b'image')
+            rootfs.write_bytes(b'after')
+            digest = namespace['hashlib'].sha256(b'image').hexdigest()
+            candidates = [('bootA', boot_image, 5, digest), ('rootfsA', rootfs, 5, digest)]
+            devices = {name: payload for name, payload, _size, _digest in candidates}
+            transaction = Mock()
+            boot = {'one_shot_route': Mock(), 'arm_one_shot': Mock()}
+            with (patch.dict(namespace, STATE=root / 'trial', UDISK=root, transaction=transaction,
+                             inventory=Mock(return_value=({}, {'normal_slot': 'B'})),
+                             payloads=Mock(return_value=candidates), idle=Mock(),
+                             wifi_profile=Mock(return_value={'wpa_supplicant.conf': b'fixture'}),
+                             stock_command=Mock()),
+                  patch.object(namespace['storage'], 'block_open',
+                               side_effect=lambda name: os.open(devices[name], os.O_RDONLY)),
+                  patch.object(namespace['stock_wifi'], 'publish_staged_profile') as publish):
+                with self.assertRaisesRegex(ValueError, 'reviewed snapshot'):
+                    stage(root, 'digest', boot, root / 'config', TEMPLATE, check=False, boot_staged=True)
+            self.assertFalse((root / 'trial').exists())
+            self.assertEqual(transaction.mock_calls, [])
+            publish.assert_not_called()
+            boot['arm_one_shot'].assert_not_called()
+
     def test_preflight_and_staging_reuse_the_inactive_target_and_order(self):
         for origin, target in (('A', 'B'), ('B', 'A')):
             with self.subTest(origin=origin), tempfile.TemporaryDirectory() as directory:
