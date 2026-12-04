@@ -129,6 +129,10 @@ def apply(source):
     command = ["patch", "--batch", "--force", "--fuzz=0", "-p1", "-d", str(source), "-i", str(patch)]
     if subprocess.run(command + ["--dry-run", "--reverse"], capture_output=True).returncode:
         subprocess.run(command, check=True, capture_output=True)
+    patch = PATCH_DIRECTORY / "0013-vt-hide-console-cursor-by-default.patch"
+    command = ["patch", "--batch", "--force", "--fuzz=0", "-p1", "-d", str(source), "-i", str(patch)]
+    if subprocess.run(command + ["--dry-run", "--reverse"], capture_output=True).returncode:
+        subprocess.run(command, check=True, capture_output=True)
     patch = PATCH_DIRECTORY / "0005-watchdog-k2-stock-wait-probe.patch"
     command = ["patch", "--batch", "--force", "--fuzz=0", "-p1", "-d", str(source), "-i", str(patch)]
     if subprocess.run(command + ["--dry-run", "--reverse"], capture_output=True).returncode:
