@@ -79,7 +79,7 @@ The command builds source wheels inside the emulated Alpine target using
 its Python 3.14. See [Python runtime](python-runtime.md) for the optional
 cross-build path.
 
-## Build the filesystem layers
+## Build the Alpine archive
 
 ```sh
 python3 platform/build/build-alpine.py \
@@ -89,19 +89,37 @@ python3 platform/build/build-alpine.py \
 ```
 
 The Alpine stage checks package versions, Python imports and native libraries,
-the camera codec, nginx, and `taskset` in ARM emulation. Then derive Linux base
-and Platform from the verified archives.
+the camera codec, nginx, and `taskset` in ARM emulation.
 
-Download the ARMv7 package from the Platform Services CI run pinned in
-[the package lock](../../platform/rootfs/profiles/system/platform-services.lock.json).
-Set `SERVICES_PACKAGE` to the path to the downloaded tarball. Both builders
-verify its SHA-256 against the lock and record it in their manifests.
+## Build the Platform archive
 
-```sh
-python3 platform/build/build-linux-base.py
-python3 platform/build/build-platform.py \
-  --services-package "$SERVICES_PACKAGE" --cc "$ARM_MUSL_CC"
-```
+Install GitHub CLI (`gh`), `jq`, and `unzip` before using the commands in
+this section. Sign in to GitHub CLI to download the workflow artifact.
+
+1. Download the ARMv7 package from the run recorded in the
+   [Platform Services lock](../../platform/rootfs/profiles/system/platform-services.lock.json).
+   From the repository root, use an authenticated GitHub CLI and `jq`.
+
+   ```sh
+   lock=platform/rootfs/profiles/system/platform-services.lock.json
+   gh run download "$(jq -er .run_id "$lock")" \
+     --repo carmanspb/k2-unlocked-platform-services \
+     --name k2-platform-services-linux-armv7 --dir work/platform-services
+   SERVICES_PACKAGE=work/platform-services/k2-platform-services-linux-armv7.tar.gz
+   printf '%s  %s\n' "$(jq -er .sha256 "$lock")" "$SERVICES_PACKAGE" | sha256sum -c -
+   ```
+
+   If the workflow artifact is unavailable, use a saved copy that matches
+   the locked digest. If no matching copy is available, update the lock to
+   a reviewed successful build before continuing.
+
+2. Derive Linux base from the verified Alpine archive, then build Platform.
+
+   ```sh
+   python3 platform/build/build-linux-base.py
+   python3 platform/build/build-platform.py \
+     --services-package "$SERVICES_PACKAGE" --cc "$ARM_MUSL_CC"
+   ```
 
 Each stage writes `rootfs.tar` and `manifest.json` under
 `platform/artifacts/<platform-version>/`. The builders accept
@@ -113,20 +131,26 @@ Each stage writes `rootfs.tar` and `manifest.json` under
 | `linux-base/` | Alpine with packaged OpenRC boot and networking services |
 | `platform/` | Linux base with the K2 splash and boot integration for firmware assembly |
 
+## Build Developer Boot
+
 Build the Developer Boot ZIP from the Platform archive, the same services
 package, and a shared kernel. The builder adds the Developer Boot services
-before it creates the slot image. The default format is ext4.
+before it creates the slot image. Set `KERNEL_ARTIFACT_DIR` to the shared
+kernel artifact directory containing `manifest.json`. If you need to build
+the kernel first, see the [shared kernel build guide](kernel-build.md).
+
+The default ext4 build uses `mke2fs` and `e2fsck`.
 
 ```sh
 python3 platform/build/build-developer-boot.py --kernel "$KERNEL_ARTIFACT_DIR" \
   --services-package "$SERVICES_PACKAGE"
 ```
 
-The standard shared kernel has built-in loop support for both formats.
-For the SquashFS variant, use that same kernel and pass `--squashfs`.
+For the SquashFS variant, also install `sqfstar` and set `ARM_MUSL_CC` to
+the ARM musl compiler. Use a shared kernel with built-in loop, Zstd SquashFS,
+OverlayFS, and devtmpfs support.
 
 ```sh
-python3 kernel/build/build-kernel.py --shared --fetch --output work/shared-kernel
 python3 platform/build/build-developer-boot.py --kernel "$KERNEL_ARTIFACT_DIR" \
   --services-package "$SERVICES_PACKAGE" --squashfs --cc "$ARM_MUSL_CC"
 ```
@@ -138,6 +162,21 @@ layer. Alpine sees their merged root
 through OverlayFS. APK files and its database persist in that slot's
 writable layer across reboots. Writing a full replacement slot image
 replaces the writable layer along with the compressed base.
+
+### Verify the services package digest
+
+Set `ARTIFACT_DIR` to the versioned build output directory and
+`DEVELOPER_BOOT_ZIP` to the ZIP you built. Compare both manifest fields
+against the package lock. Each `jq` command prints `true` on a match.
+
+```sh
+lock=platform/rootfs/profiles/system/platform-services.lock.json
+expected=$(jq -er .sha256 "$lock")
+jq -e --arg digest "$expected" '.platform_services_sha256 == $digest' \
+  "$ARTIFACT_DIR/platform/manifest.json"
+unzip -p "$DEVELOPER_BOOT_ZIP" minimal-image.json |
+  jq -e --arg digest "$expected" '.platform_services_sha256 == $digest'
+```
 
 ### SquashFS slot packer
 
@@ -169,9 +208,9 @@ data must verify the mount before writing to it.
 
 | Change | Start with | Rebuild next |
 | --- | --- | --- |
-| Alpine APK lock or Python dependencies | Alpine. Rebuild the wheelhouse when Python inputs or the wheel build environment change. | Linux base, then Platform |
-| Common boot configuration or base networking | Linux base using the existing Alpine archive | Platform |
-| K2 provisioning, storage integration, or other Platform services | Platform using the existing Linux base archive | Use the new Platform archive in firmware assembly |
+| Alpine APK lock or Python dependencies | Alpine. Rebuild the wheelhouse when Python inputs or the wheel build environment change. | Linux base, Platform, then Developer Boot |
+| Common boot configuration or base networking | Linux base using the existing Alpine archive | Platform, then Developer Boot |
+| Platform Services package pin | Platform using the existing Linux base archive | Developer Boot using the new Platform archive and the same services package |
 
 Builders require fresh destination directories. Move aside the affected
 output and its downstream outputs before rebuilding. For a separate build,
