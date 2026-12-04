@@ -161,7 +161,7 @@ class PairTransaction(PairFixture, unittest.TestCase):
     def shared_cycle(self, model):
         with mock.patch.dict(sys.modules, pair_storage=self.storage, pair_transaction=self.tx):
             shared = load('shared_transaction_integration', 'shared_transaction.py')
-        boot = runpy.run_path(str(ROOT / 'platform/services/platform/boot-selection'))
+        boot = runpy.run_path(str(ROOT / 'platform/update/boot-selection'))
         template = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text().strip()
         original = {'bootcmd': boot['BOOT_COMMAND'], 'boot_normal': boot['NORMAL_ROUTE'],
                     'boot_partition': 'boot' + self.normal, 'root_partition': 'rootfs' + self.normal,

@@ -18,7 +18,7 @@ from stock_qualification import load_qualification
 
 class FirstInstallTests(unittest.TestCase):
     def test_stock_completion_rechecks_rtc_route_and_unchanged_default(self):
-        backend = runpy.run_path(str(ROOT / "platform/services/platform/boot-selection"))
+        backend = runpy.run_path(str(ROOT / "platform/update/boot-selection"))
         template = "setenv bootargs root=${nand_root} ro"
         original = dict(bootcmd=backend["BOOT_COMMAND"], boot_normal=backend["NORMAL_ROUTE"],
                         boot_partition="bootA", root_partition="rootfsA", boot_fastboot="fastboot",
