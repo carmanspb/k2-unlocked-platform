@@ -49,7 +49,7 @@ See [boot layout](boot-layout.md) for storage and boot arguments,
 
 ## Implementation
 
-The [boot selection helper](../../platform/services/platform/boot-selection)
+The [boot selection helper](../../platform/update/boot-selection)
 owns the one-time request and paired persistent selectors. The
 [update preparer](../../platform/update/update_prepare.py) prepares the
 request and configuration backup. The

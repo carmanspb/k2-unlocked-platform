@@ -46,7 +46,7 @@ def pack(runtime, destination, verifier=None, trust=None, boot_template=None):
             f"{HELPERS}/update_report.py": (HERE / "update_report.py", 0o644),
             f"{HELPERS}/pair_storage.py": (HERE.parents[1] / "shared/pair_storage.py", 0o644),
             f"{HELPERS}/pair_transaction.py": (HERE.parents[1] / "shared/pair_transaction.py", 0o644),
-            f"{HELPERS}/boot-selection": (HERE.parents[1] / "platform/services/platform/boot-selection", 0o755),
+            f"{HELPERS}/boot-selection": (HERE.parents[1] / "platform/update/boot-selection", 0o755),
             f"{HELPERS}/update_manifest.py": (verifier, 0o644),
             "etc/k2-unlocked/update-trust.pem": (trust, 0o644),
             "etc/k2-unlocked/boot-argument-template": (boot_template, 0o644),
