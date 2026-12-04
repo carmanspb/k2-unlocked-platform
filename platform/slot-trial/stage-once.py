@@ -76,16 +76,11 @@ def wifi_profile(stock):
     require(len(countries) == 1, 'Could not determine the active Wi-Fi regulatory country')
     mac = stock.read('/sys/class/net/wlan0/address', 32)
     require(re.fullmatch(r'(?:[0-9a-f]{2}:){5}[0-9a-f]{2}', mac), 'Invalid active Wi-Fi interface')
-    mapping = re.fullmatch(r'([A-Z0-9]{2}) \(([A-Z0-9]{2,3})/([0-9]{1,5})\) [^\r\n]+',
-                           stock_command(['wl', 'country']).strip())
-    require(mapping is not None and int(mapping[3]) <= 65535,
-            'Cannot determine the active stock Broadcom country mapping')
     seeds = {
         'wpa_supplicant.conf': network_config(config, ssids[0], countries[0]),
         'expected_mac': mac.encode() + b'\n',
         'country': countries[0] + b'\n',
         'interfaces': stock_wifi.INTERFACES,
-        **stock_wifi.radio_country_files(mapping[1].encode(), mapping[2].encode(), int(mapping[3])),
     }
     firmware = stock.read('/sys/module/firmware_class/parameters/path', 4096)
     roots = [Path('/lib/firmware/brcm'), Path('/usr/lib/firmware/brcm')]
@@ -95,11 +90,20 @@ def wifi_profile(stock):
         name: next((root / name for root in roots if (root / name).is_file()), None)
         for name in RADIO_FILES
     }
-    if all(standard.values()):
+    standard_pair = all(standard.values())
+    require(standard_pair or not any(standard.values()), 'The local Broadcom firmware pair is incomplete')
+    if standard_pair and not shutil.which('wl', path='/usr/sbin:/usr/bin:/sbin:/bin'):
+        seeds.update(stock_wifi.radio_country_readback(iw))
+    else:
+        mapping = re.fullmatch(r'([A-Z0-9]{2}) \(([A-Z0-9]{2,3})/([0-9]{1,5})\) [^\r\n]+',
+                               stock_command(['wl', 'country']).strip())
+        require(mapping is not None and int(mapping[3]) <= 65535,
+                'Cannot determine the active stock Broadcom country mapping')
+        seeds.update(stock_wifi.radio_country_files(mapping[1].encode(), mapping[2].encode(), int(mapping[3])))
+    if standard_pair:
         for name, path in standard.items():
             seeds[name] = read_private(path, 4 * 1024 * 1024)
     else:
-        require(not any(standard.values()), 'The local Broadcom firmware pair is incomplete')
         stock_firmware = Path('/lib/firmware/fw_bcm43456c5_ag.bin')
         stock_nvram = Path('/lib/firmware/nvram_ap6256.txt')
         require(stock_firmware.is_file() and stock_nvram.is_file(),
