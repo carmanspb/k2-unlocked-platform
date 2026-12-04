@@ -104,7 +104,7 @@ Each stage writes `rootfs.tar` and `manifest.json` under
 | Folder | Contents |
 | --- | --- |
 | `alpine/` | Locked Alpine packages and prebuilt Python environments |
-| `linux-base/` | Alpine plus boot, networking, and password-based SSH |
+| `linux-base/` | Alpine with packaged OpenRC boot and networking services |
 | `platform/` | Linux base with K2 startup, storage, and SSH integration for firmware assembly |
 
 Build the Developer Boot ZIP from the Platform archive and a shared
@@ -153,7 +153,7 @@ uses the default ext4 Developer Boot format. For a printer trial, follow
 | Change | Start with | Rebuild next |
 | --- | --- | --- |
 | Alpine APK lock or Python dependencies | Alpine. Rebuild the wheelhouse when Python inputs or the wheel build environment change. | Linux base, then Platform |
-| Common boot configuration, base networking, or base SSH | Linux base using the existing Alpine archive | Platform |
+| Common boot configuration or base networking | Linux base using the existing Alpine archive | Platform |
 | K2 provisioning, storage integration, or other Platform services | Platform using the existing Linux base archive | Use the new Platform archive in firmware assembly |
 
 Builders require fresh destination directories. Move aside the affected
@@ -193,9 +193,9 @@ environment paths, and OpenRC runlevel links.
 
 - The Alpine build checks the locked package inventory, Python imports and
   native library loading, nginx, FFmpeg, and `/usr/bin/taskset`.
-- Linux base enables its basic networking and SSH services.
-- Platform enables `k2-storage`, `k2-startup-checker`, and `k2-ssh` in
-  place of the Linux base storage and SSH services.
+- Linux base enables Alpine's packaged networking and boot services.
+- Platform adds K2 storage, startup, and SSH integration. Developer Boot
+  derives its own startup profile from the Platform archive.
 
 The Alpine checks run ARM userspace in emulation. A VM boot checks startup
 and runtime behavior with virtual devices.

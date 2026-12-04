@@ -36,7 +36,7 @@ SOURCES = {
                'platform/build/build-alpine.py', 'platform/build/build-component-wheels.py',
                'platform/build/support/runtime_python.py', TREE, LAYERS, IDENTITY,
                'shared/build_cache.py', '.github/scripts/build-alpine.sh'),
-    'linux-base': ('platform/build/build-linux-base.py', 'platform/services/linux-base', DERIVE, TREE, LINUX_LAYOUT, LAYERS),
+    'linux-base': ('platform/build/build-linux-base.py', DERIVE, TREE, LINUX_LAYOUT, LAYERS),
     'platform': ('platform/build/build-platform.py', 'platform/build/support/platform_services.py',
                  'platform/services/openrc', 'platform/services/platform', 'platform/update',
                  'platform/rootfs/profiles/system/assets', 'platform/rootfs/profiles/system/native',
