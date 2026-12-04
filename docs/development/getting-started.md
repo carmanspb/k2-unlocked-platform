@@ -47,7 +47,7 @@ recorded digest for both firmware assembly and compatibility packaging.
 | --- | --- | --- |
 | Board selection or kernel support | [Kernel source map](kernel-build.md#kernel-source-map) | Rebuild and run the [compiled selector audit](kernel-build.md#verify-the-build). |
 | Base packages or Python dependencies | [System profile](../../platform/rootfs/profiles/system/), [Alpine builder](../../platform/build/build-alpine.py) | Rebuild the archive and check its package inventory, native loading, and Python imports. |
-| Settings, ownership, or boot order | [Provisioner](../../platform/services/platform/provision-settings), [OpenRC definitions](../../platform/services/openrc/) | Run the [host tests](../../tests/README.md) and inspect integration requirements in [service startup](../architecture/service-startup.md). |
+| Settings, ownership, or boot order | [Platform services](platform-services.md), [application service integration](application-service-integration.md), [OpenRC definitions](../../platform/services/openrc/) | Run the [host tests](../../tests/README.md) and inspect the assembled image’s OpenRC dependencies. |
 | Boot selection or update behavior | [Boot selection helper](../../platform/services/platform/boot-selection), [update code](../../platform/update/) | Run the host tests and trace the [boot lifecycle](../architecture/boot-lifecycle.md). |
 | Compatibility installer, checks, or reporting | [Installer](../../compatibility-check/installer/install.py), [runtime](../../compatibility-check/runtime/) | Run the compatibility tests and verify a locally built bundle. |
 

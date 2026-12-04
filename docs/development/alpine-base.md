@@ -194,8 +194,9 @@ environment paths, and OpenRC runlevel links.
 - The Alpine build checks the locked package inventory, Python imports and
   native library loading, nginx, FFmpeg, and `/usr/bin/taskset`.
 - Linux base enables its basic networking and SSH services.
-- Platform enables `k2-storage`, `k2-startup-checker`, and `k2-ssh` in
-  place of the Linux base storage and SSH services.
+- Check the Platform archive’s OpenRC runlevel links for the services enabled
+  by that build. See [Platform services](platform-services.md) for the intended
+  service selection.
 
 The Alpine checks run ARM userspace in emulation. A VM boot checks startup
 and runtime behavior with virtual devices.
