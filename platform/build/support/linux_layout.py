@@ -36,12 +36,4 @@ def configure_linux(target):
     (home / '.profile').chmod(0o644)
     (target / 'mnt/UDISK').mkdir(mode=0o755, parents=True, exist_ok=True)
     (target / 'etc/k2-unlocked').mkdir(exist_ok=True)
-    password = target / 'etc/k2-unlocked/default-root.sha512'
-    password.write_text('$6$K2DeveloperBase$Uu9Kqfu3Lg5gJO0PSBLelHQ3zPaq4yDPJ/QbBwHUY8I6Vpk/AZDt2rVqTuw6XwYnz/S90.SXqzsd2Wbh4Z24V1\n')
-    password.chmod(0o600)
-    (target / 'etc/modprobe.d').mkdir(exist_ok=True)
-    (target / 'etc/modprobe.d/k2-radio.conf').write_text(
-        '# Activate board firmware, calibration and identity before explicit module load.\n'
-        'blacklist brcmfmac\n')
-    (target / 'etc/k2-unlocked/no-authorized-keys').mkdir(mode=0o555)
     (target / 'etc/conf.d/syslog').write_text('SYSLOGD_OPTS="-t -s 128 -b 2"\n')

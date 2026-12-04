@@ -94,7 +94,7 @@ def installed_packages(target):
     return result
 
 
-def validate_target(target, expected, *, linux_base=False):
+def validate_target(target, expected):
     if installed_packages(target) != expected:
         raise ValueError('Installed package inventory differs from pinned inputs')
     required = ('sbin/apk', 'sbin/openrc', 'sbin/openrc-run', 'usr/sbin/dropbear', 'usr/bin/python3',
@@ -114,9 +114,7 @@ def validate_target(target, expected, *, linux_base=False):
         raise ValueError('Generic system has an enabled web server')
     if (target / 'usr/libexec/k2-unlocked/storage-activate').exists():
         raise ValueError('Distribution storage activation is not a generic platform input')
-    forbidden = ('k2-diagnostic', 'k2-slotlog', 'kernel-test')
-    if not linux_base:
-        forbidden += ('k2-minimal',)
+    forbidden = ('k2-diagnostic', 'k2-slotlog', 'kernel-test', 'k2-minimal')
     for path in target.rglob('*'):
         name = path.name
         relative = path.relative_to(target).as_posix()
