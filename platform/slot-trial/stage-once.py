@@ -28,6 +28,7 @@ import baseline
 import pair_storage as storage
 import pair_transaction as transaction
 from stock_helpers import idle
+import stock_wifi
 from stock_wifi import network_config, STOCK_CONFIG
 
 UDISK = Path('/mnt/UDISK')
@@ -77,8 +78,12 @@ def wifi_profile(stock):
     require(len(countries) == 1, 'Could not determine the active Wi-Fi regulatory country')
     mac = stock.read('/sys/class/net/wlan0/address', 32)
     require(re.fullmatch(r'(?:[0-9a-f]{2}:){5}[0-9a-f]{2}', mac), 'Invalid active Wi-Fi interface')
-    seeds = {'wpa_supplicant.conf': network_config(config, ssids[0], countries[0]),
-             'expected_mac': mac.encode() + b'\n'}
+    seeds = {
+        'wpa_supplicant.conf': network_config(config, ssids[0], countries[0]),
+        'expected_mac': mac.encode() + b'\n',
+        'country': countries[0] + b'\n',
+        'interfaces': stock_wifi.INTERFACES,
+    }
     firmware = stock.read('/sys/module/firmware_class/parameters/path', 4096)
     roots = [Path('/lib/firmware/brcm'), Path('/usr/lib/firmware/brcm')]
     if firmware.startswith('/'):
@@ -87,27 +92,32 @@ def wifi_profile(stock):
         name: next((root / name for root in roots if (root / name).is_file()), None)
         for name in RADIO_FILES
     }
-    if all(standard.values()):
+    standard_pair = all(standard.values())
+    require(standard_pair or not any(standard.values()), 'The local Broadcom firmware pair is incomplete')
+    if standard_pair and not shutil.which('wl', path='/usr/sbin:/usr/bin:/sbin:/bin'):
+        seeds.update(stock_wifi.radio_country_readback(iw))
+    else:
+        mapping = re.fullmatch(r'([A-Z0-9]{2}) \(([A-Z0-9]{2,3})/([0-9]{1,5})\) [^\r\n]+',
+                               stock_command(['wl', 'country']).strip())
+        require(mapping is not None and int(mapping[3]) <= 65535,
+                'Cannot determine the active stock Broadcom country mapping')
+        seeds.update(stock_wifi.radio_country_files(mapping[1].encode(), mapping[2].encode(), int(mapping[3])))
+    if standard_pair:
         for name, path in standard.items():
             seeds[name] = read_private(path, 4 * 1024 * 1024)
     else:
-        require(not any(standard.values()), 'The local Broadcom firmware pair is incomplete')
         stock_firmware = Path('/lib/firmware/fw_bcm43456c5_ag.bin')
         stock_nvram = Path('/lib/firmware/nvram_ap6256.txt')
         require(stock_firmware.is_file() and stock_nvram.is_file(),
                 'Cannot locate the active Broadcom firmware and calibration files')
-        mapping = re.fullmatch(r'[A-Z]{2} \(([A-Z0-9]{2,3})/([0-9]{1,5})\) [^\r\n]+',
-                               stock_command(['wl', 'country']).strip())
-        require(mapping is not None and int(mapping[2]) <= 65535,
-                'Cannot determine the active stock Broadcom country mapping')
         nvram = read_private(stock_nvram, 65536)
         require(nvram.startswith(b'#') and b'AP6256_NVRAM' in nvram,
                 'Expected AP6256 stock calibration')
         # Preserve board calibration and use the active radio identity and country mapping.
         lines = [line for line in nvram.splitlines()
                  if not re.match(rb'\s*(macaddr|ccode|regrev)\s*=', line)]
-        lines.extend((b'macaddr=' + mac.encode(), b'ccode=' + mapping[1].encode(),
-                      b'regrev=' + mapping[2].encode()))
+        lines.extend((b'macaddr=' + mac.encode(), b'ccode=' + mapping[2].encode(),
+                      b'regrev=' + mapping[3].encode()))
         seeds[RADIO_FILES[0]] = read_private(stock_firmware, 4 * 1024 * 1024)
         seeds[RADIO_FILES[1]] = b'\n'.join(lines) + b'\n'
     return seeds
@@ -190,21 +200,18 @@ def stage(directory, digest, boot, config, template, *, check):
     if not Path('/etc/k2-unlocked/minimal-linux').is_file():
         idle()
     seeds = wifi_profile(stock)
+    if seeds:
+        require(not os.path.lexists(stock_wifi.staged_profile(UDISK)),
+                'A Developer Boot Wi-Fi profile is already staged')
     print(f'Default slot {normal}. Trial target {target}. Wi-Fi profile {"available" if seeds else "not connected"}.',
           flush=True)
     if check:
         return
     STATE.mkdir(mode=0o700)
     if seeds:
-        wifi = STATE / 'wifi'
-        wifi.mkdir(mode=0o700)
-        for name, contents in seeds.items():
-            fd = os.open(wifi / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-            with os.fdopen(fd, 'wb') as stream:
-                stream.write(contents)
-                stream.flush()
-                os.fsync(stream.fileno())
-        storage.sync_directory(wifi)
+        # Record ownership before publishing the profile consumed by k2-dev-wifi.
+        transaction.save(STATE, 'wifi-profile.json', stock_wifi.fingerprints(seeds))
+        stock_wifi.publish_staged_profile(UDISK, seeds)
     storage.sync_directory(STATE)
     storage.sync_directory(UDISK)
     print(f'Replacing the inactive slot {target} kernel and root filesystem.', flush=True)
@@ -236,6 +243,10 @@ def cleanup(boot, config, template):
         for path in wifi.iterdir():
             path.unlink()
         wifi.rmdir()
+    profile_record = STATE / 'wifi-profile.json'
+    if os.path.lexists(profile_record):
+        stock_wifi.clean_staged_profile(UDISK, transaction.load(STATE, profile_record.name))
+        profile_record.unlink()
     (STATE / 'boot-intent.json').unlink(missing_ok=True)
     STATE.rmdir()
     storage.sync_directory(UDISK)
@@ -259,7 +270,7 @@ def main():
                 shutil.copyfile(SUPPORT / 'stock-boot-template', files / 'stock-boot-template')
             else:
                 root = HERE.parents[1]
-                shutil.copyfile(root / 'platform/services/platform/boot-selection', files / 'boot-selection')
+                shutil.copyfile(root / 'platform/update/boot-selection', files / 'boot-selection')
                 shutil.copyfile(root / 'compatibility-check/runtime/stock-boot-template', files / 'stock-boot-template')
             config = files / 'fw_env.config'
             config.write_text('/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n')

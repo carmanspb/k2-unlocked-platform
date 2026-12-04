@@ -21,7 +21,7 @@ def pack(verifier, archive):
     paths.update({name: ROOT / "shared" / name for name in
                   ("baseline.py", "pair_storage.py", "pair_transaction.py", "stock_helpers.py")})
     paths["workflow.py"] = ROOT / "platform/diagnostics/workflow.py"
-    paths["boot-selection"] = ROOT / "platform/services/platform/boot-selection"
+    paths["boot-selection"] = ROOT / "platform/update/boot-selection"
     paths["update_manifest.py"] = verifier
     sources = {}
     for name, path in paths.items():

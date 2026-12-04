@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / 'platform/slot-trial'
-BOOT = runpy.run_path(str(ROOT / 'platform/services/platform/boot-selection'))
+BOOT = runpy.run_path(str(ROOT / 'platform/update/boot-selection'))
 TEMPLATE = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text().strip()
 
 
@@ -34,8 +34,61 @@ class StageOnce(unittest.TestCase):
                          stock_command=Mock(return_value='US (US/34) fixture\n'))):
             seeds = wifi_profile(stock)
         self.assertEqual(seeds['brcmfmac43456-sdio.bin'], b'firmware')
+        self.assertEqual(seeds['country'], b'US\n')
+        self.assertIn(b'country\0', seeds['radio-country.get'])
+        self.assertIn(b'US\0\0', seeds['radio-country.expected'])
+        self.assertIn(b'iface wlan0 inet dhcp', seeds['interfaces'])
         self.assertIn(b'boardrev=1\nmacaddr=02:00:00:00:00:01\nccode=US\nregrev=34\n',
                       seeds['brcmfmac43456-sdio.txt'])
+
+    def test_cleanup_preserves_a_modified_staged_profile(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            stage = runpy.run_path(str(TOOLS / 'stage-once.py'))['stage']
+        wifi = stage.__globals__['stock_wifi']
+        seeds = {'country': b'US\n', 'interfaces': b'fixture\n'}
+        with tempfile.TemporaryDirectory() as directory:
+            udisk = Path(directory)
+            wifi.publish_staged_profile(udisk, seeds)
+            profile = wifi.staged_profile(udisk)
+            record = wifi.fingerprints(seeds)
+            (profile / 'country').write_bytes(b'GB\n')
+            with self.assertRaisesRegex(ValueError, 'profile changed'):
+                wifi.clean_staged_profile(udisk, record)
+            self.assertEqual(set(path.name for path in profile.iterdir()), set(seeds))
+            (profile / 'country').write_bytes(seeds['country'])
+            wifi.clean_staged_profile(udisk, record)
+            self.assertFalse(profile.exists())
+
+    def test_alpine_wifi_reads_broadcom_country_without_stock_wl(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            wifi_profile = runpy.run_path(str(TOOLS / 'stage-once.py'))['wifi_profile']
+        namespace = wifi_profile.__globals__
+        stock_wifi = namespace['stock_wifi']
+        country_files = stock_wifi.radio_country_files(b'US', b'US', 34)
+        firmware = Path('/lib/firmware/brcm')
+        inputs = {Path('/run/k2-unlocked/wpa_supplicant.conf'): b'country=US\n',
+                  **{firmware / name: b'firmware' for name in namespace['RADIO_FILES']}}
+        stock = Mock()
+        stock.read.side_effect = ['02:00:00:00:00:01', '']
+
+        def run(args, **_kwargs):
+            if args[-1] == 'link':
+                return Mock(stdout=b'Connected to fixture\n\tSSID: fixture\n')
+            self.assertEqual(args[3:7], ['vendor', 'recvbin', '0x001018', '0x1'])
+            self.assertEqual(Path(args[-1]).read_bytes(), country_files['radio-country.get'])
+            return Mock(stdout=country_files['radio-country.expected'])
+
+        with (patch.object(Path, 'exists', return_value=True),
+              patch.object(Path, 'is_file', autospec=True, side_effect=inputs.__contains__),
+              patch.object(namespace['shutil'], 'which',
+                           side_effect=lambda name, **_: '/usr/sbin/iw' if name == 'iw' else None),
+              patch.object(namespace['subprocess'], 'run', side_effect=run),
+              patch.dict(namespace, read_private=lambda path, limit: inputs[path],
+                         network_config=Mock(return_value=b'network'),
+                         stock_command=Mock(side_effect=AssertionError('stock-only command')))):
+            seeds = wifi_profile(stock)
+        self.assertEqual(seeds['radio-country.expected'], country_files['radio-country.expected'])
+        self.assertEqual(seeds['brcmfmac43456-sdio.bin'], b'firmware')
 
     def test_developer_boot_route_uses_ext4_and_preserves_the_default(self):
         for origin, target, root in (('A', 'B', 7), ('B', 'A', 6)):
@@ -99,4 +152,8 @@ class StageOnce(unittest.TestCase):
                                  ['boot' + target, 'rootfs' + target])
                 self.assertEqual(history.arm.call_args.args[:2], (target, 'developer'))
                 self.assertTrue(history.arm.call_args.kwargs['stock_run'])
-                self.assertEqual((state / 'wifi/wpa_supplicant.conf').stat().st_mode & 0o777, 0o600)
+                profile = namespace['stock_wifi'].staged_profile(root)
+                self.assertEqual((profile / 'wpa_supplicant.conf').stat().st_mode & 0o777, 0o600)
+                transaction.save.assert_called_once_with(
+                    state, 'wifi-profile.json', namespace['stock_wifi'].fingerprints(
+                        {'wpa_supplicant.conf': b'fixture'}))

@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-loader = SourceFileLoader('provision_settings', str(ROOT / 'platform/services/platform/provision-settings'))
+loader = SourceFileLoader('provision_settings', str(ROOT / 'platform/update/provision-settings'))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 provisioning = importlib.util.module_from_spec(spec)
 loader.exec_module(provisioning)

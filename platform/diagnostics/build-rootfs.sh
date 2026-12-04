@@ -33,19 +33,21 @@ for path, expected in (
 ):
     prepare.trial.require(prepare.trial.sha256(path) == expected, 'Artifact digest differs: ' + str(path))
 with tarfile.open(base / 'rootfs.tar') as archive:
-    for member in ('usr/libexec/k2-unlocked/provision-settings', 'etc/k2-unlocked/default-root.sha512'):
-        prepare.trial.require(archive.getmember(member).isfile(), 'Rebuild the Platform base before developer assembly')
+    members = {item.name: item for item in archive}
+    for member in ('usr/libexec/k2-unlocked/provision-settings',
+                   'usr/libexec/k2-unlocked/storage-prepare', 'etc/init.d/k2-storage',
+                   'etc/k2-unlocked/default-root.sha512'):
+        entry = members.get(member)
+        prepare.trial.require(entry is not None and entry.isfile(),
+                              'This diagnostic requires a legacy Platform archive with ' + member)
 PY
 tree=$scratch/root
 mkdir -p "$tree/usr/libexec/k2-unlocked"
 install -m 0755 "$tools/storage-activate" "$tools/wifi-activate" "$tree/usr/libexec/k2-unlocked/"
-install -m 0755 "$tools/../services/platform/storage-prepare" "$tree/usr/libexec/k2-unlocked/"
 tar --extract --no-same-owner -pf "$kernel/modules.tar" -C "$tree"
 tar --create --file="$scratch/developer.tar" --numeric-owner --owner=0 --group=0 -C "$tree" \
-    lib/modules usr/libexec/k2-unlocked/storage-activate usr/libexec/k2-unlocked/wifi-activate \
-    usr/libexec/k2-unlocked/storage-prepare
+    lib/modules usr/libexec/k2-unlocked/storage-activate usr/libexec/k2-unlocked/wifi-activate
 cp -- "$base/rootfs.tar" "$scratch/rootfs.tar"
-tar --delete --file="$scratch/rootfs.tar" usr/libexec/k2-unlocked/storage-prepare
 tar --concatenate --file="$scratch/rootfs.tar" "$scratch/developer.tar"
 truncate -s 300M "$image"
 mke2fs -q -F -t ext4 -m 0 -d "$scratch/rootfs.tar" "$image"
