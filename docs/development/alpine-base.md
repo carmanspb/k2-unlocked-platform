@@ -148,6 +148,14 @@ for how assembly uses the slot image. Release CI
 uses the default ext4 Developer Boot format. For a printer trial, follow
 [hardware validation](kernel-validation.md#developer-base-image-boot).
 
+### UDISK mount
+
+Alpine's OpenRC `localmount` mounts the ext4 partition labeled `UDISK` at
+`/mnt/UDISK` using `/etc/fstab`. Linux base, Platform, and Developer Boot
+inherit the same entry. It uses the shared GPT partition label on both slots.
+If UDISK is absent, the base system can still boot. Code that uses printer
+data must verify the mount before writing to it.
+
 ## Rebuild after a change
 
 | Change | Start with | Rebuild next |
