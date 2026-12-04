@@ -46,6 +46,14 @@ def source_inputs():
 
 
 def configure_platform(target):
+    password = target / 'etc/k2-unlocked/default-root.sha512'
+    password.write_text('$6$K2DeveloperBase$Uu9Kqfu3Lg5gJO0PSBLelHQ3zPaq4yDPJ/QbBwHUY8I6Vpk/AZDt2rVqTuw6XwYnz/S90.SXqzsd2Wbh4Z24V1\n')
+    password.chmod(0o600)
+    (target / 'etc/modprobe.d').mkdir(exist_ok=True)
+    (target / 'etc/modprobe.d/k2-radio.conf').write_text(
+        '# Activate board firmware, calibration and identity before explicit module load.\n'
+        'blacklist brcmfmac\n')
+    (target / 'etc/k2-unlocked/no-authorized-keys').mkdir(mode=0o555, exist_ok=True)
     for source in sorted((ROOT / 'platform/services/openrc').iterdir()):
         shutil.copyfile(source, target / 'etc/init.d' / source.name)
         (target / 'etc/init.d' / source.name).chmod(0o755)

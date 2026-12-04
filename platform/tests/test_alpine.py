@@ -154,11 +154,16 @@ class AlpineBuild(unittest.TestCase):
             linux_base = runpy.run_path(str(ROOT / 'platform/build/build-linux-base.py'))
             platform = runpy.run_path(str(ROOT / 'platform/build/build-platform.py'))
             linux_base['configure'](target, None)
+            for name in ('k2-minimal-storage', 'k2-minimal-ssh', 'dropbear'):
+                self.assertFalse(os.path.lexists(target / 'etc/runlevels/default' / name))
             for name in ('k2-minimal-storage', 'k2-minimal-ssh'):
-                self.assertTrue((target / 'etc/runlevels/default' / name).is_symlink())
+                self.assertFalse((target / 'etc/init.d' / name).exists())
+            self.assertTrue((target / 'etc/runlevels/default/networking').is_symlink())
+            self.assertFalse((target / 'etc/conf.d/networking').exists())
+            self.assertFalse((target / 'etc/k2-unlocked/default-root.sha512').exists())
+            self.assertFalse((target / 'etc/modprobe.d/k2-radio.conf').exists())
             self.assertEqual((target / 'etc/runlevels/boot/localmount').readlink(),
                              Path('/etc/init.d/localmount'))
-            self.assertIn('k2-minimal-storage', (target / 'etc/conf.d/networking').read_text())
             self.assertFalse((target / 'etc/init.d/k2-startup-checker').exists())
             self.assertFalse((target / 'usr/libexec/k2-unlocked/trial-storage').exists())
             with patch.dict(platform['configure'].__globals__, install_helpers=lambda *_: {}):

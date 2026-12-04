@@ -36,7 +36,7 @@ def build_layer(description, parent, parent_profile, output, profile, configure,
             target.mkdir()
             extract_base(archive, target, preserve_modes=True)
             metadata = configure(target, args)
-            validate_target(target, manifest['packages'], linux_base=profile == 'k2-linux-base')
+            validate_target(target, manifest['packages'])
             result = work / 'rootfs.tar'
             export_tar(target, result)
             parent_digest = manifest['artifacts']['rootfs.tar']['sha256']
