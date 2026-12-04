@@ -12,12 +12,6 @@ from platform_services import configure_platform, install_helpers, source_inputs
 
 
 def configure(target, args):
-    # Platform takes over storage, networking and SSH from the base services.
-    for name in ('k2-minimal-storage', 'k2-minimal-ssh'):
-        (target / 'etc/runlevels/default' / name).unlink()
-        (target / 'etc/init.d' / name).unlink()
-    for name in ('minimal-storage', 'minimal-ssh'):
-        (target / 'usr/libexec/k2-unlocked' / name).unlink()
     configure_platform(target)
     compiler = install_helpers(target, args.cc)
     return {'build_profile': 'system', 'compiler': compiler,

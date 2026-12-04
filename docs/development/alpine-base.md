@@ -104,7 +104,7 @@ Each stage writes `rootfs.tar` and `manifest.json` under
 | Folder | Contents |
 | --- | --- |
 | `alpine/` | Locked Alpine packages and prebuilt Python environments |
-| `linux-base/` | Alpine plus boot, networking, and password-based SSH |
+| `linux-base/` | Alpine with packaged OpenRC boot and networking services |
 | `platform/` | Linux base with K2 startup, storage, and SSH integration for firmware assembly |
 
 Build the Developer Boot ZIP from the Platform archive and a shared
@@ -161,7 +161,7 @@ data must verify the mount before writing to it.
 | Change | Start with | Rebuild next |
 | --- | --- | --- |
 | Alpine APK lock or Python dependencies | Alpine. Rebuild the wheelhouse when Python inputs or the wheel build environment change. | Linux base, then Platform |
-| Common boot configuration, base networking, or base SSH | Linux base using the existing Alpine archive | Platform |
+| Common boot configuration or base networking | Linux base using the existing Alpine archive | Platform |
 | K2 provisioning, storage integration, or other Platform services | Platform using the existing Linux base archive | Use the new Platform archive in firmware assembly |
 
 Builders require fresh destination directories. Move aside the affected
@@ -201,7 +201,7 @@ environment paths, and OpenRC runlevel links.
 
 - The Alpine build checks the locked package inventory, Python imports and
   native library loading, nginx, FFmpeg, and `/usr/bin/taskset`.
-- Linux base enables its basic networking and SSH services.
+- Linux base enables Alpine’s packaged boot and networking services.
 - Check the Platform archive’s OpenRC runlevel links for the services enabled
   by that build. See [Platform services](platform-services.md) for the intended
   service selection.
