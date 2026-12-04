@@ -11,8 +11,7 @@ For images built with the storage activation handoff, firmware assembly
 supplies the root-owned `/usr/libexec/k2-unlocked/storage-activate` helper.
 Platform validates its handoff under `/run/k2-unlocked/storage/` before
 using the supplied hostname, network configuration, or private SSH state.
-See the [storage activation script](../../platform/services/openrc/k2-storage)
-for the handoff checks used by these images.
+Use the OpenRC definitions from the image being inspected to verify that handoff.
 
 Platform also configures nginx's writable request and upstream temporary
 paths so it can run from a read-only root filesystem. See

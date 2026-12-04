@@ -26,8 +26,8 @@ the [firmware assembly layout](https://github.com/carmanspb/k2-unlocked/blob/mai
 
 ## Implementation
 
-Read the [OpenRC definitions](../../platform/services/openrc/) for actual
-dependencies and the [boot confirmation entry point](../../platform/services/platform/boot-confirm)
+For images using the legacy updater handoff, read the [OpenRC definitions](../../platform/update/openrc/) for actual
+dependencies and the [boot confirmation entry point](../../platform/update/boot-confirm)
 for the startup checks. The
 [OpenRC tests](../../platform/tests/test_openrc.py) and
 [trial confirmation tests](../../platform/tests/test_trial_confirmation.py)

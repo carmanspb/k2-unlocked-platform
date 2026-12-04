@@ -41,8 +41,7 @@ def source_inputs():
     return (
         Path(__file__).resolve(), Path(__file__).with_name('service_package.py'), LOCK, *UPDATE_BOOT_SOURCES,
         ROOT / 'platform/rootfs/profiles/system/native/state-check.c',
-        *(ROOT / 'platform/services/openrc' / name for name in FIRMWARE_ONLY_SERVICES),
-        *(ROOT / 'platform/services/platform' / name for name in FIRMWARE_ONLY_HELPERS),
+        *(ROOT / 'platform/update' / name for name in FIRMWARE_ONLY_HELPERS),
     )
 
 
@@ -57,10 +56,6 @@ def configure_platform(target, services_package):
     (target / 'etc/k2-unlocked/no-authorized-keys').mkdir(mode=0o555, exist_ok=True)
     # The reusable archive carries the splash and boot/update integration.
     # Firmware assembly selects the application and runtime services later.
-    for name in FIRMWARE_ONLY_SERVICES:
-        path = target / 'etc/init.d' / name
-        shutil.copyfile(ROOT / 'platform/services/openrc' / name, path)
-        path.chmod(0o755)
     install_service_files(target, service_files(services_package, (SPLASH,)))
     enable_services(target, {'boot': (SPLASH,), 'default': ('chronyd',)})
     (target / 'etc/conf.d/k2-bootsplash').write_text('display_gid=27\n')
@@ -145,7 +140,7 @@ def install_helpers(target, compiler):
     if len(data) < 52 or data[:6] != b'\x7fELF\x01\x01' or struct.unpack_from('<H', data, 18)[0] != 40:
         raise ValueError('Storage checker must be an ARM32 executable')
     for name in FIRMWARE_ONLY_HELPERS:
-        shutil.copyfile(ROOT / 'platform/services/platform' / name, destination / name)
+        shutil.copyfile(ROOT / 'platform/update' / name, destination / name)
         (destination / name).chmod(0o644 if name.endswith('.py') else 0o755)
     for source in UPDATE_BOOT_SOURCES:
         shutil.copyfile(source, destination / source.name)

@@ -21,19 +21,19 @@ from platform_services import firmware_only_paths
 from service_package import DATA_LAYOUT, DEVELOPER_SERVICES, service_digest, service_files
 from slot_rootfs import build_slot_rootfs
 DEVELOPER = ROOT / 'platform/slot-trial'
-BOOT_TOOL = ROOT / 'platform/services/platform/boot-selection'
+BOOT_TOOL = ROOT / 'platform/update/boot-selection'
 TEMPLATE = ROOT / 'compatibility-check/runtime/stock-boot-template'
 
 
 def developer_files(package):
     files = service_files(package, DEVELOPER_SERVICES)
-    services = (*DEVELOPER_SERVICES, 'k2-trial-storage', 'k2-trial-legacy-wifi', 'dropbear')
+    services = (*DEVELOPER_SERVICES, 'k2-trial-storage', 'dropbear')
     # Mount and protect the slots before any service can write persistent state.
     config = {
-        'k2-bootsplash': 'splash_mode=developer\ndeveloper_jobs=k2-network,k2-dev-wifi,k2-trial-legacy-wifi,dropbear\n',
+        'k2-bootsplash': 'splash_mode=developer\ndeveloper_jobs=k2-network,k2-dev-wifi,dropbear\n',
         'k2-data-layout': 'rc_need=k2-trial-storage\nlayout_applications=""\nweb_selection=false\n',
         'k2-network': 'rc_need=k2-trial-storage\nssh_enabled=true\n',
-        'networking': 'rc_need=k2-trial-legacy-wifi\ncfgfile=/run/k2-unlocked/interfaces\n',
+        'networking': 'rc_need=k2-dev-wifi\ncfgfile=/run/k2-unlocked/interfaces\n',
     }
     for name, settings in config.items():
         path = f'etc/conf.d/{name}'
@@ -56,9 +56,8 @@ def developer_files(package):
         'etc/k2-unlocked/minimal-linux': (b'minimal-linux\n', 0o644),
         'etc/k2-unlocked/network/interfaces': (b'auto lo\niface lo inet loopback\nauto eth0\niface eth0 inet dhcp\n', 0o644),
     })
-    for name in ('trial-storage', 'trial-legacy-wifi'):
-        files[f'etc/init.d/k2-{name}'] = ((DEVELOPER / f'k2-{name}').read_bytes(), 0o755)
-        files[f'usr/libexec/k2-unlocked/{name}'] = ((DEVELOPER / name).read_bytes(), 0o755)
+    files['etc/init.d/k2-trial-storage'] = ((DEVELOPER / 'k2-trial-storage').read_bytes(), 0o755)
+    files['usr/libexec/k2-unlocked/trial-storage'] = ((DEVELOPER / 'trial-storage').read_bytes(), 0o755)
     links = {f'etc/runlevels/default/{name}': f'/etc/init.d/{name}' for name in services}
     return files, links
 
