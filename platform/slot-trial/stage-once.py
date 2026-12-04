@@ -187,7 +187,7 @@ def payloads(directory, digest, normal):
     return candidates
 
 
-def stage(directory, digest, boot, config, template, *, check):
+def stage(directory, digest, boot, config, template, *, check, boot_staged=False):
     stock = baseline.Stock()
     values, layout = inventory(stock, boot, config)
     normal = layout['normal_slot']
@@ -214,10 +214,17 @@ def stage(directory, digest, boot, config, template, *, check):
         stock_wifi.publish_staged_profile(UDISK, seeds)
     storage.sync_directory(STATE)
     storage.sync_directory(UDISK)
-    print(f'Replacing the inactive slot {target} kernel and root filesystem.', flush=True)
+    if boot_staged:
+        print(f'Verifying the existing inactive slot {target} payloads without rewriting them.', flush=True)
+    else:
+        print(f'Replacing the inactive slot {target} kernel and root filesystem.', flush=True)
     for name, source, size, expected in candidates:
         require(inventory(stock, boot, config) == (values, layout), 'Default slot or storage changed while staging')
-        transaction.write_payload(name, normal, source, size, expected, progress=lambda message: print(message, flush=True))
+        if boot_staged:
+            with os.fdopen(storage.block_open(name), 'rb') as payload:
+                require(storage.stream_digest(payload, size) == expected, f'Existing inactive payload differs: {name}')
+        else:
+            transaction.write_payload(name, normal, source, size, expected, progress=lambda message: print(message, flush=True))
     require(inventory(stock, boot, config) == (values, layout), 'Boot state changed before arming the trial')
     boot['arm_one_shot'](target, 'developer', template,
                          lambda intent: transaction.save(STATE, 'boot-intent.json', intent),
@@ -257,6 +264,8 @@ def main():
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument('--check', action='store_true', help='Read-only preflight')
     action.add_argument('--overwrite-inactive', action='store_true', help='Replace the inactive slot and reboot once')
+    action.add_argument('--boot-staged', action='store_true',
+                        help='Verify the inactive slot payloads and reboot once without rewriting them')
     action.add_argument('--cleanup', action='store_true', help='Clear the finished trial after returning to the default')
     parser.add_argument('image', type=Path, nargs='?')
     parser.add_argument('--sha256', help='Reviewed SHA-256 of minimal-image.json')
@@ -293,7 +302,8 @@ def main():
                 else:
                     require(args.image is not None and re.fullmatch('[0-9a-f]{64}', args.sha256 or ''),
                             'Supply the image directory and its reviewed --sha256')
-                    stage(args.image.resolve(), args.sha256, boot, config, template, check=False)
+                    stage(args.image.resolve(), args.sha256, boot, config, template,
+                          check=False, boot_staged=args.boot_staged)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, struct.error) as error:
         parser.exit(1, f'Developer trial stopped: {error}\n')
 

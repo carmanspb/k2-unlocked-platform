@@ -124,6 +124,30 @@ class StageOnce(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'must be mounted'):
                         verify(stock)
 
+    def test_boot_staged_verifies_both_devices_without_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+                stage = runpy.run_path(str(TOOLS / 'stage-once.py'))['stage']
+            namespace = stage.__globals__
+            root = Path(directory)
+            payload = root / 'staged'
+            payload.write_bytes(b'image')
+            digest = namespace['hashlib'].sha256(b'image').hexdigest()
+            values, layout = {}, {'normal_slot': 'B'}
+            candidates = [(name + 'A', root / name, 5, digest) for name in ('boot', 'rootfs')]
+            transaction = Mock()
+            read = Mock(side_effect=lambda name: os.open(payload, os.O_RDONLY))
+            boot = {'one_shot_route': Mock(), 'arm_one_shot': Mock()}
+            with (patch.dict(namespace, STATE=root / 'trial', UDISK=root, transaction=transaction,
+                             inventory=Mock(return_value=(values, layout)), payloads=Mock(return_value=candidates),
+                             idle=Mock(), wifi_profile=Mock(return_value={}), stock_command=Mock()),
+                  patch.object(namespace['storage'], 'block_open', read),
+                  patch.object(namespace['os'], 'sync')):
+                stage(root, 'digest', boot, root / 'config', TEMPLATE, check=False, boot_staged=True)
+            self.assertEqual([call.args for call in read.call_args_list], [('bootA',), ('rootfsA',)])
+            transaction.write_payload.assert_not_called()
+            self.assertEqual(boot['arm_one_shot'].call_args.args[:2], ('A', 'developer'))
+
     def test_preflight_and_staging_reuse_the_inactive_target_and_order(self):
         for origin, target in (('A', 'B'), ('B', 'A')):
             with self.subTest(origin=origin), tempfile.TemporaryDirectory() as directory:
