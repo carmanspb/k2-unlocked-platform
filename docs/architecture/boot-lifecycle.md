@@ -44,7 +44,7 @@ the fallback. Its contents depend on what the owner has installed there.
 An early kernel hang can prevent the touchscreen and SSH from coming up.
 
 See [boot layout](boot-layout.md) for storage and boot arguments,
-[service startup](service-startup.md) for confirmation criteria, and
+[boot confirmation](boot-confirmation.md) for confirmation criteria, and
 [recovery](../user-guide/kernel-compatibility.md#recovery) for recovery references.
 
 ## Implementation
