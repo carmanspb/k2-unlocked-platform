@@ -65,6 +65,9 @@ def inspect_rootfs(path, release, candidate):
         if level == 'default' and 'k2-provision' in names and 'k2-startup-checker' not in names:
             names.remove('k2-provision')
             names.add('k2-startup-checker')
+        # Current Linux base explicitly enables Alpine's local mount service.
+        if level == 'boot':
+            names.discard('localmount')
         expected = allowed.get(level, set())
         legacy = expected - {'k2-boot-splash', 'k2-boot-splash-finish'}
         trial.require(names in (expected, legacy, expected - {'k2-startup-checker'}, legacy - {'k2-startup-checker'}), 'Unexpected services in OpenRC runlevel: ' + level)
