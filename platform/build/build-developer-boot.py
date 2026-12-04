@@ -27,7 +27,7 @@ BOOT_TOOL = ROOT / 'platform/update/boot-selection'
 TEMPLATE = ROOT / 'compatibility-check/runtime/stock-boot-template'
 
 
-def developer_files(package):
+def developer_files(package, startup_report=False):
     files = service_files(package, DEVELOPER_SERVICES)
     services = (*DEVELOPER_SERVICES, 'k2-trial-storage', 'dropbear')
     # Mount and protect the slots before any service can write persistent state.
@@ -61,11 +61,15 @@ def developer_files(package):
     files['etc/init.d/k2-trial-storage'] = ((DEVELOPER / 'k2-trial-storage').read_bytes(), 0o755)
     files['usr/libexec/k2-unlocked/trial-storage'] = ((DEVELOPER / 'trial-storage').read_bytes(), 0o755)
     links = {f'etc/runlevels/default/{name}': f'/etc/init.d/{name}' for name in services}
+    if startup_report:
+        files['etc/init.d/k2-trial-report'] = ((DEVELOPER / 'k2-trial-report').read_bytes(), 0o755)
+        files['usr/libexec/k2-unlocked/trial-report'] = ((DEVELOPER / 'trial-report').read_bytes(), 0o755)
+        links['etc/runlevels/boot/k2-trial-report'] = '/etc/init.d/k2-trial-report'
     return files, links
 
 
-def build_rootfs(base, modules, output, package):
-    files, links = developer_files(package)
+def build_rootfs(base, modules, output, package, startup_report=False):
+    files, links = developer_files(package, startup_report)
     names = set()
     with tarfile.open(output, 'w') as target:
         def add_parents(name):
@@ -80,6 +84,10 @@ def build_rootfs(base, modules, output, package):
         with tarfile.open(base) as archive:
             excluded = firmware_only_paths() | {'etc/conf.d/k2-bootsplash', 'etc/init.d/dropbear'}
             for item in archive:
+                if startup_report and item.name == 'etc/rc.conf':
+                    config = archive.extractfile(item).read()
+                    files[item.name] = (config + b'\nrc_logger="YES"\n', item.mode)
+                    continue
                 if item.name == 'etc/k2-unlocked/default-root.sha512':
                     files['etc/k2-unlocked/root-password.sha512'] = (archive.extractfile(item).read(), 0o600)
                 if item.name in excluded:
@@ -115,10 +123,12 @@ def build_rootfs(base, modules, output, package):
             names.add(name)
 
 
-def build(kernel, services_package, artifacts_root=None, overlay_compiler=None):
+def build(kernel, services_package, artifacts_root=None, overlay_compiler=None, startup_report=False):
     version = release_version()
     artifacts = artifact_root(artifacts_root)
     variant = '-squashfs' if overlay_compiler else ''
+    if startup_report:
+        variant += '-startup-report'
     output = artifacts / 'developer-boot' / f'k2-linux-base-trial{variant}-{version}.zip'
     if output.exists() or output.is_symlink():
         raise ValueError('Developer boot ZIP already exists. Move it aside before rebuilding.')
@@ -145,7 +155,7 @@ def build(kernel, services_package, artifacts_root=None, overlay_compiler=None):
         staged = work / 'image'
         staged.mkdir(mode=0o700)
         tar = work / 'rootfs.tar'
-        build_rootfs(rootfs, modules, tar, services_package)
+        build_rootfs(rootfs, modules, tar, services_package, startup_report)
         image = staged / 'rootfs.ext4'
         layout = {}
         if overlay_compiler:
@@ -193,13 +203,15 @@ def main():
     parser.add_argument('--squashfs', action='store_true',
                         help='Use a compressed base and a 128 MiB slot-local writable layer')
     parser.add_argument('--cc', type=Path, help='ARM musl compiler required by --squashfs')
+    parser.add_argument('--startup-report', action='store_true',
+                        help='Record bounded startup diagnostics on verified UDISK')
     args = parser.parse_args()
     if args.squashfs and args.cc is None:
         parser.error('--squashfs requires --cc')
     if args.cc is not None and not args.squashfs:
         parser.error('--cc requires --squashfs')
     try:
-        build(args.kernel, args.services_package, args.artifacts_root, args.cc)
+        build(args.kernel, args.services_package, args.artifacts_root, args.cc, args.startup_report)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
         parser.exit(1, f'Developer Boot build failed: {error}\n')
 
