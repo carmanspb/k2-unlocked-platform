@@ -72,6 +72,17 @@ jobs:
         uses: ./.github/actions/platform-layer
         with:
           layer: linux-base
+      - name: Fetch the pinned Platform Services package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          lock=platform/rootfs/profiles/system/platform-services.lock.json
+          gh run download "$(jq -r .run_id "$lock")" \
+            --repo carmanspb/k2-unlocked-platform-services \
+            --name k2-platform-services-linux-armv7 --dir work/ci/platform-services
+          printf '%s  %s\n' "$(jq -r .sha256 "$lock")" \
+            work/ci/platform-services/k2-platform-services-linux-armv7.tar.gz | sha256sum -c -
       - name: Platform
         uses: ./.github/actions/platform-layer
         with:

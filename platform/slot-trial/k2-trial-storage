@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-only
+description="Verify Developer Boot storage and protect the default slot"
+command="/usr/libexec/k2-unlocked/trial-storage"
+
+depend() {
+    need localmount
+}
+
+start() {
+    ebegin "Protecting the default firmware slot"
+    "$command"
+    eend $?
+}
