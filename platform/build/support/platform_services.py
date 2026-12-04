@@ -7,6 +7,7 @@ import subprocess
 from rootfs_layers import ROOT, digest
 from rootfs_tree import RUNTIME_PREFIX
 from linux_layout import enable_services
+from service_package import LOCK, SPLASH, install_service_files, service_files
 
 UPDATE_BOOT_SOURCES = (
     ROOT / 'platform/update/update_boot.py',
@@ -20,32 +21,32 @@ UPDATE_BOOT_SOURCES = (
     ROOT / 'shared/pair_transaction.py',
 )
 
-FIRMWARE_ONLY_SERVICES = ('k2-startup-checker', 'k2-boot-confirm', 'k2-firmware-update')
+FIRMWARE_ONLY_SERVICES = ('k2-boot-confirm', 'k2-firmware-update')
 FIRMWARE_ONLY_HELPERS = ('boot-confirm', 'boot-selection', 'firmware-update',
-                         'trial_confirmation.py', 'moonraker_local.py')
+                         'trial_confirmation.py', 'moonraker_local.py', 'provision-settings')
 
 
 def firmware_only_paths():
     return {
         *(f'etc/init.d/{name}' for name in FIRMWARE_ONLY_SERVICES),
         *(f'etc/runlevels/default/{name}' for name in FIRMWARE_ONLY_SERVICES),
-        *(f'usr/libexec/k2-unlocked/{name}' for name in FIRMWARE_ONLY_HELPERS),
+        *(f'usr/libexec/k2-unlocked/{name}' for name in (*FIRMWARE_ONLY_HELPERS, 'state-check')),
         *(f'usr/libexec/k2-unlocked/{source.name}' for source in UPDATE_BOOT_SOURCES),
         'etc/k2-unlocked/fw_env.config',
+        'etc/k2-unlocked/default-root.sha512',
     }
 
 
 def source_inputs():
     return (
-        Path(__file__).resolve(), *UPDATE_BOOT_SOURCES,
+        Path(__file__).resolve(), Path(__file__).with_name('service_package.py'), LOCK, *UPDATE_BOOT_SOURCES,
         ROOT / 'platform/rootfs/profiles/system/native/state-check.c',
-        ROOT / 'platform/rootfs/profiles/system/assets/boot-splash.gif',
-        *sorted((ROOT / 'platform/services/openrc').iterdir()),
-        *sorted(path for path in (ROOT / 'platform/services/platform').iterdir() if path.is_file()),
+        *(ROOT / 'platform/services/openrc' / name for name in FIRMWARE_ONLY_SERVICES),
+        *(ROOT / 'platform/services/platform' / name for name in FIRMWARE_ONLY_HELPERS),
     )
 
 
-def configure_platform(target):
+def configure_platform(target, services_package):
     password = target / 'etc/k2-unlocked/default-root.sha512'
     password.write_text('$6$K2DeveloperBase$Uu9Kqfu3Lg5gJO0PSBLelHQ3zPaq4yDPJ/QbBwHUY8I6Vpk/AZDt2rVqTuw6XwYnz/S90.SXqzsd2Wbh4Z24V1\n')
     password.chmod(0o600)
@@ -54,27 +55,22 @@ def configure_platform(target):
         '# Activate board firmware, calibration and identity before explicit module load.\n'
         'blacklist brcmfmac\n')
     (target / 'etc/k2-unlocked/no-authorized-keys').mkdir(mode=0o555, exist_ok=True)
-    for source in sorted((ROOT / 'platform/services/openrc').iterdir()):
-        shutil.copyfile(source, target / 'etc/init.d' / source.name)
-        (target / 'etc/init.d' / source.name).chmod(0o755)
-    enable_services(target, {
-        'boot': ('k2-boot-splash',),
-        'default': ('k2-storage', 'k2-startup-checker', 'k2-ssh', 'chronyd', 'k2-boot-splash-finish'),
-    })
-    splash = target / 'usr/libexec/k2-unlocked/boot-splash'
-    splash.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ROOT / 'platform/services/platform/boot-splash', splash)
-    splash.chmod(0o755)
-    asset = target / 'usr/share/k2-unlocked/boot-splash.gif'
-    asset.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ROOT / 'platform/rootfs/profiles/system/assets/boot-splash.gif', asset)
+    # The reusable archive carries the splash and boot/update integration.
+    # Firmware assembly selects the application and runtime services later.
+    for name in FIRMWARE_ONLY_SERVICES:
+        path = target / 'etc/init.d' / name
+        shutil.copyfile(ROOT / 'platform/services/openrc' / name, path)
+        path.chmod(0o755)
+    install_service_files(target, service_files(services_package, (SPLASH,)))
+    enable_services(target, {'boot': (SPLASH,), 'default': ('chronyd',)})
+    (target / 'etc/conf.d/k2-bootsplash').write_text('display_gid=27\n')
     nginx_temp = target / 'etc/nginx/http.d/00-k2-scratch.conf'
     nginx_temp.write_text(''.join(
         f'{name}_temp_path /mnt/UDISK/.k2-unlocked/scratch/nginx/{name};\n'
         for name in ('client_body', 'fastcgi', 'proxy', 'scgi', 'uwsgi')
     ))
     with (target / 'etc/conf.d/nginx').open('a') as nginx_openrc:
-        nginx_openrc.write('\nrc_need="k2-storage"\n')
+        nginx_openrc.write('\nrc_need="k2-data-layout"\n')
     (target / 'etc/hostname').write_text('k2-unlocked\n')
     title = (
         '██   ██ ██████          ██    ██ ███    ██ ██       ██████   ██████ ██   ██ ███████ ██████',
@@ -126,12 +122,6 @@ def configure_platform(target):
             (home / name).symlink_to('/' + (Path(prefix) / name).as_posix())
     (target / 'etc/k2-unlocked/image-profile').write_text('system\n')
     (target / 'etc/k2-unlocked/defaults').mkdir(mode=0o755)
-    (target / 'etc/conf.d/networking').write_text(
-        'rc_need="k2-storage"\ncfgfile="/run/k2-unlocked/interfaces"\n')
-    (target / 'etc/conf.d/wpa_supplicant').write_text(
-        'rc_need="k2-storage"\nwpa_supplicant_conf="/run/k2-unlocked/wpa_supplicant.conf"\n')
-    (target / 'etc/conf.d/chronyd').write_text(
-        'rc_need="k2-storage"\ncfgfile="/run/k2-unlocked/chrony.conf"\nFAST_STARTUP=yes\n')
 
 
 def install_helpers(target, compiler):
@@ -154,8 +144,7 @@ def install_helpers(target, compiler):
     data = helper.read_bytes()
     if len(data) < 52 or data[:6] != b'\x7fELF\x01\x01' or struct.unpack_from('<H', data, 18)[0] != 40:
         raise ValueError('Storage checker must be an ARM32 executable')
-    for name in ('ssh-prepare', 'storage-prepare', 'prepare-application-storage',
-                 'provision-settings', *FIRMWARE_ONLY_HELPERS):
+    for name in FIRMWARE_ONLY_HELPERS:
         shutil.copyfile(ROOT / 'platform/services/platform' / name, destination / name)
         (destination / name).chmod(0o644 if name.endswith('.py') else 0o755)
     for source in UPDATE_BOOT_SOURCES:

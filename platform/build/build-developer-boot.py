@@ -18,47 +18,103 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE / 'support'))
 from rootfs_layers import artifact_root, digest, read_rootfs, release_version
 from platform_services import firmware_only_paths
+from service_package import DATA_LAYOUT, DEVELOPER_SERVICES, service_digest, service_files
 from slot_rootfs import build_slot_rootfs
 DEVELOPER = ROOT / 'platform/slot-trial'
 BOOT_TOOL = ROOT / 'platform/services/platform/boot-selection'
 TEMPLATE = ROOT / 'compatibility-check/runtime/stock-boot-template'
 
 
-def build_rootfs(base, modules, output):
+def developer_files(package):
+    files = service_files(package, DEVELOPER_SERVICES)
+    services = (*DEVELOPER_SERVICES, 'k2-trial-storage', 'k2-trial-legacy-wifi', 'dropbear')
+    # Mount and protect the slots before any service can write persistent state.
+    config = {
+        'k2-bootsplash': 'splash_mode=developer\ndeveloper_jobs=k2-network,k2-dev-wifi,k2-trial-legacy-wifi,dropbear\n',
+        'k2-data-layout': 'rc_need=k2-trial-storage\nlayout_applications=""\nweb_selection=false\n',
+        'k2-network': 'rc_need=k2-trial-storage\nssh_enabled=true\n',
+        'networking': 'rc_need=k2-trial-legacy-wifi\ncfgfile=/run/k2-unlocked/interfaces\n',
+    }
+    for name, settings in config.items():
+        path = f'etc/conf.d/{name}'
+        original, mode = files.get(path, (b'', 0o644))
+        files[path] = (original + b'\n' + settings.encode(), mode)
+    # Developer Boot needs only the private inspection and SSH paths.
+    inspection = {
+        'directories': [
+            {'path': '.k2-unlocked', 'mode': '0755'},
+            {'path': '.k2-unlocked/system', 'mode': '0755'},
+            {'path': '.k2-unlocked/system/platform', 'mode': '0755'},
+            {'path': '.k2-unlocked/system/platform/private', 'mode': '0700'},
+        ],
+        'shared_directories': [],
+        'links': [],
+    }
+    files.update({
+        DATA_LAYOUT: ((json.dumps(inspection, indent=2) + '\n').encode(), 0o644),
+        'etc/init.d/dropbear': ((DEVELOPER / 'dropbear').read_bytes(), 0o755),
+        'etc/k2-unlocked/minimal-linux': (b'minimal-linux\n', 0o644),
+        'etc/k2-unlocked/network/interfaces': (b'auto lo\niface lo inet loopback\nauto eth0\niface eth0 inet dhcp\n', 0o644),
+    })
+    for name in ('trial-storage', 'trial-legacy-wifi'):
+        files[f'etc/init.d/k2-{name}'] = ((DEVELOPER / f'k2-{name}').read_bytes(), 0o755)
+        files[f'usr/libexec/k2-unlocked/{name}'] = ((DEVELOPER / name).read_bytes(), 0o755)
+    links = {f'etc/runlevels/default/{name}': f'/etc/init.d/{name}' for name in services}
+    return files, links
+
+
+def build_rootfs(base, modules, output, package):
+    files, links = developer_files(package)
+    names = set()
     with tarfile.open(output, 'w') as target:
+        def add_parents(name):
+            for parent in reversed(Path(name).parents):
+                if parent != Path('.') and str(parent) not in names:
+                    directory = tarfile.TarInfo(str(parent))
+                    directory.type = tarfile.DIRTYPE
+                    directory.mode = 0o755
+                    target.addfile(directory)
+                    names.add(str(parent))
+
         with tarfile.open(base) as archive:
-            names = set()
-            excluded = firmware_only_paths()
+            excluded = firmware_only_paths() | {'etc/conf.d/k2-bootsplash', 'etc/init.d/dropbear'}
             for item in archive:
+                if item.name == 'etc/k2-unlocked/default-root.sha512':
+                    files['etc/k2-unlocked/root-password.sha512'] = (archive.extractfile(item).read(), 0o600)
                 if item.name in excluded:
                     continue
                 names.add(item.name)
                 target.addfile(item, archive.extractfile(item) if item.isfile() else None)
+        if 'etc/k2-unlocked/root-password.sha512' not in files:
+            raise ValueError('Platform archive is missing the initial Developer Boot SSH password hash')
         with tarfile.open(modules) as archive:
             for item in archive:
                 if not item.name.startswith('lib/modules/'):
                     raise ValueError('Unexpected kernel module archive path')
-                for parent in reversed(Path(item.name).parents):
-                    if str(parent) not in names and parent != Path('.'):
-                        directory = tarfile.TarInfo(str(parent))
-                        directory.type = tarfile.DIRTYPE
-                        directory.mode = 0o755
-                        target.addfile(directory)
-                        names.add(str(parent))
+                add_parents(item.name)
                 if item.name not in names:
                     target.addfile(item, archive.extractfile(item) if item.isfile() else None)
                     names.add(item.name)
-        for name, contents, mode in (
-            ('etc/k2-unlocked/minimal-linux', b'minimal-linux\n', 0o644),
-            ('usr/libexec/k2-unlocked/storage-activate', (DEVELOPER / 'trial-storage').read_bytes(), 0o755),
-        ):
+        # Append an overlay without extracting the parent, preserving its
+        # numeric owners, permissions, and link metadata.
+        for name in (*files, *links):
+            add_parents(name)
+            if name in names:
+                raise ValueError(f'Developer overlay conflicts with Platform file: {name}')
             info = tarfile.TarInfo(name)
-            info.mode = mode
-            info.size = len(contents)
-            target.addfile(info, io.BytesIO(contents))
+            if name in links:
+                info.type = tarfile.SYMTYPE
+                info.linkname = links[name]
+                info.mode = 0o777
+                target.addfile(info)
+            else:
+                contents, info.mode = files[name]
+                info.size = len(contents)
+                target.addfile(info, io.BytesIO(contents))
+            names.add(name)
 
 
-def build(kernel, artifacts_root=None, overlay_compiler=None):
+def build(kernel, services_package, artifacts_root=None, overlay_compiler=None):
     version = release_version()
     artifacts = artifact_root(artifacts_root)
     variant = '-squashfs' if overlay_compiler else ''
@@ -66,6 +122,9 @@ def build(kernel, artifacts_root=None, overlay_compiler=None):
     if output.exists() or output.is_symlink():
         raise ValueError('Developer boot ZIP already exists. Move it aside before rebuilding.')
     rootfs, platform = read_rootfs(artifacts / 'platform', 'k2-base-system', version)
+    services_sha256 = service_digest(services_package)
+    if platform.get('platform_services_sha256') != services_sha256:
+        raise ValueError('Developer Boot and Platform must use the same Platform Services package')
     kernel_manifest = json.loads((kernel / 'manifest.json').read_text())
     release_builder = runpy.run_path(str(ROOT / 'compatibility-check/build/release-package.py'))
     _, boot, _, release = release_builder['read_shared_kernel'](kernel)
@@ -85,7 +144,7 @@ def build(kernel, artifacts_root=None, overlay_compiler=None):
         staged = work / 'image'
         staged.mkdir(mode=0o700)
         tar = work / 'rootfs.tar'
-        build_rootfs(rootfs, modules, tar)
+        build_rootfs(rootfs, modules, tar, services_package)
         image = staged / 'rootfs.ext4'
         layout = {}
         if overlay_compiler:
@@ -97,6 +156,7 @@ def build(kernel, artifacts_root=None, overlay_compiler=None):
             subprocess.run(['e2fsck', '-fn', str(image)], check=True, capture_output=True)
         (staged / 'boot.img').write_bytes(boot)
         manifest = dict(schema=1, profile='minimal-linux', platform_version=version, kernel_release=release, **layout,
+                        platform_services_sha256=services_sha256,
                         platform_rootfs_sha256=platform['artifacts']['rootfs.tar']['sha256'],
                         files={name: digest(staged / name) for name in ('boot.img', 'rootfs.ext4')})
         (staged / 'minimal-image.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
@@ -126,6 +186,8 @@ def build(kernel, artifacts_root=None, overlay_compiler=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--artifacts-root', type=Path, help='Override the parent of the version directories')
+    parser.add_argument('--services-package', type=Path, required=True,
+                        help='Pinned Platform Services Linux ARMv7 package')
     parser.add_argument('--kernel', type=Path, required=True, help='Shared kernel artifacts')
     parser.add_argument('--squashfs', action='store_true',
                         help='Use a compressed base and a 128 MiB slot-local writable layer')
@@ -136,7 +198,7 @@ def main():
     if args.cc is not None and not args.squashfs:
         parser.error('--cc requires --squashfs')
     try:
-        build(args.kernel, args.artifacts_root, args.cc)
+        build(args.kernel, args.services_package, args.artifacts_root, args.cc)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
         parser.exit(1, f'Developer Boot build failed: {error}\n')
 

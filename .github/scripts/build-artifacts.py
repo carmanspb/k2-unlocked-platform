@@ -12,10 +12,12 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'platform/build/support'))
 from rootfs_layers import artifact_root, digest, read_rootfs, release_version
+from service_package import LOCK, service_digest
 
 WORK = ROOT / 'work/ci'
 KERNEL = ROOT / 'kernel/artifacts'
 CANDIDATE = WORK / 'candidate'
+SERVICES_PACKAGE = WORK / 'platform-services/k2-platform-services-linux-armv7.tar.gz'
 LINUX_LAYOUT = 'platform/build/support/linux_layout.py'
 PROFILES = {'alpine': 'k2-alpine', 'linux-base': 'k2-linux-base', 'platform': 'k2-base-system'}
 STAGES = ('kernel', *PROFILES, 'developer-boot')
@@ -40,6 +42,7 @@ SOURCES = {
     'platform': ('platform/build/build-platform.py', 'platform/build/support/platform_services.py',
                  'platform/services/openrc', 'platform/services/platform', 'platform/update',
                  'platform/rootfs/profiles/system/assets', 'platform/rootfs/profiles/system/native',
+                 'platform/build/support/service_package.py', LOCK.relative_to(ROOT).as_posix(),
                  '.github/scripts/build-platform.sh', DERIVE, TREE, LINUX_LAYOUT, LAYERS, *PAIR),
     'developer-boot': ('platform/build/build-developer-boot.py', 'platform/slot-trial',
                        'platform/build/support/slot_rootfs.py', 'platform/build/support/slot-overlay-init.c',
@@ -120,9 +123,14 @@ def build(stage):
     elif stage == 'developer-boot':
         subprocess.run(['bash', '-c', 'source .github/scripts/host-tools.sh; ensure_packages e2fsprogs libarchive13t64'],
                        cwd=ROOT, check=True)
-        command = [sys.executable, 'platform/build/build-developer-boot.py', '--kernel', kernel_directory()]
+        command = [sys.executable, 'platform/build/build-developer-boot.py', '--kernel', kernel_directory(),
+                   '--services-package', SERVICES_PACKAGE]
+    elif stage == 'platform':
+        command = ['bash', scripts / 'build-platform.sh', SERVICES_PACKAGE]
     else:
         command = ['bash', scripts / f'build-{stage}.sh']
+    if stage in ('platform', 'developer-boot'):
+        service_digest(SERVICES_PACKAGE)
     subprocess.run(command, cwd=ROOT, check=True)
 
 
