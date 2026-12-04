@@ -67,9 +67,9 @@ hardware or evidence alongside the affected check.
 | Runtime storage | Verify RAM-backed temporary files and logs, check log limits and rotation, and look for unexpected persistent writes. |
 | Ports | Inventory listeners. Confirm that Klipper, Moonraker, camera, and Creality Bridge expose no application listeners. |
 
-See [Platform storage and startup provisioning](../architecture/platform-storage.md)
-for the expected layout and [Platform services](platform-services.md) for
-accounts and SSH.
+See the [firmware assembly layout](https://github.com/carmanspb/k2-unlocked/blob/main/docs/development/firmware-assembly-layout.md)
+for installed paths and [application service integration](application-service-integration.md) for
+application accounts and permissions.
 
 ## Return and restoration
 

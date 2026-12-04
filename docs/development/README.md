@@ -7,9 +7,9 @@ For a first checkout, follow [Start developing Platform](getting-started.md).
 ## Architecture references
 
 - [Firmware boot lifecycle and recovery](../architecture/boot-lifecycle.md)
-- [Platform storage and startup provisioning](../architecture/platform-storage.md)
+- [Platform storage integration](../architecture/platform-storage.md)
 - [Firmware assembly contract](../architecture/firmware-assembly.md)
-- [Service startup and boot confirmation](../architecture/service-startup.md)
+- [Boot confirmation](../architecture/boot-confirmation.md)
 
 ## Build and release
 
@@ -27,7 +27,7 @@ For a first checkout, follow [Start developing Platform](getting-started.md).
 ## Integrate the base system
 
 - [K2 Unlocked Platform responsibilities and artifacts](../platform/README.md)
-- [Service accounts and SSH](platform-services.md)
+- [Platform services](platform-services.md) and [application service integration](application-service-integration.md)
 - [Networking and time](platform-networking.md)
 - [Python runtime](python-runtime.md)
 - [Repository protection](repository-protection.md)

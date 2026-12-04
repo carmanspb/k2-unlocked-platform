@@ -193,9 +193,10 @@ environment paths, and OpenRC runlevel links.
 
 - The Alpine build checks the locked package inventory, Python imports and
   native library loading, nginx, FFmpeg, and `/usr/bin/taskset`.
-- Linux base enables Alpine's packaged networking and boot services.
-- Platform adds K2 storage, startup, and SSH integration. Developer Boot
-  derives its own startup profile from the Platform archive.
+- Linux base enables Alpine’s packaged boot and networking services.
+- Check the Platform archive’s OpenRC runlevel links for the services enabled
+  by that build. See [Platform services](platform-services.md) for the intended
+  service selection.
 
 The Alpine checks run ARM userspace in emulation. A VM boot checks startup
 and runtime behavior with virtual devices.
