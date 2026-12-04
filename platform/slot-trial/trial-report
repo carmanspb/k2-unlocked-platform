@@ -1,0 +1,89 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# OpenRC starts this after the slot and UDISK guard, before the default runlevel.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+
+folder=$(mktemp -d /mnt/UDISK/.k2-developer-report.XXXXXX)
+report=$folder/startup.txt
+errors='prepare hostname:
+prepare interfaces:
+dropbearkey failed
+invalid packaged root password hash
+invalid persistent root password hash
+invalid persistent Ed25519 host key
+SSH storage must be a root-owned private directory
+SSH runtime directory must be private
+radio readiness timed out
+brcmfmac must be unloaded before developer radio preparation
+unsupported developer Wi-Fi radio
+radio country policy failed verification
+radio interface address failed verification
+radio must be disconnected during preparation
+unsupported radio firmware capabilities
+radio-country readback disagrees with staged profile
+baseline interface settings unavailable
+staged Wi-Fi profile must be a private root directory
+invalid radio country or interface address
+Wi-Fi configuration country disagrees with the staged radio country
+Operation not permitted
+Permission denied
+No such file or directory
+Address already in use
+failed to start'
+
+service_state() {
+    for state in failed started starting stopped; do
+        if [ -e "/run/openrc/$state/$1" ]; then
+            printf '%s=%s\n' "$1" "$state"
+            return
+        fi
+    done
+    printf '%s=not-started\n' "$1"
+}
+
+# Persist only fixed error markers and status fields. The full OpenRC log stays
+# on tmpfs because it can contain network names or other private details.
+for sample in 0 1 2 3 4 5 6 7 8 9 10 11 12; do
+    {
+        printf '\nsample=%s uptime=%s kernel=%s\n' "$sample" "$(cut -d ' ' -f 1 /proc/uptime)" "$(uname -r)"
+        for service in k2-trial-storage k2-system k2-data-layout k2-network k2-dev-wifi networking dropbear; do
+            service_state "$service"
+        done
+        for name in interfaces wpa_supplicant.conf ssh/shadow ssh/dropbear_ed25519_host_key; do
+            if [ -f "/run/k2-unlocked/$name" ]; then
+                printf 'runtime_%s=present\n' "$name"
+            else
+                printf 'runtime_%s=missing\n' "$name"
+            fi
+        done
+        for device in eth0 wlan0; do
+            if [ -e "/sys/class/net/$device" ]; then
+                printf '%s_state=%s\n' "$device" "$(cat "/sys/class/net/$device/operstate" 2>/dev/null || echo unknown)"
+                ip -4 -o addr show dev "$device" 2>/dev/null | awk -v dev="$device" '$3 == "inet" {print dev "_ipv4=" $4}'
+            else
+                printf '%s_state=absent\n' "$device"
+            fi
+        done
+        if timeout 2 iw dev wlan0 link 2>/dev/null | grep -q '^Connected to '; then
+            echo 'wlan0_association=connected'
+        else
+            echo 'wlan0_association=not-confirmed'
+        fi
+        for network in /proc/net/tcp /proc/net/tcp6; do
+            if [ -r "$network" ]; then
+                awk '$2 ~ /:0016$/ && $4 == "0A" { print "tcp22_listening=yes" }' "$network"
+            fi
+        done
+        if [ -r /var/log/rc.log ]; then
+            printf '%s\n' "$errors" | while IFS= read -r marker; do
+                if grep -Fq -- "$marker" /var/log/rc.log; then
+                    printf 'openrc_error_marker=%s\n' "$marker"
+                fi
+            done
+        fi
+    } >>"$report"
+    sync -f "$report" 2>/dev/null || sync
+    [ "$sample" -eq 12 ] || sleep 10
+done
