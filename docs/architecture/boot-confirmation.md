@@ -1,7 +1,9 @@
 # Boot confirmation
 
-Platform verifies the first boot of a staged installation or update before
-promoting the firmware slot. See the [Platform Services overview](https://github.com/carmanspb/k2-unlocked-platform-services/blob/main/docs/services-overview.md)
+The maintenance update workflow verifies a staged installation or update
+before automatically promoting the firmware slot. Manual installation with
+`k2-install.py --boot-once` does not use this handoff or automatically promote
+a trial; the user chooses `--switch` after testing. See the [Platform Services overview](https://github.com/carmanspb/k2-unlocked-platform-services/blob/main/docs/services-overview.md)
 for the intended service lineup and startup dependencies.
 
 ## One-time confirmation
@@ -29,6 +31,5 @@ the [firmware assembly layout](https://github.com/carmanspb/k2-unlocked/blob/mai
 For images using the legacy updater handoff, read the [OpenRC definitions](../../platform/update/openrc/) for actual
 dependencies and the [boot confirmation entry point](../../platform/update/boot-confirm)
 for the startup checks. The
-[OpenRC tests](../../platform/tests/test_openrc.py) and
-[trial confirmation tests](../../platform/tests/test_trial_confirmation.py)
+[OpenRC and trial confirmation tests](../../platform/tests/test_trial_confirmation.py)
 cover those contracts on the host.

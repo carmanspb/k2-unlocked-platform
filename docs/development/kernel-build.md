@@ -39,7 +39,7 @@ before extraction. The builder applies the patch set under
    `--fetch` and use the cached archive, or pass a verified local path
    with `--source-archive`. Use `--reuse` only with this builder's
    existing output directory. For a signed firmware candidate, see
-   [installer handoff](../architecture/firmware-assembly.md#installer-handoff)
+   [signed maintenance update handoff](../architecture/firmware-assembly.md#separate-signed-maintenance-updates)
    before building the final kernel.
 
 3. In `kernel/artifacts/<kernel-release>/`, confirm that the versioned boot image,
@@ -115,7 +115,7 @@ The [maintenance init host test](../../platform/tests/test_maintenance_bootstrap
 runs the compatibility boot-argument parser and init script with stubbed
 mount and `switch_root` commands. It verifies the read-only SquashFS mount
 request and the handoff to `/sbin/init`. Follow the
-[installer handoff](../architecture/firmware-assembly.md#installer-handoff)
+[signed maintenance update handoff](../architecture/firmware-assembly.md#separate-signed-maintenance-updates)
 to verify the module archive and the kernel digest used in assembly.
 
 Apply [hardware acceptance criteria](kernel-validation.md)

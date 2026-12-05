@@ -108,7 +108,9 @@ Source exports use the version file and the label `exported`.
    enter that run ID.
 4. Confirm that the resulting tag points to the selected revision, and the
    release contains the kernel, modules, Platform archive, both Developer Boot
-   ZIPs, and build index.
+   ZIPs, and build index. Each Developer Boot ZIP uses the
+   [shared firmware package contract](../architecture/firmware-assembly.md#installer-handoff).
+   The Platform archive is an assembly input, not a complete firmware release.
 
 The publication workflow checks the run identity, stable dependency provenance,
 and artifact checksums. A version with a prerelease suffix is published as a

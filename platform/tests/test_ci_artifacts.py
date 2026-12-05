@@ -126,7 +126,7 @@ class ExtendedVerification(unittest.TestCase):
             manifest = {'layout': 'squashfs-overlay',
                         'files': {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}}
             with zipfile.ZipFile(archive, 'w') as output:
-                output.writestr('minimal-image.json', json.dumps(manifest))
+                output.writestr('manifest.json', json.dumps(manifest))
                 for name, data in files.items():
                     output.writestr(name, data)
             ci.verify_developer_boot(archive, True)
@@ -134,7 +134,7 @@ class ExtendedVerification(unittest.TestCase):
                 ci.verify_developer_boot(archive, False)
             manifest['files']['boot.img'] = 'wrong'
             with zipfile.ZipFile(archive, 'w') as output:
-                output.writestr('minimal-image.json', json.dumps(manifest))
+                output.writestr('manifest.json', json.dumps(manifest))
                 for name, data in files.items():
                     output.writestr(name, data)
             with self.assertRaisesRegex(ValueError, 'boot.img checksum'):
