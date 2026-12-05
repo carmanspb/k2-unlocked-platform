@@ -20,7 +20,7 @@ def load(name, path):
     return module
 
 
-def smoke(args):
+def verify_appended_inputs(args):
     root = Path(__file__).resolve().parents[2]
     prepare = load('prepare', root / 'compatibility-check/support/prepare-diagnostic.py')
     slotlog = load('slotlog', root / 'compatibility-check/developer/slot-log.py')
@@ -42,6 +42,11 @@ def smoke(args):
     size = struct.unpack_from('<I', files['boot.img'], 8)[0]
     if files['boot.img'][2048:2048 + size] != prepare.append_linux_tree(files['zImage'], tree):
         raise ValueError('Packaged kernel payload does not contain the checked appended tree')
+    return prepare, files
+
+
+def smoke(args):
+    prepare, files = verify_appended_inputs(args)
     out = args.output.resolve()
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
     kernel = out / 'zImage'

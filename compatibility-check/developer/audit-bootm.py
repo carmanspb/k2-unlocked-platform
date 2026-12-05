@@ -86,16 +86,9 @@ def ret(v=0):
 
 # Library operations and external services are modeled here; other instructions
 # execute from the supplied, hash-pinned bootloader, including fdt and bootm.
-def hook(uc, addr, size, data):
+def handle_environment(addr, a, b):
     global heap
-    last.append(hex(addr))
-    a, b, c, d = [u.reg_read(r) for r in [UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3]]
-    if addr in [B + 0xea18, B + 0x12154, B + 0x1418, B + 0x12550, B + 0x1484]:
-        events.append(['stage', hex(addr), hex(a), hex(b), hex(c), hex(d)])
-    if addr in [STOP, 0x40008000, B + 0xb48, B + 0x79584]:
-        events.append(['stop', hex(addr), a, b, c, d])
-        u.emu_stop()
-    elif addr == B + 0xde08:
+    if addr == B + 0xde08:
         key = s(a)
         value = env.get(key)
         events.append(['get', key])
@@ -119,7 +112,13 @@ def hook(uc, addr, size, data):
         env[s(a)] = s(b)
         events.append(['set', s(a), s(b)])
         ret()
-    elif addr == B + 0x1000:
+    else:
+        return False
+    return True
+
+
+def handle_memory(addr, a, b, c):
+    if addr == B + 0x1000:
         u.mem_write(a, bytes([b & 255]) * c)
         ret(a)
     elif addr in [B + 0x10a0, B + 0x7a084, B + 0x7a24a]:
@@ -136,6 +135,22 @@ def hook(uc, addr, size, data):
     elif addr == B + 0x7a09c:
         u.mem_write(a + len(s(a)), s(b).encode() + b'\x00')
         ret(a)
+    else:
+        return False
+    return True
+
+
+def hook(uc, addr, size, data):
+    global heap
+    last.append(hex(addr))
+    a, b, c, d = [u.reg_read(r) for r in [UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3]]
+    if addr in [B + 0xea18, B + 0x12154, B + 0x1418, B + 0x12550, B + 0x1484]:
+        events.append(['stage', hex(addr), hex(a), hex(b), hex(c), hex(d)])
+    if addr in [STOP, 0x40008000, B + 0xb48, B + 0x79584]:
+        events.append(['stop', hex(addr), a, b, c, d])
+        u.emu_stop()
+    elif handle_environment(addr, a, b) or handle_memory(addr, a, b, c):
+        return
     elif addr == B + 0x4628:
         assert s(a) in ('init_boot', 'vendor_boot')
         ret(4294967295)

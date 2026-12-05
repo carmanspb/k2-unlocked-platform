@@ -22,23 +22,7 @@ def module(name, path):
     return result
 
 
-def smoke(args):
-    prepare = module('prepare', ROOT / 'compatibility-check/support/prepare-diagnostic.py')
-    slotlog = module('slotlog', ROOT / 'compatibility-check/developer/slot-log.py')
-    manifest = json.loads((args.image / 'manifest.json').read_text())
-    for name in ('zImage', 'kernel.config', 'boot.img'):
-        if hashlib.sha256((args.image / name).read_bytes()).hexdigest() != manifest['files'][name]:
-            raise ValueError('Diagnostic image checksum mismatch')
-    prepare.check_config((args.image / 'kernel.config').read_bytes())
-    out = args.output.resolve()
-    out.mkdir(mode=0o700, parents=True, exist_ok=False)
-    binary = out / 'k2-slotlog'
-    command = [args.cc, '-static', '-O2', '-std=c11', '-Wall', '-Wextra', '-Werror',
-               f'-ffile-prefix-map={ROOT}=.']
-    if args.case == 'power-cut':
-        command += ['-DK2_SLOTLOG_TEST_STOP_AFTER_PAYLOAD']
-    subprocess.run(command + ['-o', str(binary), str(ROOT / 'compatibility-check/runtime/diagnostic/slotlog.c')], check=True)
-    prepare.check_static_arm(binary.read_bytes())
+def prepare_disk(args, out, slotlog):
     original = (args.image / 'boot.img').read_bytes()
     image = original if args.case == 'unarmed' else slotlog.arm(original)
     if args.case == 'bad-prefix':
@@ -65,6 +49,10 @@ def smoke(args):
         target.seek(b_start)
         target.write(image)
     before = disk.read_bytes()
+    return disk, b_start, before
+
+
+def prepare_guest_archive(args, out, prepare, slotlog, binary):
     payload = b'diagnostic-init-entered\nkernel-release-slotlog-fixture\n' + bytes(range(256)) * 256
     if args.case == 'oversized':
         payload = b'x' * (slotlog.CAPACITY + 1)
@@ -95,6 +83,10 @@ while :; do sleep 60; done
         ('bin/k2-slotlog', stat.S_IFREG | 0o755, binary.read_bytes(), 0, 0),
         ('slotlog-input', stat.S_IFREG | 0o600, payload, 0, 0),
     ]))
+    return archive, payload
+
+
+def boot_guest(args, out, disk, archive):
     drive = f'file={disk},format=raw,if=none,id=slot,cache=directsync'
     if args.case == 'read-only':
         drive += ',readonly=on'
@@ -123,6 +115,10 @@ while :; do sleep 60; done
             # Model power loss, without an orderly guest shutdown or filesystem recovery.
             vm.kill()
             vm.wait(timeout=10)
+    return log
+
+
+def verify_result(args, out, disk, slotlog, b_start, before, payload, log):
     after = disk.read_bytes()
     record_start = b_start + slotlog.OFFSET + slotlog.PAGE
     record_end = b_start + slotlog.SLOT_SIZE
@@ -155,6 +151,29 @@ while :; do sleep 60; done
               'incomplete_commit_rejected': args.case == 'power-cut', 'hardware_tested': False}
     (out / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result))
+
+
+def smoke(args):
+    prepare = module('prepare', ROOT / 'compatibility-check/support/prepare-diagnostic.py')
+    slotlog = module('slotlog', ROOT / 'compatibility-check/developer/slot-log.py')
+    manifest = json.loads((args.image / 'manifest.json').read_text())
+    for name in ('zImage', 'kernel.config', 'boot.img'):
+        if hashlib.sha256((args.image / name).read_bytes()).hexdigest() != manifest['files'][name]:
+            raise ValueError('Diagnostic image checksum mismatch')
+    prepare.check_config((args.image / 'kernel.config').read_bytes())
+    out = args.output.resolve()
+    out.mkdir(mode=0o700, parents=True, exist_ok=False)
+    binary = out / 'k2-slotlog'
+    command = [args.cc, '-static', '-O2', '-std=c11', '-Wall', '-Wextra', '-Werror',
+               f'-ffile-prefix-map={ROOT}=.']
+    if args.case == 'power-cut':
+        command += ['-DK2_SLOTLOG_TEST_STOP_AFTER_PAYLOAD']
+    subprocess.run(command + ['-o', str(binary), str(ROOT / 'compatibility-check/runtime/diagnostic/slotlog.c')], check=True)
+    prepare.check_static_arm(binary.read_bytes())
+    disk, b_start, before = prepare_disk(args, out, slotlog)
+    archive, payload = prepare_guest_archive(args, out, prepare, slotlog, binary)
+    log = boot_guest(args, out, disk, archive)
+    verify_result(args, out, disk, slotlog, b_start, before, payload, log)
 
 
 if __name__ == '__main__':

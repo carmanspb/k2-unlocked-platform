@@ -231,9 +231,9 @@ def channel_denials(model):
     return result
 
 
-def channel_five(model):
+def channel_five_scenarios():
     # name, operation, running, period, duty, polarity, pair, rate, errno
-    scenarios = [
+    return [
         ('read-active', 'get_state', True, 100000, 50000, 1, 0, 24000000, 0),
         ('read-inactive', 'get_state', False, 100000, 50000, 1, 0, 24000000, 0),
         ('read-unsupported-parent', 'get_state', True, 100000, 50000, 1, 128, 24000000, -95),
@@ -250,6 +250,10 @@ def channel_five(model):
         ('refuse-unrepresentable-period', 'apply', False, 10**12, 0, 1, 0, 24000000, -34),
         ('disable-active', 'apply', True, 100000, 50000, 1, 0, 24000000, 0),
         ('disable-inactive', 'apply', False, 100000, 50000, 1, 0, 24000000, 0)]
+
+
+def channel_five(model):
+    scenarios = channel_five_scenarios()
     results = []
     model.phase = 'channel'
     for name, operation, active, period, duty, polarity, pair, rate, expected in scenarios:

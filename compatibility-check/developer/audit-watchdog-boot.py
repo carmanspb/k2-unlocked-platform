@@ -27,20 +27,8 @@ def module(name, filename):
     return result
 
 
-def audit(args):
-    if args.output.exists():
-        raise ValueError('Use a fresh audit output')
-    for name, expected in SOURCES.items():
-        if hashlib.sha256((args.source / name).read_bytes()).hexdigest() != expected:
-            raise ValueError('Unreviewed watchdog source: ' + name)
-    prepare = module('boot_prepare', 'compatibility-check/support/prepare-diagnostic.py')
-    config = prepare.embedded_config(args.vmlinux.read_bytes()).splitlines()
-    if b'CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y' not in config or b'CONFIG_WATCHDOG_OPEN_TIMEOUT=0' not in config:
-        raise ValueError('Boot watchdog worker must remain enabled without a userspace-open deadline')
-    expected_priority = 255 if b'CONFIG_K2_WATCHDOG_FIRST=y' in config else 128
-    base = module('boot_model', 'compatibility-check/developer/audit-pwm-controller.py')
-
-    class Model(base.KernelModel):
+def model_type(base):
+    class Model(base):
         drivers = {'sunxi_wdt_probe', 'sunxi_wdt_start', 'sunxi_wdt_set_timeout',
                    'sunxi_wdt_ping', 'watchdog_set_restart_priority', '_set_bit'}
 
@@ -75,7 +63,10 @@ def audit(args):
                 raise ValueError('Unexpected takeover service: ' + ','.join(sorted(names)))
             u.reg_write(UC_ARM_REG_R0, value)
             u.reg_write(UC_ARM_REG_PC, u.reg_read(UC_ARM_REG_LR))
+    return Model
 
+
+def check_takeover_cases(Model, args, base, expected_priority):
     m = Model(args.vmlinux)
     m.u.mem_map(WDT & ~4095, 4096)
     results = []
@@ -103,6 +94,25 @@ def audit(args):
                 raise ValueError('Watchdog takeover state/register trace differs from reviewed policy')
             results.append({'running': bool(enabled), 'interval_encoding': interval,
                             'timeout_seconds': timeout, 'writes': m.trace})
+    return results
+
+
+def audit(args):
+    if args.output.exists():
+        raise ValueError('Use a fresh audit output')
+    for name, expected in SOURCES.items():
+        if hashlib.sha256((args.source / name).read_bytes()).hexdigest() != expected:
+            raise ValueError('Unreviewed watchdog source: ' + name)
+    prepare = module('boot_prepare', 'compatibility-check/support/prepare-diagnostic.py')
+    config = prepare.embedded_config(args.vmlinux.read_bytes()).splitlines()
+    if b'CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y' not in config or b'CONFIG_WATCHDOG_OPEN_TIMEOUT=0' not in config:
+        raise ValueError('Boot watchdog worker must remain enabled without a userspace-open deadline')
+    expected_priority = 255 if b'CONFIG_K2_WATCHDOG_FIRST=y' in config else 128
+    base = module('boot_model', 'compatibility-check/developer/audit-pwm-controller.py')
+
+    Model = model_type(base.KernelModel)
+
+    results = check_takeover_cases(Model, args, base, expected_priority)
     result = {'schema': 1, 'cases_passed': len(results), 'cases': results,
               'source_pins': SOURCES, 'vmlinux_sha256': hashlib.sha256(args.vmlinux.read_bytes()).hexdigest(),
               'boot_worker_enabled': True, 'userspace_open_timeout_seconds': 0,
