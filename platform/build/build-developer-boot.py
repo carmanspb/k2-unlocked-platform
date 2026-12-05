@@ -134,14 +134,7 @@ def build_trial_archive(directory, output, rootfs, modules, services_package, st
     tar = work / 'rootfs.tar'
     build_rootfs(rootfs, modules, tar, services_package, startup_report)
     image = staged / 'rootfs.ext4'
-    layout = {}
-    if overlay_compiler:
-        layout = build_slot_rootfs(tar, image, overlay_compiler)
-    else:
-        with image.open('xb') as stream:
-            stream.truncate(300 * 1024 * 1024)
-        subprocess.run(['mke2fs', '-q', '-F', '-t', 'ext4', '-m', '0', '-d', str(tar), str(image)], check=True)
-        subprocess.run(['e2fsck', '-fn', str(image)], check=True, capture_output=True)
+    layout = build_slot_rootfs(tar, image, overlay_compiler)
     (staged / 'boot.img').write_bytes(boot)
     manifest = dict(schema=1, profile='minimal-linux', models=['k2-plus'], platform_version=version, kernel_release=release, **layout,
                     platform_services_sha256=services_sha256,
@@ -164,10 +157,10 @@ def build_trial_archive(directory, output, rootfs, modules, services_package, st
     return manifest_sha256
 
 
-def build(kernel, services_package, artifacts_root=None, overlay_compiler=None, startup_report=False):
+def build(kernel, services_package, overlay_compiler, artifacts_root=None, startup_report=False):
     version = release_version()
     artifacts = artifact_root(artifacts_root)
-    variant = '-squashfs' if overlay_compiler else ''
+    variant = '-squashfs'
     if startup_report:
         variant += '-startup-report'
     output = artifacts / 'developer-boot' / f'k2-linux-base-trial{variant}-{version}.zip'
@@ -187,7 +180,7 @@ def build(kernel, services_package, artifacts_root=None, overlay_compiler=None, 
             'CONFIG_CMDLINE_FORCE=y' in config.read_text().splitlines() or
             kernel_manifest.get('initramfs_sha256') is not None):
         raise ValueError('Developer image needs matching modules and a shared kernel that uses bootloader root arguments')
-    if overlay_compiler and not {'CONFIG_BLK_DEV_LOOP=y', 'CONFIG_SQUASHFS_ZSTD=y',
+    if not {'CONFIG_BLK_DEV_LOOP=y', 'CONFIG_SQUASHFS_ZSTD=y',
                                  'CONFIG_OVERLAY_FS=y', 'CONFIG_DEVTMPFS_MOUNT=y'} <= set(config.read_text().splitlines()):
         raise ValueError('Use a current shared kernel with built-in loop, Zstd SquashFS, OverlayFS, and devtmpfs support')
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -205,18 +198,12 @@ def main():
     parser.add_argument('--services-package', type=Path, required=True,
                         help='Pinned Platform Services Linux ARMv7 package')
     parser.add_argument('--kernel', type=Path, required=True, help='Shared kernel artifacts')
-    parser.add_argument('--squashfs', action='store_true',
-                        help='Use a compressed base and a dynamically sized slot-local writable layer')
-    parser.add_argument('--cc', type=Path, help='ARM musl compiler required by --squashfs')
+    parser.add_argument('--cc', type=Path, required=True, help='ARM musl compiler for the SquashFS slot init')
     parser.add_argument('--startup-report', action='store_true',
                         help='Record bounded startup diagnostics on verified UDISK')
     args = parser.parse_args()
-    if args.squashfs and args.cc is None:
-        parser.error('--squashfs requires --cc')
-    if args.cc is not None and not args.squashfs:
-        parser.error('--cc requires --squashfs')
     try:
-        build(args.kernel, args.services_package, args.artifacts_root, args.cc, args.startup_report)
+        build(args.kernel, args.services_package, args.cc, args.artifacts_root, args.startup_report)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
         parser.exit(1, f'Developer Boot build failed: {error}\n')
 

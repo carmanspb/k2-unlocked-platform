@@ -26,12 +26,12 @@ and modules, application files, and printer configuration defaults.
 | Alpine | Locked Alpine APKs and ARM wheelhouse | `alpine/` with runtime packages and Python environments |
 | Linux base | Alpine archive | `linux-base/` with OpenRC boot, basic networking, and Dropbear |
 | Platform | Linux base archive and pinned ARMv7 services package | `platform/` with the K2 splash and boot/update integration |
-| Developer Boot | Platform archive, the same ARMv7 services package, and matching kernel | `developer-boot/` with standalone A/B-installer ZIPs (ext4 and SquashFS variants) |
+| Developer Boot | Platform archive, the same ARMv7 services package, and matching kernel | `developer-boot/` with a standalone A/B-installer ZIP using the SquashFS slot format |
 
 The first three layers write a `rootfs.tar` and `manifest.json`. These are
 build inputs, not firmware-installation packages. Developer Boot and assembled
 firmware share the [firmware ZIP contract and installer](../architecture/firmware-assembly.md#installer-handoff);
-only the root filesystem profile and contents differ. Firmware assembly
+both use the same SquashFS/overlay slot format; the root filesystem profile and contents differ. Firmware assembly
 uses the archive from `platform/`. Developer Boot inherits the splash and
 adds the services selected for its profile. Its network service prepares
 credentials before OpenRC starts Dropbear. See the

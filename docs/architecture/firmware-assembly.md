@@ -78,15 +78,15 @@ writable layer through the one-time boot path.
 
 ## Installer handoff
 
-Developer Boot and assembled firmware use one package format and the same
-standalone Platform installer. Their root filesystems differ: Developer Boot
+Developer Boot and assembled firmware use the same SquashFS slot format,
+package structure, and standalone Platform installer. Their root filesystems differ: Developer Boot
 contains the development services without the full printer applications;
 assembled firmware contains the selected application runtimes and defaults.
 
 | Package entry | Purpose |
 | --- | --- |
 | `boot.img` | Shared kernel and bootloader-compatible image. |
-| `rootfs.ext4` | Slot-sized operating-system payload; the assembled firmware uses the SquashFS/overlay container. |
+| `rootfs.ext4` | Slot-sized operating-system payload; both Developer Boot and assembled firmware use the SquashFS/overlay container. |
 | `manifest.json` | Firmware identity, supported model, and payload checksums. |
 | `k2-install.py` | Standalone A/B installer; no external support directory. |
 | `README.md` | Installer help pointer until the user guide is prepared. |
