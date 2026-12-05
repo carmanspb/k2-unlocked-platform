@@ -9,7 +9,7 @@ Unlocked repository assembles and releases the installable firmware.
 | Shared boot image and matching module archive | Platform kernel build | Supplies the kernel, embedded board device trees, and loadable drivers installed under `/lib/modules/KERNEL_RELEASE/`. |
 | Platform rootfs archive and manifest from `platform/artifacts/<platform-version>/platform/` | Platform build | Supplies ARMv7 musl userland, locked dependencies, prebuilt Python environments, accounts, and base services. |
 | Applications and model defaults | Component and configuration repositories | Supplies application binaries and assets, printer presets, and application configuration. |
-| Installable package and signed metadata | K2 Unlocked firmware assembly | Selects application services and configuration, combines the inputs, and records the boot and root filesystem payload identities. |
+| Firmware ZIP and release metadata | K2 Unlocked firmware assembly | Selects application services and configuration, combines the inputs, and records the boot and root filesystem payload identities. |
 
 ## Reuse and verification
 
@@ -41,8 +41,10 @@ package. See the [build command and prerequisites](../development/alpine-base.md
 
 The payload is a 300 MiB ext4 slot image. It contains a read-only,
 Zstd-compressed SquashFS base and a dynamically sized ext4 writable image.
-The packer measures the outer ext4 free space and reserves room for metadata
-and full allocation of the writable image.
+The packer measures the outer ext4 free space, reserves room for metadata
+and full allocation of the writable image, and rejects an image that cannot
+fit safely when the writable layer fills. The logical writable size is not
+additional physical space.
 At boot, the slot's `/sbin/init` mounts both images, starts Alpine from
 their merged OverlayFS root, and leaves the ext4 container mounted at
 `/.k2-slot`. The shared kernel must provide built-in loop, Zstd SquashFS,
@@ -62,40 +64,60 @@ findmnt -n -o FSTYPE /
 df -k /
 ```
 
-The writable image size is the ext4 container's logical size. Use the available space
+The writable image size is a logical size within the outer ext4 container. Use the available space
 reported for the merged root to assess how much room APK installs have.
+Future K2 component APKs can be preinstalled into the compressed base so
+APK records their ownership and versions. Updates will replace files through
+the writable overlay. An independently signed K2 APK repository and its
+public signing key are future distribution work, not prerequisites for the
+current installer.
+
 Verify the exact assembled payload through the firmware install and reboot
 flow before release. A Developer Boot run exercises the slot layout and
 writable layer through the one-time boot path.
 
 ## Installer handoff
 
-For signed firmware, prepare a candidate root filesystem in the
-distribution. The Platform
+Developer Boot and assembled firmware use one package format and the same
+standalone Platform installer. Their root filesystems differ: Developer Boot
+contains the development services without the full printer applications;
+assembled firmware contains the selected application runtimes and defaults.
+
+| Package entry | Purpose |
+| --- | --- |
+| `boot.img` | Shared kernel and bootloader-compatible image. |
+| `rootfs.ext4` | Slot-sized operating-system payload; the assembled firmware uses the SquashFS/overlay container. |
+| `manifest.json` | Firmware identity, supported model, and payload checksums. |
+| `k2-install.py` | Standalone A/B installer; no external support directory. |
+| `README.md` | Installer help pointer until the user guide is prepared. |
+| `licenses/` | Files exported from the assembled root filesystem's license collection. |
+
+The Platform archive (`rootfs.tar`) is an assembly input, not this installable
+ZIP. The distribution owns component selection and package publication; Platform
+owns the [shared installer](../../platform/slot-trial/k2-install.py) and slot
+packer. See the [boot lifecycle](boot-lifecycle.md) and
+[distribution assembly procedure](https://github.com/carmanspb/k2-unlocked/blob/develop/packaging/README.md).
+
+## Separate signed maintenance updates
+
+For a signed maintenance update, the
 [maintenance runtime preparer](../../platform/update/prepare-maintenance-runtime.py)
-takes that filesystem as input. The
-[initramfs packer](../../platform/update/pack-maintenance-initramfs.py)
-combines the runtime with the distribution's verifier, trusted public
-key, and reviewed boot argument template. Build the final shared kernel
-with that archive passed to `--maintenance-initramfs` before packaging the
-[K2 kernel compatibility bundle](../development/compatibility-build.md).
-Check the shared kernel manifest's `boot_config` for the resolved
-compression and initramfs source. Use the same final boot image SHA-256
-in the compatibility bundle and the distribution manifest. Stage the
-final assembly with that manifest.
+and [initramfs packer](../../platform/update/pack-maintenance-initramfs.py)
+prepare the runtime and trusted verification inputs. The signed update
+workflow has its own handoff and confirmation requirements; it does not
+replace the manual A/B installer or the Compatibility Check.
 
-Before finalizing, verify the SHA-256 of `modules.tar` against the kernel
-manifest and confirm its module release matches the boot image's kernel
-release. The finalizer checks that the boot bytes match the pinned input.
+For that workflow, build the final shared kernel with the prepared archive
+passed to `--maintenance-initramfs`. Inspect the kernel manifest's
+`boot_config` and verify the resolved compression and initramfs source.
+Use the same final boot image SHA-256 in the compatibility bundle and
+distribution manifest. Before finalizing, verify the `modules.tar`
+checksum and matching kernel release.
 
-The distribution's `packaging/prepare_ota.py` validates inputs and can
-stage the filesystem with `--assemble`. Signed payload finalization is
-a separate step in `packaging/finalize_update.py` in checkouts that
-contain the finalizer. For a shared kernel, use an assembly revision whose
-finalizer accepts a shared-kernel manifest. The older K2 Plus-only finalizer
-expects a model-specific manifest. Finalization consumes the staged workspace, final boot
-image, matching modules and maintenance artifacts. The finalizer
-checks the kernel build manifest against the embedded maintenance inputs.
+The distribution's `packaging/prepare_ota.py` validates pinned inputs;
+signed payload finalization is a separate step. A checkout containing a
+signed finalizer must support the selected shared-kernel manifest and
+verify embedded maintenance inputs, boot bytes, and matching modules.
 Keep signing keys with the distribution release process.
 
 See the [developer quickstart](../development/getting-started.md) for the

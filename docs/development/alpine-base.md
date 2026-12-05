@@ -146,7 +146,8 @@ python3 platform/build/build-developer-boot.py --kernel "$KERNEL_ARTIFACT_DIR" \
   --services-package "$SERVICES_PACKAGE"
 ```
 
-For the SquashFS variant, also install `sqfstar` and set `ARM_MUSL_CC` to
+For the SquashFS variant, also install `sqfstar` and `debugfs`, and set
+`ARM_MUSL_CC` to
 the ARM musl compiler. Use a shared kernel with built-in loop, Zstd SquashFS,
 OverlayFS, and devtmpfs support.
 
@@ -174,14 +175,16 @@ directory. From that directory, as root, run:
 
 ```sh
 python3 k2-install.py --help
+chmod 600 boot.img rootfs.ext4
 python3 k2-install.py --boot-once
 ```
 
-The installer verifies the package, replaces only the inactive slot, and
-requests one boot into that slot without changing the configured default.
+The installer requires the payload files to be owned by the invoking root user
+and have mode `0600`. It verifies their manifest hashes, replaces only the
+inactive slot, and requests one boot into that slot without changing the configured default.
 After reviewing the trial, run `python3 k2-install.py --switch` to change
 the default slot. The switch doesn't rewrite either slot or reboot.
-The installer automatically clears a recognized consumed one-time handler.
+The next installer operation automatically clears a recognized consumed one-time handler.
 Use `--install` to write the inactive slot, make it the default, and reboot
 without a trial. If the running slot differs from the default, switch to it
 or return to the default before installing another image.
@@ -249,7 +252,7 @@ The packer writes the slot image and prints its layout and image sizes as
 JSON. The Platform archive remains the input to firmware assembly. See the
 [firmware assembly contract](../architecture/firmware-assembly.md#squashfs-root-slot)
 for how assembly uses the slot image. Release CI
-uses the default ext4 Developer Boot format. For a printer trial, follow
+builds both the ext4 and SquashFS Developer Boot formats. For a printer trial, follow
 [hardware validation](kernel-validation.md#developer-base-image-boot).
 
 ### UDISK mount

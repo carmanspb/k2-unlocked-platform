@@ -7,13 +7,13 @@ prepares `/run/k2-unlocked/interfaces` for Alpine networking. A staged Wi-Fi
 profile can supply wireless settings through
 [`k2-dev-wifi`](https://github.com/carmanspb/k2-unlocked-platform-services/blob/main/docs/k2-dev-wifi.md).
 
-When the stock printer is connected over Wi-Fi, the Developer Boot stager
+When the stock printer is connected over Wi-Fi, the A/B installer
 reads the active profile and the radio country mapping. On Alpine, it can query
 the running Broadcom driver with `iw` when `wl` is unavailable. It writes a private
 profile for `k2-dev-wifi` under
-`/mnt/UDISK/.k2-unlocked/system/platform/wifi/staged`. After you return to
-stock, the stager's cleanup removes the profile it created if its files
-still match the recorded checksums.
+`/mnt/UDISK/.k2-unlocked/system/platform/wifi/staged`. On the next installer
+operation, the installer removes that staging profile if it remains present
+and its files still match the recorded checksums.
 
 Keep printer-specific network settings out of generic artifacts and omit
 credentials and full printer identities from shared logs. For images built

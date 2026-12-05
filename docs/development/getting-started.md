@@ -34,11 +34,12 @@ allows loopback TCP sockets and reads from `/proc/cmdline`.
 | 2 | [Build and audit the shared kernel](kernel-build.md). | `kernel/artifacts/<kernel-release>/` contains one versioned boot image, `modules.tar`, `kernel.config`, and `manifest.json`. |
 | 3 | [Build the Platform archive](alpine-base.md) from locked APK and Python inputs. | `platform/artifacts/<platform-version>/platform/` contains `rootfs.tar` and `manifest.json`. |
 | 4 | [Package the K2 kernel compatibility check](compatibility-build.md) when changing the check or preparing its release. | An installer, a ZIP bundle and a checksum. |
-| 5 | Follow the [firmware assembly contract](../architecture/firmware-assembly.md) when handing artifacts to the distribution. | Verified inputs for filesystem staging and installer finalization. |
+| 5 | Follow the [firmware assembly contract](../architecture/firmware-assembly.md) when handing artifacts to the distribution. | Verified inputs for filesystem staging, slot packing, and the shared installer ZIP. |
 
 The shared kernel build is enough to inspect the compiled board selector.
-For an installable firmware candidate, coordinate the maintenance inputs
-with the assembler before the final kernel build. Use that final kernel's
+For an installable firmware candidate, coordinate the selected kernel and
+root filesystem with the assembler. Signed maintenance updates have
+additional initramfs and verification inputs. Use that final kernel's
 recorded digest for both firmware assembly and compatibility packaging.
 
 ## Find the code you need to change
@@ -48,6 +49,7 @@ recorded digest for both firmware assembly and compatibility packaging.
 | Board selection or kernel support | [Kernel source map](kernel-build.md#kernel-source-map) | Rebuild and run the [compiled selector audit](kernel-build.md#verify-the-build). |
 | Base packages or Python dependencies | [System profile](../../platform/rootfs/profiles/system/), [Alpine builder](../../platform/build/build-alpine.py) | Rebuild the archive and check its package inventory, native loading, and Python imports. |
 | Settings, ownership, or boot order | [Platform services](platform-services.md), [application service integration](application-service-integration.md), [application OpenRC definitions](https://github.com/carmanspb/k2-unlocked-config/tree/main/services/init.d) | Run the [host tests](../../tests/README.md) and inspect the assembled image’s OpenRC dependencies. |
+| Manual firmware installation | [A/B installer](../../platform/slot-trial/k2-install.py), [slot packer](../../platform/build/build-slot-rootfs.py) | Exercise both slot directions, write ordering, and the standalone installer help. |
 | Boot selection or update behavior | [Boot selection helper](../../platform/update/boot-selection), [update code](../../platform/update/) | Run the host tests and trace the [boot lifecycle](../architecture/boot-lifecycle.md). |
 | Compatibility installer, checks, or reporting | [Installer](../../compatibility-check/installer/install.py), [runtime](../../compatibility-check/runtime/) | Run the compatibility tests and verify a locally built bundle. |
 
