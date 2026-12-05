@@ -96,6 +96,22 @@ class StageFingerprints(unittest.TestCase):
         self.assertEqual(ci.PARENTS['developer-boot'], ('platform', 'kernel'))
         self.assertEqual(ci.PARENTS['compatibility-rootfs'], ('kernel', 'diagnostic-userspace'))
 
+    def test_embedded_boot_selection_invalidates_bundle_not_kernel(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            helper = root / 'platform/update/boot-selection'
+            helper.parent.mkdir(parents=True)
+            helper.write_text('# first helper\n')
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
+            subprocess.run(['git', 'add', 'platform/update/boot-selection'], cwd=root, check=True)
+            with patch.multiple(ci, ROOT=root, release_version=lambda: '1.0.0',
+                                read_json=lambda _: {'files': {}}):
+                original = ci.fingerprint('compatibility-bundle')
+                kernel = ci.fingerprint('kernel')
+                helper.write_text('# second helper\n')
+                self.assertNotEqual(original, ci.fingerprint('compatibility-bundle'))
+                self.assertEqual(kernel, ci.fingerprint('kernel'))
+
     def test_parent_output_change_invalidates_child(self):
         with patch.multiple(ci, git=lambda *_: '', release_version=lambda: '1.0.0',
                             host_identity=lambda: {'distribution': 'test'}):
