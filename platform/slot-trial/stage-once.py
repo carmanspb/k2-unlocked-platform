@@ -29,6 +29,7 @@ import pair_storage as storage
 import pair_transaction as transaction
 from stock_helpers import idle
 import stock_wifi
+import slot_integrity
 from stock_wifi import network_config, STOCK_CONFIG
 
 UDISK = Path('/mnt/UDISK')
@@ -188,18 +189,37 @@ def payloads(directory, digest, normal):
                 require(superblock[56:58] == b'\x53\xef' and shift <= 2 and blocks << (10 + shift) == size,
                         'Ext4 image geometry differs from the inactive root filesystem')
         candidates.append((slot_file, source, size, expected))
-    return candidates
+    if manifest.get('layout') == 'squashfs-overlay':
+        slot_integrity.verify_manifest(manifest)
+    return candidates, manifest
 
 
-def verify_staged_payloads(stock, boot, config, values, layout, candidates, target):
+def verify_overlay(payload, source, size, expected, manifest):
+    if not slot_integrity.tools_available():
+        require(storage.stream_digest(payload, size) == expected,
+                'Changed SquashFS slot requires debugfs and e2fsck for read-only verification')
+        return
+    if manifest.get('immutable_sha256') is not None:
+        slot_integrity.verify(payload.fileno(), None, size, manifest, UDISK)
+        return
+    # Bind the legacy comparison to the reviewed original bytes, not a
+    # reopened path whose contents could have changed after preflight.
+    with os.fdopen(transaction.source_open(source, size, expected), 'rb') as original:
+        slot_integrity.verify(payload.fileno(), original.fileno(), size, manifest, UDISK)
+
+
+def verify_staged_payloads(stock, boot, config, values, layout, candidates, target, manifest):
     print(f'Verifying the existing inactive slot {target} payloads without rewriting them.', flush=True)
-    for name, _source, size, expected in candidates:
+    for name, source, size, expected in candidates:
         require(inventory(stock, boot, config) == (values, layout),
                 'Default slot or storage changed while verifying')
         with os.fdopen(storage.block_open(name), 'rb') as payload:
-            require(storage.stream_digest(payload, size) == expected,
-                    f'Existing inactive payload differs: {name}. For a previously booted '
-                    'writable root, use a reviewed snapshot and its manifest.')
+            if name.startswith('rootfs') and manifest.get('layout') == 'squashfs-overlay':
+                verify_overlay(payload, source, size, expected, manifest)
+            else:
+                require(storage.stream_digest(payload, size) == expected,
+                        f'Existing inactive payload differs: {name}. For a previously booted '
+                        'writable root, use a reviewed snapshot and its manifest.')
     require(inventory(stock, boot, config) == (values, layout),
             'Default slot or storage changed before publishing trial state')
 
@@ -211,7 +231,7 @@ def stage(directory, digest, boot, config, template, *, check, boot_staged=False
     target = storage.pair(normal)[0][-1]
     boot['one_shot_route'](values, target, 'developer', template, stock_run=True)
     require(not os.path.lexists(STATE), 'A developer trial is pending. Return to the default slot and run --cleanup')
-    candidates = payloads(directory, digest, normal)
+    candidates, manifest = payloads(directory, digest, normal)
     # A standard Creality or K2 Unlocked session must confirm idle and zero
     # heater targets. The minimal image has no printer-control applications.
     if not Path('/etc/k2-unlocked/minimal-linux').is_file():
@@ -225,7 +245,7 @@ def stage(directory, digest, boot, config, template, *, check, boot_staged=False
     if check:
         return
     if boot_staged:
-        verify_staged_payloads(stock, boot, config, values, layout, candidates, target)
+        verify_staged_payloads(stock, boot, config, values, layout, candidates, target, manifest)
     STATE.mkdir(mode=0o700)
     if seeds:
         # Record ownership before publishing the profile consumed by k2-dev-wifi.
@@ -280,8 +300,8 @@ def main():
     action.add_argument('--check', action='store_true', help='Read-only preflight')
     action.add_argument('--overwrite-inactive', action='store_true', help='Replace the inactive slot and reboot once')
     action.add_argument('--boot-staged', action='store_true',
-                        help='Boot byte-matching inactive payloads once without writing them. '
-                             'Use a reviewed snapshot for a previously booted writable root.')
+                        help='Boot verified inactive payloads once without writing them. '
+                             'Allow valid SquashFS writable overlay changes.')
     action.add_argument('--cleanup', action='store_true', help='Clear the finished trial after returning to the default')
     parser.add_argument('image', type=Path, nargs='?')
     parser.add_argument('--sha256', help='Reviewed SHA-256 of minimal-image.json')
