@@ -24,6 +24,15 @@ RUNTIME = Path("/tmp/k2-first-install")
 UDISK = Path("/mnt/UDISK")
 
 
+def approved_package(state):
+    approval = pair_transaction.load(state, APPROVAL)
+    staging = Path(approval["staging"])
+    pair_transaction.require(staging.parent == UDISK and staging.name.startswith(".k2-first-install-"),
+                             "Invalid stock installer staging directory")
+    package = pair_transaction.state_directory(staging / "payloads")
+    return package
+
+
 def main(args):
     pair_transaction.require(os.geteuid() == 0 and len(args) == 2, "Invalid stock installer callback")
     state = pair_transaction.state_directory(RUNTIME)
@@ -34,11 +43,7 @@ def main(args):
     base = UDISK / ".k2-unlocked"
     update = pair_transaction.state_directory(base / "update")
     platform = pair_transaction.state_directory(base / "system/platform")
-    approval = pair_transaction.load(state, APPROVAL)
-    staging = Path(approval["staging"])
-    pair_transaction.require(staging.parent == UDISK and staging.name.startswith(".k2-first-install-"),
-                             "Invalid stock installer staging directory")
-    package = pair_transaction.state_directory(staging / "payloads")
+    package = approved_package(state)
     stock = Stock()
     config = state / "fw_env.config"
     boot = runpy.run_path(str(state / "boot-selection"))

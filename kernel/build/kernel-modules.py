@@ -13,10 +13,7 @@ WIRELESS_MODULES = {'cfg80211.ko', 'brcmutil.ko', 'brcmfmac.ko',
                     'brcmfmac-wcc.ko', 'brcmfmac-cyw.ko', 'brcmfmac-bca.ko'}
 
 
-def package_modules(obj, artifacts, expected_names=None):
-    paths = sorted(obj.rglob('*.ko'))
-    if expected_names is not None and ({p.name for p in paths} != expected_names or len(paths) != len(expected_names)):
-        raise ValueError('Unexpected module inventory')
+def select_modules(obj, expected_names):
     order = (obj / 'modules.order').read_text().splitlines()
     if len(order) != len(set(order)):
         raise ValueError('Duplicate module order entry')
@@ -38,6 +35,14 @@ def package_modules(obj, artifacts, expected_names=None):
         selected.append(path)
     if expected_names is not None and {p.name for p in selected} != expected_names:
         raise ValueError('Module order differs from required inventory')
+    return selected, installed_order
+
+
+def package_modules(obj, artifacts, expected_names=None):
+    paths = sorted(obj.rglob('*.ko'))
+    if expected_names is not None and ({p.name for p in paths} != expected_names or len(paths) != len(expected_names)):
+        raise ValueError('Unexpected module inventory')
+    selected, installed_order = select_modules(obj, expected_names)
     release = (obj / 'include/config/kernel.release').read_text().strip()
     if not re.fullmatch(r'6\.18\.66(?:[-+][A-Za-z0-9._+-]+)?', release):
         raise ValueError('Invalid module release directory')

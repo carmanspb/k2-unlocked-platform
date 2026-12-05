@@ -50,6 +50,40 @@ def choose_wheel(item, wheelhouse, digest):
     return options[0]
 
 
+def install_environment(name, modules, lock, staging, verified_wheel, run, pip_bootstrap):
+    location = PREFIX + '/' + name
+    py = location + '/bin/python'
+    entries = lock['environments'][name]['inputs']
+    wheel_folder = staging / name
+    wheel_folder.mkdir()
+    hashes = {}
+    requirements = []
+    for item in entries:
+        wheel, source_hash = verified_wheel(item)
+        shutil.copyfile(wheel, wheel_folder / wheel.name)
+        hashes[wheel.name] = source_hash
+        requirements.append('/python-install/' + name + '/' + wheel.name + ' --hash=sha256:' + source_hash)
+    requirements_file = name + '.requirements'
+    (staging / requirements_file).write_text('\n'.join(requirements) + '\n')
+    run(['/usr/bin/python3', '-I', '-B', '-m', 'venv', '--without-pip',
+         '--system-site-packages', location])
+    pip_command = [py, '-I', '-B', '-u', '-c', PIP_RUNNER, pip_bootstrap, '--isolated',
+                   '--disable-pip-version-check', '--no-cache-dir']
+    run([*pip_command, 'install', '--no-index', '--no-deps', '--no-compile', '--ignore-installed',
+         '--require-hashes', '-r', '/python-install/' + requirements_file])
+    run([*pip_command, 'check'])
+    versions = dict(lock['environments'][name].get('apk_dependencies', {}),
+                    **{item['name']: item['version'] for item in entries})
+    probe = (
+        'import importlib,importlib.util,importlib.metadata as m; '
+        f'assert all(m.version(k) == v for k,v in {versions!r}.items()); '
+        f'assert all(importlib.import_module(k) for k in {modules!r}); '
+        'assert all(importlib.util.find_spec(k) is None for k in ("pip","klippy","moonraker","cartographer"))'
+    )
+    run([py, '-I', '-B', '-c', probe])
+    return {'path': location, 'wheels': hashes}
+
+
 def install(lock_path, wheelhouse, staging, command, env, digest):
     lock = json.loads(lock_path.read_text())
     if (lock.get('schema') != 1 or lock.get('arch') != 'armv7' or lock.get('python') != '3.14' or
@@ -83,36 +117,6 @@ def install(lock_path, wheelhouse, staging, command, env, digest):
         subprocess.run(command(staging, argv), env=env, check=True, timeout=300)
 
     for name, modules in ENVIRONMENTS.items():
-        location = PREFIX + '/' + name
-        py = location + '/bin/python'
-        entries = lock['environments'][name]['inputs']
-        wheel_folder = staging / name
-        wheel_folder.mkdir()
-        hashes = {}
-        requirements = []
-        for item in entries:
-            wheel, source_hash = verified_wheel(item)
-            shutil.copyfile(wheel, wheel_folder / wheel.name)
-            hashes[wheel.name] = source_hash
-            requirements.append('/python-install/' + name + '/' + wheel.name + ' --hash=sha256:' + source_hash)
-        requirements_file = name + '.requirements'
-        (staging / requirements_file).write_text('\n'.join(requirements) + '\n')
-        run(['/usr/bin/python3', '-I', '-B', '-m', 'venv', '--without-pip',
-             '--system-site-packages', location])
-        pip_command = [py, '-I', '-B', '-u', '-c', PIP_RUNNER, pip_bootstrap, '--isolated',
-                       '--disable-pip-version-check', '--no-cache-dir']
-        run([*pip_command, 'install', '--no-index', '--no-deps', '--no-compile', '--ignore-installed',
-             '--require-hashes', '-r', '/python-install/' + requirements_file])
-        run([*pip_command, 'check'])
-        versions = dict(lock['environments'][name].get('apk_dependencies', {}),
-                        **{item['name']: item['version'] for item in entries})
-        probe = (
-            'import importlib,importlib.util,importlib.metadata as m; '
-            f'assert all(m.version(k) == v for k,v in {versions!r}.items()); '
-            f'assert all(importlib.import_module(k) for k in {modules!r}); '
-            'assert all(importlib.util.find_spec(k) is None for k in ("pip","klippy","moonraker","cartographer"))'
-        )
-        run([py, '-I', '-B', '-c', probe])
-        inventory[name] = {'path': location, 'wheels': hashes}
+        inventory[name] = install_environment(name, modules, lock, staging, verified_wheel, run, pip_bootstrap)
     return {'input_lock_sha256': digest(lock_path), 'build_apks_sha256': digest(toolchain),
             'wheelhouse_sha256': digest(manifest_path), 'environments': inventory}

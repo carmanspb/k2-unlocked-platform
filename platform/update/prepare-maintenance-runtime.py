@@ -24,9 +24,7 @@ NATIVE_EXTENSIONS = {
 }
 
 
-def prepare(rootfs, output):
-    rootfs = rootfs.resolve(strict=True)
-    output.mkdir(mode=0o755)
+def runtime_copier(rootfs, output):
     copied = set()
 
     def copy(name):
@@ -64,7 +62,13 @@ def prepare(rootfs, output):
                     break
             else:
                 raise ValueError(f"Missing dependency {library} for {name}")
+    return copy
 
+
+def prepare(rootfs, output):
+    rootfs = rootfs.resolve(strict=True)
+    output.mkdir(mode=0o755)
+    copy = runtime_copier(rootfs, output)
     for name in (*TOOLS, CONFIG):
         copy(name)
     versions = sorted((rootfs / "usr/lib").glob("python3.*"))

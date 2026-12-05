@@ -68,6 +68,22 @@ def developer_files(package, startup_report=False):
     return files, links
 
 
+def copy_base_archive(base, target, names, files, startup_report):
+    with tarfile.open(base) as archive:
+        excluded = firmware_only_paths() | {'etc/conf.d/k2-bootsplash', 'etc/init.d/dropbear'}
+        for item in archive:
+            if startup_report and item.name == 'etc/rc.conf':
+                config = archive.extractfile(item).read()
+                files[item.name] = (config + b'\nrc_logger="YES"\n', item.mode)
+                continue
+            if item.name == 'etc/k2-unlocked/default-root.sha512':
+                files['etc/k2-unlocked/root-password.sha512'] = (archive.extractfile(item).read(), 0o600)
+            if item.name in excluded:
+                continue
+            names.add(item.name)
+            target.addfile(item, archive.extractfile(item) if item.isfile() else None)
+
+
 def build_rootfs(base, modules, output, package, startup_report=False):
     files, links = developer_files(package, startup_report)
     names = set()
@@ -81,19 +97,7 @@ def build_rootfs(base, modules, output, package, startup_report=False):
                     target.addfile(directory)
                     names.add(str(parent))
 
-        with tarfile.open(base) as archive:
-            excluded = firmware_only_paths() | {'etc/conf.d/k2-bootsplash', 'etc/init.d/dropbear'}
-            for item in archive:
-                if startup_report and item.name == 'etc/rc.conf':
-                    config = archive.extractfile(item).read()
-                    files[item.name] = (config + b'\nrc_logger="YES"\n', item.mode)
-                    continue
-                if item.name == 'etc/k2-unlocked/default-root.sha512':
-                    files['etc/k2-unlocked/root-password.sha512'] = (archive.extractfile(item).read(), 0o600)
-                if item.name in excluded:
-                    continue
-                names.add(item.name)
-                target.addfile(item, archive.extractfile(item) if item.isfile() else None)
+        copy_base_archive(base, target, names, files, startup_report)
         if 'etc/k2-unlocked/root-password.sha512' not in files:
             raise ValueError('Platform archive is missing the initial Developer Boot SSH password hash')
         with tarfile.open(modules) as archive:
@@ -121,6 +125,50 @@ def build_rootfs(base, modules, output, package, startup_report=False):
                 info.size = len(contents)
                 target.addfile(info, io.BytesIO(contents))
             names.add(name)
+
+
+def build_trial_archive(directory, output, rootfs, modules, services_package, startup_report,
+                        overlay_compiler, boot, version, release, services_sha256, platform):
+    work = Path(directory)
+    staged = work / 'image'
+    staged.mkdir(mode=0o700)
+    tar = work / 'rootfs.tar'
+    build_rootfs(rootfs, modules, tar, services_package, startup_report)
+    image = staged / 'rootfs.ext4'
+    layout = {}
+    if overlay_compiler:
+        layout = build_slot_rootfs(tar, image, overlay_compiler)
+    else:
+        with image.open('xb') as stream:
+            stream.truncate(300 * 1024 * 1024)
+        subprocess.run(['mke2fs', '-q', '-F', '-t', 'ext4', '-m', '0', '-d', str(tar), str(image)], check=True)
+        subprocess.run(['e2fsck', '-fn', str(image)], check=True, capture_output=True)
+    (staged / 'boot.img').write_bytes(boot)
+    manifest = dict(schema=1, profile='minimal-linux', platform_version=version, kernel_release=release, **layout,
+                    platform_services_sha256=services_sha256,
+                    platform_rootfs_sha256=platform['artifacts']['rootfs.tar']['sha256'],
+                    files={name: digest(staged / name) for name in ('boot.img', 'rootfs.ext4')})
+    (staged / 'minimal-image.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
+    shutil.copyfile(DEVELOPER / 'stage-once.py', staged / 'stage-once.py')
+    support = staged / 'support'
+    support.mkdir(mode=0o700)
+    sources = [DEVELOPER / 'stock_wifi.py', BOOT_TOOL, TEMPLATE]
+    sources.extend(ROOT / 'shared' / name for name in
+                   ('baseline.py', 'pair_storage.py', 'pair_transaction.py', 'stock_helpers.py'))
+    for source in sources:
+        shutil.copyfile(source, support / source.name)
+        (support / source.name).chmod(0o600)
+    for path in staged.iterdir():
+        if path.is_file():
+            path.chmod(0o600)
+    manifest_sha256 = digest(staged / 'minimal-image.json')
+    package = work / output.name
+    with zipfile.ZipFile(package, 'x', compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(staged.rglob('*')):
+            archive.write(path, path.relative_to(staged))
+    package.chmod(0o600)
+    output.hardlink_to(package)
+    return manifest_sha256
 
 
 def build(kernel, services_package, artifacts_root=None, overlay_compiler=None, startup_report=False):
@@ -151,45 +199,9 @@ def build(kernel, services_package, artifacts_root=None, overlay_compiler=None, 
         raise ValueError('Use a current shared kernel with built-in loop, Zstd SquashFS, OverlayFS, and devtmpfs support')
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.trial-', dir=output.parent) as directory:
-        work = Path(directory)
-        staged = work / 'image'
-        staged.mkdir(mode=0o700)
-        tar = work / 'rootfs.tar'
-        build_rootfs(rootfs, modules, tar, services_package, startup_report)
-        image = staged / 'rootfs.ext4'
-        layout = {}
-        if overlay_compiler:
-            layout = build_slot_rootfs(tar, image, overlay_compiler)
-        else:
-            with image.open('xb') as stream:
-                stream.truncate(300 * 1024 * 1024)
-            subprocess.run(['mke2fs', '-q', '-F', '-t', 'ext4', '-m', '0', '-d', str(tar), str(image)], check=True)
-            subprocess.run(['e2fsck', '-fn', str(image)], check=True, capture_output=True)
-        (staged / 'boot.img').write_bytes(boot)
-        manifest = dict(schema=1, profile='minimal-linux', platform_version=version, kernel_release=release, **layout,
-                        platform_services_sha256=services_sha256,
-                        platform_rootfs_sha256=platform['artifacts']['rootfs.tar']['sha256'],
-                        files={name: digest(staged / name) for name in ('boot.img', 'rootfs.ext4')})
-        (staged / 'minimal-image.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
-        shutil.copyfile(DEVELOPER / 'stage-once.py', staged / 'stage-once.py')
-        support = staged / 'support'
-        support.mkdir(mode=0o700)
-        sources = [DEVELOPER / 'stock_wifi.py', BOOT_TOOL, TEMPLATE]
-        sources.extend(ROOT / 'shared' / name for name in
-                       ('baseline.py', 'pair_storage.py', 'pair_transaction.py', 'stock_helpers.py'))
-        for source in sources:
-            shutil.copyfile(source, support / source.name)
-            (support / source.name).chmod(0o600)
-        for path in staged.iterdir():
-            if path.is_file():
-                path.chmod(0o600)
-        manifest_sha256 = digest(staged / 'minimal-image.json')
-        package = work / output.name
-        with zipfile.ZipFile(package, 'x', compression=zipfile.ZIP_DEFLATED) as archive:
-            for path in sorted(staged.rglob('*')):
-                archive.write(path, path.relative_to(staged))
-        package.chmod(0o600)
-        output.hardlink_to(package)
+        manifest_sha256 = build_trial_archive(
+            directory, output, rootfs, modules, services_package, startup_report,
+            overlay_compiler, boot, version, release, services_sha256, platform)
     print(f'Developer boot ZIP: {output}')
     print(f'Manifest SHA-256: {manifest_sha256}')
 
