@@ -1,0 +1,37 @@
+{
+  "name": "Platform main promotion checks",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [],
+  "conditions": {
+    "ref_name": {
+      "exclude": [],
+      "include": [
+        "refs/heads/main"
+      ]
+    }
+  },
+  "rules": [
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": true,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          {
+            "context": "Verification",
+            "integration_id": 15368
+          },
+          {
+            "context": "platform/main-promotion-source",
+            "integration_id": 15368
+          },
+          {
+            "context": "platform/develop-build-verified",
+            "integration_id": 15368
+          }
+        ]
+      }
+    }
+  ]
+}
