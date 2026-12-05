@@ -116,8 +116,8 @@ Source exports use the version file and the label `exported`.
    verified run ID. Enter optional release highlights. The workflow selects
    the previous published tag on the main history; you can specify a
    different published ancestor tag for the notes.
-4. Review the draft's tag, kernel, modules, Platform archive, both Developer
-   Boot ZIPs, build index, and generated release notes. Follow the
+4. Review the draft's tag, kernel, modules, kernel manifest and configuration,
+   Platform archive and manifest, build index, and generated release notes. Follow the
    [shared release notes policy](https://github.com/carmanspb/k2-unlocked/blob/develop/docs/development/release-notes.md)
    to add highlights and required migration instructions, check the previous
    tag range, and remove irrelevant entries.
@@ -128,8 +128,9 @@ artifact checksums without rebuilding or resolving Platform Services again.
 A version with a prerelease suffix is marked as a prerelease. The
 [release categories](../../.github/release.yml),
 [template](../../.github/release-notes-template.md), and renderer match the
-Platform Services release format. The compatibility bundle remains subject
-to the [model-specific qualification procedure](compatibility-build.md)
+Platform Services release format. Developer Boot ZIPs stay in the develop and
+main Actions artifacts and are not included in the Platform release. The
+compatibility bundle remains subject to the [model-specific qualification procedure](compatibility-build.md)
 and separate publication requirements.
 
 ### Roll out the promotion check

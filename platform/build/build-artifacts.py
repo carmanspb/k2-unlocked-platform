@@ -301,9 +301,7 @@ def release_assets(source, destination):
                 raise ValueError(f'{stage} release artifact checksum differs')
     kernel = index['artifacts']['kernel']['files']
     names = (*kernel, f'platform/artifacts/{version}/platform/rootfs.tar',
-             f'platform/artifacts/{version}/platform/manifest.json',
-             f'platform/artifacts/{version}/developer-boot/k2-linux-base-trial-{version}.zip',
-             f'platform/artifacts/{version}/developer-boot/k2-linux-base-trial-squashfs-{version}.zip')
+             f'platform/artifacts/{version}/platform/manifest.json')
     for name in names:
         path = Path(name)
         prefix = 'kernel-' if path.name == 'manifest.json' and name in kernel else ''

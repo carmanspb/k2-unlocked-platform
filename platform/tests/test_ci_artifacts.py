@@ -175,3 +175,36 @@ class ReleaseDependency(unittest.TestCase):
         index['platform_services']['channel'] = 'development'
         with self.assertRaisesRegex(ValueError, 'published Platform Services'):
             ci.validate_release_dependency(index, '0.1.0-alpha.1')
+
+
+    def test_release_exports_only_kernel_platform_and_provenance(self):
+        version = '0.1.0-alpha.1'
+        checksum = 'a' * 64
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'source'
+            source.mkdir()
+            destination = Path(directory) / 'release'
+            index = {'schema': 2, 'source_revision': 'revision', 'platform_version': version,
+                     'platform_services': {'channel': 'release', 'published_at': '2026-01-01',
+                                           'prerelease': True, 'sha256': checksum,
+                                           'asset_digest': 'sha256:' + checksum}, 'artifacts': {}}
+            for stage in ci.STAGES:
+                base = f'platform/artifacts/{version}/{stage}'
+                names = ['rootfs.tar', 'manifest.json'] if stage == 'platform' else ['fixture']
+                if stage == 'kernel':
+                    base, names = 'kernel/artifacts/shared', ['shared.img', 'modules.tar', 'kernel.config', 'manifest.json']
+                elif stage == 'developer-boot':
+                    names = [f'k2-linux-base-trial-{version}.zip', f'k2-linux-base-trial-squashfs-{version}.zip']
+                files = {}
+                for name in names:
+                    path = source / base / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(json.dumps({'platform_services_sha256': checksum}))
+                    files[path.relative_to(source).as_posix()] = ci.digest(path)
+                index['artifacts'][stage] = {'files': files}
+            (source / 'build-index.json').write_text(json.dumps(index))
+            with patch.multiple(ci, release_version=lambda: version, git=lambda *_: 'revision'):
+                ci.release_assets(source, destination)
+            self.assertEqual({path.name for path in destination.iterdir()},
+                             {'shared.img', 'modules.tar', 'kernel.config', 'kernel-manifest.json',
+                              'rootfs.tar', 'manifest.json', 'build-index.json'})
