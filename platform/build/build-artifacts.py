@@ -175,7 +175,7 @@ def build(stage):
     elif stage == 'developer-boot':
         subprocess.run(['bash', '-c', 'source platform/build/host-tools.sh; ensure_packages e2fsprogs libarchive13t64'],
                        cwd=ROOT, check=True)
-        command = [sys.executable, 'platform/build/build-developer-boot.py', 'platform/build/build-platform.sh', '--kernel', kernel_directory(),
+        command = [sys.executable, 'platform/build/build-developer-boot.py', '--kernel', kernel_directory(),
                    '--services-package', SERVICES_PACKAGE]
     elif stage.startswith('compatibility-') or stage == 'diagnostic-userspace':
         build_compatibility(stage)
