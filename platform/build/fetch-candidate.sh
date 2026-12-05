@@ -10,7 +10,7 @@ if [[ -e work/ci/candidate-checked || -d work/ci/candidate ]]; then
 fi
 touch work/ci/candidate-checked
 workflows=(develop-build.yml)
-if [[ "${K2_CANDIDATE_CHANNEL:-development}" == stable ]]; then
+if [[ "${K2_CANDIDATE_CHANNEL:-development}" == release ]]; then
   workflows=(pre-promotion.yml develop-build.yml)
 fi
 for workflow in "${workflows[@]}"; do
