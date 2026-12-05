@@ -105,7 +105,7 @@ class KernelTestSetup(unittest.TestCase):
         self.assertEqual({path.name for path in owner.iterdir()}, {'kernel-test.py', 'bundle'})
         self.assertFalse(list(bundle.rglob('*.pyc')))
 
-    def test_kernel_bundle_preserves_the_versioned_boot_image(self):
+    def prepare_bundle_inputs(self):
         kernel = self.directory / 'kernel'
         kernel.mkdir()
         version = '6.18.66-k2unlocked-0.1.0'
@@ -134,6 +134,9 @@ class KernelTestSetup(unittest.TestCase):
                         'kernel_sha256': digest, 'files': {rootfs_name: hashlib.sha256(rootfs).hexdigest()}}
         trial_manifest = trial / 'manifest.json'
         trial_manifest.write_text(json.dumps(trial_record))
+        return kernel, trial, version, name, image, digest, rootfs_name, rootfs, manifest, path, trial_record, trial_manifest
+
+    def verify_unqualified_bundle(self, kernel, trial, name, image, digest, rootfs_name, rootfs, trial_record, trial_manifest):
         package = self.directory / 'shared'
         with self.assertRaisesRegex(ValueError, 'missing the compatibility splash'):
             self.builder.build('v-test', 'example/kernel-project', package, kernel=kernel, trial_rootfs=trial)
@@ -158,6 +161,21 @@ class KernelTestSetup(unittest.TestCase):
         (target / rootfs_name).write_bytes(rootfs + b'x')
         with self.assertRaisesRegex(ValueError, 'checksum differs'):
             self.runner.shared_payloads(target, bundled, 'A')
+
+    def assert_report_display(self, backend):
+        with mock.patch.object(backend.stock_workflow, 'trial_progress') as progress:
+            backend.show_report({'status': 'failed', 'reason': 'missing-trial-evidence',
+                                 'checks': {'staged': 'passed'}}, restored=True, color=True)
+        report = '\n'.join(message.args[0] for message in progress.call_args_list)
+        self.assertIn('\x1b[31mFAILED', report)
+        self.assertIn('Test environment startup could not be confirmed. No startup logs were recorded.', report)
+        self.assertIn('\x1b[32m✓ Test files staged and verified in the inactive slot (Passed)\x1b[0m', report)
+        self.assertIn('\x1b[31m– Test environment started with a RAM workspace (Could not confirm)\x1b[0m', report)
+        self.assertIn('\x1b[38;5;208m– K2 Unlocked kernel started (Unverified)\x1b[0m', report)
+        self.assertIn('Touchscreen input verified (Not run)', report)
+        self.assertIn('Inactive slot restored and verified.', report)
+
+    def verify_qualified_bundle(self, kernel, trial, version):
         with self.assertRaisesRegex(ValueError, 'No supported stock boot profile'):
             self.builder.build('v-test', 'example/kernel-project', self.directory / 'pro',
                                kernel=kernel, trial_rootfs=trial, trial_model='k2',
@@ -196,18 +214,10 @@ class KernelTestSetup(unittest.TestCase):
             backend = self.runner.workflow(shared_bundle)
         self.assertEqual(backend.PURPOSE, 'shared-kernel-compatibility-trial')
         self.assertTrue(callable(backend.report))
-        with mock.patch.object(backend.stock_workflow, 'trial_progress') as progress:
-            backend.show_report({'status': 'failed', 'reason': 'missing-trial-evidence',
-                                 'checks': {'staged': 'passed'}}, restored=True, color=True)
-        report = '\n'.join(message.args[0] for message in progress.call_args_list)
-        self.assertIn('\x1b[31mFAILED', report)
-        self.assertIn('Test environment startup could not be confirmed. No startup logs were recorded.', report)
-        self.assertIn('\x1b[32m✓ Test files staged and verified in the inactive slot (Passed)\x1b[0m', report)
-        self.assertIn('\x1b[31m– Test environment started with a RAM workspace (Could not confirm)\x1b[0m', report)
-        self.assertIn('\x1b[38;5;208m– K2 Unlocked kernel started (Unverified)\x1b[0m', report)
-        self.assertIn('Touchscreen input verified (Not run)', report)
-        self.assertIn('Inactive slot restored and verified.', report)
+        self.assert_report_display(backend)
+        return installed, shared_bundle, backend
 
+    def verify_result_archive(self, installed, backend, version):
         state = installed / 'state'
         state.mkdir(mode=0o700)
         backend.transaction.save(state, 'shared-stock.json', {})
@@ -251,6 +261,9 @@ class KernelTestSetup(unittest.TestCase):
             for identifier in (serial.encode(), b'aa:bb:cc:dd:ee:ff', b'112233445566'):
                 for filename in ('startup.log', 'early-startup.log', 'device-tree-checkpoint.log'):
                     self.assertNotIn(identifier, bundle.read(filename))
+        return state, serial, archive
+
+    def verify_archive_cleanup(self, installed, backend, version, serial, state, archive, shared_bundle):
         with self.assertRaisesRegex(ValueError, 'restoration must verify'):
             backend.save_results(installed, state, {'stock_restored': False}, version, serial)
         (state / 'pair-backup').mkdir()
@@ -270,6 +283,15 @@ class KernelTestSetup(unittest.TestCase):
                 mock.patch.object(backend.stock_workflow, 'trial_progress') as progress:
             self.assertEqual(backend.report(installed, state), 0)
         self.assertIn(str(archive), progress.call_args.args[0])
+
+    def test_kernel_bundle_preserves_the_versioned_boot_image(self):
+        (kernel, trial, version, name, image, digest, rootfs_name, rootfs, manifest, path,
+         trial_record, trial_manifest) = self.prepare_bundle_inputs()
+        self.verify_unqualified_bundle(kernel, trial, name, image, digest, rootfs_name, rootfs,
+                                       trial_record, trial_manifest)
+        installed, shared_bundle, backend = self.verify_qualified_bundle(kernel, trial, version)
+        state, serial, archive = self.verify_result_archive(installed, backend, version)
+        self.verify_archive_cleanup(installed, backend, version, serial, state, archive, shared_bundle)
         trial_record['kernel_sha256'] = '0' * 64
         trial_manifest.write_text(json.dumps(trial_record))
         with self.assertRaisesRegex(ValueError, 'different shared kernel'):

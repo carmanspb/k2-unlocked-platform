@@ -218,6 +218,27 @@ class ArchiveFormat(unittest.TestCase):
                 prepare.boot_image(kernel, b'\xd0\x0d\xfe\xed' + b'k' * 40, 'k2-plus')
 
 class DeviceTreePolicy(unittest.TestCase):
+    def tree_string_table(self):
+        strings = b'compatible\0status\0dr_mode\0usb0_vbus-supply\0'
+        argument_index = len(strings)
+        strings += b'bootargs\0'
+        reg_index = len(strings); strings += b'reg\0'
+        clocks_index = len(strings); strings += b'clock-names\0'
+        irq_index = len(strings); strings += b'interrupts\0'
+        phandle_index = len(strings); strings += b'phandle\0'
+        gpio_index = len(strings); strings += b'gpio\0'
+        minimum_index = len(strings); strings += b'regulator-min-microvolt\0'
+        maximum_index = len(strings); strings += b'regulator-max-microvolt\0'
+        return (strings, argument_index, reg_index, clocks_index, irq_index, phandle_index,
+                gpio_index, minimum_index, maximum_index)
+
+    def finish_tree(self, structure, strings):
+        start = 56
+        header = struct.pack('>10I', 0xd00dfeed, start + len(structure) + len(strings),
+                             start, start + len(structure), 40, 17, 16, 0,
+                             len(strings), len(structure))
+        return header + b'\0' * 16 + structure + strings
+
     def tree(self, model=b'creality,k2plus\0', status=b'disabled\0',
              usb_mode=b'peripheral\0', usb_status=b'okay\0',
              host_status=b'disabled\0', vbus_supply=False,
@@ -229,16 +250,8 @@ class DeviceTreePolicy(unittest.TestCase):
             return word(1) + value + b'\0' * (-len(value) % 4)
         def prop(index, value):
             return word(3) + word(len(value)) + word(index) + value + b'\0' * (-len(value) % 4)
-        strings = b'compatible\0status\0dr_mode\0usb0_vbus-supply\0'
-        argument_index = len(strings)
-        strings += b'bootargs\0'
-        reg_index = len(strings); strings += b'reg\0'
-        clocks_index = len(strings); strings += b'clock-names\0'
-        irq_index = len(strings); strings += b'interrupts\0'
-        phandle_index = len(strings); strings += b'phandle\0'
-        gpio_index = len(strings); strings += b'gpio\0'
-        minimum_index = len(strings); strings += b'regulator-min-microvolt\0'
-        maximum_index = len(strings); strings += b'regulator-max-microvolt\0'
+        (strings, argument_index, reg_index, clocks_index, irq_index, phandle_index,
+         gpio_index, minimum_index, maximum_index) = self.tree_string_table()
         structure = node(b'') + prop(0, model)
         if chosen:
             structure += node(b'chosen')
@@ -273,11 +286,7 @@ class DeviceTreePolicy(unittest.TestCase):
             structure += prop(minimum_index, word(5000000)) + prop(maximum_index, word(5000000))
         structure += word(2)
         structure += word(2) + word(9)
-        start = 56
-        header = struct.pack('>10I', 0xd00dfeed, start + len(structure) + len(strings),
-                             start, start + len(structure), 40, 17, 16, 0,
-                             len(strings), len(structure))
-        return header + b'\0' * 16 + structure + strings
+        return self.finish_tree(structure, strings)
 
     def test_appended_snapshot_flag_preserves_hardware_and_reservations(self):
         for args in (None, b'console=ttyS0 rdinit=/init\0'):
