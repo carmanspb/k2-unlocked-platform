@@ -68,11 +68,10 @@ static int shared_state(void) {
     }
     return state;
 }
-static void prepare(int shared, int probe) {
-    fprintf(stderr, "storage-probe-begin\n");
+static void locate_udisk(char *selected, size_t selected_size, char *device, size_t device_size) {
     DIR *dir = opendir("/sys/class/block");
     if (!dir) fail("block inventory");
-    struct dirent *e; char selected[128] = "", path[512], data[2048];
+    struct dirent *e; char path[512], data[2048];
     unsigned want_major = 0, want_minor = 0; int count = 0;
     while ((e = readdir(dir))) {
         if (e->d_name[0] == '.' || strspn(e->d_name, "abcdefghijklmnopqrstuvwxyz0123456789") != strlen(e->d_name)) continue;
@@ -80,7 +79,7 @@ static void prepare(int shared, int probe) {
         if (access(path, R_OK)) continue;
         snprintf(path, sizeof(path), "/sys/class/block/%s/uevent", e->d_name);
         if (readtext(path, data, sizeof(data)) < 0 || !strstr(data, "\nPARTNAME=UDISK\n")) continue;
-        if (strlen(e->d_name) >= sizeof(selected)) fail("device name");
+        if (strlen(e->d_name) >= selected_size) fail("device name");
         strcpy(selected, e->d_name); count++;
     }
     closedir(dir);
@@ -98,27 +97,29 @@ static void prepare(int shared, int probe) {
     }
     snprintf(path, sizeof(path), "/sys/class/block/%s/dev", selected);
     if (readtext(path, data, sizeof(data)) < 0 || sscanf(data, "%u:%u", &want_major, &want_minor) != 2) fail("device numbers");
-    char device[160]; snprintf(device, sizeof(device), "/dev/%s", selected);
+    snprintf(device, device_size, "/dev/%s", selected);
     struct stat st;
     if (lstat(device, &st) || !S_ISBLK(st.st_mode) || st.st_rdev != makedev(want_major, want_minor)) {
         errno = EPERM; fail("UDISK block node mismatch");
     }
-    if (probe) {
-        if (mount(device, "/persist", "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC,
-                  "noload")) fail("read-only UDISK mount");
-        mounted = 1;
-        unsigned char sb[1024];
-        int fd = open(device, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        if (fd < 0 || pread(fd, sb, sizeof(sb), 1024) != sizeof(sb)) fail("ext4 superblock");
-        close(fd);
-        if (umount("/persist")) fail("unmount inspected UDISK");
-        mounted = 0;
-        puts(sb[58] == 1 && sb[59] == 0 && !(sb[96] & 4)
-             ? "udisk=mounted-read-only" : "udisk=mounted-read-only-journal-recovery-required");
-        return;
-    }
+}
+static void probe_udisk(const char *device) {
+    if (mount(device, "/persist", "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC,
+              "noload")) fail("read-only UDISK mount");
+    mounted = 1;
+    unsigned char sb[1024];
+    int fd = open(device, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0 || pread(fd, sb, sizeof(sb), 1024) != sizeof(sb)) fail("ext4 superblock");
+    close(fd);
+    if (umount("/persist")) fail("unmount inspected UDISK");
+    mounted = 0;
+    puts(sb[58] == 1 && sb[59] == 0 && !(sb[96] & 4)
+         ? "udisk=mounted-read-only" : "udisk=mounted-read-only-journal-recovery-required");
+}
+static void protect_non_log_partitions(const char *selected) {
+    struct dirent *e; char path[512];
     // Protect every other partition in this boot. Whole-disk RO would also block UDISK.
-    dir = opendir("/sys/class/block"); if (!dir) fail("block inventory");
+    DIR *dir = opendir("/sys/class/block"); if (!dir) fail("block inventory");
     while ((e = readdir(dir))) {
         if (!strcmp(e->d_name, selected) || e->d_name[0] == '.') continue;
         snprintf(path, sizeof(path), "/sys/class/block/%s/partition", e->d_name);
@@ -132,6 +133,8 @@ static void prepare(int shared, int probe) {
     }
     closedir(dir);
     fprintf(stderr, "non-log-partitions-protected\n");
+}
+static void mount_log_storage(const char *device, int shared) {
     // Enforce block-level read-only during inspection, including orphan handling.
     int inspect_fd = open(device, O_RDONLY | O_NOFOLLOW | O_CLOEXEC), ro = 1;
     if (inspect_fd < 0 || ioctl(inspect_fd, BLKROSET, &ro)) fail("protect UDISK inspection");
@@ -168,7 +171,8 @@ static void prepare(int shared, int probe) {
               "data=ordered,commit=1")) fail("logging UDISK mount");
     mounted = 1;
     fprintf(stderr, "storage-logging-mounted\n");
-    if (shared) return;
+}
+static void create_log_run(void) {
     int root = open("/persist", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (root < 0) fail("logging mount");
     int base = directory(root, "k2-unlocked-diagnostics", 1);
@@ -183,6 +187,18 @@ static void prepare(int shared, int probe) {
         if (errno != EEXIST) fail("new boot directory");
     }
     errno = ENOSPC; fail("sixteen log runs retained; archive before another test");
+}
+static void prepare(int shared, int probe) {
+    fprintf(stderr, "storage-probe-begin\n");
+    char selected[128] = "", device[160];
+    locate_udisk(selected, sizeof(selected), device, sizeof(device));
+    if (probe) {
+        probe_udisk(device);
+        return;
+    }
+    protect_non_log_partitions(selected);
+    mount_log_storage(device, shared);
+    if (!shared) create_log_run();
 }
 static int logfile(const char *run, const char *name, size_t limit) {
     if (strlen(run) != strlen(BASE "/boot-01") || strncmp(run, BASE "/boot-", strlen(BASE "/boot-")) ||

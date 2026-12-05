@@ -190,6 +190,22 @@ static void protect_other_partitions(void) {
     }
     closedir(dir);
 }
+static unsigned char *read_snapshot(size_t capacity,size_t *result_length) {
+    unsigned char *payload = malloc(capacity + 1);
+    if (!payload) fail("snapshot buffer");
+    size_t length = 0;
+    while (length <= capacity) {
+        ssize_t count = read(STDIN_FILENO, payload + length, capacity + 1 - length);
+        if (count < 0 && errno == EINTR) continue;
+        if (count < 0) fail("snapshot input");
+        if (!count) break;
+        length += (size_t)count;
+    }
+    require(length && length <= capacity, "empty or oversized snapshot");
+    *result_length=length;
+    return payload;
+}
+
 int main(int argc, char **argv) {
     int fd;
     if (argc == 2 && (!strcmp(argv[1], "record") || !strcmp(argv[1], "final"))) {
@@ -206,17 +222,8 @@ int main(int argc, char **argv) {
     int live = argc == 2;
     if (live && journal && !phase) protect_other_partitions();
     size_t capacity = record_end - record_start - PAGE;
-    unsigned char *payload = malloc(capacity + 1);
-    if (!payload) fail("snapshot buffer");
-    size_t length = 0;
-    while (length <= capacity) {
-        ssize_t count = read(STDIN_FILENO, payload + length, capacity + 1 - length);
-        if (count < 0 && errno == EINTR) continue;
-        if (count < 0) fail("snapshot input");
-        if (!count) break;
-        length += (size_t)count;
-    }
-    require(length && length <= capacity, "empty or oversized snapshot");
+    size_t length;
+    unsigned char *payload=read_snapshot(capacity,&length);
     // Reserve the one-shot record even if an interrupted payload contains only zeros.
     unsigned char busy[PAGE] = {0};
     memcpy(busy, writing_magic, 16);

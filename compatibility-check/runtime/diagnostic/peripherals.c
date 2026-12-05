@@ -202,16 +202,16 @@ static int stop_cursor_blink(const char *path) {
     }
     close(fd);return result;
 }
-static int splash(void) {
+static unsigned char *load_splash_asset(void) {
     const char *path="/usr/share/k2-unlocked/kernel-test/splash.rgb";
     int asset=open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
     struct stat st;
-    if(asset<0)return 1;
+    if(asset<0)return NULL;
     if(fstat(asset,&st) || !S_ISREG(st.st_mode) || st.st_size!=K2_SPLASH_BYTES || st.st_uid!=0) {
-        close(asset);return 1;
+        close(asset);return NULL;
     }
     unsigned char *rgb=malloc(K2_SPLASH_BYTES);
-    if(!rgb){close(asset);return 1;}
+    if(!rgb){close(asset);return NULL;}
     size_t read_bytes=0;
     while(read_bytes<K2_SPLASH_BYTES) {
         ssize_t n=read(asset,rgb+read_bytes,K2_SPLASH_BYTES-read_bytes);
@@ -220,7 +220,12 @@ static int splash(void) {
         read_bytes+=(size_t)n;
     }
     close(asset);
-    if(read_bytes!=K2_SPLASH_BYTES){free(rgb);return 1;}
+    if(read_bytes!=K2_SPLASH_BYTES){free(rgb);return NULL;}
+    return rgb;
+}
+static int splash(void) {
+    unsigned char *rgb=load_splash_asset();
+    if(!rgb)return 1;
     int fd=-1;
     for(unsigned attempt=0;attempt<6;attempt++) {
         fd=device("/dev/fb0",O_RDWR);if(fd>=0)break;sleep(1);
@@ -340,6 +345,53 @@ static unsigned modes(int fd, uint32_t *selected, struct v4l2_fract *interval) {
     }
     puts("uvc-mode-enumeration-complete"); return count;
 }
+static void capture_camera(int fd,int operator,unsigned n,const struct v4l2_format *format) {
+    printf("uvc-active-mode %08x %u %u\n",format->fmt.pix.pixelformat,format->fmt.pix.width,format->fmt.pix.height);
+    struct v4l2_streamparm actual={.type=V4L2_BUF_TYPE_VIDEO_CAPTURE};
+    if (!query(fd,VIDIOC_G_PARM,&actual)) printf("uvc-active-interval %u/%u\n",
+        actual.parm.capture.timeperframe.numerator,actual.parm.capture.timeperframe.denominator);
+    struct v4l2_requestbuffers request={.count=2,.type=V4L2_BUF_TYPE_VIDEO_CAPTURE,.memory=V4L2_MEMORY_MMAP};
+    void *maps[2]={MAP_FAILED,MAP_FAILED}; size_t sizes[2]={0,0}; int streaming=0;
+    unsigned frames=0, errors=0; int frame_saved=0,metadata_reported=0; double begin=seconds();
+    if (query(fd,VIDIOC_REQBUFS,&request) || request.count<2) goto finish;
+    for (unsigned i=0;i<2;i++) {
+        struct v4l2_buffer b={.type=request.type,.memory=request.memory,.index=i};
+        if (query(fd,VIDIOC_QUERYBUF,&b) || !b.length || b.length>8*1024*1024) goto finish;
+        sizes[i]=b.length; maps[i]=mmap(NULL,b.length,PROT_READ|PROT_WRITE,MAP_SHARED,fd,b.m.offset);
+        if (maps[i]==MAP_FAILED || query(fd,VIDIOC_QBUF,&b)) goto finish;
+    }
+    enum v4l2_buf_type type=V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    if (query(fd,VIDIOC_STREAMON,&type)) goto finish;
+    streaming=1; begin=seconds();
+    while (frames<(operator?30U:1U) && seconds()-begin<(operator?8.0:3.0)) {
+        struct pollfd poller={.fd=fd,.events=POLLIN};
+        if (poll(&poller,1,500)<=0) continue;
+        struct v4l2_buffer b={.type=type,.memory=V4L2_MEMORY_MMAP};
+        if (query(fd,VIDIOC_DQBUF,&b)) continue;
+        if (b.index>=2 || !b.bytesused || b.bytesused>sizes[b.index]) { errors++; break; }
+        if (b.flags&V4L2_BUF_FLAG_ERROR) errors++;
+        uint32_t hash=2166136261U; unsigned char *data=maps[b.index];
+        for (unsigned i=0;i<b.bytesused;i++) hash=(hash^data[i])*16777619U;
+        frames++;
+        int saved=save_camera_frames?save_valid_frame_at("/run/private",n,data,b.bytesused,b.flags,&frame_saved):0;
+        if (saved==1 || (!save_camera_frames && !metadata_reported && !(b.flags&V4L2_BUF_FLAG_ERROR))) {
+            printf("uvc-frame-captured-metadata-only %u %u %u %08x\n",
+                format->fmt.pix.width,format->fmt.pix.height,b.bytesused,hash);
+            metadata_reported=1;
+        }
+        if(saved<0)puts("uvc-private-frame-save-failed");
+        if(saved==1)printf("uvc-private-frame-saved-video%u\n",n);
+        if (query(fd,VIDIOC_QBUF,&b)) { errors++; break; }
+    }
+    printf("uvc-capture-summary %u frames %u errors %u ms\n",frames,errors,(unsigned)((seconds()-begin)*1000));
+    if (operator && frames==30 && !errors && format->fmt.pix.width==1920 && format->fmt.pix.height==1080)
+        puts("uvc-1080p-repeated-capture-passed");
+    else if (operator) puts("uvc-1080p-repeated-capture-unverified");
+ finish:
+    if (streaming) { enum v4l2_buf_type type=V4L2_BUF_TYPE_VIDEO_CAPTURE; query(fd,VIDIOC_STREAMOFF,&type); }
+    for (unsigned i=0;i<2;i++) if (maps[i]!=MAP_FAILED) munmap(maps[i],sizes[i]);
+    request.count=0; query(fd,VIDIOC_REQBUFS,&request);
+}
 static void camera(int operator) {
     unsigned found=0;
     for (unsigned n=0;n<16;n++) {
@@ -368,51 +420,7 @@ static void camera(int operator) {
             parm.parm.capture.timeperframe=interval;
             if (query(fd,VIDIOC_S_PARM,&parm)) puts("uvc-frame-interval-selection-unavailable");
         } else if (operator) puts("uvc-1080p-discrete-mode-not-advertised");
-        printf("uvc-active-mode %08x %u %u\n",format.fmt.pix.pixelformat,format.fmt.pix.width,format.fmt.pix.height);
-        struct v4l2_streamparm actual={.type=V4L2_BUF_TYPE_VIDEO_CAPTURE};
-        if (!query(fd,VIDIOC_G_PARM,&actual)) printf("uvc-active-interval %u/%u\n",
-            actual.parm.capture.timeperframe.numerator,actual.parm.capture.timeperframe.denominator);
-        struct v4l2_requestbuffers request={.count=2,.type=V4L2_BUF_TYPE_VIDEO_CAPTURE,.memory=V4L2_MEMORY_MMAP};
-        void *maps[2]={MAP_FAILED,MAP_FAILED}; size_t sizes[2]={0,0}; int streaming=0;
-        unsigned frames=0, errors=0; int frame_saved=0,metadata_reported=0; double begin=seconds();
-        if (query(fd,VIDIOC_REQBUFS,&request) || request.count<2) goto finish;
-        for (unsigned i=0;i<2;i++) {
-            struct v4l2_buffer b={.type=request.type,.memory=request.memory,.index=i};
-            if (query(fd,VIDIOC_QUERYBUF,&b) || !b.length || b.length>8*1024*1024) goto finish;
-            sizes[i]=b.length; maps[i]=mmap(NULL,b.length,PROT_READ|PROT_WRITE,MAP_SHARED,fd,b.m.offset);
-            if (maps[i]==MAP_FAILED || query(fd,VIDIOC_QBUF,&b)) goto finish;
-        }
-        enum v4l2_buf_type type=V4L2_BUF_TYPE_VIDEO_CAPTURE;
-        if (query(fd,VIDIOC_STREAMON,&type)) goto finish;
-        streaming=1; begin=seconds();
-        while (frames<(operator?30U:1U) && seconds()-begin<(operator?8.0:3.0)) {
-            struct pollfd poller={.fd=fd,.events=POLLIN};
-            if (poll(&poller,1,500)<=0) continue;
-            struct v4l2_buffer b={.type=type,.memory=V4L2_MEMORY_MMAP};
-            if (query(fd,VIDIOC_DQBUF,&b)) continue;
-            if (b.index>=2 || !b.bytesused || b.bytesused>sizes[b.index]) { errors++; break; }
-            if (b.flags&V4L2_BUF_FLAG_ERROR) errors++;
-            uint32_t hash=2166136261U; unsigned char *data=maps[b.index];
-            for (unsigned i=0;i<b.bytesused;i++) hash=(hash^data[i])*16777619U;
-            frames++;
-            int saved=save_camera_frames?save_valid_frame_at("/run/private",n,data,b.bytesused,b.flags,&frame_saved):0;
-            if (saved==1 || (!save_camera_frames && !metadata_reported && !(b.flags&V4L2_BUF_FLAG_ERROR))) {
-                printf("uvc-frame-captured-metadata-only %u %u %u %08x\n",
-                    format.fmt.pix.width,format.fmt.pix.height,b.bytesused,hash);
-                metadata_reported=1;
-            }
-            if(saved<0)puts("uvc-private-frame-save-failed");
-            if(saved==1)printf("uvc-private-frame-saved-video%u\n",n);
-            if (query(fd,VIDIOC_QBUF,&b)) { errors++; break; }
-        }
-        printf("uvc-capture-summary %u frames %u errors %u ms\n",frames,errors,(unsigned)((seconds()-begin)*1000));
-        if (operator && frames==30 && !errors && format.fmt.pix.width==1920 && format.fmt.pix.height==1080)
-            puts("uvc-1080p-repeated-capture-passed");
-        else if (operator) puts("uvc-1080p-repeated-capture-unverified");
- finish:
-        if (streaming) { enum v4l2_buf_type type=V4L2_BUF_TYPE_VIDEO_CAPTURE; query(fd,VIDIOC_STREAMOFF,&type); }
-        for (unsigned i=0;i<2;i++) if (maps[i]!=MAP_FAILED) munmap(maps[i],sizes[i]);
-        request.count=0; query(fd,VIDIOC_REQBUFS,&request);
+        capture_camera(fd,operator,n,&format);
  restore:
         if (changed && query(fd,VIDIOC_S_FMT,&original)) puts("uvc-original-format-restore-failed");
         close(fd);
@@ -436,6 +444,36 @@ static void target(unsigned char *active, const struct fb_var_screeninfo *v, con
         memcpy(active+(size_t)row*f->line_length+col*4,&pixel,4);
     }
     __sync_synchronize();
+}
+struct touch_state {
+    int x,y,down,slot,released,dropped;
+};
+static int wait_touch_target(int input,struct touch_state *state,const int point[2],
+                             unsigned n,int trial_seconds,double deadline) {
+    int hit=0;
+    while(seconds()<deadline) {
+        struct pollfd p={.fd=input,.events=POLLIN}; if(poll(&p,1,100)<=0)continue;
+        struct input_event events[64];ssize_t bytes=read(input,events,sizeof(events));
+        if(bytes<=0 || bytes%(ssize_t)sizeof(events[0]))continue;
+        for(unsigned i=0;i<(unsigned)bytes/sizeof(events[0]);i++) {
+            struct input_event *e=&events[i];
+            if(e->type==EV_SYN && e->code==SYN_DROPPED) {state->dropped=1;continue;}
+            if(state->dropped)continue; /* Overflow cannot be turned into a successful tap. */
+            if(e->type==EV_ABS && e->code==ABS_MT_SLOT)state->slot=e->value;
+            if(e->type==EV_ABS && e->code==ABS_MT_TRACKING_ID && state->slot==0)state->down=e->value>=0;
+            if(e->type==EV_ABS && e->code==ABS_MT_POSITION_X && state->slot==0)state->x=e->value;
+            if(e->type==EV_ABS && e->code==ABS_MT_POSITION_Y && state->slot==0)state->y=e->value;
+            if(e->type==EV_SYN && e->code==SYN_REPORT) {
+                if(!state->down) {state->released=1;if(hit)return 1;}
+                if(state->down && state->released && state->x>=0 && state->y>=0 && state->x<=479 && state->y<=799) {
+                    state->released=0;int dx=state->x-point[0],dy=state->y-point[1];
+                    if(!trial_seconds)printf("physical-touch-sample %u %d %d\n",n+1,state->x,state->y);
+                    if(abs(dx)<=35 && abs(dy)<=35 && !hit)hit=1;
+                }
+            }
+        }
+    }
+    return 0;
 }
 static void physical_targets(int trial_seconds) {
     int input=-1,fb=-1; struct input_absinfo ax,ay;
@@ -463,7 +501,7 @@ static void physical_targets(int trial_seconds) {
         unsigned x=0,y=0;ui_map((int)landscape[n][0],(int)landscape[n][1],screen_clockwise,&x,&y);
         points[n][0]=(int)x;points[n][1]=(int)y;
     }
-    unsigned passed=0; int x=-1,y=-1,down=0,slot=0,released=1,dropped=0;
+    unsigned passed=0; struct touch_state state={.x=-1,.y=-1,.released=1};
     double trial_deadline=seconds()+trial_seconds;
     for(unsigned n=0;n<5;n++) {
         if(screen_interactive) {
@@ -471,36 +509,17 @@ static void physical_targets(int trial_seconds) {
             __sync_synchronize();
         } else target(active,&v,&f,points[n][0],points[n][1],n+1);
         printf("touch-target-ready %u %d %d\n",n+1,points[n][0],points[n][1]);
-        double deadline=trial_seconds?trial_deadline:seconds()+(screen_interactive?8:35); int hit=0;
-        while(seconds()<deadline) {
-            struct pollfd p={.fd=input,.events=POLLIN}; if(poll(&p,1,100)<=0)continue;
-            struct input_event events[64];ssize_t bytes=read(input,events,sizeof(events));
-            if(bytes<=0 || bytes%(ssize_t)sizeof(events[0]))continue;
-            for(unsigned i=0;i<(unsigned)bytes/sizeof(events[0]);i++) {
-                struct input_event *e=&events[i];
-                if(e->type==EV_SYN && e->code==SYN_DROPPED) {dropped=1;continue;}
-                if(dropped)continue; /* Overflow cannot be turned into a successful tap. */
-                if(e->type==EV_ABS && e->code==ABS_MT_SLOT)slot=e->value;
-                if(e->type==EV_ABS && e->code==ABS_MT_TRACKING_ID && slot==0)down=e->value>=0;
-                if(e->type==EV_ABS && e->code==ABS_MT_POSITION_X && slot==0)x=e->value;
-                if(e->type==EV_ABS && e->code==ABS_MT_POSITION_Y && slot==0)y=e->value;
-                if(e->type==EV_SYN && e->code==SYN_REPORT) {
-                    if(!down) {released=1;if(hit){passed++;goto next;}}
-                    if(down && released && x>=0 && y>=0 && x<=479 && y<=799) {
-                        released=0;int dx=x-points[n][0],dy=y-points[n][1];
-                        if(!trial_seconds)printf("physical-touch-sample %u %d %d\n",n+1,x,y);
-                        if(abs(dx)<=35 && abs(dy)<=35 && !hit)hit=1;
-                    }
-                }
-            }
+        double deadline=trial_seconds?trial_deadline:seconds()+(screen_interactive?8:35);
+        if(wait_touch_target(input,&state,points[n],n,trial_seconds,deadline)) {
+            passed++;
+            continue;
         }
         printf("touch-target-timeout %u\n",n+1);
         if(trial_seconds)break;
- next: ;
     }
     memcpy(active,saved,span);__sync_synchronize();free(saved);munmap(map,f.smem_len);close(fb);close(input);
     printf("physical-touch-targets-result %u/5\n",passed);
-    if(passed==5 && !dropped)puts("physical-touch-targets-passed");
+    if(passed==5 && !state.dropped)puts("physical-touch-targets-passed");
     puts("LCD-optical-output-requires-operator-confirmation");
 }
 int main(int argc,char **argv) {

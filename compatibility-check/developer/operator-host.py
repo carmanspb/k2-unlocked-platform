@@ -43,6 +43,38 @@ def diagnostic_tty():
     return found[0] if found else None
 
 
+def verify_usb_device(entry):
+    major, minor = map(int, (entry / 'dev').read_text().strip().split(':'))
+    path = '/dev/' + entry.name
+    expected = os.makedev(major, minor)
+    info = os.lstat(path)
+    if not stat.S_ISCHR(info.st_mode) or info.st_rdev != expected:
+        raise ValueError('Unexpected USB character device')
+    return path, expected
+
+
+def send_profile(fd, pending):
+    view = memoryview(pending)
+    while view:
+        if not select.select([], [fd], [], 2)[1]:
+            raise ValueError('USB profile write timed out')
+        written = os.write(fd, view)
+        if written <= 0:
+            raise ValueError('USB profile write failed')
+        view = view[written:]
+    pending[:] = bytes(len(pending))
+
+
+def restore_usb_terminal(fd, previous):
+    if fd is not None:
+        try:
+            if previous is not None:
+                termios.tcsetattr(fd, termios.TCSANOW, previous)
+        except OSError:
+            pass
+        os.close(fd)
+
+
 def observe(profile, output):
     pending = bytearray(profile)
     fd = None
@@ -58,12 +90,7 @@ def observe(profile, output):
                 if entry is None:
                     time.sleep(.1)
                     continue
-                major, minor = map(int, (entry / 'dev').read_text().strip().split(':'))
-                path = '/dev/' + entry.name
-                expected = os.makedev(major, minor)
-                info = os.lstat(path)
-                if not stat.S_ISCHR(info.st_mode) or info.st_rdev != expected:
-                    raise ValueError('Unexpected USB character device')
+                path, expected = verify_usb_device(entry)
                 fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK | os.O_NOFOLLOW)
                 info = os.fstat(fd)
                 if not stat.S_ISCHR(info.st_mode) or info.st_rdev != expected:
@@ -88,24 +115,10 @@ def observe(profile, output):
             tail = combined[-256:]
             if not sent and b'network-USB-settings-ready' in combined:
                 sent = True
-                view = memoryview(pending)
-                while view:
-                    if not select.select([], [fd], [], 2)[1]:
-                        raise ValueError('USB profile write timed out')
-                    written = os.write(fd, view)
-                    if written <= 0:
-                        raise ValueError('USB profile write failed')
-                    view = view[written:]
-                pending[:] = bytes(len(pending))
+                send_profile(fd, pending)
     finally:
         pending[:] = bytes(len(pending))
-        if fd is not None:
-            try:
-                if previous is not None:
-                    termios.tcsetattr(fd, termios.TCSANOW, previous)
-            except OSError:
-                pass
-            os.close(fd)
+        restore_usb_terminal(fd, previous)
     return sent
 
 

@@ -93,6 +93,49 @@ def restore(state, guard, reconcile, *, progress=None, check_layout=None):
     return transaction.restore(state, guard, progress=progress, check_layout=check_layout)
 
 
+def classify_trial(log, lines, checks, fault, fields, udisk):
+    if fault:
+        status, reason = 'failed', 'trial-fault-observed'
+    elif not log:
+        status, reason = 'failed', 'missing-trial-evidence'
+    elif checks['boot'] != 'passed':
+        status, reason = 'failed', 'startup-not-confirmed'
+    elif 'trial-arguments=invalid' in lines:
+        status, reason = 'failed', 'invalid-trial-arguments'
+    elif 'K2 compatibility check booted' not in lines:
+        status, reason = 'inconclusive', 'incomplete-trial-evidence'
+    elif any(checks[key] == 'failed' for key in ('kernel_version', 'test_filesystem')):
+        status, reason = 'failed', 'trial-identity-mismatch'
+    elif checks['device_tree'] != 'passed':
+        status, reason = 'inconclusive', 'device-tree-not-verified'
+    elif checks['touchscreen_found'] == 'failed':
+        status, reason = 'inconclusive', 'touchscreen-not-found'
+    elif any(checks[key] == 'unknown' for key in ('boot', 'startup', *fields.values())):
+        status, reason = 'inconclusive', 'incomplete-trial-evidence'
+    elif udisk and checks['udisk'] != 'passed':
+        status, reason = 'inconclusive', 'udisk-not-verified'
+    else:
+        status, reason = 'passed', 'shared-kernel-startup-confirmed'
+    return status, reason
+
+
+def add_trial_details(result, checks, lines, udisk, udisk_statuses):
+    touch_counts = [int(match[1]) for line in lines
+                    if (match := re.fullmatch(r'physical-touch-targets-result ([0-5])/5', line))]
+    if len(touch_counts) == 1:
+        result['touch_targets'] = touch_counts[0]
+        if touch_counts[0] == 5:
+            checks['touchscreen'] = 'passed'
+    if len(udisk) == 1 and udisk[0] in udisk_statuses:
+        result['udisk_mount'] = udisk[0]
+    checkpoints = [line.partition('=')[2] for line in lines if line.startswith('checkpoint=')]
+    last = next((name for name in reversed(checkpoints) if name in CHECKPOINTS), None)
+    if last:
+        result['last_checkpoint'] = last
+
+
+
+
 def assess(request, log, *, stock_restored):
     """Classify bounded trial output after stock restoration has been verified."""
     if stock_restored is not True:
@@ -132,41 +175,9 @@ def assess(request, log, *, stock_restored):
     checks['udisk'] = udisk_statuses.get(udisk[0], 'unknown') if len(udisk) == 1 else 'unknown'
     if tree_mismatch:
         checks['device_tree'] = 'failed'
-    if fault:
-        status, reason = 'failed', 'trial-fault-observed'
-    elif not log:
-        status, reason = 'failed', 'missing-trial-evidence'
-    elif checks['boot'] != 'passed':
-        status, reason = 'failed', 'startup-not-confirmed'
-    elif 'trial-arguments=invalid' in lines:
-        status, reason = 'failed', 'invalid-trial-arguments'
-    elif 'K2 compatibility check booted' not in lines:
-        status, reason = 'inconclusive', 'incomplete-trial-evidence'
-    elif any(checks[key] == 'failed' for key in ('kernel_version', 'test_filesystem')):
-        status, reason = 'failed', 'trial-identity-mismatch'
-    elif checks['device_tree'] != 'passed':
-        status, reason = 'inconclusive', 'device-tree-not-verified'
-    elif checks['touchscreen_found'] == 'failed':
-        status, reason = 'inconclusive', 'touchscreen-not-found'
-    elif any(checks[key] == 'unknown' for key in ('boot', 'startup', *fields.values())):
-        status, reason = 'inconclusive', 'incomplete-trial-evidence'
-    elif udisk and checks['udisk'] != 'passed':
-        status, reason = 'inconclusive', 'udisk-not-verified'
-    else:
-        status, reason = 'passed', 'shared-kernel-startup-confirmed'
+    status, reason = classify_trial(log, lines, checks, fault, fields, udisk)
     result = {'status': status, 'reason': reason, 'checks': checks}
-    touch_counts = [int(match[1]) for line in lines
-                    if (match := re.fullmatch(r'physical-touch-targets-result ([0-5])/5', line))]
-    if len(touch_counts) == 1:
-        result['touch_targets'] = touch_counts[0]
-        if touch_counts[0] == 5:
-            checks['touchscreen'] = 'passed'
-    if len(udisk) == 1 and udisk[0] in udisk_statuses:
-        result['udisk_mount'] = udisk[0]
-    checkpoints = [line.partition('=')[2] for line in lines if line.startswith('checkpoint=')]
-    last = next((name for name in reversed(checkpoints) if name in CHECKPOINTS), None)
-    if last:
-        result['last_checkpoint'] = last
+    add_trial_details(result, checks, lines, udisk, udisk_statuses)
     return result
 
 
@@ -188,6 +199,23 @@ def read_evidence(state, *, early=False, device_tree=False):
         if len(log) != info.st_size:
             raise ValueError('Shared trial log changed during retrieval')
         return log
+
+
+def read_trial_result(state, progress):
+    if progress:
+        progress("Reading the test startup log…")
+    try:
+        request = transaction.load(state, 'shared-trial-request.json')
+    except FileNotFoundError:
+        result = {'status': 'inconclusive', 'reason': 'trial-not-requested'}
+    else:
+        try:
+            log = read_evidence(state) or read_evidence(state, device_tree=True) or read_evidence(state, early=True)
+        except (OSError, ValueError):
+            result = {'status': 'inconclusive', 'reason': 'unsafe-trial-evidence'}
+        else:
+            result = assess(request, log, stock_restored=True)
+    return result
 
 
 def report(state, guard, reconcile, verify_stock, *, manual_recovery=False, keep_staged=False,
@@ -226,19 +254,7 @@ def report(state, guard, reconcile, verify_stock, *, manual_recovery=False, keep
     if saved is not None:
         return dict(saved, checks={**saved.get('checks', {}), **stock_checks})
 
-    if progress:
-        progress("Reading the test startup log…")
-    try:
-        request = transaction.load(state, 'shared-trial-request.json')
-    except FileNotFoundError:
-        result = {'status': 'inconclusive', 'reason': 'trial-not-requested'}
-    else:
-        try:
-            log = read_evidence(state) or read_evidence(state, device_tree=True) or read_evidence(state, early=True)
-        except (OSError, ValueError):
-            result = {'status': 'inconclusive', 'reason': 'unsafe-trial-evidence'}
-        else:
-            result = assess(request, log, stock_restored=True)
+    result = read_trial_result(state, progress)
     result.setdefault('checks', {}).update(stock_checks)
     result.update(stock_restored=not keep_staged, manual_recovery=bool(manual_recovery))
     if keep_staged:

@@ -63,17 +63,21 @@ def load(folder):
     return {'files': files, 'manifest_sha256': sha(manifest_data), 'sources': sources(), 'static': static}
 
 
+def build_static_runtime(args):
+    artifact=static_tools().load(args.static_supplicant)
+    args.output.mkdir(mode=0o700,parents=True,exist_ok=False)
+    (args.output/'wpa_supplicant').write_bytes(artifact['binary']);(args.output/'wpa_supplicant').chmod(0o700)
+    manifest={'schema':2,'kind':'static-wpa2-psk','scope':'Development-only minimal supplicant; no credentials.',
+              'sources':sources(),'files':{'wpa_supplicant':sha(artifact['binary'])},'supplicant_manifest':artifact['manifest']}
+    (args.output/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
+    load(args.output)
+    print('Prepared static supplicant runtime; no stock libraries or credentials included.')
+    return
+
+
 def build(args):
     if getattr(args,'static_supplicant',None):
-        artifact=static_tools().load(args.static_supplicant)
-        args.output.mkdir(mode=0o700,parents=True,exist_ok=False)
-        (args.output/'wpa_supplicant').write_bytes(artifact['binary']);(args.output/'wpa_supplicant').chmod(0o700)
-        manifest={'schema':2,'kind':'static-wpa2-psk','scope':'Development-only minimal supplicant; no credentials.',
-                  'sources':sources(),'files':{'wpa_supplicant':sha(artifact['binary'])},'supplicant_manifest':artifact['manifest']}
-        (args.output/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
-        load(args.output)
-        print('Prepared static supplicant runtime; no stock libraries or credentials included.')
-        return
+        return build_static_runtime(args)
     if sha(args.rootfs.read_bytes()) != ROOTFS_SHA256:
         raise ValueError('Expected official K2 Plus 1.1.8.0 rootfs')
     args.output.mkdir(mode=0o700, parents=True, exist_ok=False)

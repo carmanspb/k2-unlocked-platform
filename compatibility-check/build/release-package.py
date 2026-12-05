@@ -37,6 +37,56 @@ def read_shared_kernel(directory):
     return name, data, digest, release
 
 
+def add_trial_rootfs(contents, manifest, trial_rootfs, digest, kernel_release):
+    trial = json.loads((trial_rootfs / 'manifest.json').read_text())
+    if (trial.get('schema') != 1 or trial.get('profile') != 'shared-compatibility' or trial.get('bundle_layout') != 1 or
+            trial.get('kernel_sha256') != digest or trial.get('kernel_release') != kernel_release):
+        raise ValueError('Trial rootfs belongs to a different shared kernel or bundle layout')
+    splash = trial.get('splash')
+    if not isinstance(splash, dict) or set(splash) != {'renderer_sha256', 'artwork_sha256'} or not all(
+            isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value) for value in splash.values()):
+        raise ValueError('Trial rootfs is missing the compatibility splash. Rebuild it with build-shared-trial-rootfs.py.')
+    slot_writer = trial.get('slot_evidence_source_sha256')
+    if not isinstance(slot_writer, str) or not re.fullmatch('[0-9a-f]{64}', slot_writer):
+        raise ValueError('Trial rootfs is missing the slot evidence writer. Rebuild it with build-shared-trial-rootfs.py.')
+    name = 'rootfs.squashfs'
+    with (trial_rootfs / name).open('rb') as stream:
+        rootfs = stream.read(32 * 1024 * 1024 + 1)
+    actual = hashlib.sha256(rootfs).hexdigest()
+    if (not 96 <= len(rootfs) <= 32 * 1024 * 1024 or not rootfs.startswith(b'hsqs') or
+            trial['files'].get(name) != actual):
+        raise ValueError('Trial rootfs differs from its manifest')
+    contents[name] = rootfs
+    manifest['files'][name] = actual
+    manifest['trial_rootfs'] = name
+    manifest['splash'] = splash
+    manifest['trial_kind'] = 'shared-kernel-rootfs'
+    for helper in ('pair_storage.py', 'pair_transaction.py', 'stock_helpers.py'):
+        contents[helper] = (ROOT.parent / 'shared' / helper).read_bytes()
+    for helper in ('shared_transaction.py', 'shared_workflow.py', 'root_slot_evidence.py'):
+        contents[helper] = (ROOT / 'runtime' / helper).read_bytes()
+    contents['boot-selection.py'] = (ROOT.parent / 'platform/update/boot-selection').read_bytes()
+    contents['fw_env.config'] = b'/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n'
+    manifest['files'] = {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
+
+
+def write_release_package(contents, manifest, output):
+    contents['release.json'] = (json.dumps(manifest, sort_keys=True, indent=2) + '\n').encode()
+    output.mkdir(parents=True)
+    archive = output / 'kernel-test.zip'
+    with zipfile.ZipFile(archive, 'x', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
+        for name, data in sorted(contents.items()):
+            entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            entry.create_system = 3
+            entry.external_attr = (stat.S_IFREG | (0o755 if name == 'kernel-test' else 0o644)) << 16
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            bundle.writestr(entry, data)
+    checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+    (output / 'kernel-test.zip.sha256').write_text(checksum + '  kernel-test.zip\n')
+    (output / 'kernel-test.py').write_bytes((ROOT / 'installer/install.py').read_bytes())
+    return manifest
+
+
 def build(release, repository, output=None, *, kernel=None, trial_rootfs=None, trial_model=None, recovery_url=None):
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}', release):
         raise ValueError('Use an explicit release tag without slashes')
@@ -62,36 +112,7 @@ def build(release, repository, output=None, *, kernel=None, trial_rootfs=None, t
     if trial_rootfs is not None:
         if kernel is None:
             raise ValueError('A trial rootfs requires its matching shared kernel')
-        trial = json.loads((trial_rootfs / 'manifest.json').read_text())
-        if (trial.get('schema') != 1 or trial.get('profile') != 'shared-compatibility' or trial.get('bundle_layout') != 1 or
-                trial.get('kernel_sha256') != digest or trial.get('kernel_release') != kernel_release):
-            raise ValueError('Trial rootfs belongs to a different shared kernel or bundle layout')
-        splash = trial.get('splash')
-        if not isinstance(splash, dict) or set(splash) != {'renderer_sha256', 'artwork_sha256'} or not all(
-                isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value) for value in splash.values()):
-            raise ValueError('Trial rootfs is missing the compatibility splash. Rebuild it with build-shared-trial-rootfs.py.')
-        slot_writer = trial.get('slot_evidence_source_sha256')
-        if not isinstance(slot_writer, str) or not re.fullmatch('[0-9a-f]{64}', slot_writer):
-            raise ValueError('Trial rootfs is missing the slot evidence writer. Rebuild it with build-shared-trial-rootfs.py.')
-        name = 'rootfs.squashfs'
-        with (trial_rootfs / name).open('rb') as stream:
-            rootfs = stream.read(32 * 1024 * 1024 + 1)
-        actual = hashlib.sha256(rootfs).hexdigest()
-        if (not 96 <= len(rootfs) <= 32 * 1024 * 1024 or not rootfs.startswith(b'hsqs') or
-                trial['files'].get(name) != actual):
-            raise ValueError('Trial rootfs differs from its manifest')
-        contents[name] = rootfs
-        manifest['files'][name] = actual
-        manifest['trial_rootfs'] = name
-        manifest['splash'] = splash
-        manifest['trial_kind'] = 'shared-kernel-rootfs'
-        for helper in ('pair_storage.py', 'pair_transaction.py', 'stock_helpers.py'):
-            contents[helper] = (ROOT.parent / 'shared' / helper).read_bytes()
-        for helper in ('shared_transaction.py', 'shared_workflow.py', 'root_slot_evidence.py'):
-            contents[helper] = (ROOT / 'runtime' / helper).read_bytes()
-        contents['boot-selection.py'] = (ROOT.parent / 'platform/update/boot-selection').read_bytes()
-        contents['fw_env.config'] = b'/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n'
-        manifest['files'] = {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
+        add_trial_rootfs(contents, manifest, trial_rootfs, digest, kernel_release)
     if trial_model is not None:
         if recovery_url is None:
             recovery_url = (f'https://github.com/{repository}/blob/release/'
@@ -106,20 +127,7 @@ def build(release, repository, output=None, *, kernel=None, trial_rootfs=None, t
         contents['stock-boot-template'] = (ROOT / 'runtime' / 'stock-boot-template').read_bytes()
         manifest['files']['stock-boot-template'] = hashlib.sha256(contents['stock-boot-template']).hexdigest()
         manifest.update(workflow_qualified=True, trial_models=trial_models, recovery_url=recovery_url)
-    contents['release.json'] = (json.dumps(manifest, sort_keys=True, indent=2) + '\n').encode()
-    output.mkdir(parents=True)
-    archive = output / 'kernel-test.zip'
-    with zipfile.ZipFile(archive, 'x', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
-        for name, data in sorted(contents.items()):
-            entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-            entry.create_system = 3
-            entry.external_attr = (stat.S_IFREG | (0o755 if name == 'kernel-test' else 0o644)) << 16
-            entry.compress_type = zipfile.ZIP_DEFLATED
-            bundle.writestr(entry, data)
-    checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
-    (output / 'kernel-test.zip.sha256').write_text(checksum + '  kernel-test.zip\n')
-    (output / 'kernel-test.py').write_bytes((ROOT / 'installer/install.py').read_bytes())
-    return manifest
+    return write_release_package(contents, manifest, output)
 
 
 def main():

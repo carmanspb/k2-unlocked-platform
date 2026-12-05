@@ -30,13 +30,7 @@ def check_stock(path):
         raise ValueError('Expected the pinned official stock kernel ELF segment')
 
 
-def audit(stock,candidate,stock_wait=False):
-    check_stock(stock)
-    spec=importlib.util.spec_from_file_location('wdt_prepare',ROOT/'compatibility-check/support/prepare-diagnostic.py')
-    prepare=importlib.util.module_from_spec(spec);spec.loader.exec_module(prepare)
-    compiled_probe=b'CONFIG_K2_STOCK_WATCHDOG_WAIT=y' in prepare.embedded_config(candidate.read_bytes()).splitlines()
-    if compiled_probe!=stock_wait:raise ValueError('Watchdog audit mode differs from the compiled probe configuration')
-    base=load_model()
+def model_type(base):
     class Model(base):
         drivers={'sunxi_wdt_restart'}
         def memory(self,u,access,address,length,value,opaque):
@@ -59,6 +53,17 @@ def audit(stock,candidate,stock_wait=False):
             if 'arm_heavy_mb' not in names:
                 raise ValueError('Unexpected restart service: '+','.join(sorted(names)))
             u.reg_write(UC_ARM_REG_PC,u.reg_read(UC_ARM_REG_LR))
+    return Model
+
+
+def audit(stock,candidate,stock_wait=False):
+    check_stock(stock)
+    spec=importlib.util.spec_from_file_location('wdt_prepare',ROOT/'compatibility-check/support/prepare-diagnostic.py')
+    prepare=importlib.util.module_from_spec(spec);spec.loader.exec_module(prepare)
+    compiled_probe=b'CONFIG_K2_STOCK_WATCHDOG_WAIT=y' in prepare.embedded_config(candidate.read_bytes()).splitlines()
+    if compiled_probe!=stock_wait:raise ValueError('Watchdog audit mode differs from the compiled probe configuration')
+    base=load_model()
+    Model = model_type(base)
     cases=[]
     for cfg in (0,1,2,3,0x400,0xfffc):
         for mode in (0,1,0x10,0xb1,0xfffe):
