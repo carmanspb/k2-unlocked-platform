@@ -1,12 +1,15 @@
 """Exercise candidate reuse and verification without building on the runner."""
+import hashlib
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
-SCRIPT = Path(__file__).resolve().parents[2] / '.github/scripts/build-artifacts.py'
+SCRIPT = Path(__file__).resolve().parents[2] / 'platform/build/build-artifacts.py'
 SPEC = importlib.util.spec_from_file_location('platform_ci', SCRIPT)
 ci = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ci)
@@ -68,3 +71,61 @@ class CandidateReuse(unittest.TestCase):
     def test_export_identity_does_not_require_git(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(ci, 'ROOT', Path(directory)):
             self.assertEqual(ci.build_identity(), {'source_revision': None, 'build_label': 'exported'})
+
+
+class StageFingerprints(unittest.TestCase):
+    def test_services_changes_only_platform_key(self):
+        with patch.multiple(ci, git=lambda *_: '', release_version=lambda: '1.0.0',
+                            host_identity=lambda: {'distribution': 'test'}):
+            with patch.object(ci, 'service_digest', return_value='first'):
+                kernel = ci.fingerprint('kernel')
+                alpine = ci.fingerprint('alpine')
+                with patch.object(ci, 'read_json', return_value={'files': {}}):
+                    platform = ci.fingerprint('platform')
+            with patch.object(ci, 'service_digest', return_value='second'):
+                self.assertEqual(kernel, ci.fingerprint('kernel'))
+                self.assertEqual(alpine, ci.fingerprint('alpine'))
+                with patch.object(ci, 'read_json', return_value={'files': {}}):
+                    self.assertNotEqual(platform, ci.fingerprint('platform'))
+
+    def test_kernel_is_not_a_linux_base_parent(self):
+        self.assertNotIn('kernel', ci.PARENTS['linux-base'])
+        self.assertEqual(ci.PARENTS['developer-boot'], ('platform', 'kernel'))
+        self.assertEqual(ci.PARENTS['compatibility-rootfs'], ('kernel', 'diagnostic-userspace'))
+
+    def test_parent_output_change_invalidates_child(self):
+        with patch.multiple(ci, git=lambda *_: '', release_version=lambda: '1.0.0',
+                            host_identity=lambda: {'distribution': 'test'}):
+            with patch.object(ci, 'read_json', return_value={'files': {'rootfs': 'first'}}):
+                first = ci.fingerprint('linux-base')
+            with patch.object(ci, 'read_json', return_value={'files': {'rootfs': 'second'}}):
+                self.assertNotEqual(first, ci.fingerprint('linux-base'))
+
+
+class ExtendedVerification(unittest.TestCase):
+    def test_developer_artifact_checks_layout_and_embedded_checksums(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / 'developer.zip'
+            files = {'boot.img': b'boot', 'rootfs.ext4': b'image'}
+            manifest = {'layout': 'squashfs-overlay',
+                        'files': {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}}
+            with zipfile.ZipFile(archive, 'w') as output:
+                output.writestr('minimal-image.json', json.dumps(manifest))
+                for name, data in files.items():
+                    output.writestr(name, data)
+            ci.verify_developer_boot(archive, True)
+            with self.assertRaisesRegex(ValueError, 'filesystem layout'):
+                ci.verify_developer_boot(archive, False)
+            manifest['files']['boot.img'] = 'wrong'
+            with zipfile.ZipFile(archive, 'w') as output:
+                output.writestr('minimal-image.json', json.dumps(manifest))
+                for name, data in files.items():
+                    output.writestr(name, data)
+            with self.assertRaisesRegex(ValueError, 'boot.img checksum'):
+                ci.verify_developer_boot(archive, True)
+
+    def test_force_refuses_to_overwrite_existing_local_artifacts(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(ci, 'fingerprint', return_value='key'):
+            with patch.object(ci, 'location', return_value=Path(directory)):
+                with self.assertRaisesRegex(ValueError, 'Move existing kernel outputs aside'):
+                    ci.ensure('kernel', force=True)

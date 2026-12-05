@@ -1,5 +1,6 @@
-"""Select root-owned files from the pinned Platform Services package."""
+"""Select root-owned files from the verified Platform Services package."""
 import json
+import os
 from pathlib import Path
 import tarfile
 
@@ -13,9 +14,10 @@ DATA_LAYOUT = 'etc/k2-unlocked/data-layout.json'
 
 
 def service_digest(package):
-    expected = json.loads(LOCK.read_text())['sha256']
+    metadata = Path(os.environ['K2_PLATFORM_SERVICES_METADATA']) if 'K2_PLATFORM_SERVICES_METADATA' in os.environ else LOCK
+    expected = json.loads(metadata.read_text())['sha256']
     if digest(package) != expected:
-        raise ValueError('Platform Services package does not match the pinned SHA-256')
+        raise ValueError('Platform Services package does not match the selected SHA-256')
     return expected
 
 

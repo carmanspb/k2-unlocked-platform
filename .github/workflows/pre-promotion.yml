@@ -1,0 +1,20 @@
+name: Pre-promotion validation
+on:
+  workflow_dispatch:
+    inputs:
+      rebuild-stage:
+        description: Optional stage to rebuild instead of reusing existing artifacts
+        type: choice
+        default: none
+        options: [none, kernel, alpine, linux-base, platform, developer-boot, diagnostic-userspace, compatibility-rootfs, compatibility-bundle]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/develop'
+    uses: ./.github/workflows/build-artifacts.yml
+    with:
+      services-channel: stable
+      extended-validation: true
+      rebuild-stage: ${{ inputs.rebuild-stage }}

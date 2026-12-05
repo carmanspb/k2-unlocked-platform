@@ -6,11 +6,15 @@ runs:
     - name: Host runtime test dependencies
       shell: bash
       run: |
-        source .github/scripts/host-tools.sh
-        ensure_packages busybox dropbear-bin python3-pil squashfs-tools gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
+        source platform/build/host-tools.sh
+        ensure_packages busybox dropbear-bin python3-pil squashfs-tools gcc-arm-linux-gnueabihf libc6-dev-armhf-cross python3-coverage
     - name: Python maintainability
       shell: bash
       run: python3 .github/scripts/check-code-quality.py
     - name: Host regression tests
       shell: bash
-      run: python3 -m unittest discover -s tests -v
+      run: |
+        mkdir -p work
+        export COVERAGE_FILE=work/.coverage
+        python3 -m coverage run --branch --omit='*/tests/*,*/tests.py' -m unittest discover -s tests -v
+        python3 -m coverage report >> "$GITHUB_STEP_SUMMARY"

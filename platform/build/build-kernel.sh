@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-source .github/scripts/host-tools.sh
+source platform/build/host-tools.sh
 ensure_packages gcc-arm-linux-gnueabihf flex bison bc libelf-dev libssl-dev kmod
 python3 kernel/build/build-kernel.py --shared --fetch --output work/ci/kernel --jobs "$(nproc)"
 python3 -m venv work/ci/audit

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-source .github/scripts/host-tools.sh
+source platform/build/host-tools.sh
 ensure_packages proot qemu-user
 tools=(--proot "$(command -v proot)" --qemu "$(command -v qemu-arm)")
 downloads=work/ci/downloads
