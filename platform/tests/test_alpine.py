@@ -132,126 +132,139 @@ class AlpineBuild(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read_rootfs(folder, 'k2-alpine', version)
 
+    def configure_base_fixture(self, target):
+        for folder in ('etc/init.d', 'etc/network', 'etc/apk', 'etc/conf.d', 'etc/nginx/http.d', 'var/log'):
+            (target / folder).mkdir(parents=True)
+        services = ('devfs', 'dmesg', 'mdev', 'hwdrivers', 'modules', 'sysctl',
+                    'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd', 'networking',
+                    'chronyd', 'killprocs', 'mount-ro', 'localmount')
+        for name in services:
+            (target / 'etc/init.d' / name).write_text('packaged service\n')
+        (target / 'etc/passwd').write_text('root:x:0:0:root:/root:/bin/sh\nchrony:x:100:101:NTP:/dev/null:/bin/sh\n')
+        (target / 'etc/group').write_text('root:x:0:root\nchrony:x:101:chrony\n'
+                                               'dialout:x:20:root\n'
+                                               'video:x:27:root\ninput:x:97:\n')
+        (target / 'etc/shadow').write_text('root::20000:0:99999:7:::\nchrony:*:20000:0:99999:7:::\n')
+        (target / 'var/log/apk.log').write_text('build timestamp\n')
+        default_site = target / 'etc/nginx/http.d/default.conf'
+        default_site.write_text('server { listen 80 default_server; }\n')
+        build.configure_alpine(target, {'openrc', 'dropbear'})
+        linux_base = runpy.run_path(str(ROOT / 'platform/build/build-linux-base.py'))
+        platform = runpy.run_path(str(ROOT / 'platform/build/build-platform.py'))
+        linux_base['configure'](target, None)
+        for name in ('k2-minimal-storage', 'k2-minimal-ssh', 'dropbear'):
+            self.assertFalse(os.path.lexists(target / 'etc/runlevels/default' / name))
+        for name in ('k2-minimal-storage', 'k2-minimal-ssh'):
+            self.assertFalse((target / 'etc/init.d' / name).exists())
+        self.assertTrue((target / 'etc/runlevels/default/networking').is_symlink())
+        self.assertFalse((target / 'etc/conf.d/networking').exists())
+        self.assertFalse((target / 'etc/k2-unlocked/default-root.sha512').exists())
+        self.assertFalse((target / 'etc/modprobe.d/k2-radio.conf').exists())
+        self.assertEqual((target / 'etc/runlevels/boot/localmount').readlink(),
+                         Path('/etc/init.d/localmount'))
+        self.assertFalse((target / 'etc/init.d/k2-startup-checker').exists())
+        self.assertFalse((target / 'usr/libexec/k2-unlocked/trial-storage').exists())
+        return default_site, platform
+
+    def configure_platform_fixture(self, target, default_site, platform):
+        files = {
+            'usr/sbin/k2-bootsplash': (b'ARM splash executable', 0o755),
+            'etc/init.d/k2-bootsplash': (b'OpenRC splash definition', 0o755),
+            'usr/share/k2-unlocked/boot-splash.gif': (b'GIF89a', 0o644),
+        }
+        with (patch.dict(platform['configure'].__globals__, install_helpers=lambda *_: {},
+                         service_digest=lambda _: 'test digest'),
+              patch('platform_services.service_files', return_value=files) as service_files):
+            platform['configure'](target, argparse.Namespace(cc='unused', services_package=Path('unused')))
+        service_files.assert_called_once_with(Path('unused'), ('k2-bootsplash',))
+        for name in ('k2-minimal-storage', 'k2-minimal-ssh'):
+            self.assertFalse(os.path.lexists(target / 'etc/runlevels/default' / name))
+        self.assertFalse((target / 'etc/conf.d/networking').exists())
+        self.assertFalse(default_site.exists())
+        nginx_temp = target / 'etc/nginx/http.d/00-k2-scratch.conf'
+        self.assertEqual(nginx_temp.read_text().splitlines(), [
+            f'{name}_temp_path /mnt/UDISK/.k2-unlocked/scratch/nginx/{name};'
+            for name in ('client_body', 'fastcgi', 'proxy', 'scgi', 'uwsgi')
+        ])
+        self.assertIn('rc_need="k2-data-layout"', (target / 'etc/conf.d/nginx').read_text())
+
+    def verify_service_accounts_and_banner(self, target):
+        self.assertIn('chrony:x:100:101:NTP:/dev/null:/sbin/nologin', (target / 'etc/passwd').read_text())
+        self.assertIn('root:x:0:0:root:/root:/bin/sh', (target / 'etc/passwd').read_text())
+        for name, number in {'klipper': 410, 'moonraker': 411, 'touchscreen': 412,
+                             'camera': 413, 'creality-bridge': 414}.items():
+            self.assertIn(f'{name}:x:{number}:{number}:{name}:/dev/null:/sbin/nologin',
+                          (target / 'etc/passwd').read_text().splitlines())
+            member = 'moonraker' if name == 'klipper' else ''
+            self.assertIn(f'{name}:x:{number}:{member}',
+                          (target / 'etc/group').read_text().splitlines())
+            self.assertIn(f'{name}:!:0:0:99999:7:::', (target / 'etc/shadow').read_text().splitlines())
+        groups = dict((fields[0], set(fields[3].split(',')))
+                      for fields in (line.split(':') for line
+                                     in (target / 'etc/group').read_text().splitlines()))
+        self.assertEqual(groups['k2-config'],
+                         {'klipper', 'moonraker', 'touchscreen', 'camera', 'creality-bridge'})
+        self.assertEqual(groups['dialout'], {'root', 'klipper'})
+        self.assertEqual(groups['video'], {'root', 'camera', 'touchscreen'})
+        self.assertEqual(groups['input'], {'touchscreen'})
+        self.assertTrue(all(row.split(':')[1] == '!' for row in (target / 'etc/shadow').read_text().splitlines()))
+        self.assertNotIn('getty', (target / 'etc/inittab').read_text())
+        banner = (target / 'etc/motd').read_text()
+        self.assertIn('\x1b[1;36m██', banner)
+        self.assertIn('\x1b[1;97mFully open • Tuned for Efficiency • Community driven\x1b[0m', banner)
+        lines = banner.splitlines()
+        title_width = max(len(line.removeprefix('\x1b[1;36m').removesuffix('\x1b[0m'))
+                          for line in lines[1:6])
+        divider = lines[8]
+        self.assertEqual(divider.strip(), '─' * (title_width * 3 // 4))
+        self.assertLessEqual(abs((len(divider) - len(divider.lstrip())) - (title_width - len(divider))), 1)
+        self.assertNotIn('CFS', banner)
+        self.assertNotIn('K2 Plus', banner)
+        self.assertNotIn('setup-alpine', banner)
+        footer = (target / 'etc/profile.d/50-k2-login.sh').read_text()
+        self.assertIn("PS1='\\u@\\h:\\w\\$ '", footer)
+        self.assertIn('Based on Alpine Linux $(cat /etc/alpine-release)', footer)
+        self.assertIn('Linux kernel $(uname -r)', footer)
+        self.assertLess(footer.index('Linux kernel'), footer.index('Guides: [link coming soon]'))
+
+    def verify_platform_layout(self, target):
+        self.assertFalse((target / 'etc/runlevels/default/dropbear').is_symlink())
+        for service in ('k2-storage', 'k2-ssh', 'k2-startup-checker', 'k2-system', 'k2-data-layout',
+                        'k2-network', 'k2-dev-wifi', 'k2-application-settings'):
+            self.assertFalse((target / 'etc/init.d' / service).exists())
+        self.assertEqual((target / 'etc/k2-unlocked/default-root.sha512').stat().st_mode & 0o777, 0o600)
+        self.assertFalse(any((target / 'etc/k2-unlocked/defaults').iterdir()))
+        self.assertTrue((target / 'etc/runlevels/boot/k2-bootsplash').is_symlink())
+        self.assertFalse((target / 'etc/runlevels/default/k2-boot-splash-finish').is_symlink())
+        self.assertEqual((target / 'usr/sbin/k2-bootsplash').stat().st_mode & 0o777, 0o755)
+        self.assertTrue((target / 'usr/share/k2-unlocked/boot-splash.gif').read_bytes().startswith(b'GIF89a'))
+        self.assertTrue((target / 'etc/runlevels/sysinit/mdev').is_symlink())
+        self.assertEqual((target / 'etc/k2-unlocked/image-profile').read_text(), 'system\n')
+        for folder in ('usr/lib/k2-unlocked/klipper', 'usr/lib/k2-unlocked/moonraker',
+                       'usr/lib/k2-unlocked/touchscreen', 'usr/lib/k2-unlocked/camera',
+                       'usr/lib/k2-unlocked/creality-bridge', 'var/www/fluidd', 'var/www/mainsail'):
+            self.assertEqual(list((target / folder).iterdir()), [])
+            self.assertEqual((target / 'root' / Path(folder).name).readlink(), Path('/') / folder)
+        self.assertEqual((target / 'root/printer_data').readlink(), Path('/mnt/UDISK/.k2-unlocked/printer_data'))
+        self.assertEqual((target / 'root').stat().st_mode & 0o777, 0o700)
+        self.assertEqual(list((target / 'mnt/UDISK').iterdir()), [])
+        self.assertEqual((target / 'etc/apk/world').read_text(), 'dropbear\nopenrc\n')
+        self.assertFalse((target / 'var/log/apk.log').exists())
+        mounts = [line.split() for line in (target / 'etc/fstab').read_text().splitlines() if not line.startswith('#')]
+        self.assertEqual([(row[0], row[1], row[2]) for row in mounts],
+                         [('PARTLABEL=UDISK', '/mnt/UDISK', 'ext4'),
+                          ('tmpfs', '/tmp', 'tmpfs'), ('tmpfs', '/var/log', 'tmpfs')])
+        self.assertEqual(set(mounts[0][3].split(',')),
+                         {'rw', 'nodev', 'nosuid', 'noexec', 'nofail'})
+        self.assertIn('mode=1777', mounts[1][3])
+
     def test_configuration_keeps_service_accounts_but_disables_interactive_login(self):
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary)
-            for folder in ('etc/init.d', 'etc/network', 'etc/apk', 'etc/conf.d', 'etc/nginx/http.d', 'var/log'):
-                (target / folder).mkdir(parents=True)
-            services = ('devfs', 'dmesg', 'mdev', 'hwdrivers', 'modules', 'sysctl',
-                        'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd', 'networking',
-                        'chronyd', 'killprocs', 'mount-ro', 'localmount')
-            for name in services:
-                (target / 'etc/init.d' / name).write_text('packaged service\n')
-            (target / 'etc/passwd').write_text('root:x:0:0:root:/root:/bin/sh\nchrony:x:100:101:NTP:/dev/null:/bin/sh\n')
-            (target / 'etc/group').write_text('root:x:0:root\nchrony:x:101:chrony\n'
-                                                   'dialout:x:20:root\n'
-                                                   'video:x:27:root\ninput:x:97:\n')
-            (target / 'etc/shadow').write_text('root::20000:0:99999:7:::\nchrony:*:20000:0:99999:7:::\n')
-            (target / 'var/log/apk.log').write_text('build timestamp\n')
-            default_site = target / 'etc/nginx/http.d/default.conf'
-            default_site.write_text('server { listen 80 default_server; }\n')
-            build.configure_alpine(target, {'openrc', 'dropbear'})
-            linux_base = runpy.run_path(str(ROOT / 'platform/build/build-linux-base.py'))
-            platform = runpy.run_path(str(ROOT / 'platform/build/build-platform.py'))
-            linux_base['configure'](target, None)
-            for name in ('k2-minimal-storage', 'k2-minimal-ssh', 'dropbear'):
-                self.assertFalse(os.path.lexists(target / 'etc/runlevels/default' / name))
-            for name in ('k2-minimal-storage', 'k2-minimal-ssh'):
-                self.assertFalse((target / 'etc/init.d' / name).exists())
-            self.assertTrue((target / 'etc/runlevels/default/networking').is_symlink())
-            self.assertFalse((target / 'etc/conf.d/networking').exists())
-            self.assertFalse((target / 'etc/k2-unlocked/default-root.sha512').exists())
-            self.assertFalse((target / 'etc/modprobe.d/k2-radio.conf').exists())
-            self.assertEqual((target / 'etc/runlevels/boot/localmount').readlink(),
-                             Path('/etc/init.d/localmount'))
-            self.assertFalse((target / 'etc/init.d/k2-startup-checker').exists())
-            self.assertFalse((target / 'usr/libexec/k2-unlocked/trial-storage').exists())
-            files = {
-                'usr/sbin/k2-bootsplash': (b'ARM splash executable', 0o755),
-                'etc/init.d/k2-bootsplash': (b'OpenRC splash definition', 0o755),
-                'usr/share/k2-unlocked/boot-splash.gif': (b'GIF89a', 0o644),
-            }
-            with (patch.dict(platform['configure'].__globals__, install_helpers=lambda *_: {},
-                             service_digest=lambda _: 'test digest'),
-                  patch('platform_services.service_files', return_value=files) as service_files):
-                platform['configure'](target, argparse.Namespace(cc='unused', services_package=Path('unused')))
-            service_files.assert_called_once_with(Path('unused'), ('k2-bootsplash',))
-            for name in ('k2-minimal-storage', 'k2-minimal-ssh'):
-                self.assertFalse(os.path.lexists(target / 'etc/runlevels/default' / name))
-            self.assertFalse((target / 'etc/conf.d/networking').exists())
-            self.assertFalse(default_site.exists())
-            nginx_temp = target / 'etc/nginx/http.d/00-k2-scratch.conf'
-            self.assertEqual(nginx_temp.read_text().splitlines(), [
-                f'{name}_temp_path /mnt/UDISK/.k2-unlocked/scratch/nginx/{name};'
-                for name in ('client_body', 'fastcgi', 'proxy', 'scgi', 'uwsgi')
-            ])
-            self.assertIn('rc_need="k2-data-layout"', (target / 'etc/conf.d/nginx').read_text())
-            self.assertIn('chrony:x:100:101:NTP:/dev/null:/sbin/nologin', (target / 'etc/passwd').read_text())
-            self.assertIn('root:x:0:0:root:/root:/bin/sh', (target / 'etc/passwd').read_text())
-            for name, number in {'klipper': 410, 'moonraker': 411, 'touchscreen': 412,
-                                 'camera': 413, 'creality-bridge': 414}.items():
-                self.assertIn(f'{name}:x:{number}:{number}:{name}:/dev/null:/sbin/nologin',
-                              (target / 'etc/passwd').read_text().splitlines())
-                member = 'moonraker' if name == 'klipper' else ''
-                self.assertIn(f'{name}:x:{number}:{member}',
-                              (target / 'etc/group').read_text().splitlines())
-                self.assertIn(f'{name}:!:0:0:99999:7:::', (target / 'etc/shadow').read_text().splitlines())
-            groups = dict((fields[0], set(fields[3].split(',')))
-                          for fields in (line.split(':') for line
-                                         in (target / 'etc/group').read_text().splitlines()))
-            self.assertEqual(groups['k2-config'],
-                             {'klipper', 'moonraker', 'touchscreen', 'camera', 'creality-bridge'})
-            self.assertEqual(groups['dialout'], {'root', 'klipper'})
-            self.assertEqual(groups['video'], {'root', 'camera', 'touchscreen'})
-            self.assertEqual(groups['input'], {'touchscreen'})
-            self.assertTrue(all(row.split(':')[1] == '!' for row in (target / 'etc/shadow').read_text().splitlines()))
-            self.assertNotIn('getty', (target / 'etc/inittab').read_text())
-            banner = (target / 'etc/motd').read_text()
-            self.assertIn('\x1b[1;36m██', banner)
-            self.assertIn('\x1b[1;97mFully open • Tuned for Efficiency • Community driven\x1b[0m', banner)
-            lines = banner.splitlines()
-            title_width = max(len(line.removeprefix('\x1b[1;36m').removesuffix('\x1b[0m'))
-                              for line in lines[1:6])
-            divider = lines[8]
-            self.assertEqual(divider.strip(), '─' * (title_width * 3 // 4))
-            self.assertLessEqual(abs((len(divider) - len(divider.lstrip())) - (title_width - len(divider))), 1)
-            self.assertNotIn('CFS', banner)
-            self.assertNotIn('K2 Plus', banner)
-            self.assertNotIn('setup-alpine', banner)
-            footer = (target / 'etc/profile.d/50-k2-login.sh').read_text()
-            self.assertIn("PS1='\\u@\\h:\\w\\$ '", footer)
-            self.assertIn('Based on Alpine Linux $(cat /etc/alpine-release)', footer)
-            self.assertIn('Linux kernel $(uname -r)', footer)
-            self.assertLess(footer.index('Linux kernel'), footer.index('Guides: [link coming soon]'))
-            self.assertFalse((target / 'etc/runlevels/default/dropbear').is_symlink())
-            for service in ('k2-storage', 'k2-ssh', 'k2-startup-checker', 'k2-system', 'k2-data-layout',
-                            'k2-network', 'k2-dev-wifi', 'k2-application-settings'):
-                self.assertFalse((target / 'etc/init.d' / service).exists())
-            self.assertEqual((target / 'etc/k2-unlocked/default-root.sha512').stat().st_mode & 0o777, 0o600)
-            self.assertFalse(any((target / 'etc/k2-unlocked/defaults').iterdir()))
-            self.assertTrue((target / 'etc/runlevels/boot/k2-bootsplash').is_symlink())
-            self.assertFalse((target / 'etc/runlevels/default/k2-boot-splash-finish').is_symlink())
-            self.assertEqual((target / 'usr/sbin/k2-bootsplash').stat().st_mode & 0o777, 0o755)
-            self.assertTrue((target / 'usr/share/k2-unlocked/boot-splash.gif').read_bytes().startswith(b'GIF89a'))
-            self.assertTrue((target / 'etc/runlevels/sysinit/mdev').is_symlink())
-            self.assertEqual((target / 'etc/k2-unlocked/image-profile').read_text(), 'system\n')
-            for folder in ('usr/lib/k2-unlocked/klipper', 'usr/lib/k2-unlocked/moonraker',
-                           'usr/lib/k2-unlocked/touchscreen', 'usr/lib/k2-unlocked/camera',
-                           'usr/lib/k2-unlocked/creality-bridge', 'var/www/fluidd', 'var/www/mainsail'):
-                self.assertEqual(list((target / folder).iterdir()), [])
-                self.assertEqual((target / 'root' / Path(folder).name).readlink(), Path('/') / folder)
-            self.assertEqual((target / 'root/printer_data').readlink(), Path('/mnt/UDISK/.k2-unlocked/printer_data'))
-            self.assertEqual((target / 'root').stat().st_mode & 0o777, 0o700)
-            self.assertEqual(list((target / 'mnt/UDISK').iterdir()), [])
-            self.assertEqual((target / 'etc/apk/world').read_text(), 'dropbear\nopenrc\n')
-            self.assertFalse((target / 'var/log/apk.log').exists())
-            mounts = [line.split() for line in (target / 'etc/fstab').read_text().splitlines() if not line.startswith('#')]
-            self.assertEqual([(row[0], row[1], row[2]) for row in mounts],
-                             [('PARTLABEL=UDISK', '/mnt/UDISK', 'ext4'),
-                              ('tmpfs', '/tmp', 'tmpfs'), ('tmpfs', '/var/log', 'tmpfs')])
-            self.assertEqual(set(mounts[0][3].split(',')),
-                             {'rw', 'nodev', 'nosuid', 'noexec', 'nofail'})
-            self.assertIn('mode=1777', mounts[1][3])
+            default_site, platform = self.configure_base_fixture(target)
+            self.configure_platform_fixture(target, default_site, platform)
+            self.verify_service_accounts_and_banner(target)
+            self.verify_platform_layout(target)
 
     def test_export_normalizes_host_identity_and_times_and_preserves_links(self):
         with tempfile.TemporaryDirectory() as temporary:

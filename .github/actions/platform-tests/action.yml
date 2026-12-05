@@ -8,6 +8,9 @@ runs:
       run: |
         source .github/scripts/host-tools.sh
         ensure_packages busybox dropbear-bin python3-pil squashfs-tools gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
+    - name: Python maintainability
+      shell: bash
+      run: python3 .github/scripts/check-code-quality.py
     - name: Host regression tests
       shell: bash
       run: python3 -m unittest discover -s tests -v

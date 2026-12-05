@@ -11,6 +11,31 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class NetworkGuards(unittest.TestCase):
+    def prepare_network_commands(self):
+        for name, body in {
+            'uname': 'echo 6.18.66-k2-unlocked-minimal', 'id': 'echo 0',
+            'stat': 'printf "0:"; /usr/bin/stat -c %a "$3"',
+            'modprobe': 'echo "module $*" >>"$CALLS"; exit "${MODULE_EXIT:-0}"',
+            'iw': 'echo regulatory >>"$CALLS"; printf "global\\ncountry DE: DFS-ETSI\\n"',
+            'iw-link': 'echo "Not connected."',
+            'iw-list': 'echo "Wiphy phy0"',
+            'sleep': ':',
+            'ifconfig': 'echo "interface $*" >>"$CALLS"',
+            'ip': 'echo LINK >>"$CALLS"; exit "${LINK_EXIT:-1}"',
+            'wpa_supplicant': 'echo ASSOCIATION >>"$CALLS"; exit 1',
+        }.items():
+            p = self.bin / name
+            p.write_text('#!/bin/sh\n' + body + '\n')
+            p.chmod(0o700)
+        source = (ROOT / 'compatibility-check/runtime/minimal-linux/network').read_text()
+        source = source.replace('export PATH=/usr/sbin:/usr/bin:/sbin:/bin',
+                                'export PATH=' + str(self.bin) + ':/usr/bin:/bin')
+        source = re.sub(r'/etc/k2-unlocked/private|/run/private|/run/log|/sys/class/net|/sys/module|/usr/sbin/k2-minimal-init',
+                        lambda match: str(self.root) + match.group(), source)
+        source = source.replace('iw dev wlan0 link', 'iw-link').replace('iw list', 'iw-list')
+        self.script = self.root / 'network'
+        self.script.write_text(source)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -43,29 +68,7 @@ class NetworkGuards(unittest.TestCase):
         driver = self.root / 'sys/bus/sdio/drivers/brcmfmac'
         driver.mkdir(parents=True)
         (device / 'driver').symlink_to(driver, target_is_directory=True)
-        for name, body in {
-            'uname': 'echo 6.18.66-k2-unlocked-minimal', 'id': 'echo 0',
-            'stat': 'printf "0:"; /usr/bin/stat -c %a "$3"',
-            'modprobe': 'echo "module $*" >>"$CALLS"; exit "${MODULE_EXIT:-0}"',
-            'iw': 'echo regulatory >>"$CALLS"; printf "global\\ncountry DE: DFS-ETSI\\n"',
-            'iw-link': 'echo "Not connected."',
-            'iw-list': 'echo "Wiphy phy0"',
-            'sleep': ':',
-            'ifconfig': 'echo "interface $*" >>"$CALLS"',
-            'ip': 'echo LINK >>"$CALLS"; exit "${LINK_EXIT:-1}"',
-            'wpa_supplicant': 'echo ASSOCIATION >>"$CALLS"; exit 1',
-        }.items():
-            p = self.bin / name
-            p.write_text('#!/bin/sh\n' + body + '\n')
-            p.chmod(0o700)
-        source = (ROOT / 'compatibility-check/runtime/minimal-linux/network').read_text()
-        source = source.replace('export PATH=/usr/sbin:/usr/bin:/sbin:/bin',
-                                'export PATH=' + str(self.bin) + ':/usr/bin:/bin')
-        source = re.sub(r'/etc/k2-unlocked/private|/run/private|/run/log|/sys/class/net|/sys/module|/usr/sbin/k2-minimal-init',
-                        lambda match: str(self.root) + match.group(), source)
-        source = source.replace('iw dev wlan0 link', 'iw-link').replace('iw list', 'iw-list')
-        self.script = self.root / 'network'
-        self.script.write_text(source)
+        self.prepare_network_commands()
 
     def association_fixture(self, dhcp_ok=True):
         pidfile = self.root / 'supplicant.pid'

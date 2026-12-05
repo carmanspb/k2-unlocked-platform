@@ -48,11 +48,8 @@ class ScreenUI(unittest.TestCase):
                     )
                     self.assertEqual(reason.strip(), expected)
 
-    def test_rotation_rendering_and_guard_bytes(self):
-        with tempfile.TemporaryDirectory() as directory:
-            folder = Path(directory)
-            source = folder / 'screen.c'
-            source.write_text('''#include <linux/fb.h>
+    def write_rotation_harness(self, source):
+        source.write_text('''#include <linux/fb.h>
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
@@ -97,6 +94,12 @@ int check(int cw) {
  free(all);free(rgb);return 0;
 }
 ''')
+
+    def test_rotation_rendering_and_guard_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            source = folder / 'screen.c'
+            self.write_rotation_harness(source)
             library = folder / 'screen.so'
             subprocess.run(['cc', '-shared', '-fPIC', '-O2', '-Wall', '-Wextra', '-Werror',
                             str(source), '-o', str(library)], check=True)
@@ -113,6 +116,28 @@ int check(int cw) {
     @unittest.skipUnless(all(shutil.which(tool) for tool in
                              ('arm-linux-gnueabihf-gcc', 'mksquashfs', 'unsquashfs')),
                          'ARM cross-compiler and SquashFS tools required')
+    def check_packaged_screen(self, packed_root, manifest, support):
+        def read_image(path):
+            return subprocess.check_output(['unsquashfs', '-cat', str(packed_root), path])
+
+        artwork = read_image('usr/share/k2-unlocked/kernel-test/splash.rgb')
+        self.assertEqual(artwork, runpy.run_path(str(support / 'screen-assets.py'))['pixels']())
+        renderer = read_image('bin/k2-splash')
+        self.assertTrue(read_image('bin/k2-root-evidence'))
+        runpy.run_path(str(support / 'prepare-diagnostic.py'))['check_static_arm'](renderer)
+        for name, data in (('renderer', renderer), ('artwork', artwork)):
+            self.assertEqual(manifest['splash'][name + '_sha256'], hashlib.sha256(data).hexdigest())
+        self.assertTrue(read_image('usr/share/licenses/k2-kernel-test/Noto-LICENSE'))
+        init = read_image('sbin/init').decode()
+        self.assertIn('/bin/k2-splash --splash', init)
+        stages = ['starting', 'rootmounted', 'kernelcheck', 'touchdetect', 'udiskcheck', 'gathering', 'saving', 'returning']
+        positions = [init.index('screen_stage ' + stage + '\n') for stage in stages]
+        self.assertEqual(positions, sorted(positions))
+        self.assertLess(init.index('\npersist_snapshot shared-checkpoint\n'), init.index('/proc/cmdline'))
+        self.assertLess(init.index('\npersist_snapshot shared-device-tree\n'), init.index('screen_stage touchdetect'))
+        for stage in ('logcontinue', 'logreturn', 'logstopped', 'trialstopped'):
+            self.assertIn('screen_stage ' + stage, init)
+
     def test_shared_release_contains_the_stage_display(self):
         build = ROOT / 'compatibility-check/build'
         support = ROOT / 'compatibility-check/support'
@@ -155,23 +180,4 @@ int check(int cw) {
                 manifest = json.loads(bundle.read('release.json'))
                 packed_root.write_bytes(bundle.read('rootfs.squashfs'))
 
-            def read_image(path):
-                return subprocess.check_output(['unsquashfs', '-cat', str(packed_root), path])
-
-            artwork = read_image('usr/share/k2-unlocked/kernel-test/splash.rgb')
-            self.assertEqual(artwork, runpy.run_path(str(support / 'screen-assets.py'))['pixels']())
-            renderer = read_image('bin/k2-splash')
-            self.assertTrue(read_image('bin/k2-root-evidence'))
-            runpy.run_path(str(support / 'prepare-diagnostic.py'))['check_static_arm'](renderer)
-            for name, data in (('renderer', renderer), ('artwork', artwork)):
-                self.assertEqual(manifest['splash'][name + '_sha256'], hashlib.sha256(data).hexdigest())
-            self.assertTrue(read_image('usr/share/licenses/k2-kernel-test/Noto-LICENSE'))
-            init = read_image('sbin/init').decode()
-            self.assertIn('/bin/k2-splash --splash', init)
-            stages = ['starting', 'rootmounted', 'kernelcheck', 'touchdetect', 'udiskcheck', 'gathering', 'saving', 'returning']
-            positions = [init.index('screen_stage ' + stage + '\n') for stage in stages]
-            self.assertEqual(positions, sorted(positions))
-            self.assertLess(init.index('\npersist_snapshot shared-checkpoint\n'), init.index('/proc/cmdline'))
-            self.assertLess(init.index('\npersist_snapshot shared-device-tree\n'), init.index('screen_stage touchdetect'))
-            for stage in ('logcontinue', 'logreturn', 'logstopped', 'trialstopped'):
-                self.assertIn('screen_stage ' + stage, init)
+            self.check_packaged_screen(packed_root, manifest, support)

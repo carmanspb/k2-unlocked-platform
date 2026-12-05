@@ -94,38 +94,7 @@ def check_board(tree, model, panel, panel_supplies):
         supply(panel, prop, '/regulator-3v3')
 
 
-def audit(image, compressed_elf):
-    boot = image.read_bytes()
-    payload = boot[PAGE:PAGE + struct.unpack_from('<I', boot, 8)[0]]
-    end = struct.unpack_from('<I', payload, 44)[0]
-    tree = payload[end:]
-    check_config(image, payload[:end], tree)
-    passed = struct.unpack_from('<Q', boot, 1652)[0]
-    with tempfile.TemporaryDirectory() as directory:
-        raw = Path(directory) / 'zImage'
-        subprocess.run(['arm-linux-gnueabihf-objcopy', '-O', 'binary', '-R', '.comment', '-S',
-                        str(compressed_elf), str(raw)], check=True)
-        if raw.read_bytes() != payload[:end]:
-            raise ValueError('Compressed ELF does not match the shared kernel image')
-
-    nm = subprocess.check_output(['arm-linux-gnueabihf-nm', '-an', str(compressed_elf)], text=True)
-    symbols = {name: int(address, 16) for address, _, name in
-               (row.split() for row in nm.splitlines() if len(row.split()) == 3)}
-    if symbols['_edata'] != end:
-        raise ValueError('ARM appended device-tree boundary differs from the build')
-    prepare = runpy.run_path(str(ROOT / 'compatibility-check/support/prepare-diagnostic.py'))
-    baseline = runpy.run_path(str(ROOT / 'shared/baseline.py'))
-    parse_tree = baseline['tree_description']
-    plus = properties(parse_tree(tree))
-    embedded = plus['/', 'creality,k2pro-dtb']
-    pro = properties(parse_tree(embedded))
-    check_board(plus, 'k2plus', '/panel', ('power-supply',))
-    dsi = '/soc/dsi@5450000'
-    if pro.get((dsi, 'status')) != b'okay\0':
-        raise ValueError('K2 Pro DSI controller is disabled')
-    check_board(pro, 'k2pro', dsi + '/panel@0', ('VCC-supply', 'IOVCC-supply'))
-    print('Both compiled device trees match the expected board wiring')
-
+def audit_selection_cases(tree, embedded, payload, end, prepare, passed, symbols, parse_tree):
     if tree.count(embedded) != 1:
         raise ValueError('Cannot isolate the embedded K2 Pro tree')
     # Keep the enclosing FDT valid while making its embedded FDT claim absent bytes.
@@ -168,6 +137,41 @@ def audit(image, compressed_elf):
                 ('/', 'creality,k2pro-dtb') in selected):
             raise ValueError(f'Unexpected selection or boot arguments for {label}')
         print(f'{label}: {expected} selected with boot arguments preserved')
+
+
+def audit(image, compressed_elf):
+    boot = image.read_bytes()
+    payload = boot[PAGE:PAGE + struct.unpack_from('<I', boot, 8)[0]]
+    end = struct.unpack_from('<I', payload, 44)[0]
+    tree = payload[end:]
+    check_config(image, payload[:end], tree)
+    passed = struct.unpack_from('<Q', boot, 1652)[0]
+    with tempfile.TemporaryDirectory() as directory:
+        raw = Path(directory) / 'zImage'
+        subprocess.run(['arm-linux-gnueabihf-objcopy', '-O', 'binary', '-R', '.comment', '-S',
+                        str(compressed_elf), str(raw)], check=True)
+        if raw.read_bytes() != payload[:end]:
+            raise ValueError('Compressed ELF does not match the shared kernel image')
+
+    nm = subprocess.check_output(['arm-linux-gnueabihf-nm', '-an', str(compressed_elf)], text=True)
+    symbols = {name: int(address, 16) for address, _, name in
+               (row.split() for row in nm.splitlines() if len(row.split()) == 3)}
+    if symbols['_edata'] != end:
+        raise ValueError('ARM appended device-tree boundary differs from the build')
+    prepare = runpy.run_path(str(ROOT / 'compatibility-check/support/prepare-diagnostic.py'))
+    baseline = runpy.run_path(str(ROOT / 'shared/baseline.py'))
+    parse_tree = baseline['tree_description']
+    plus = properties(parse_tree(tree))
+    embedded = plus['/', 'creality,k2pro-dtb']
+    pro = properties(parse_tree(embedded))
+    check_board(plus, 'k2plus', '/panel', ('power-supply',))
+    dsi = '/soc/dsi@5450000'
+    if pro.get((dsi, 'status')) != b'okay\0':
+        raise ValueError('K2 Pro DSI controller is disabled')
+    check_board(pro, 'k2pro', dsi + '/panel@0', ('VCC-supply', 'IOVCC-supply'))
+    print('Both compiled device trees match the expected board wiring')
+
+    audit_selection_cases(tree, embedded, payload, end, prepare, passed, symbols, parse_tree)
 
 
 if __name__ == '__main__':
