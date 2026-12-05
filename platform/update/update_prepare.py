@@ -84,24 +84,41 @@ def backup_config(config, update):
             pair_storage.sync_directory(update)
 
 
+def verify_preparation(state, digest, trust, verifier, installed):
+    for name in (*PREPARATION_FILES, JOURNAL):
+        pair_storage.require(not os.path.lexists(state / name), "Previous update requires reconciliation")
+    package = state / "pending" / digest
+    for directory in (package.parent, package):
+        info = directory.lstat()
+        pair_storage.require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+                             and not info.st_mode & 0o022, "Unsafe staged installer directory")
+    signed = verifier["bounded"](package / "update-manifest.json", verifier["MAX_MANIFEST"])
+    pair_storage.require(hashlib.sha256(signed).hexdigest() == digest,
+                         "Installer differs from the user-approved version")
+    manifest = verifier["verify"](package, trust, expected_manifest=signed)
+    verifier["verify_upgrade"](manifest, installed["version"], installed["target"], installed["kernel"])
+    pair_storage.require(installed["slot"] in ("A", "B"), "Unknown installed slot")
+    return manifest
+
+
+def undo_unarmed_preparation(state, restore):
+    # Once the boot journal exists the bootloader may own a request.
+    # Retain the recovery records and keep application services stopped.
+    if not os.path.lexists(state / JOURNAL):
+        try:
+            for name in PREPARATION_FILES:
+                (state / name).unlink(missing_ok=True)
+            pair_storage.sync_directory(state)
+        finally:
+            restore()
+
+
 def prepare(update, config, digest, trust, verifier, installed, *, idle, quiesce, restore, arm):
     """Verify an explicitly selected package, publish durable inputs, then arm."""
     pair_storage.require(isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest),
                          "Invalid approved installer digest")
     with locked_state(update) as state:
-        for name in (*PREPARATION_FILES, JOURNAL):
-            pair_storage.require(not os.path.lexists(state / name), "Previous update requires reconciliation")
-        package = state / "pending" / digest
-        for directory in (package.parent, package):
-            info = directory.lstat()
-            pair_storage.require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
-                                 and not info.st_mode & 0o022, "Unsafe staged installer directory")
-        signed = verifier["bounded"](package / "update-manifest.json", verifier["MAX_MANIFEST"])
-        pair_storage.require(hashlib.sha256(signed).hexdigest() == digest,
-                             "Installer differs from the user-approved version")
-        manifest = verifier["verify"](package, trust, expected_manifest=signed)
-        verifier["verify_upgrade"](manifest, installed["version"], installed["target"], installed["kernel"])
-        pair_storage.require(installed["slot"] in ("A", "B"), "Unknown installed slot")
+        manifest = verify_preparation(state, digest, trust, verifier, installed)
         pair_storage.require(idle() is True, "Printer is busy or its state is unknown")
         try:
             quiesce()
@@ -114,15 +131,7 @@ def prepare(update, config, digest, trust, verifier, installed, *, idle, quiesce
             })
             arm(state, installed["slot"])
         except Exception:
-            # Once the boot journal exists the bootloader may own a request.
-            # Retain the recovery records and keep application services stopped.
-            if not os.path.lexists(state / JOURNAL):
-                try:
-                    for name in PREPARATION_FILES:
-                        (state / name).unlink(missing_ok=True)
-                    pair_storage.sync_directory(state)
-                finally:
-                    restore()
+            undo_unarmed_preparation(state, restore)
             raise
 
 

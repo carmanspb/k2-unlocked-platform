@@ -43,27 +43,33 @@ class Stock:
         return digest.hexdigest()
 
 
+def read_kernel_regulatory(stock):
+    kernel = {'global_country': None, 'phys': []}
+    section = None
+    for line in stock.command(['iw', 'reg', 'get']).splitlines():
+        if line == 'global':
+            section = 'global'
+        elif re.fullmatch(r'phy#[0-9]+(?: \(self-managed\))?', line):
+            section = 'phy'
+        else:
+            match = re.fullmatch(r'\s*country ([A-Z0-9]{2}):[^\n]*', line)
+            if match and section == 'global':
+                if kernel['global_country'] is not None:
+                    raise ValueError('Duplicate global domain')
+                kernel['global_country'] = match[1]
+            elif match and section == 'phy':
+                kernel['phys'].append(match[1])
+    if len(kernel['phys']) > 16:
+        raise ValueError('Too many PHY domains')
+    return kernel
+
+
 def wifi_regulatory(stock):
     """Read active domains only; no scans, configuration files or credentials."""
     kernel = {'global_country': None, 'phys': []}
     firmware = None
     try:
-        section = None
-        for line in stock.command(['iw', 'reg', 'get']).splitlines():
-            if line == 'global':
-                section = 'global'
-            elif re.fullmatch(r'phy#[0-9]+(?: \(self-managed\))?', line):
-                section = 'phy'
-            else:
-                match = re.fullmatch(r'\s*country ([A-Z0-9]{2}):[^\n]*', line)
-                if match and section == 'global':
-                    if kernel['global_country'] is not None:
-                        raise ValueError('Duplicate global domain')
-                    kernel['global_country'] = match[1]
-                elif match and section == 'phy':
-                    kernel['phys'].append(match[1])
-        if len(kernel['phys']) > 16:
-            raise ValueError('Too many PHY domains')
+        kernel = read_kernel_regulatory(stock)
     except (OSError, ValueError, UnicodeError, subprocess.SubprocessError):
         kernel = {'global_country': None, 'phys': []}
     try:
@@ -112,31 +118,7 @@ def partition_inventory(stock):
     return partitions, errors
 
 
-def capture(stock=None, include_regulatory=False):
-    stock = stock or Stock()
-    result = {'schema': 2, 'runtime': {'python_version': list(sys.version_info[:3]),
-              'pointer_bytes': struct.calcsize('P'), 'implementation': sys.implementation.name}, 'captured_at_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
-              'errors': [], 'privacy': 'Contains machine serial and MAC addresses. No account credentials or Wi-Fi configuration collected.'}
-
-    def field(name, operation):
-        try:
-            result[name] = operation()
-        except (OSError, ValueError, UnicodeError, StopIteration, subprocess.SubprocessError):
-            result['errors'].append(name)
-            result[name] = None
-
-    field('model', lambda: stock.read('/proc/device-tree/model'))
-    field('compatible', lambda: stock.read('/proc/device-tree/compatible', binary=True).rstrip(b'\0').decode().split('\0'))
-    field('kernel', lambda: stock.read('/proc/sys/kernel/osrelease'))
-    field('boot_id', lambda: stock.read('/proc/sys/kernel/random/boot_id'))
-    field('cpu_online', lambda: stock.read('/sys/devices/system/cpu/online'))
-    field('clocksource', lambda: stock.read('/sys/devices/system/clocksource/clocksource0/current_clocksource'))
-    # Select one value from cmdline; never retain the complete kernel command line.
-    field('root', lambda: next(value[5:] for value in stock.read('/proc/cmdline').split() if value.startswith('root=')))
-    field('serial_number', lambda: stock.command(['/usr/bin/get_sn_mac.sh', 'sn']))
-    if result['serial_number'] is not None and not re.fullmatch('[0-9A-Fa-f]{14}', result['serial_number']):
-        result['serial_number'] = None
-        result['errors'].append('serial_number')
+def capture_storage_network(stock, result):
     result['network'] = {}
     for entry in stock.paths('/sys/class/net/*'):
         name = entry.name
@@ -163,6 +145,9 @@ def capture(stock=None, include_regulatory=False):
             result['kernel_sha256'][name] = stock.sha256('/dev/by-name/' + name)
         except (OSError, ValueError):
             result['errors'].append('kernel_sha256.' + name)
+
+
+def capture_bound_devices(stock, result):
     result['bound_devices'] = {}
     for bus in ('platform', 'sdio', 'usb', 'mdio_bus', 'i2c', 'spi'):
         pairs = []
@@ -171,6 +156,35 @@ def capture(stock=None, include_regulatory=False):
                 if entry.is_symlink() and entry.is_dir() and entry.name != 'module':
                     pairs.append([driver.name, entry.name])
         result['bound_devices'][bus] = sorted(pairs)
+
+
+def capture(stock=None, include_regulatory=False):
+    stock = stock or Stock()
+    result = {'schema': 2, 'runtime': {'python_version': list(sys.version_info[:3]),
+              'pointer_bytes': struct.calcsize('P'), 'implementation': sys.implementation.name}, 'captured_at_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              'errors': [], 'privacy': 'Contains machine serial and MAC addresses. No account credentials or Wi-Fi configuration collected.'}
+
+    def field(name, operation):
+        try:
+            result[name] = operation()
+        except (OSError, ValueError, UnicodeError, StopIteration, subprocess.SubprocessError):
+            result['errors'].append(name)
+            result[name] = None
+
+    field('model', lambda: stock.read('/proc/device-tree/model'))
+    field('compatible', lambda: stock.read('/proc/device-tree/compatible', binary=True).rstrip(b'\0').decode().split('\0'))
+    field('kernel', lambda: stock.read('/proc/sys/kernel/osrelease'))
+    field('boot_id', lambda: stock.read('/proc/sys/kernel/random/boot_id'))
+    field('cpu_online', lambda: stock.read('/sys/devices/system/cpu/online'))
+    field('clocksource', lambda: stock.read('/sys/devices/system/clocksource/clocksource0/current_clocksource'))
+    # Select one value from cmdline; never retain the complete kernel command line.
+    field('root', lambda: next(value[5:] for value in stock.read('/proc/cmdline').split() if value.startswith('root=')))
+    field('serial_number', lambda: stock.command(['/usr/bin/get_sn_mac.sh', 'sn']))
+    if result['serial_number'] is not None and not re.fullmatch('[0-9A-Fa-f]{14}', result['serial_number']):
+        result['serial_number'] = None
+        result['errors'].append('serial_number')
+    capture_storage_network(stock, result)
+    capture_bound_devices(stock, result)
     if include_regulatory:
         result['wifi_regulatory'] = wifi_regulatory(stock)
     return result
@@ -201,26 +215,7 @@ def compare(before, after):
             'scope': 'Stock inventory repeatability only; kernel trial and recovery were not tested.'}
 
 
-def tree_description(data):
-    """Parse bounded FDT properties/reservations without retaining layout padding."""
-    if not 40 <= len(data) <= 2 * 1024 * 1024:
-        raise ValueError('Stock device tree size is invalid')
-    magic, total, start, strings, reserve, version, compatible, cpu, string_size, structure_size = struct.unpack_from('>10I', data)
-    end, strings_end = start + structure_size, strings + string_size
-    if (magic != 0xd00dfeed or total != len(data) or version != 17 or compatible not in (16, 17)
-            or not 40 <= reserve < start or reserve % 8 or start % 4
-            or not start < end <= strings <= strings_end <= total):
-        raise ValueError('Stock device tree layout is invalid')
-    reservations = []
-    position = reserve
-    while position + 16 <= start:
-        address, size = struct.unpack_from('>QQ', data, position)
-        position += 16
-        if not address and not size:
-            break
-        reservations.append([address, size])
-    else:
-        raise ValueError('Unterminated stock memory reservations')
+def tree_nodes(data, start, end, strings, strings_end, string_size):
     stack, nodes, properties, ended = [], set(), {}, False
     position = start
     while position + 4 <= end:
@@ -266,6 +261,30 @@ def tree_description(data):
             raise ValueError('Invalid stock device-tree token')
     if not ended:
         raise ValueError('Incomplete stock device tree')
+    return nodes, properties
+
+
+def tree_description(data):
+    """Parse bounded FDT properties/reservations without retaining layout padding."""
+    if not 40 <= len(data) <= 2 * 1024 * 1024:
+        raise ValueError('Stock device tree size is invalid')
+    magic, total, start, strings, reserve, version, compatible, cpu, string_size, structure_size = struct.unpack_from('>10I', data)
+    end, strings_end = start + structure_size, strings + string_size
+    if (magic != 0xd00dfeed or total != len(data) or version != 17 or compatible not in (16, 17)
+            or not 40 <= reserve < start or reserve % 8 or start % 4
+            or not start < end <= strings <= strings_end <= total):
+        raise ValueError('Stock device tree layout is invalid')
+    reservations = []
+    position = reserve
+    while position + 16 <= start:
+        address, size = struct.unpack_from('>QQ', data, position)
+        position += 16
+        if not address and not size:
+            break
+        reservations.append([address, size])
+    else:
+        raise ValueError('Unterminated stock memory reservations')
+    nodes, properties = tree_nodes(data, start, end, strings, strings_end, string_size)
     return {'boot_cpu': cpu, 'reservations': reservations, 'nodes': sorted(nodes),
             'properties': [[path, name, value] for (path, name), value in sorted(properties.items())]}
 

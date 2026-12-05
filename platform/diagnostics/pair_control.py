@@ -216,6 +216,37 @@ def finish(package, state, proof, receipt, manual_recovery):
     return 0 if proof['qualified'] else 1
 
 
+def report_unstarted_control(package, state, original):
+    blocked = (state / 'blocked.json').exists()
+    result = {'schema': 1, 'purpose': PURPOSE, 'status': 'blocked' if blocked else 'cancelled',
+              'serial_number': original.get('serial_number'),
+              'mac_address': original.get('network', {}).get('wlan0', {}).get('address'),
+              'scope': 'No inactive payload write or candidate boot was requested.',
+              'privacy': 'Contains machine identifiers; review before sharing.'}
+    if blocked:
+        result['preflight'] = transaction.load(state, 'blocked.json')
+    atomic_json(package, 'report.json', result)
+    if blocked:
+        issue_zip(package)
+    cleanup(state)
+    print('Stock-only control: ' + result['status'] + '; no payloads were written.')
+    return 1
+
+
+def report_blocked_control(package, state, original):
+    reason = transaction.load(state, 'blocked.json') if (state / 'blocked.json').exists() else {'reason': 'No staging intent; control not run'}
+    result = {'schema': 1, 'purpose': PURPOSE, 'status': 'blocked', 'preflight': reason,
+              'serial_number': original.get('serial_number'),
+              'mac_address': original.get('network', {}).get('wlan0', {}).get('address'),
+              'scope': 'No candidate boot requested; private backup state retained.'}
+    if (state / 'control-error.json').exists():
+        result['error'] = transaction.load(state, 'control-error.json')
+    atomic_json(package, 'report.json', result)
+    issue_zip(package)
+    print('Stock-only control blocked or not started. Private state retained for review.')
+    return 1
+
+
 def report(package, state, manual_recovery=False):
     if not state.exists():
         saved = legacy.read_json(package / 'report.json')
@@ -236,32 +267,9 @@ def report(package, state, manual_recovery=False):
     original = transaction.load(state, 'baseline.json')
     entries = {path.name for path in state.iterdir()}
     if entries <= {'baseline.json', 'control-env.json', 'consent.json', 'blocked.json'}:
-        blocked = (state / 'blocked.json').exists()
-        result = {'schema': 1, 'purpose': PURPOSE, 'status': 'blocked' if blocked else 'cancelled',
-                  'serial_number': original.get('serial_number'),
-                  'mac_address': original.get('network', {}).get('wlan0', {}).get('address'),
-                  'scope': 'No inactive payload write or candidate boot was requested.',
-                  'privacy': 'Contains machine identifiers; review before sharing.'}
-        if blocked:
-            result['preflight'] = transaction.load(state, 'blocked.json')
-        atomic_json(package, 'report.json', result)
-        if blocked:
-            issue_zip(package)
-        cleanup(state)
-        print('Stock-only control: ' + result['status'] + '; no payloads were written.')
-        return 1
+        return report_unstarted_control(package, state, original)
     if not (state / 'pair-stage-intent.json').exists():
-        reason = transaction.load(state, 'blocked.json') if (state / 'blocked.json').exists() else {'reason': 'No staging intent; control not run'}
-        result = {'schema': 1, 'purpose': PURPOSE, 'status': 'blocked', 'preflight': reason,
-                  'serial_number': original.get('serial_number'),
-                  'mac_address': original.get('network', {}).get('wlan0', {}).get('address'),
-                  'scope': 'No candidate boot requested; private backup state retained.'}
-        if (state / 'control-error.json').exists():
-            result['error'] = transaction.load(state, 'control-error.json')
-        atomic_json(package, 'report.json', result)
-        issue_zip(package)
-        print('Stock-only control blocked or not started. Private state retained for review.')
-        return 1
+        return report_blocked_control(package, state, original)
     samples = []
     def current_guard():
         sample = guard(package, state, recovering=True)

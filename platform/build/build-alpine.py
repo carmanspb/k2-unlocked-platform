@@ -161,19 +161,7 @@ def configure_alpine(target, world=None):
         # pins and checks the complete installed dependency closure.
         (target / 'etc/apk/world').write_text('\n'.join(sorted(world)) + '\n')
 
-def build(args):
-    record = None
-    mode = getattr(args, 'build_mode', None)
-    if mode:
-        import build_identity
-        record = build_identity.identity(ROOT, mode)
-    inputs = source_inputs()
-    lock = read_lock(args.lock)
-    output = args.output.resolve()
-    if output.exists():
-        raise ValueError('Use a new output directory; builds never merge target trees')
-    cache = args.cache.resolve()
-    cache.mkdir(parents=True, exist_ok=True)
+def bootstrap_target(args, lock, output, cache):
     base = cached(lock['base'], cache, args.fetch)
     packages = [cached(item, cache, args.fetch) for item in lock['packages']]
     proot, qemu = args.proot.resolve(), args.qemu.resolve()
@@ -199,6 +187,10 @@ def build(args):
     finish_base_bootstrap(proot, qemu, target, cache, packages, env)
     configure_alpine(target, base_world | set(lock['requested']))
     validate_target(target, expected_packages)
+    return target, expected_packages, proot, qemu, env
+
+
+def verify_runtime(args, lock, output, target, cache, proot, qemu, env):
     runtime = json.loads(subprocess.check_output(
         guest_command(proot, qemu, target, cache, ['/usr/bin/python3', '-B', '-c', PYTHON_PROBE]),
         env=env, text=True, timeout=60))
@@ -230,7 +222,12 @@ def build(args):
         env=env, timeout=60)
     if not (jpeg.startswith(b'\xff\xd8') and jpeg.endswith(b'\xff\xd9')):
         raise ValueError('FFmpeg did not produce a JPEG snapshot')
+    return runtime, runtime_dependencies
+
+
+def record_identity(record, mode, target):
     if record:
+        import build_identity
         if build_identity.identity(ROOT, mode) != record:
             raise ValueError('Platform build identity changed during assembly')
         release = target / 'usr/lib/os-release'
@@ -239,6 +236,9 @@ def build(args):
             stream.write(f'BUILD_ID="{record["source_revision"]}"\n')
         (target / 'etc/k2-unlocked').mkdir(exist_ok=True)
         (target / 'etc/k2-unlocked/build.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
+
+
+def export_target(args, record, inputs, lock, output, target, runtime, runtime_dependencies, expected_packages):
     if source_inputs() != inputs:
         raise ValueError('Platform sources changed during the build')
     # Preserve headers in the build tree for the disposable wheel builder only.
@@ -264,6 +264,25 @@ def build(args):
         print(f'Alpine rootfs: {artifacts}')
     else:
         print(f'APK-only target for the wheel builder: {target}')
+
+
+def build(args):
+    record = None
+    mode = getattr(args, 'build_mode', None)
+    if mode:
+        import build_identity
+        record = build_identity.identity(ROOT, mode)
+    inputs = source_inputs()
+    lock = read_lock(args.lock)
+    output = args.output.resolve()
+    if output.exists():
+        raise ValueError('Use a new output directory; builds never merge target trees')
+    cache = args.cache.resolve()
+    cache.mkdir(parents=True, exist_ok=True)
+    target, expected_packages, proot, qemu, env = bootstrap_target(args, lock, output, cache)
+    runtime, runtime_dependencies = verify_runtime(args, lock, output, target, cache, proot, qemu, env)
+    record_identity(record, mode, target)
+    export_target(args, record, inputs, lock, output, target, runtime, runtime_dependencies, expected_packages)
 
 
 def main():
