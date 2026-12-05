@@ -163,6 +163,11 @@ def inventory(stock, boot, config, *, for_write=False):
     require(running is not None, 'Running root does not match a qualified slot')
     if for_write:
         require(running == normal, 'Return to the default slot or switch to the running trial before installing')
+        require(not any(arg.startswith('k2_dev_origin=') for arg in command),
+                'Reboot after switching a running trial before installing another image')
+        for name in storage.pair(normal):
+            require(stock.read(f'/sys/class/block/{labels[name]}/ro') == '0',
+                    'Inactive payload is read-only; reboot before installing')
         layout = storage.qualify_layout(partitions, partitions, running, roots[0], values, mounted, held)
     else:
         require(partitions[labels['rootfs' + running]]['dev'] in mounted, 'Running root partition is not mounted')

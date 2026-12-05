@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -225,3 +226,28 @@ class Installer(unittest.TestCase):
             observed, layout = inventory(stock, boot, 'config')
         self.assertEqual(observed, values)
         self.assertEqual((layout['normal_slot'], layout['running_slot']), ('A', 'B'))
+        boot['selected'].return_value = 'B'
+        boot['environment'].return_value = {'boot_partition': 'bootB', 'root_partition': 'rootfsB'}
+        stock.read.side_effect = ['root=/dev/mmcblk0p7 k2_dev_origin=A', b'creality,k2plus\0']
+        with (patch.object(namespace['baseline'], 'partition_inventory', return_value=(partitions, [])),
+              patch.object(storage, 'block_usage', return_value=({'179:7'}, set())),
+              patch.dict(namespace, verify_udisk=Mock())):
+            with self.assertRaisesRegex(ValueError, 'Reboot after switching'):
+                inventory(stock, boot, 'config', for_write=True)
+
+
+    def test_storage_roles_allow_normal_boot_without_protecting_inactive_slot(self):
+        script = (TOOLS / 'trial-storage').read_text().split('select_roles "$(cat /proc/cmdline)"', 1)[0]
+        command = script + '\nselect_roles "$1"; printf "%s:%s:%s" "$active" "$protected_boot" "$protected_root"'
+        for args, expected in (
+            ('root=/dev/mmcblk0p6', '6::'), ('root=/dev/mmcblk0p7', '7::'),
+            ('root=/dev/mmcblk0p7 k2_dev_origin=A', '7:4:6'),
+            ('root=/dev/mmcblk0p6 k2_dev_origin=B', '6:5:7'),
+        ):
+            result = subprocess.run(['sh', '-c', command, 'fixture', args], capture_output=True, text=True)
+            self.assertEqual((result.returncode, result.stdout), (0, expected))
+        for args in ('root=/dev/mmcblk0p6 k2_dev_origin=A',
+                     'root=/dev/mmcblk0p7 k2_dev_origin=C', 'root=/dev/mmcblk0p8',
+                     'root=/dev/mmcblk0p6 root=/dev/mmcblk0p7'):
+            result = subprocess.run(['sh', '-c', command, 'fixture', args], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)

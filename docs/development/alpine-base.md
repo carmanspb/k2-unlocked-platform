@@ -186,7 +186,7 @@ After reviewing the trial, run `python3 k2-install.py --switch` to change
 the default slot. The switch doesn't rewrite either slot or reboot.
 The next installer operation automatically clears a recognized consumed one-time handler.
 Use `--install` to write the inactive slot, make it the default, and reboot
-without a trial. If the running slot differs from the default, switch to it
+without a trial. If the running slot differs from the default, switch to it and reboot,
 or return to the default before installing another image.
 
 The installer doesn't back up or restore the overwritten slot. The separate

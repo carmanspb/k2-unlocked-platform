@@ -15,8 +15,8 @@ firmware. It does not automatically promote a successful trial.
 | `--install` | Inactive kernel/rootfs pair | New pair selected after verified writes | Yes |
 
 For installation, the running slot must also be the configured default.
-If you are still running a one-time trial, either switch the default to
-the running slot or reboot back to the existing default before installing.
+If you are still running a one-time trial, either switch the default to the
+running slot and reboot, or reboot back to the existing default before installing.
 
 For example, with A as the running and default slot:
 
