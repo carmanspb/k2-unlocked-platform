@@ -35,7 +35,8 @@ credentials, private evidence, and recovery backups outside release assets.
 All workflows use Ubuntu 26.04 x64. **Develop PR Checks** runs the host tests,
 branch coverage report, and Python maintainability check for pull requests,
 including promotion PRs to `main`. **Main PR Checks** checks the promotion
-source and the recorded build result for the exact PR head.
+source. The promotion ruleset also requires a successful develop build for
+the exact PR head.
 
 | Event | Required work |
 | --- | --- |
