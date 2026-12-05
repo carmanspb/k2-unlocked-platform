@@ -40,8 +40,9 @@ converts that archive into the root filesystem payload for the firmware
 package. See the [build command and prerequisites](../development/alpine-base.md#squashfs-slot-packer).
 
 The payload is a 300 MiB ext4 slot image. It contains a read-only,
-Zstd-compressed SquashFS base and a 128 MiB ext4 image for the writable
-layer. The packer currently enforces a 160 MiB compressed-base limit.
+Zstd-compressed SquashFS base and a dynamically sized ext4 writable image.
+The packer measures the outer ext4 free space and reserves room for metadata
+and full allocation of the writable image.
 At boot, the slot's `/sbin/init` mounts both images, starts Alpine from
 their merged OverlayFS root, and leaves the ext4 container mounted at
 `/.k2-slot`. The shared kernel must provide built-in loop, Zstd SquashFS,

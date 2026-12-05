@@ -157,43 +157,37 @@ python3 platform/build/build-developer-boot.py --kernel "$KERNEL_ARTIFACT_DIR" \
 
 Both ZIPs are written to `platform/artifacts/<platform-version>/developer-boot/`.
 The SquashFS ZIP has `-squashfs` in its filename. Its 300 MiB rootfs slot image
-contains a read-only SquashFS base and a 128 MiB ext4 image for the writable
-layer. Alpine sees their merged root
+contains a read-only SquashFS base and a dynamically sized ext4 image for
+the writable layer. Alpine sees their merged root
 through OverlayFS. APK files and its database persist in that slot's
 writable layer across reboots. Writing a full replacement slot image
 replaces the writable layer along with the compressed base.
 
-### Reboot an already-staged Developer Boot slot
+### Install or try Developer Boot
 
-After returning to the default firmware and completing the previous trial's
-cleanup, use the updated staging tool with the original reviewed image
-directory and its manifest SHA-256. This requires `debugfs` and `e2fsck` on the
-firmware running the staging tool for changed SquashFS overlay verification.
-If either utility is unavailable, only a byte-matching slot image is accepted. The
-tool doesn't install missing utilities or repair filesystems automatically.
+The ZIP contains `boot.img`, `rootfs.ext4`, `manifest.json`,
+`k2-install.py`, `README.md`, and the firmware license collection in
+`licenses/`. There is no external installer support directory.
 
-From the unpacked image directory, with physical trial authorization, run:
+With physical trial authorization, unpack the reviewed package into a private
+directory. From that directory, as root, run:
 
 ```sh
-python3 stage-once.py --boot-staged . --sha256 MANIFEST_SHA256
+python3 k2-install.py --help
+python3 k2-install.py --boot-once
 ```
 
-Replace `MANIFEST_SHA256` with the reviewed SHA-256 of `minimal-image.json`.
+The installer verifies the package, replaces only the inactive slot, and
+requests one boot into that slot without changing the configured default.
+After reviewing the trial, run `python3 k2-install.py --switch` to change
+the default slot. The switch doesn't rewrite either slot or reboot.
+The installer automatically clears a recognized consumed one-time handler.
+Use `--install` to write the inactive slot, make it the default, and reboot
+without a trial. If the running slot differs from the default, switch to it
+or return to the default before installing another image.
 
-The tool verifies the complete kernel image and the immutable SquashFS base
-and slot init separately. It checks both ext4 filesystems and validates the
-container and overlay layout without mounting or writing the inactive slot.
-The anonymous temporary verification files use space on the verified UDISK
-partition and are released automatically. Valid changes inside the writable
-overlay are allowed; filesystem inconsistencies or mismatched immutable
-components stop the trial before it is armed. This is a filesystem integrity
-check, not an authenticity check of every file inside the mutable overlay.
-
-Older SquashFS bundles without component digests can use the updated
-`stage-once.py` and `support/slot_integrity.py` with their original reviewed
-image and manifest; the tool derives the immutable digests from that image.
-The fully writable ext4 variant continues to require an exact image hash or
-a separately reviewed snapshot.
+The installer doesn't back up or restore the overwritten slot. The separate
+Compatibility Check retains its diagnostic recovery procedure.
 
 ### Build Developer Boot with a startup report
 
@@ -236,7 +230,7 @@ lock=platform/rootfs/profiles/system/platform-services.lock.json
 expected=$(jq -er .sha256 "$lock")
 jq -e --arg digest "$expected" '.platform_services_sha256 == $digest' \
   "$ARTIFACT_DIR/platform/manifest.json"
-unzip -p "$DEVELOPER_BOOT_ZIP" minimal-image.json |
+unzip -p "$DEVELOPER_BOOT_ZIP" manifest.json |
   jq -e --arg digest "$expected" '.platform_services_sha256 == $digest'
 ```
 
@@ -244,7 +238,7 @@ unzip -p "$DEVELOPER_BOOT_ZIP" minimal-image.json |
 
 The standalone packer takes a complete root filesystem tar after assembly
 has added its applications, dependencies, and modules. Run it with an
-ARM musl compiler and the `sqfstar`, `mke2fs`, and `e2fsck` host tools.
+ARM musl compiler and the `sqfstar`, `mke2fs`, `debugfs`, and `e2fsck` host tools.
 
 ```sh
 python3 platform/build/build-slot-rootfs.py \
