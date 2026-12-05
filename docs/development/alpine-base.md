@@ -139,18 +139,25 @@ before it creates the slot image. Set `KERNEL_ARTIFACT_DIR` to the shared
 kernel artifact directory containing `manifest.json`. If you need to build
 the kernel first, see the [shared kernel build guide](kernel-build.md).
 
-Developer Boot uses the same SquashFS slot format as assembled firmware.
-Install `sqfstar`, `mke2fs`, `debugfs`, and `e2fsck`, and set
-`ARM_MUSL_CC` to the ARM musl compiler. Use a shared kernel with built-in
-loop, Zstd SquashFS, OverlayFS, and devtmpfs support.
+The default ext4 build uses `mke2fs` and `e2fsck`.
 
 ```sh
 python3 platform/build/build-developer-boot.py --kernel "$KERNEL_ARTIFACT_DIR" \
-  --services-package "$SERVICES_PACKAGE" --cc "$ARM_MUSL_CC"
+  --services-package "$SERVICES_PACKAGE"
 ```
 
-The ZIP is written to `platform/artifacts/<platform-version>/developer-boot/`
-with `-squashfs` in its filename. Its 300 MiB rootfs slot image
+For the SquashFS variant, also install `sqfstar` and `debugfs`, and set
+`ARM_MUSL_CC` to
+the ARM musl compiler. Use a shared kernel with built-in loop, Zstd SquashFS,
+OverlayFS, and devtmpfs support.
+
+```sh
+python3 platform/build/build-developer-boot.py --kernel "$KERNEL_ARTIFACT_DIR" \
+  --services-package "$SERVICES_PACKAGE" --squashfs --cc "$ARM_MUSL_CC"
+```
+
+Both ZIPs are written to `platform/artifacts/<platform-version>/developer-boot/`.
+The SquashFS ZIP has `-squashfs` in its filename. Its 300 MiB rootfs slot image
 contains a read-only SquashFS base and a dynamically sized ext4 image for
 the writable layer. Alpine sees their merged root
 through OverlayFS. APK files and its database persist in that slot's
@@ -189,16 +196,17 @@ Compatibility Check retains its diagnostic recovery procedure.
 
 Use `--startup-report` when you need to diagnose startup without a working
 SSH connection. Reuse the verified Platform archive, services package, and
-shared kernel. From the repository root, build the SquashFS diagnostic package.
+shared kernel. From the repository root, run the ext4 diagnostic build.
 
 ```sh
 python3 platform/build/build-developer-boot.py \
   --kernel "$KERNEL_ARTIFACT_DIR" --services-package "$SERVICES_PACKAGE" \
-  --cc "$ARM_MUSL_CC" --startup-report
+  --startup-report
 ```
 
-The ZIP name includes `-startup-report`. It uses the same SquashFS host tools
-shown in the previous section. If the Platform
+The ZIP name includes `-startup-report`. To collect the same report with a
+SquashFS slot, also pass `--squashfs --cc "$ARM_MUSL_CC"` and install the
+SquashFS host tools described in the previous section. If the Platform
 archive is in a custom output directory, pass the same `--artifacts-root`
 used to build it.
 
@@ -244,7 +252,7 @@ The packer writes the slot image and prints its layout and image sizes as
 JSON. The Platform archive remains the input to firmware assembly. See the
 [firmware assembly contract](../architecture/firmware-assembly.md#squashfs-root-slot)
 for how assembly uses the slot image. Release CI
-builds the SquashFS Developer Boot format. For a printer trial, follow
+builds both the ext4 and SquashFS Developer Boot formats. For a printer trial, follow
 [hardware validation](kernel-validation.md#developer-base-image-boot).
 
 ### UDISK mount

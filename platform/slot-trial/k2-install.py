@@ -185,7 +185,6 @@ def payloads(directory, digest, normal):
     manifest = json.loads(data)
     require(manifest.get('schema') == 1 and manifest.get('profile') in ('minimal-linux', 'system', 'firmware') and
             set(manifest.get('files', {})) == {'boot.img', 'rootfs.ext4'}, 'Unsupported firmware manifest')
-    require(manifest.get('layout') == 'squashfs-overlay', 'Firmware package must use the SquashFS overlay layout')
     models = manifest.get('models', ['k2-plus'])
     require(isinstance(models, list) and 'k2-plus' in models, 'Firmware package does not support this printer')
     candidates = []

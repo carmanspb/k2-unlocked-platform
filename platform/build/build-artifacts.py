@@ -134,7 +134,8 @@ def outputs(stage):
                 raise ValueError(f'{stage} parent rootfs differs')
         return [folder / 'rootfs.tar', folder / 'manifest.json']
     if stage == 'developer-boot':
-        return [folder / f'k2-linux-base-trial-squashfs-{release_version()}.zip']
+        return [folder / f'k2-linux-base-trial{variant}-{release_version()}.zip'
+                for variant in ('', '-squashfs')]
     if stage == 'diagnostic-userspace':
         manifest = read_json(folder / 'manifest.json')
         if manifest.get('contains_printer_identity') is not False:
@@ -172,10 +173,8 @@ def build(stage):
     elif stage == 'developer-boot':
         subprocess.run(['bash', '-c', 'source platform/build/host-tools.sh; ensure_packages e2fsprogs libarchive13t64'],
                        cwd=ROOT, check=True)
-        subprocess.run(['bash', 'platform/build/build-platform.sh', '--toolchain-only'], cwd=ROOT, check=True)
-        compiler = WORK / 'armv7-eabihf--musl--stable-2024.05-1/bin/arm-buildroot-linux-musleabihf-gcc'
         command = [sys.executable, 'platform/build/build-developer-boot.py', '--kernel', kernel_directory(),
-                   '--services-package', SERVICES_PACKAGE, '--cc', compiler]
+                   '--services-package', SERVICES_PACKAGE]
     elif stage.startswith('compatibility-') or stage == 'diagnostic-userspace':
         build_compatibility(stage)
         return
@@ -186,6 +185,15 @@ def build(stage):
     if stage in ('platform', 'developer-boot'):
         service_digest(SERVICES_PACKAGE)
     subprocess.run(command, cwd=ROOT, check=True)
+    if stage == 'developer-boot':
+        build_squashfs(command)
+
+
+def build_squashfs(command):
+    subprocess.run(['bash', 'platform/build/build-platform.sh', '--toolchain-only'], cwd=ROOT, check=True)
+    compiler = WORK / 'armv7-eabihf--musl--stable-2024.05-1/bin/arm-buildroot-linux-musleabihf-gcc'
+    subprocess.run([*command, '--squashfs', '--cc', compiler], cwd=ROOT, check=True)
+
 
 def build_compatibility(stage):
     scripts = ROOT / 'compatibility-check/build'
@@ -284,6 +292,7 @@ def release_assets(source, destination):
     kernel = index['artifacts']['kernel']['files']
     names = (*kernel, f'platform/artifacts/{version}/platform/rootfs.tar',
              f'platform/artifacts/{version}/platform/manifest.json',
+             f'platform/artifacts/{version}/developer-boot/k2-linux-base-trial-{version}.zip',
              f'platform/artifacts/{version}/developer-boot/k2-linux-base-trial-squashfs-{version}.zip')
     for name in names:
         path = Path(name)
@@ -293,10 +302,10 @@ def release_assets(source, destination):
 
 
 
-def verify_developer_boot(path):
+def verify_developer_boot(path, squashfs):
     with zipfile.ZipFile(path) as archive:
         manifest = json.loads(archive.read('manifest.json'))
-        if manifest.get('layout') != 'squashfs-overlay':
+        if (manifest.get('layout') == 'squashfs-overlay') != squashfs:
             raise ValueError('Unexpected Developer Boot filesystem layout')
         for name in ('boot.img', 'rootfs.ext4'):
             with archive.open(name) as stream:
@@ -307,7 +316,7 @@ def verify_developer_boot(path):
 
 def verify_extended():
     for path in outputs('developer-boot'):
-        verify_developer_boot(path)
+        verify_developer_boot(path, '-squashfs-' in path.name)
     bundle = location('compatibility-bundle')
     checksum = (bundle / 'kernel-test.zip.sha256').read_text().split()[0]
     if checksum != digest(bundle / 'kernel-test.zip'):

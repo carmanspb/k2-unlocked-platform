@@ -45,7 +45,7 @@ artifacts.
 | Manual publication | Verify and publish the outputs of a selected successful main build; no rebuild or dependency resolution. |
 
 The optional **Pre-promotion validation** workflow runs on `develop` with the
-stable Platform Services dependency. It checks the Developer Boot SquashFS archive,
+stable Platform Services dependency. It checks both Developer Boot archives,
 installs the compatibility bundle into a temporary directory, and runs an ARM
 BusyBox arithmetic check under QEMU. It is not a required PR check. Run it
 from the Actions tab before promoting if you want these additional checks.
@@ -88,7 +88,7 @@ The coordinator rejects incompatible or corrupt existing outputs. Move them
 aside before rebuilding a stage.
 
 Each Actions build attaches its build index, shared kernel, Alpine and Linux
-base, Platform archive, the Developer Boot SquashFS package, diagnostic userspace,
+base, Platform archive, both Developer Boot variants, diagnostic userspace,
 compatibility rootfs, and compatibility bundle for 14 days. The index records
 the exact checkout, selected dependency, and original revision and checksums
 of each artifact. To print the checkout identity, run:
@@ -107,8 +107,8 @@ Source exports use the version file and the label `exported`.
 3. Select the `main` branch, enter the version from `platform/VERSION`, and
    enter that run ID.
 4. Confirm that the resulting tag points to the selected revision, and the
-   release contains the kernel, modules, Platform archive, the Developer Boot
-   ZIP, and build index. Each Developer Boot ZIP uses the
+   release contains the kernel, modules, Platform archive, both Developer Boot
+   ZIPs, and build index. Each Developer Boot ZIP uses the
    [shared firmware package contract](../architecture/firmware-assembly.md#installer-handoff).
    The Platform archive is an assembly input, not a complete firmware release.
 

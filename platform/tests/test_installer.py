@@ -1,6 +1,5 @@
 """Exercise developer staging decisions without opening printer devices."""
 import os
-import json
 from pathlib import Path
 import runpy
 import subprocess
@@ -252,13 +251,3 @@ class Installer(unittest.TestCase):
                      'root=/dev/mmcblk0p6 root=/dev/mmcblk0p7'):
             result = subprocess.run(['sh', '-c', command, 'fixture', args], capture_output=True)
             self.assertNotEqual(result.returncode, 0)
-
-
-    def test_legacy_plain_ext4_manifest_is_not_an_installable_package(self):
-        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
-            payloads = runpy.run_path(str(TOOLS / 'k2-install.py'))['payloads']
-        manifest = {'schema': 1, 'profile': 'minimal-linux',
-                    'files': {'boot.img': 'digest', 'rootfs.ext4': 'digest'}}
-        with patch.dict(payloads.__globals__, read_private=Mock(return_value=json.dumps(manifest).encode())):
-            with self.assertRaisesRegex(ValueError, 'SquashFS overlay layout'):
-                payloads(Path('.'), None, 'A')
