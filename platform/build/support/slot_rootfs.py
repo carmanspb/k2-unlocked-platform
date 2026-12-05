@@ -1,4 +1,5 @@
 """Pack an assembled root filesystem into a K2 slot with a local APK overlay."""
+import hashlib
 from pathlib import Path
 import subprocess
 import tempfile
@@ -38,8 +39,12 @@ def build_slot_rootfs(rootfs_tar, destination, compiler):
         image = work / 'rootfs.ext4'
         make_ext4(slot, image, SLOT_SIZE, ('-N', '128', '-J', 'size=4'))
         destination.hardlink_to(image)
+        immutable = {}
+        for name in ('base.squashfs', 'sbin/init'):
+            with (slot / name).open('rb') as stream:
+                immutable[name] = hashlib.file_digest(stream, 'sha256').hexdigest()
         return {'layout': 'squashfs-overlay', 'compressed_bytes': base.stat().st_size,
-                'writable_image_bytes': WRITABLE_SIZE}
+                'writable_image_bytes': WRITABLE_SIZE, 'immutable_sha256': immutable}
 
 
 def make_ext4(tree, image, size, options=()):

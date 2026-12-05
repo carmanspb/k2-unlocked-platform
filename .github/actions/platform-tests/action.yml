@@ -7,7 +7,7 @@ runs:
       shell: bash
       run: |
         source platform/build/host-tools.sh
-        ensure_packages busybox dropbear-bin python3-pil squashfs-tools gcc-arm-linux-gnueabihf libc6-dev-armhf-cross python3-coverage
+        ensure_packages busybox dropbear-bin python3-pil squashfs-tools e2fsprogs gcc-arm-linux-gnueabihf libc6-dev-armhf-cross python3-coverage
     - name: Python maintainability
       shell: bash
       run: python3 .github/scripts/check-code-quality.py
