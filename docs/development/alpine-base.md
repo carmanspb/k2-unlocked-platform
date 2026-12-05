@@ -163,6 +163,38 @@ through OverlayFS. APK files and its database persist in that slot's
 writable layer across reboots. Writing a full replacement slot image
 replaces the writable layer along with the compressed base.
 
+### Reboot an already-staged Developer Boot slot
+
+After returning to the default firmware and completing the previous trial's
+cleanup, use the updated staging tool with the original reviewed image
+directory and its manifest SHA-256. This requires `debugfs` and `e2fsck` on the
+firmware running the staging tool for changed SquashFS overlay verification.
+If either utility is unavailable, only a byte-matching slot image is accepted. The
+tool doesn't install missing utilities or repair filesystems automatically.
+
+From the unpacked image directory, with physical trial authorization, run:
+
+```sh
+python3 stage-once.py --boot-staged . --sha256 MANIFEST_SHA256
+```
+
+Replace `MANIFEST_SHA256` with the reviewed SHA-256 of `minimal-image.json`.
+
+The tool verifies the complete kernel image and the immutable SquashFS base
+and slot init separately. It checks both ext4 filesystems and validates the
+container and overlay layout without mounting or writing the inactive slot.
+The anonymous temporary verification files use space on the verified UDISK
+partition and are released automatically. Valid changes inside the writable
+overlay are allowed; filesystem inconsistencies or mismatched immutable
+components stop the trial before it is armed. This is a filesystem integrity
+check, not an authenticity check of every file inside the mutable overlay.
+
+Older SquashFS bundles without component digests can use the updated
+`stage-once.py` and `support/slot_integrity.py` with their original reviewed
+image and manifest; the tool derives the immutable digests from that image.
+The fully writable ext4 variant continues to require an exact image hash or
+a separately reviewed snapshot.
+
 ### Build Developer Boot with a startup report
 
 Use `--startup-report` when you need to diagnose startup without a working

@@ -150,7 +150,7 @@ def build_trial_archive(directory, output, rootfs, modules, services_package, st
     shutil.copyfile(DEVELOPER / 'stage-once.py', staged / 'stage-once.py')
     support = staged / 'support'
     support.mkdir(mode=0o700)
-    sources = [DEVELOPER / 'stock_wifi.py', BOOT_TOOL, TEMPLATE]
+    sources = [DEVELOPER / 'stock_wifi.py', DEVELOPER / 'slot_integrity.py', BOOT_TOOL, TEMPLATE]
     sources.extend(ROOT / 'shared' / name for name in
                    ('baseline.py', 'pair_storage.py', 'pair_transaction.py', 'stock_helpers.py'))
     for source in sources:
