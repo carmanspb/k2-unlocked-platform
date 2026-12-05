@@ -53,7 +53,7 @@ SOURCES = {
     'developer-boot': ('platform/build/build-developer-boot.py', 'platform/build/build-platform.sh', 'platform/slot-trial',
                        'platform/build/support/slot_rootfs.py', 'platform/build/support/slot-overlay-init.c',
                        'platform/build/support/platform_services.py', 'platform/build/support/service_package.py',
-                       'platform/update/boot-selection', 'compatibility-check/build',
+                       'platform/update/boot-selection', 'compatibility-check/build/release-package.py',
                        'compatibility-check/runtime/stock-boot-template', 'shared/baseline.py',
                        'shared/stock_helpers.py', LAYERS, *PAIR),
     'diagnostic-userspace': ('platform/build/build-diagnostics.sh', 'compatibility-check/build/build-diagnostic-userspace.py',
@@ -63,7 +63,8 @@ SOURCES = {
                              'compatibility-check/support', 'compatibility-check/runtime', 'compatibility-check/assets',
                              'shared'),
     'compatibility-bundle': ('compatibility-check/build/release-package.py', 'compatibility-check/runtime',
-                             'compatibility-check/installer', 'compatibility-check/support', 'shared', 'platform/VERSION'),
+                             'compatibility-check/installer', 'compatibility-check/support', 'shared', 'platform/VERSION',
+                             'platform/update/boot-selection'),
 }
 
 
