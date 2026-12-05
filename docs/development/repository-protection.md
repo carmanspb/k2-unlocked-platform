@@ -6,11 +6,16 @@ effective settings. Follow the
 when authorized to apply a change.
 
 1. Confirm the repository's default branch.
-2. Compare its rules with the [default branch protection](../../.github/rulesets/main-protection.json)
-   and [required checks](../../.github/rulesets/required-verification.json).
-3. Confirm that the check called `Verification` runs successfully before
-   requiring it. Check active enforcement and the maintainer bypass in
-   GitHub after a change.
+2. Compare the settings for `main` and `develop` with the saved rulesets:
+   - [Branch protection](../../.github/rulesets/branch-protection.json).
+   - [Owner-only merges](../../.github/rulesets/owner-only-merges.json).
+   - [Develop verification](../../.github/rulesets/required-verification.json).
+   - [Main promotion checks](../../.github/rulesets/main-promotion-checks.json).
+3. Confirm that the required checks run successfully before applying the
+   rulesets. For the exact-revision promotion check, follow the
+   [rollout procedure](platform-versioning.md#roll-out-the-promotion-check).
+4. Check active enforcement and the owner-only pull request bypass in GitHub
+   after applying a change.
 
 The verification job runs host tests. Hardware validation has a separate
 [acceptance procedure](kernel-validation.md).
