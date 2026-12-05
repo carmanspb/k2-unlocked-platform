@@ -272,13 +272,23 @@ def bundle(destination):
                {'schema': 2, 'platform_services': services, **build_identity(), 'platform_version': release_version(), 'artifacts': records})
 
 
+def validate_release_dependency(index, version):
+    dependency = index.get('platform_services', {})
+    if (index.get('schema') != 2 or dependency.get('channel') != 'release' or
+            not dependency.get('published_at') or type(dependency.get('prerelease')) is not bool):
+        raise ValueError('Release requires a published Platform Services dependency')
+    if dependency['prerelease'] and '-' not in version:
+        raise ValueError('Stable Platform releases require stable Platform Services')
+    if dependency.get('asset_digest') != 'sha256:' + dependency.get('sha256', ''):
+        raise ValueError('Platform Services release asset checksum differs from package provenance')
+
+
 def release_assets(source, destination):
     index = read_json(source / 'build-index.json')
     version = release_version()
     if index['source_revision'] != git('rev-parse', 'HEAD') or index['platform_version'] != version:
         raise ValueError('Artifact run and release checkout do not match')
-    if index.get('schema') != 2 or index.get('platform_services', {}).get('channel') != 'stable':
-        raise ValueError('Release requires a build using stable Platform Services')
+    validate_release_dependency(index, version)
     manifest_name = f'platform/artifacts/{version}/platform/manifest.json'
     manifest = read_json(source / manifest_name)
     if manifest['platform_services_sha256'] != index['platform_services']['sha256']:
@@ -346,7 +356,7 @@ def main():
     commands.add_parser('all')
     commands.add_parser('verify-extended')
     commands.add_parser('identity')
-    commands.add_parser('resolve-services').add_argument('channel', choices=('development', 'stable'))
+    commands.add_parser('resolve-services').add_argument('channel', choices=('development', 'release'))
     commands.add_parser('validate-release').add_argument('version')
     assets = commands.add_parser('release-assets')
     assets.add_argument('source', type=Path)

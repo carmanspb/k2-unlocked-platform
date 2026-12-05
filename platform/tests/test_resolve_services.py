@@ -1,7 +1,6 @@
-"""Exercise the development and stable dependency selection contracts."""
+"""Exercise development and version-aware released dependency selection."""
 import json
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,27 +14,47 @@ import service_package
 
 
 class ResolveServicesTests(unittest.TestCase):
-    def test_stable_requires_a_published_release(self):
-        with patch.object(resolver, 'api', side_effect=subprocess.CalledProcessError(1, 'gh')):
-            with self.assertRaisesRegex(ValueError, 'stable Platform Services release'):
-                resolver.stable(Path('unused'))
+    def release(self, *, tag='v1.2.3', prerelease=False, draft=False, published_at='2026-01-01T00:00:00Z'):
+        return {'draft': draft, 'prerelease': prerelease, 'published_at': published_at,
+                'assets': [{'name': resolver.PACKAGE, 'id': 21, 'digest': 'sha256:' + 'a' * 64}],
+                'id': 3, 'tag_name': tag}
 
-    def test_latest_stable_must_have_package(self):
-        release = {'draft': False, 'prerelease': False, 'assets': []}
-        with patch.object(resolver, 'api', return_value=release):
+    def test_stable_requires_a_published_stable_release(self):
+        prerelease = self.release(tag='v1.2.3-beta.1', prerelease=True)
+        with patch.object(resolver, 'api', return_value=[prerelease]):
+            with self.assertRaisesRegex(ValueError, 'published stable Platform Services release'):
+                resolver.select_release('1.2.3')
+
+    def test_prerelease_selects_latest_published_eligible_release(self):
+        stable = self.release()
+        beta = self.release(tag='v1.3.0-beta.1', prerelease=True, published_at='2026-02-01T00:00:00Z')
+        draft = self.release(tag='v2.0.0', draft=True, published_at='2026-03-01T00:00:00Z')
+        with patch.object(resolver, 'api', return_value=[draft, stable, beta]):
+            self.assertEqual(resolver.select_release('0.1.0-alpha.1'), beta)
+            self.assertEqual(resolver.select_release('0.1.0'), stable)
+
+    def test_prerelease_rejects_unpublished_draft(self):
+        with patch.object(resolver, 'api', return_value=[self.release(draft=True, published_at=None)]):
+            with self.assertRaisesRegex(ValueError, 'No published Platform Services release'):
+                resolver.select_release('1.2.3-alpha.1')
+
+    def test_latest_eligible_release_must_have_package(self):
+        release = dict(self.release(), assets=[])
+        with patch.object(resolver, 'api', return_value=[release]):
             with self.assertRaisesRegex(ValueError, 'lacks the ARMv7 package'):
-                resolver.stable(Path('unused'))
+                resolver.published(Path('unused'), '1.2.3')
 
-    def test_stable_records_immutable_asset_identity(self):
-        asset = {'name': resolver.PACKAGE, 'id': 21, 'digest': 'sha256:' + 'a' * 64}
-        release = {'draft': False, 'prerelease': False, 'assets': [asset],
-                   'id': 3, 'tag_name': 'v1.2.3'}
-        with patch.object(resolver, 'api', side_effect=[release, {'sha': 'release-sha'}]), patch.object(resolver, 'download') as download:
-            result = resolver.stable(Path('target'))
-        download.assert_called_once_with('releases/assets/21', Path('target'), asset['digest'])
-        self.assertEqual(result['tag'], 'v1.2.3')
+    def test_published_records_immutable_asset_identity(self):
+        release = self.release(tag='v1.2.3-beta.1', prerelease=True)
+        with (patch.object(resolver, 'api', side_effect=[[release], {'sha': 'release-sha'}]),
+              patch.object(resolver, 'download') as download):
+            result = resolver.published(Path('target'), '1.0.0-alpha.1')
+        download.assert_called_once_with('releases/assets/21', Path('target'), release['assets'][0]['digest'])
+        self.assertEqual(result['tag'], 'v1.2.3-beta.1')
         self.assertEqual(result['source_revision'], 'release-sha')
         self.assertEqual(result['release_id'], 3)
+        self.assertEqual(result['channel'], 'release')
+        self.assertTrue(result['prerelease'])
 
     def test_development_records_verified_package_digest(self):
         def download(_, destination, expected):

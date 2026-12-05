@@ -159,3 +159,19 @@ class DeveloperBootCommands(unittest.TestCase):
         self.assertEqual(commands[1], base)
         self.assertEqual(commands[3][:-1], [*base, '--squashfs', '--cc'])
         self.assertTrue(str(commands[3][-1]).endswith('arm-buildroot-linux-musleabihf-gcc'))
+
+
+class ReleaseDependency(unittest.TestCase):
+    def test_prerelease_dependency_only_for_prerelease_platform(self):
+        checksum = 'a' * 64
+        index = {'schema': 2, 'platform_services': {'channel': 'release', 'published_at': '2026-01-01',
+                                                    'prerelease': True, 'sha256': checksum,
+                                                    'asset_digest': 'sha256:' + checksum}}
+        ci.validate_release_dependency(index, '0.1.0-alpha.1')
+        with self.assertRaisesRegex(ValueError, 'Stable Platform releases'):
+            ci.validate_release_dependency(index, '0.1.0')
+        index['platform_services']['prerelease'] = False
+        ci.validate_release_dependency(index, '0.1.0')
+        index['platform_services']['channel'] = 'development'
+        with self.assertRaisesRegex(ValueError, 'published Platform Services'):
+            ci.validate_release_dependency(index, '0.1.0-alpha.1')

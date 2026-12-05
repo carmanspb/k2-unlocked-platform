@@ -5,6 +5,7 @@ on:
     types: [opened, reopened, synchronize, edited, ready_for_review]
 permissions:
   statuses: write
+  pull-requests: write
 jobs:
   source:
     name: Check promotion source
@@ -28,6 +29,15 @@ jobs:
           else
             state=failure
             description="Open a promotion PR from this repository's develop branch."
+          fi
+          if [[ "$state" == success ]]; then
+            number=$(jq -r '.pull_request.number' "$GITHUB_EVENT_PATH")
+            [[ "$number" =~ ^[0-9]+$ ]]
+            if ! gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/labels" \
+              -f 'labels[]=skip-changelog' --silent; then
+              state=failure
+              description="Could not classify the promotion PR."
+            fi
           fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$sha" \
             -f state="$state" \

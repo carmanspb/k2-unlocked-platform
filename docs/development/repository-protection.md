@@ -14,8 +14,8 @@ when authorized to apply a change.
 3. Confirm that the required checks run successfully before applying the
    rulesets. For the exact-revision promotion check, follow the
    [rollout procedure](platform-versioning.md#roll-out-the-promotion-check).
-4. Check active enforcement and the owner-only pull request bypass in GitHub
-   after applying a change.
+4. Check active enforcement, the owner-only pull request bypass, and the
+   main-only merge-commit restriction in GitHub after applying a change.
 
 The verification job runs host tests. Hardware validation has a separate
 [acceptance procedure](kernel-validation.md).
