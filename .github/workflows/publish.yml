@@ -1,4 +1,4 @@
-name: Prepare Platform release draft
+name: Prepare Platform Release Draft
 run-name: Prepare Platform v${{ inputs.version }}
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       run-id:
-        description: Successful Main validation run ID for the current main revision
+        description: Successful Main Platform Build run ID for the current main revision
         required: true
         type: string
       highlights:

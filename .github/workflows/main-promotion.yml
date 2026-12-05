@@ -1,4 +1,4 @@
-name: Main promotion source
+name: Main PR Checks
 on:
   pull_request_target:
     branches: [main]

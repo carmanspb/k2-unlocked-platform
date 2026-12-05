@@ -1,4 +1,4 @@
-name: Main validation
+name: Main Platform Build
 on:
   push:
     branches: [main]
