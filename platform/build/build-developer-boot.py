@@ -22,6 +22,7 @@ from rootfs_layers import artifact_root, digest, read_rootfs, release_version
 from platform_services import firmware_only_paths
 from service_package import DATA_LAYOUT, DEVELOPER_SERVICES, service_digest, service_files
 from slot_rootfs import build_slot_rootfs
+from installer_bundle import README_TEXT, installer_source, export_licenses
 DEVELOPER = ROOT / 'platform/slot-trial'
 BOOT_TOOL = ROOT / 'platform/update/boot-selection'
 TEMPLATE = ROOT / 'compatibility-check/runtime/stock-boot-template'
@@ -144,24 +145,18 @@ def build_trial_archive(directory, output, rootfs, modules, services_package, st
         subprocess.run(['mke2fs', '-q', '-F', '-t', 'ext4', '-m', '0', '-d', str(tar), str(image)], check=True)
         subprocess.run(['e2fsck', '-fn', str(image)], check=True, capture_output=True)
     (staged / 'boot.img').write_bytes(boot)
-    manifest = dict(schema=1, profile='minimal-linux', platform_version=version, kernel_release=release, **layout,
+    manifest = dict(schema=1, profile='minimal-linux', models=['k2-plus'], platform_version=version, kernel_release=release, **layout,
                     platform_services_sha256=services_sha256,
                     platform_rootfs_sha256=platform['artifacts']['rootfs.tar']['sha256'],
                     files={name: digest(staged / name) for name in ('boot.img', 'rootfs.ext4')})
-    (staged / 'minimal-image.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
-    shutil.copyfile(DEVELOPER / 'stage-once.py', staged / 'stage-once.py')
-    support = staged / 'support'
-    support.mkdir(mode=0o700)
-    sources = [DEVELOPER / 'stock_wifi.py', DEVELOPER / 'slot_integrity.py', BOOT_TOOL, TEMPLATE]
-    sources.extend(ROOT / 'shared' / name for name in
-                   ('baseline.py', 'pair_storage.py', 'pair_transaction.py', 'stock_helpers.py'))
-    for source in sources:
-        shutil.copyfile(source, support / source.name)
-        (support / source.name).chmod(0o600)
+    (staged / 'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
+    (staged / 'k2-install.py').write_text(installer_source())
+    (staged / 'README.md').write_text(README_TEXT)
+    export_licenses(tar, staged / 'licenses')
     for path in staged.iterdir():
         if path.is_file():
             path.chmod(0o600)
-    manifest_sha256 = digest(staged / 'minimal-image.json')
+    manifest_sha256 = digest(staged / 'manifest.json')
     package = work / output.name
     with zipfile.ZipFile(package, 'x', compression=zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(staged.rglob('*')):
@@ -213,7 +208,7 @@ def main():
                         help='Pinned Platform Services Linux ARMv7 package')
     parser.add_argument('--kernel', type=Path, required=True, help='Shared kernel artifacts')
     parser.add_argument('--squashfs', action='store_true',
-                        help='Use a compressed base and a 128 MiB slot-local writable layer')
+                        help='Use a compressed base and a dynamically sized slot-local writable layer')
     parser.add_argument('--cc', type=Path, help='ARM musl compiler required by --squashfs')
     parser.add_argument('--startup-report', action='store_true',
                         help='Record bounded startup diagnostics on verified UDISK')

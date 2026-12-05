@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
 # Source: https://github.com/carmanspb/k2-unlocked-platform
-description="Verify Developer Boot storage and protect the default slot"
+description="Verify firmware storage and protect the default slot during a trial"
 command="/usr/libexec/k2-unlocked/trial-storage"
 
 depend() {
@@ -10,7 +10,7 @@ depend() {
 }
 
 start() {
-    ebegin "Protecting the default firmware slot"
+    ebegin "Verifying firmware storage"
     "$command"
     eend $?
 }

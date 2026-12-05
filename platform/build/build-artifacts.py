@@ -53,7 +53,7 @@ SOURCES = {
                  'platform/rootfs/profiles/system/native',
                  'platform/build/support/service_package.py', LOCK.relative_to(ROOT).as_posix(),
                  'platform/build/build-platform.sh', DERIVE, TREE, LINUX_LAYOUT, LAYERS, *PAIR),
-    'developer-boot': ('platform/build/build-developer-boot.py', 'platform/build/build-platform.sh', 'platform/slot-trial',
+    'developer-boot': ('platform/build/build-developer-boot.py', 'platform/build/support/installer_bundle.py', 'platform/build/build-platform.sh', 'platform/slot-trial',
                        'platform/build/support/slot_rootfs.py', 'platform/build/support/slot-overlay-init.c',
                        'platform/build/support/platform_services.py', 'platform/build/support/service_package.py',
                        'platform/update/boot-selection', 'compatibility-check/build/release-package.py',
@@ -307,7 +307,7 @@ def release_assets(source, destination):
 
 def verify_developer_boot(path, squashfs):
     with zipfile.ZipFile(path) as archive:
-        manifest = json.loads(archive.read('minimal-image.json'))
+        manifest = json.loads(archive.read('manifest.json'))
         if (manifest.get('layout') == 'squashfs-overlay') != squashfs:
             raise ValueError('Unexpected Developer Boot filesystem layout')
         for name in ('boot.img', 'rootfs.ext4'):

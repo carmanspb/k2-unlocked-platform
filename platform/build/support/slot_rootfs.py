@@ -2,15 +2,16 @@
 # Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
 # Source: https://github.com/carmanspb/k2-unlocked-platform
 """Pack an assembled root filesystem into a K2 slot with a local APK overlay."""
-import hashlib
 from pathlib import Path
 import subprocess
+import struct
+import re
 import tempfile
 
 MIB = 1024 * 1024
 SLOT_SIZE = 300 * MIB
-BASE_LIMIT = 160 * MIB
-WRITABLE_SIZE = 128 * MIB
+SAFETY_RESERVE = 16 * MIB
+MIN_WRITABLE = 32 * MIB
 INIT_SOURCE = Path(__file__).with_name('slot-overlay-init.c')
 
 
@@ -34,20 +35,49 @@ def build_slot_rootfs(rootfs_tar, destination, compiler):
             subprocess.run(['sqfstar', '-numeric-owner', '-default-uid', '0', '-default-gid', '0',
                             '-no-progress', '-processors', '4', '-b', '256K', '-comp', 'zstd', base],
                            stdin=source, check=True, timeout=180, stdout=subprocess.DEVNULL)
-        if base.stat().st_size > BASE_LIMIT:
-            raise ValueError('Compressed root filesystem exceeds the 160 MiB slot budget')
         subprocess.run([compiler, '-static', '-Os', '-Wall', '-Wextra', '-Werror',
                         INIT_SOURCE, '-o', slot / 'sbin/init'], check=True, timeout=120)
-        make_ext4(upper, slot / 'writable.ext4', WRITABLE_SIZE)
+        writable_size = writable_capacity(slot, work)
+        make_ext4(upper, slot / 'writable.ext4', writable_size)
         image = work / 'rootfs.ext4'
         make_ext4(slot, image, SLOT_SIZE, ('-N', '128', '-J', 'size=4'))
+        verify_capacity(image, writable_size)
         destination.hardlink_to(image)
-        immutable = {}
-        for name in ('base.squashfs', 'sbin/init'):
-            with (slot / name).open('rb') as stream:
-                immutable[name] = hashlib.file_digest(stream, 'sha256').hexdigest()
         return {'layout': 'squashfs-overlay', 'compressed_bytes': base.stat().st_size,
-                'writable_image_bytes': WRITABLE_SIZE, 'immutable_sha256': immutable}
+                'writable_image_bytes': writable_size}
+
+
+def ext4_free_bytes(image):
+    with image.open('rb') as stream:
+        stream.seek(1024)
+        superblock = stream.read(1024)
+    if len(superblock) != 1024 or superblock[56:58] != b'\x53\xef':
+        raise ValueError('Invalid ext4 capacity probe')
+    free_blocks = struct.unpack_from('<I', superblock, 12)[0]
+    shift = struct.unpack_from('<I', superblock, 24)[0]
+    return free_blocks << (10 + shift)
+
+
+def writable_capacity(slot, work):
+    probe = work / 'capacity.ext4'
+    make_ext4(slot, probe, SLOT_SIZE, ('-N', '128', '-J', 'size=4'))
+    available = ext4_free_bytes(probe)
+    size = ((available - SAFETY_RESERVE) // MIB) * MIB
+    if size < MIN_WRITABLE:
+        raise ValueError('SquashFS leaves insufficient space for a safe writable overlay')
+    probe.unlink()
+    return size
+
+
+def verify_capacity(image, writable_size):
+    result = subprocess.run(['debugfs', '-R', 'stat /writable.ext4', image],
+                            check=True, capture_output=True, text=True, timeout=60)
+    match = re.search(r'Blockcount:\s*(\d+)', result.stdout)
+    if not match:
+        raise ValueError('Unable to verify writable image allocation')
+    allocated = min(writable_size, int(match[1]) * 512)
+    if ext4_free_bytes(image) < writable_size - allocated + SAFETY_RESERVE // 2:
+        raise ValueError('Outer slot cannot safely hold a full writable overlay')
 
 
 def make_ext4(tree, image, size, options=()):
