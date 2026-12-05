@@ -129,3 +129,17 @@ class ExtendedVerification(unittest.TestCase):
             with patch.object(ci, 'location', return_value=Path(directory)):
                 with self.assertRaisesRegex(ValueError, 'Move existing kernel outputs aside'):
                     ci.ensure('kernel', force=True)
+
+
+class DeveloperBootCommands(unittest.TestCase):
+    def test_both_variants_use_the_builder_option_contract(self):
+        kernel = Path('kernel-directory')
+        with patch.multiple(ci, kernel_directory=lambda: kernel, service_digest=lambda _: 'digest'):
+            with patch.object(ci.subprocess, 'run') as run:
+                ci.build('developer-boot')
+        commands = [call.args[0] for call in run.call_args_list]
+        base = [ci.sys.executable, 'platform/build/build-developer-boot.py',
+                '--kernel', kernel, '--services-package', ci.SERVICES_PACKAGE]
+        self.assertEqual(commands[1], base)
+        self.assertEqual(commands[3][:-1], [*base, '--squashfs', '--cc'])
+        self.assertTrue(str(commands[3][-1]).endswith('arm-buildroot-linux-musleabihf-gcc'))
