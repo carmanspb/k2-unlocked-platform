@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
 # Install only packages missing from the pinned runner image.
 ensure_packages() {
   local package status

@@ -48,28 +48,7 @@ def source_inputs():
     )
 
 
-def configure_platform(target, services_package):
-    password = target / 'etc/k2-unlocked/default-root.sha512'
-    password.write_text('$6$K2DeveloperBase$Uu9Kqfu3Lg5gJO0PSBLelHQ3zPaq4yDPJ/QbBwHUY8I6Vpk/AZDt2rVqTuw6XwYnz/S90.SXqzsd2Wbh4Z24V1\n')
-    password.chmod(0o600)
-    (target / 'etc/modprobe.d').mkdir(exist_ok=True)
-    (target / 'etc/modprobe.d/k2-radio.conf').write_text(
-        '# Activate board firmware, calibration and identity before explicit module load.\n'
-        'blacklist brcmfmac\n')
-    (target / 'etc/k2-unlocked/no-authorized-keys').mkdir(mode=0o555, exist_ok=True)
-    # The reusable archive carries the splash and boot/update integration.
-    # Firmware assembly selects the application and runtime services later.
-    install_service_files(target, service_files(services_package, (SPLASH,)))
-    enable_services(target, {'boot': (SPLASH,), 'default': ('chronyd',)})
-    (target / 'etc/conf.d/k2-bootsplash').write_text('display_gid=27\n')
-    nginx_temp = target / 'etc/nginx/http.d/00-k2-scratch.conf'
-    nginx_temp.write_text(''.join(
-        f'{name}_temp_path /mnt/UDISK/.k2-unlocked/scratch/nginx/{name};\n'
-        for name in ('client_body', 'fastcgi', 'proxy', 'scgi', 'uwsgi')
-    ))
-    with (target / 'etc/conf.d/nginx').open('a') as nginx_openrc:
-        nginx_openrc.write('\nrc_need="k2-data-layout"\n')
-    (target / 'etc/hostname').write_text('k2-unlocked\n')
+def configure_login_banner(target):
     title = (
         '██   ██ ██████          ██    ██ ███    ██ ██       ██████   ██████ ██   ██ ███████ ██████',
         '██  ██       ██         ██    ██ ████   ██ ██      ██    ██ ██      ██  ██  ██      ██   ██',
@@ -104,6 +83,31 @@ def configure_platform(target, services_package):
         'esac\n',
         encoding='utf-8',
     )
+
+
+def configure_platform(target, services_package):
+    password = target / 'etc/k2-unlocked/default-root.sha512'
+    password.write_text('$6$K2DeveloperBase$Uu9Kqfu3Lg5gJO0PSBLelHQ3zPaq4yDPJ/QbBwHUY8I6Vpk/AZDt2rVqTuw6XwYnz/S90.SXqzsd2Wbh4Z24V1\n')
+    password.chmod(0o600)
+    (target / 'etc/modprobe.d').mkdir(exist_ok=True)
+    (target / 'etc/modprobe.d/k2-radio.conf').write_text(
+        '# Activate board firmware, calibration and identity before explicit module load.\n'
+        'blacklist brcmfmac\n')
+    (target / 'etc/k2-unlocked/no-authorized-keys').mkdir(mode=0o555, exist_ok=True)
+    # The reusable archive carries the splash and boot/update integration.
+    # Firmware assembly selects the application and runtime services later.
+    install_service_files(target, service_files(services_package, (SPLASH,)))
+    enable_services(target, {'boot': (SPLASH,), 'default': ('chronyd',)})
+    (target / 'etc/conf.d/k2-bootsplash').write_text('display_gid=27\n')
+    nginx_temp = target / 'etc/nginx/http.d/00-k2-scratch.conf'
+    nginx_temp.write_text(''.join(
+        f'{name}_temp_path /mnt/UDISK/.k2-unlocked/scratch/nginx/{name};\n'
+        for name in ('client_body', 'fastcgi', 'proxy', 'scgi', 'uwsgi')
+    ))
+    with (target / 'etc/conf.d/nginx').open('a') as nginx_openrc:
+        nginx_openrc.write('\nrc_need="k2-data-layout"\n')
+    (target / 'etc/hostname').write_text('k2-unlocked\n')
+    configure_login_banner(target)
     home = target / 'root'
     (home / 'printer_data').symlink_to('/mnt/UDISK/.k2-unlocked/printer_data')
     for prefix, names in (

@@ -178,6 +178,16 @@ def portable_config(text):
     return text
 
 
+def check_export_content(archive, member, needles, overlap):
+    with archive.extractfile(member) as source:
+        previous = b''
+        while chunk := source.read(1024 * 1024):
+            data = previous + chunk
+            if any(needle in data for needle in needles):
+                raise ValueError('Build-host path remains in the exported rootfs')
+            previous = data[-overlap:] if overlap else b''
+
+
 def check_export(path, forbidden_paths):
     needles = [os.fsencode(str(p.resolve())) for p in forbidden_paths]
     overlap = max(map(len, needles)) - 1
@@ -188,28 +198,10 @@ def check_export(path, forbidden_paths):
             if any(needle in os.fsencode(member.name) or needle in os.fsencode(member.linkname) for needle in needles):
                 raise ValueError('Build-host path remains in exported rootfs metadata')
             if member.isfile():
-                with archive.extractfile(member) as source:
-                    previous = b''
-                    while chunk := source.read(1024 * 1024):
-                        data = previous + chunk
-                        if any(needle in data for needle in needles):
-                            raise ValueError('Build-host path remains in the exported rootfs')
-                        previous = data[-overlap:] if overlap else b''
+                check_export_content(archive, member, needles, overlap)
 
 
-def build(args):
-    profile = getattr(args, 'profile', 'kernel-test')
-    if profile not in PROFILES:
-        raise ValueError('Unknown rootfs build profile')
-    if digest(args.archive) != SHA256:
-        raise ValueError('Buildroot source checksum mismatch')
-    fragment = 'platform/rootfs/profiles/' + profile + '/busybox.fragment'
-    check_busybox_fragment((ROOT / fragment).read_text(), profile)
-    options = {line.strip() for line in (ROOT / DROPBEAR_OPTIONS).read_text().splitlines()
-               if line.strip() and not line.strip().startswith('/*')}
-    if options != {'#define DROPBEAR_SVR_PASSWORD_AUTH 1', '#define DROPBEAR_SVR_PUBKEY_AUTH 0',
-                   '#define DROPBEAR_SK_KEYS 0', '#define DROPBEAR_SVR_MULTIUSER 1'}:
-        raise ValueError('Dropbear must support the multiuser kernel with password authentication and no public-key login')
+def prepare_workspace(args, profile, fragment):
     output = args.output.resolve()
     rebuild_busybox = False
     rebuild_libnl = False
@@ -229,6 +221,44 @@ def build(args):
         with tarfile.open(args.archive, 'r:xz') as archive:
             archive.extractall(output, filter=source_filter)
         marker.write_text(json.dumps(expected, indent=2, sort_keys=True) + '\n')
+    return output, marker, expected, rebuild_busybox, rebuild_libnl, rebuild_dropbear
+
+
+def publish_artifacts(output, obj, expected, profile, marker):
+    artifacts = output / 'artifacts'
+    artifacts.mkdir(exist_ok=True)
+    names = ['rootfs.squashfs', 'rootfs.tar']
+    for name in names:
+        shutil.copyfile(obj / 'images' / name, artifacts / name)
+    (artifacts / 'buildroot.config').write_text(portable_config((obj / '.config').read_text()))
+    manifest = dict(expected, buildroot_version=VERSION, source_url=URL,
+                    profile=PROFILES[profile], contains_printer_identity=False,
+                    contains_credentials=False,
+                    build_profile=profile,
+                    hardware_qualified=False, installable=False,
+                    scope='Restricted diagnostic userspace; private provisioning, matching kernel and trial recovery require qualification.',
+                    artifacts={name: {'sha256': digest(artifacts / name), 'bytes': (artifacts / name).stat().st_size}
+                               for name in names + ['buildroot.config']})
+    (artifacts / 'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
+    marker.write_text(json.dumps(expected, indent=2, sort_keys=True) + '\n')
+    print('Built ' + profile + ' ARM rootfs; no printer contacted or firmware installed.')
+
+
+def build(args):
+    profile = getattr(args, 'profile', 'kernel-test')
+    if profile not in PROFILES:
+        raise ValueError('Unknown rootfs build profile')
+    if digest(args.archive) != SHA256:
+        raise ValueError('Buildroot source checksum mismatch')
+    fragment = 'platform/rootfs/profiles/' + profile + '/busybox.fragment'
+    check_busybox_fragment((ROOT / fragment).read_text(), profile)
+    options = {line.strip() for line in (ROOT / DROPBEAR_OPTIONS).read_text().splitlines()
+               if line.strip() and not line.strip().startswith('/*')}
+    if options != {'#define DROPBEAR_SVR_PASSWORD_AUTH 1', '#define DROPBEAR_SVR_PUBKEY_AUTH 0',
+                   '#define DROPBEAR_SK_KEYS 0', '#define DROPBEAR_SVR_MULTIUSER 1'}:
+        raise ValueError('Dropbear must support the multiuser kernel with password authentication and no public-key login')
+    output, marker, expected, rebuild_busybox, rebuild_libnl, rebuild_dropbear = prepare_workspace(
+        args, profile, fragment)
     source = output / ('buildroot-' + VERSION)
     previous_manifest = output / 'artifacts/manifest.json'
     if previous_manifest.exists() or previous_manifest.is_symlink():
@@ -261,23 +291,7 @@ def build(args):
     check_profile_export(obj / 'images/rootfs.tar', profile)
     if inputs(profile) != expected['inputs']:
         raise ValueError('Platform sources changed during the build; no artifacts were published')
-    artifacts = output / 'artifacts'
-    artifacts.mkdir(exist_ok=True)
-    names = ['rootfs.squashfs', 'rootfs.tar']
-    for name in names:
-        shutil.copyfile(obj / 'images' / name, artifacts / name)
-    (artifacts / 'buildroot.config').write_text(portable_config((obj / '.config').read_text()))
-    manifest = dict(expected, buildroot_version=VERSION, source_url=URL,
-                    profile=PROFILES[profile], contains_printer_identity=False,
-                    contains_credentials=False,
-                    build_profile=profile,
-                    hardware_qualified=False, installable=False,
-                    scope='Restricted diagnostic userspace; private provisioning, matching kernel and trial recovery require qualification.',
-                    artifacts={name: {'sha256': digest(artifacts / name), 'bytes': (artifacts / name).stat().st_size}
-                               for name in names + ['buildroot.config']})
-    (artifacts / 'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
-    marker.write_text(json.dumps(expected, indent=2, sort_keys=True) + '\n')
-    print('Built ' + profile + ' ARM rootfs; no printer contacted or firmware installed.')
+    publish_artifacts(output, obj, expected, profile, marker)
 
 
 def main():

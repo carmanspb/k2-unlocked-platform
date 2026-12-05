@@ -55,35 +55,7 @@ def stock_command(args):
                           text=True, timeout=12).stdout
 
 
-def wifi_profile(stock):
-    iw = shutil.which('iw', path='/usr/sbin:/usr/bin:/sbin:/bin')
-    if not Path('/sys/class/net/wlan0').exists():
-        return {}
-    require(iw is not None, 'Cannot inspect the active Wi-Fi connection')
-    link = subprocess.run([iw, 'dev', 'wlan0', 'link'], check=True,
-                          capture_output=True, timeout=5).stdout
-    if link.strip() == b'Not connected.':
-        return {}
-    ssids = re.findall(rb'^\s*SSID: ([^\r\n]+)', link, re.M)
-    require(link.startswith(b'Connected to ') and len(ssids) == 1 and 1 <= len(ssids[0]) <= 32,
-            'Cannot identify the active Wi-Fi profile')
-    profile = next((path for path in (Path('/run/k2-unlocked/wpa_supplicant.conf'), STOCK_CONFIG)
-                    if path.is_file()), None)
-    require(profile is not None, 'The connected network has no reusable local Wi-Fi profile')
-    config = read_private(profile, 65536)
-    countries = re.findall(rb'^\s*country=([A-Z]{2}|00)\s*$', config, re.M)
-    if not countries:
-        radio = subprocess.run([iw, 'reg', 'get'], check=True, capture_output=True, timeout=5).stdout
-        countries = re.findall(rb'^country ([A-Z]{2}|00):', radio, re.M)[:1]
-    require(len(countries) == 1, 'Could not determine the active Wi-Fi regulatory country')
-    mac = stock.read('/sys/class/net/wlan0/address', 32)
-    require(re.fullmatch(r'(?:[0-9a-f]{2}:){5}[0-9a-f]{2}', mac), 'Invalid active Wi-Fi interface')
-    seeds = {
-        'wpa_supplicant.conf': network_config(config, ssids[0], countries[0]),
-        'expected_mac': mac.encode() + b'\n',
-        'country': countries[0] + b'\n',
-        'interfaces': stock_wifi.INTERFACES,
-    }
+def radio_files(stock, iw, seeds, mac):
     firmware = stock.read('/sys/module/firmware_class/parameters/path', 4096)
     roots = [Path('/lib/firmware/brcm'), Path('/usr/lib/firmware/brcm')]
     if firmware.startswith('/'):
@@ -120,6 +92,38 @@ def wifi_profile(stock):
                       b'regrev=' + mapping[3].encode()))
         seeds[RADIO_FILES[0]] = read_private(stock_firmware, 4 * 1024 * 1024)
         seeds[RADIO_FILES[1]] = b'\n'.join(lines) + b'\n'
+
+
+def wifi_profile(stock):
+    iw = shutil.which('iw', path='/usr/sbin:/usr/bin:/sbin:/bin')
+    if not Path('/sys/class/net/wlan0').exists():
+        return {}
+    require(iw is not None, 'Cannot inspect the active Wi-Fi connection')
+    link = subprocess.run([iw, 'dev', 'wlan0', 'link'], check=True,
+                          capture_output=True, timeout=5).stdout
+    if link.strip() == b'Not connected.':
+        return {}
+    ssids = re.findall(rb'^\s*SSID: ([^\r\n]+)', link, re.M)
+    require(link.startswith(b'Connected to ') and len(ssids) == 1 and 1 <= len(ssids[0]) <= 32,
+            'Cannot identify the active Wi-Fi profile')
+    profile = next((path for path in (Path('/run/k2-unlocked/wpa_supplicant.conf'), STOCK_CONFIG)
+                    if path.is_file()), None)
+    require(profile is not None, 'The connected network has no reusable local Wi-Fi profile')
+    config = read_private(profile, 65536)
+    countries = re.findall(rb'^\s*country=([A-Z]{2}|00)\s*$', config, re.M)
+    if not countries:
+        radio = subprocess.run([iw, 'reg', 'get'], check=True, capture_output=True, timeout=5).stdout
+        countries = re.findall(rb'^country ([A-Z]{2}|00):', radio, re.M)[:1]
+    require(len(countries) == 1, 'Could not determine the active Wi-Fi regulatory country')
+    mac = stock.read('/sys/class/net/wlan0/address', 32)
+    require(re.fullmatch(r'(?:[0-9a-f]{2}:){5}[0-9a-f]{2}', mac), 'Invalid active Wi-Fi interface')
+    seeds = {
+        'wpa_supplicant.conf': network_config(config, ssids[0], countries[0]),
+        'expected_mac': mac.encode() + b'\n',
+        'country': countries[0] + b'\n',
+        'interfaces': stock_wifi.INTERFACES,
+    }
+    radio_files(stock, iw, seeds, mac)
     return seeds
 
 
@@ -187,6 +191,19 @@ def payloads(directory, digest, normal):
     return candidates
 
 
+def verify_staged_payloads(stock, boot, config, values, layout, candidates, target):
+    print(f'Verifying the existing inactive slot {target} payloads without rewriting them.', flush=True)
+    for name, _source, size, expected in candidates:
+        require(inventory(stock, boot, config) == (values, layout),
+                'Default slot or storage changed while verifying')
+        with os.fdopen(storage.block_open(name), 'rb') as payload:
+            require(storage.stream_digest(payload, size) == expected,
+                    f'Existing inactive payload differs: {name}. For a previously booted '
+                    'writable root, use a reviewed snapshot and its manifest.')
+    require(inventory(stock, boot, config) == (values, layout),
+            'Default slot or storage changed before publishing trial state')
+
+
 def stage(directory, digest, boot, config, template, *, check, boot_staged=False):
     stock = baseline.Stock()
     values, layout = inventory(stock, boot, config)
@@ -208,16 +225,7 @@ def stage(directory, digest, boot, config, template, *, check, boot_staged=False
     if check:
         return
     if boot_staged:
-        print(f'Verifying the existing inactive slot {target} payloads without rewriting them.', flush=True)
-        for name, _source, size, expected in candidates:
-            require(inventory(stock, boot, config) == (values, layout),
-                    'Default slot or storage changed while verifying')
-            with os.fdopen(storage.block_open(name), 'rb') as payload:
-                require(storage.stream_digest(payload, size) == expected,
-                        f'Existing inactive payload differs: {name}. For a previously booted '
-                        'writable root, use a reviewed snapshot and its manifest.')
-        require(inventory(stock, boot, config) == (values, layout),
-                'Default slot or storage changed before publishing trial state')
+        verify_staged_payloads(stock, boot, config, values, layout, candidates, target)
     STATE.mkdir(mode=0o700)
     if seeds:
         # Record ownership before publishing the profile consumed by k2-dev-wifi.

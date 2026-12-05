@@ -126,6 +126,25 @@ def first_boot_tree(base):
     return matches(base, staging)
 
 
+def sync_web_selection(platform, runtime, initializing):
+    selection = platform / 'web-current'
+    if initializing and not exists(selection):
+        link(selection, WEB_ROOTS[0])
+    if selection.is_symlink() and str(selection.readlink()) in WEB_ROOTS:
+        web = runtime / 'web'
+        directory(web, 0o755)
+        current = web / 'current'
+        require(not exists(current) or current.is_symlink(), 'Conflicting runtime web root')
+        if not current.is_symlink() or current.readlink() != selection.readlink():
+            pending = web / '.current-next'
+            if pending.is_symlink():
+                pending.unlink()
+            pending.symlink_to(selection.readlink())
+            pending.replace(current)
+    else:
+        print('K2 web selection is missing or invalid; explicit repair is needed.', file=sys.stderr)
+
+
 def storage(udisk, image, runtime):
     base = udisk / '.k2-unlocked'
     if not exists(base):
@@ -164,22 +183,7 @@ def storage(udisk, image, runtime):
         bootstrap = private / 'ssh-bootstrap'
         if not exists(private / 'dropbear_ed25519_host_key') and not exists(bootstrap):
             publish(bootstrap, b'first-boot\n')
-    selection = platform / 'web-current'
-    if initializing and not exists(selection):
-        link(selection, WEB_ROOTS[0])
-    if selection.is_symlink() and str(selection.readlink()) in WEB_ROOTS:
-        web = runtime / 'web'
-        directory(web, 0o755)
-        current = web / 'current'
-        require(not exists(current) or current.is_symlink(), 'Conflicting runtime web root')
-        if not current.is_symlink() or current.readlink() != selection.readlink():
-            pending = web / '.current-next'
-            if pending.is_symlink():
-                pending.unlink()
-            pending.symlink_to(selection.readlink())
-            pending.replace(current)
-    else:
-        print('K2 web selection is missing or invalid; explicit repair is needed.', file=sys.stderr)
+    sync_web_selection(platform, runtime, initializing)
     return base, platform, initializing
 
 
@@ -329,6 +333,52 @@ def save_conflicting_configs(config, update, handoff, conflicts):
     publish(destination, data)
 
 
+def validate_trial_state(platform, fresh, version, current, update, running_slot, trial, kernel):
+    trial_handoff = None
+    if update:
+        handoff = platform / 'update-handoff.json'
+        require(exists(handoff), 'Firmware version changed without an updater handoff')
+        require(trial(), 'Firmware version changed outside a one-time trial boot')
+        trial_handoff = update_handoff(handoff, current.decode('ascii').strip(), version.decode('ascii').strip(),
+                                       running_slot, kernel)
+    elif current is None:
+        require(regular(fresh, private=True) == b'first-boot\n',
+                'Existing settings have no trusted first-boot or updater state')
+        handoff = platform / 'update-handoff.json'
+        if exists(handoff):
+            require(trial(), 'First-install handoff requires a one-time trial boot')
+            update_handoff(handoff, None, version.decode('ascii').strip(), running_slot, kernel)
+    return trial_handoff
+
+
+def plan_configuration(config, bundle, current, update):
+    # Validate every existing managed path before replacing the first file.
+    replace = set()
+    conflicts = {}
+    for name, (contents, _) in bundle.items():
+        path = config / name
+        if exists(path):
+            prior = regular(path)
+            require(current is not None or prior == contents, f'First boot conflicts with existing {name}')
+            if update and prior != contents:
+                replace.add(name)
+                conflicts[name] = prior
+        elif current is not None and not update:
+            raise ValueError(f'Required config is missing: {name}')
+        else:
+            replace.add(name)
+    return replace, conflicts
+
+
+def apply_configuration(config, bundle, replace, accounts, editors, current, update):
+    for name, (contents, owner) in bundle.items():
+        path = config / name
+        if name in replace:
+            publish(path, contents, 0o660, accounts[owner], editors)
+        if update or current is None:
+            require(regular(path) == contents, f'Configuration readback failed: {name}')
+
+
 def provision(udisk, image, runtime, compatible, accounts, running_slot=booted_slot, trial=trial_boot):
     defaults = image / 'defaults'
     directory(defaults)
@@ -351,19 +401,7 @@ def provision(udisk, image, runtime, compatible, accounts, running_slot=booted_s
     current = regular(marker, private=True) if exists(marker) else None
     kernel = os.uname().release
     update = current is not None and current != version
-    if update:
-        handoff = platform / 'update-handoff.json'
-        require(exists(handoff), 'Firmware version changed without an updater handoff')
-        require(trial(), 'Firmware version changed outside a one-time trial boot')
-        trial_handoff = update_handoff(handoff, current.decode('ascii').strip(), version.decode('ascii').strip(),
-                                       running_slot, kernel)
-    elif current is None:
-        require(regular(fresh, private=True) == b'first-boot\n',
-                'Existing settings have no trusted first-boot or updater state')
-        handoff = platform / 'update-handoff.json'
-        if exists(handoff):
-            require(trial(), 'First-install handoff requires a one-time trial boot')
-            update_handoff(handoff, None, version.decode('ascii').strip(), running_slot, kernel)
+    trial_handoff = validate_trial_state(platform, fresh, version, current, update, running_slot, trial, kernel)
     factory = regular(runtime / 'storage/platform/factory-model', private=True).decode('ascii').split()
     model = MODELS.get((*factory, compatible().split(b'\0', 1)[0]))
     require(model is not None, 'Unsupported or inconsistent factory model, board or revision')
@@ -372,29 +410,10 @@ def provision(udisk, image, runtime, compatible, accounts, running_slot=booted_s
 
     config = persistent_layout(udisk, base, accounts)
     editors = grp.getgrnam('k2-config').gr_gid
-    # Validate every existing managed path before replacing the first file.
-    replace = set()
-    conflicts = {}
-    for name, (contents, _) in bundle.items():
-        path = config / name
-        if exists(path):
-            prior = regular(path)
-            require(current is not None or prior == contents, f'First boot conflicts with existing {name}')
-            if update and prior != contents:
-                replace.add(name)
-                conflicts[name] = prior
-        elif current is not None and not update:
-            raise ValueError(f'Required config is missing: {name}')
-        else:
-            replace.add(name)
+    replace, conflicts = plan_configuration(config, bundle, current, update)
     if update:
         save_conflicting_configs(config, base / 'update', trial_handoff, conflicts)
-    for name, (contents, owner) in bundle.items():
-        path = config / name
-        if name in replace:
-            publish(path, contents, 0o660, accounts[owner], editors)
-        if update or current is None:
-            require(regular(path) == contents, f'Configuration readback failed: {name}')
+    apply_configuration(config, bundle, replace, accounts, editors, current, update)
     system_record = platform / 'system.json'
     if update or current is None or not exists(system_record):
         record = {'schema': 1, 'model': model, 'board': factory[1], 'structure_revision': factory[2],

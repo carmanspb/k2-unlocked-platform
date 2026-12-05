@@ -12,14 +12,25 @@ runs:
       shell: bash
       env:
         LAYER: ${{ inputs.layer }}
-      run: python3 .github/scripts/build-artifacts.py cache "$LAYER" >> "$GITHUB_OUTPUT"
+      run: python3 platform/build/build-artifacts.py cache "$LAYER" >> "$GITHUB_OUTPUT"
     - name: Restore exact layer
+      id: cache
+      if: inputs.layer != env.K2_FORCE_STAGE
       uses: actions/cache@v4
       with:
         path: ${{ steps.inputs.outputs.path }}
         key: ${{ steps.inputs.outputs.key }}
+    - name: Fetch earlier verified outputs on first cache miss
+      if: inputs.layer != env.K2_FORCE_STAGE && steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: bash platform/build/fetch-candidate.sh
     - name: Verify or build layer
       shell: bash
       env:
         LAYER: ${{ inputs.layer }}
-      run: python3 .github/scripts/build-artifacts.py ensure "$LAYER"
+      run: |
+        options=()
+        if [[ "$LAYER" == "${K2_FORCE_STAGE:-}" ]]; then options+=(--force); fi
+        python3 platform/build/build-artifacts.py ensure "$LAYER" "${options[@]}"

@@ -24,10 +24,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def build(args):
-    if digest(args.archive) != SHA256:
-        raise ValueError('BusyBox source checksum mismatch')
-    output = args.output.resolve()
+def load_wireless(args):
     bundle = getattr(args, 'wireless_bundle', None)
     wireless = None
     if bundle is not None:
@@ -45,6 +42,10 @@ def build(args):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         query = module.load(query_folder)
+    return wireless, query
+
+
+def prepare_workspace(args, output, wireless):
     marker = output / '.k2-diagnostic-userspace'
     if output.exists() and any(output.iterdir()):
         if not args.reuse or not marker.is_file() or marker.read_text().strip() != SHA256:
@@ -56,6 +57,9 @@ def build(args):
         marker.write_text(SHA256 + '\n')
     if wireless is not None:
         output.chmod(0o700)
+
+
+def compile_busybox(args, output):
     source = output / 'busybox-1.37.0'
     obj = output / 'build'
     obj.mkdir(exist_ok=True)
@@ -86,6 +90,10 @@ def build(args):
     destination.mkdir(exist_ok=True)
     for name, path in [('busybox', obj / 'busybox'), ('busybox.config', obj / '.config')]:
         (destination / name).write_bytes(path.read_bytes())
+    return destination, env, applets
+
+
+def compile_helpers(args, destination, env, wireless, query):
     spec = importlib.util.spec_from_file_location('prepare', ROOT / 'compatibility-check/support/prepare-diagnostic.py')
     prepare = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(prepare)
@@ -124,6 +132,10 @@ def build(args):
                         str(ROOT/'compatibility-check/runtime/diagnostic/watchdog-expiry.c')],env=env,check=True)
         watchdog = (destination/'k2-watchdog-expiry').read_bytes()
         prepare.check_static_arm(watchdog)
+    return prepare, peripherals, operator, watchdog
+
+
+def pack_userspace(destination, prepare, applets, wireless, query, peripherals, operator, watchdog):
     archive, compressed = prepare.ramdisk((destination / 'busybox').read_bytes(),
                                          (destination / 'k2-persist').read_bytes(),
                                          (destination / 'k2-slotlog').read_bytes(), wireless, query, peripherals, operator, watchdog)
@@ -148,6 +160,17 @@ def build(args):
                 'dhcp_sha256': digest(ROOT / 'compatibility-check/runtime/diagnostic/dhcp'),
                 'usb_sha256': digest(ROOT / 'compatibility-check/runtime/diagnostic/usb')}
     (destination / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+
+
+def build(args):
+    if digest(args.archive) != SHA256:
+        raise ValueError('BusyBox source checksum mismatch')
+    output = args.output.resolve()
+    wireless, query = load_wireless(args)
+    prepare_workspace(args, output, wireless)
+    destination, env, applets = compile_busybox(args, output)
+    prepare, peripherals, operator, watchdog = compile_helpers(args, destination, env, wireless, query)
+    pack_userspace(destination, prepare, applets, wireless, query, peripherals, operator, watchdog)
 
 
 def check_config(text):

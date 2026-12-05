@@ -4,6 +4,7 @@
 # Source: https://github.com/carmanspb/k2-unlocked-platform
 """Assemble a local persistent-log diagnostic boot image; never installs or flashes."""
 import argparse
+from collections import namedtuple
 import gzip
 import hashlib
 import importlib.util
@@ -197,23 +198,7 @@ def check_touch_tree(properties):
             raise ValueError('Diagnostic touch requires an unswitched fixed 3.3V supply')
 
 
-def check_backlight_pwm_tree(properties, model):
-    """Constrain controller-only PWM bring-up; no consumer may bind yet."""
-    if model != 'k2-plus':
-        raise ValueError('Restricted backlight PWM is qualified only for K2 Plus')
-    pwm = '/soc/pwm@2000c00'
-
-    def require(path, name, expected):
-        if properties.get((path, name)) != expected:
-            raise ValueError('Restricted PWM wiring mismatch: ' + path + '/' + name)
-
-    def provider(reference):
-        matches = [path for (path, name), value in properties.items()
-                   if name == 'phandle' and value == reference]
-        if len(matches) != 1:
-            raise ValueError('Ambiguous restricted PWM provider')
-        return matches[0]
-
+def check_pwm_clock(pwm, properties, require, provider):
     require(pwm, 'compatible', b'allwinner,sun20i-d1-pwm\0')
     require(pwm, 'status', b'okay\0')
     require(pwm, 'reg', struct.pack('>2I', 0x2000c00, 0x400))
@@ -233,6 +218,9 @@ def check_backlight_pwm_tree(properties, model):
     require(ccu, 'compatible', b'allwinner,sun20i-d1-ccu\0')
     require(ccu, 'reg', struct.pack('>2I', 0x2001000, 0x1000))
     require(pwm, 'resets', struct.pack('>2I', bus, 13))
+
+
+def check_pwm_pins(pwm, properties, require, provider):
     require(pwm, 'pinctrl-names', b'default\0')
     pins_ref = properties.get((pwm, 'pinctrl-0'), b'')
     if len(pins_ref) != 4:
@@ -261,6 +249,27 @@ def check_backlight_pwm_tree(properties, model):
     if any(path == pins and name not in ('pins', 'function', 'phandle')
            for path, name in properties):
         raise ValueError('Extra restricted PWM pin configuration')
+
+
+def check_backlight_pwm_tree(properties, model):
+    """Constrain controller-only PWM bring-up; no consumer may bind yet."""
+    if model != 'k2-plus':
+        raise ValueError('Restricted backlight PWM is qualified only for K2 Plus')
+    pwm = '/soc/pwm@2000c00'
+
+    def require(path, name, expected):
+        if properties.get((path, name)) != expected:
+            raise ValueError('Restricted PWM wiring mismatch: ' + path + '/' + name)
+
+    def provider(reference):
+        matches = [path for (path, name), value in properties.items()
+                   if name == 'phandle' and value == reference]
+        if len(matches) != 1:
+            raise ValueError('Ambiguous restricted PWM provider')
+        return matches[0]
+
+    check_pwm_clock(pwm, properties, require, provider)
+    check_pwm_pins(pwm, properties, require, provider)
     allowed = {'compatible', 'status', 'reg', 'clocks', 'clock-names', 'resets',
                '#pwm-cells', 'pinctrl-names', 'pinctrl-0', 'phandle'}
     if any(path == pwm and name not in allowed for path, name in properties):
@@ -313,8 +322,7 @@ def check_peripheral_tree(properties, model):
         raise ValueError('Unqualified RGB pin set')
 
 
-def check_tree(data, model, *, pwm_backlight_only=False, peripheral_drivers=False, usb_host=False):
-    """Check the compiled tree, including disabled printer MCU UARTs."""
+def read_tree_properties(data):
     if len(data) < 40:
         raise ValueError('Truncated device tree')
     header = struct.unpack_from('>10I', data)
@@ -357,16 +365,10 @@ def check_tree(data, model, *, pwm_backlight_only=False, peripheral_drivers=Fals
             raise ValueError('Invalid device-tree token')
     if not ended:
         raise ValueError('Device tree has no end token')
-    check_touch_tree(properties)
-    check_watchdog_tree(properties)
-    if pwm_backlight_only:
-        check_backlight_pwm_tree(properties, model)
-    if peripheral_drivers:
-        check_peripheral_tree(properties, model)
-    compatible = properties.get(('/', 'compatible'), b'').split(b'\0')
-    wanted = {'k2-plus': b'creality,k2plus', 'k2-pro': b'creality,k2pro'}[model]
-    if wanted not in compatible:
-        raise ValueError('Device tree does not match the selected model')
+    return properties, nodes
+
+
+def check_usb_tree(properties, nodes, model, usb_host):
     if usb_host:
         if model != 'k2-plus' or properties.get(('/soc/usb@4100000', 'status')) != b'disabled\0':
             raise ValueError('Minimal Linux permits only the Plus host-mode wiring')
@@ -390,6 +392,22 @@ def check_tree(data, model, *, pwm_backlight_only=False, peripheral_drivers=Fals
                 raise ValueError('Diagnostic USB0 host controllers and VBUS source must be disabled')
         if ('/soc/phy@4100400', 'usb0_vbus-supply') in properties:
             raise ValueError('Diagnostic USB0 must not drive host VBUS')
+
+
+def check_tree(data, model, *, pwm_backlight_only=False, peripheral_drivers=False, usb_host=False):
+    """Check the compiled tree, including disabled printer MCU UARTs."""
+    properties, nodes = read_tree_properties(data)
+    check_touch_tree(properties)
+    check_watchdog_tree(properties)
+    if pwm_backlight_only:
+        check_backlight_pwm_tree(properties, model)
+    if peripheral_drivers:
+        check_peripheral_tree(properties, model)
+    compatible = properties.get(('/', 'compatible'), b'').split(b'\0')
+    wanted = {'k2-plus': b'creality,k2plus', 'k2-pro': b'creality,k2pro'}[model]
+    if wanted not in compatible:
+        raise ValueError('Device tree does not match the selected model')
+    check_usb_tree(properties, nodes, model, usb_host)
     for (path, name), value in properties.items():
         if path.startswith('/soc/serial@') and name == 'compatible':
             if path != '/soc/serial@2500000' and properties.get((path, 'status')) != b'disabled\0':
@@ -431,6 +449,42 @@ def operator_tools():
     return module
 
 
+def add_wireless_entries(entries, wireless, query):
+    if wireless is not None:
+        entries += [(name, stat.S_IFDIR | 0o700, b'', 0, 0)
+                    for name in ('lib', 'lib/firmware', 'lib/firmware/brcm')]
+        entries += [(name, stat.S_IFREG | 0o600, data, 0, 0) for name, data in
+                    [('lib/firmware/brcm/brcmfmac43456-sdio.bin', wireless['firmware']),
+                     ('lib/firmware/brcm/brcmfmac43456-sdio.txt', wireless['nvram']),
+                     ('wireless.expected-mac', (wireless['mac'] + '\n').encode())]]
+    if query is not None:
+        check_static_arm(query['binary'])
+        entries.append(('bin/iw', stat.S_IFREG | 0o755, query['binary'], 0, 0))
+        entries.append(('wireless-regulatory', stat.S_IFREG | 0o700,
+                        (ROOT / 'compatibility-check/runtime/diagnostic/wireless-regulatory').read_bytes(), 0, 0))
+        # brcmf_vndr_dcmd_hdr: GET_VAR=262, bounded reply, offset=20, set=0.
+        # This fixed ABI is native little-endian on the qualified ARM target.
+        for name, length in [('country', 12), ('clmver', 512)]:
+            request = struct.pack('<5I', 262, length, 20, 0, 0) + name.encode() + b'\0'
+            entries.append(('wireless-' + name + '.get', stat.S_IFREG | 0o400, request, 0, 0))
+
+
+def add_operator_entries(entries, operator, wireless, query, peripherals, slot_logger):
+    if operator is not None:
+        if wireless is None or query is None or peripherals is None or slot_logger is None:
+            raise ValueError('Operator checks require private wireless, query, peripheral and slot-log inputs')
+        check_static_arm(operator['input_binary'])
+        entries += [(name, stat.S_IFDIR | 0o700, b'', 0, 0) for name in ('operator', 'operator/lib', 'etc')]
+        if operator.get('static'):
+            entries.append(('operator/static-supplicant', stat.S_IFREG | 0o400, b'WPA2-PSK-only\n', 0, 0))
+        entries += [('operator/' + name, stat.S_IFREG | 0o700, data, 0, 0)
+                    for name, data in sorted(operator['files'].items())]
+        entries += [('bin/k2-network-input', stat.S_IFREG | 0o700, operator['input_binary'], 0, 0),
+                    ('operator-checks.enabled', stat.S_IFREG | 0o400, b'development-only\n', 0, 0)]
+        entries += [(name, stat.S_IFREG | 0o700, (ROOT / 'compatibility-check/runtime/diagnostic' / name).read_bytes(), 0, 0)
+                    for name in ('network-check', 'network-dhcp')]
+
+
 def ramdisk(busybox, logger, slot_logger=None, wireless=None, query=None, peripherals=None, operator=None, watchdog=None):
     if query is not None and wireless is None:
         raise ValueError('Capability queries require private wireless inputs')
@@ -453,36 +507,8 @@ def ramdisk(busybox, logger, slot_logger=None, wireless=None, query=None, periph
     entries += [('bin/' + name, stat.S_IFLNK | 0o777, b'busybox', 0, 0) for name in APPLETS]
     entries += [(name, stat.S_IFREG | 0o755, (ROOT / 'compatibility-check/runtime/diagnostic' / name).read_bytes(), 0, 0)
                 for name in ('init', 'dhcp', 'usb', 'watchdog-status', 'emergency-restart')]
-    if wireless is not None:
-        entries += [(name, stat.S_IFDIR | 0o700, b'', 0, 0)
-                    for name in ('lib', 'lib/firmware', 'lib/firmware/brcm')]
-        entries += [(name, stat.S_IFREG | 0o600, data, 0, 0) for name, data in
-                    [('lib/firmware/brcm/brcmfmac43456-sdio.bin', wireless['firmware']),
-                     ('lib/firmware/brcm/brcmfmac43456-sdio.txt', wireless['nvram']),
-                     ('wireless.expected-mac', (wireless['mac'] + '\n').encode())]]
-    if query is not None:
-        check_static_arm(query['binary'])
-        entries.append(('bin/iw', stat.S_IFREG | 0o755, query['binary'], 0, 0))
-        entries.append(('wireless-regulatory', stat.S_IFREG | 0o700,
-                        (ROOT / 'compatibility-check/runtime/diagnostic/wireless-regulatory').read_bytes(), 0, 0))
-        # brcmf_vndr_dcmd_hdr: GET_VAR=262, bounded reply, offset=20, set=0.
-        # This fixed ABI is native little-endian on the qualified ARM target.
-        for name, length in [('country', 12), ('clmver', 512)]:
-            request = struct.pack('<5I', 262, length, 20, 0, 0) + name.encode() + b'\0'
-            entries.append(('wireless-' + name + '.get', stat.S_IFREG | 0o400, request, 0, 0))
-    if operator is not None:
-        if wireless is None or query is None or peripherals is None or slot_logger is None:
-            raise ValueError('Operator checks require private wireless, query, peripheral and slot-log inputs')
-        check_static_arm(operator['input_binary'])
-        entries += [(name, stat.S_IFDIR | 0o700, b'', 0, 0) for name in ('operator', 'operator/lib', 'etc')]
-        if operator.get('static'):
-            entries.append(('operator/static-supplicant', stat.S_IFREG | 0o400, b'WPA2-PSK-only\n', 0, 0))
-        entries += [('operator/' + name, stat.S_IFREG | 0o700, data, 0, 0)
-                    for name, data in sorted(operator['files'].items())]
-        entries += [('bin/k2-network-input', stat.S_IFREG | 0o700, operator['input_binary'], 0, 0),
-                    ('operator-checks.enabled', stat.S_IFREG | 0o400, b'development-only\n', 0, 0)]
-        entries += [(name, stat.S_IFREG | 0o700, (ROOT / 'compatibility-check/runtime/diagnostic' / name).read_bytes(), 0, 0)
-                    for name in ('network-check', 'network-dhcp')]
+    add_wireless_entries(entries, wireless, query)
+    add_operator_entries(entries, operator, wireless, query, peripherals, slot_logger)
     archive = cpio(entries)
     buffer = io.BytesIO()
     with gzip.GzipFile(filename='', mode='wb', fileobj=buffer, mtime=0) as stream:
@@ -500,8 +526,7 @@ def restart_flag(probe):
     return ' k2_restart_probe=' + probe
 
 
-def appended_slot_log_tree(data, kernel_test=False, restart_probe=False, *, command_line=None):
-    """Set the explicit snapshot flag in /chosen without rewriting other nodes."""
+def appended_tree_layout(data):
     if len(data) < 40:
         raise ValueError('Truncated appended tree')
     header = list(struct.unpack_from('>10I', data))
@@ -521,6 +546,10 @@ def appended_slot_log_tree(data, kernel_test=False, restart_probe=False, *, comm
     else:
         raise ValueError('Unterminated reservation map')
     strings = data[strings_start:strings_end]
+    return header, start, end, strings_start, strings_end, strings
+
+
+def find_chosen_bootargs(data, start, end, strings):
     stack, chosen_end, argument, ended = [], None, None, False
     offset = start
     while offset + 4 <= end:
@@ -562,7 +591,10 @@ def appended_slot_log_tree(data, kernel_test=False, restart_probe=False, *, comm
             raise ValueError('Invalid appended-tree token')
     if not ended or chosen_end is None:
         raise ValueError('Appended tree requires a chosen node')
-    left, right, command = argument or (chosen_end, chosen_end, '')
+    return argument or (chosen_end, chosen_end, '')
+
+
+def snapshot_arguments(command, kernel_test, restart_probe, command_line):
     if command_line is not None:
         checked_command_line(command_line)
         command = command_line
@@ -585,9 +617,10 @@ def appended_slot_log_tree(data, kernel_test=False, restart_probe=False, *, comm
             additions.append(desired_probe)
     elif probe_flags:
         raise ValueError('Unexpected restart probe flag')
-    if not additions and command_line is None:
-        return data
-    value = ' '.join(command.split() + additions).encode() + b'\0'
+    return command, additions
+
+
+def replace_bootargs(data, header, start, end, strings_start, strings_end, strings, left, right, value):
     index = strings.find(b'bootargs\0')
     if index < 0:
         index = len(strings)
@@ -603,6 +636,18 @@ def appended_slot_log_tree(data, kernel_test=False, restart_probe=False, *, comm
     return bytes(result)
 
 
+def appended_slot_log_tree(data, kernel_test=False, restart_probe=False, *, command_line=None):
+    """Set the explicit snapshot flag in /chosen without rewriting other nodes."""
+    header, start, end, strings_start, strings_end, strings = appended_tree_layout(data)
+    left, right, command = find_chosen_bootargs(data, start, end, strings)
+    command, additions = snapshot_arguments(command, kernel_test, restart_probe, command_line)
+    if not additions and command_line is None:
+        return data
+    value = ' '.join(command.split() + additions).encode() + b'\0'
+    return replace_bootargs(data, header, start, end, strings_start, strings_end, strings,
+                            left, right, value)
+
+
 def boot_image(kernel, dtb, model, slot_log=False, kernel_test=False, restart_probe=False, *, command_line=None):
     if restart_probe and (not kernel_test or not slot_log or model != 'k2-plus'):
         raise ValueError('Emergency restart probe requires the guarded Plus kernel test')
@@ -611,13 +656,11 @@ def boot_image(kernel, dtb, model, slot_log=False, kernel_test=False, restart_pr
     return android.android_boot_image(kernel, dtb, 'k2diag-' + model.removeprefix('k2-'), command_line)
 
 
-def prepare(args):
-    if args.model not in ('k2-plus', 'k2-pro'):
-        raise ValueError('Unknown diagnostic model')
-    if args.output.exists() and any(args.output.iterdir()):
-        raise ValueError('Use a fresh output directory')
-    km = json.loads((args.kernel / 'manifest.json').read_text())
-    um = json.loads((args.userspace / 'manifest.json').read_text())
+DiagnosticKernel = namedtuple('DiagnosticKernel', 'config pwm_stage kernel dtb peripheral '
+                              'stock_wait watchdog_first combined')
+
+
+def load_wireless_inputs(args, km, um):
     wireless = None
     query = None
     bundle = getattr(args, 'wireless_bundle', None)
@@ -643,6 +686,10 @@ def prepare(args):
         raise ValueError('Userspace query tool differs from the explicit query artifact')
     if query is not None and um.get('wireless_regulatory_sha256') != sha((ROOT / 'compatibility-check/runtime/diagnostic/wireless-regulatory').read_bytes()):
         raise ValueError('Rebuild userspace: regulatory reporter changed')
+    return wireless, query
+
+
+def verify_kernel_inputs(args, km):
     if km.get('model') != args.model or km.get('profile') != 'diagnostic':
         raise ValueError('Expected a diagnostic kernel for the selected model')
     config = checked_file(args.kernel, km, 'kernel.config')
@@ -664,6 +711,10 @@ def prepare(args):
         raise ValueError('Kernel/device-tree composition mismatch')
     if embedded_config(kernel) != config:
         raise ValueError('Embedded kernel configuration differs from the exported configuration')
+    return DiagnosticKernel(config, pwm_stage, kernel, dtb, peripheral, stock_wait, watchdog_first, combined)
+
+
+def verify_userspace_binaries(args, km, um, config):
     busybox = checked_file(args.userspace, um, 'busybox')
     busybox_config = checked_file(args.userspace, um, 'busybox.config').decode()
     if 'CONFIG_STATIC=y' not in busybox_config.splitlines():
@@ -686,6 +737,10 @@ def prepare(args):
         if um.get('peripheral_source_sha256') != sha((ROOT / 'compatibility-check/runtime/diagnostic/peripherals.c').read_bytes()):
             raise ValueError('Rebuild userspace: peripheral reporter source changed')
         peripheral_binary = checked_file(args.userspace, um, 'k2-peripherals')
+    return busybox, logger, slot_logger, peripheral_marker, peripheral_binary
+
+
+def load_optional_runtime(args, um, peripheral_marker, stock_wait, watchdog_first):
     operator = None
     if getattr(args, 'operator_runtime', None):
         if not peripheral_marker or not getattr(args, 'kernel_test', False):
@@ -704,7 +759,10 @@ def prepare(args):
         watchdog = checked_file(args.userspace, um, 'k2-watchdog-expiry')
     if bool(um.get('watchdog_expiry_source_sha256')) != expiry_probe:
         raise ValueError('Watchdog expiry userspace requires its explicit image option')
-    archive, compressed = ramdisk(busybox, logger, slot_logger, wireless, query, peripheral_binary, operator, watchdog)
+    return operator, watchdog, expiry_probe
+
+
+def verify_embedded_ramdisk(args, km, um, kernel, dtb, combined, archive):
     if archive != checked_file(args.userspace, um, 'initramfs.cpio'):
         raise ValueError('Userspace initramfs differs from the current diagnostic scripts')
     if km.get('initramfs_sha256') != sha(archive):
@@ -721,6 +779,9 @@ def prepare(args):
         raise ValueError('Diagnostic initramfs not found inside the compressed kernel')
     if append_linux_tree(kernel, dtb) != combined:
         raise ValueError('Appended diagnostic tree differs from the kernel artifact')
+
+
+def select_trial_options(args, expiry_probe, watchdog_first, operator, config):
     slot_log = args.slot_log
     kernel_test = getattr(args, 'kernel_test', False)
     restart_probe = getattr(args, 'emergency_restart_probe', False)
@@ -736,6 +797,11 @@ def prepare(args):
                           b'CONFIG_MAGIC_SYSRQ=y' not in config.splitlines() or
                           b'CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE=0x0' not in config.splitlines()):
         raise ValueError('Emergency restart probe requires a no-USB kernel test with keyboard SysRq disabled')
+    return slot_log, kernel_test, restart_probe
+
+
+def assemble_diagnostic_image(args, kernel, dtb, combined, pwm_stage, peripheral, wireless, trial):
+    slot_log, kernel_test, restart_probe = trial
     if wireless is not None:
         dtb = wireless_tools().preserve_mac(dtb, wireless['mac'])
         check_tree(dtb, args.model, pwm_backlight_only=pwm_stage, peripheral_drivers=peripheral)
@@ -754,6 +820,16 @@ def prepare(args):
         slotlog = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(slotlog)
         image = slotlog.arm(image, journal=kernel_test)
+    return image, combined, dtb, bootloader_dtb
+
+
+def publish_diagnostic(args, kernel_inputs, ramdisk_data, image_data, wireless, query, operator, expiry_probe, trial):
+    config, kernel = kernel_inputs.config, kernel_inputs.kernel
+    peripheral, stock_wait = kernel_inputs.peripheral, kernel_inputs.stock_wait
+    watchdog_first = kernel_inputs.watchdog_first
+    archive, compressed = ramdisk_data
+    image, combined, dtb, bootloader_dtb = image_data
+    slot_log, kernel_test, restart_probe = trial
     args.output.mkdir(parents=True, exist_ok=True)
     if wireless is not None:
         args.output.chmod(0o700)
@@ -791,6 +867,28 @@ def prepare(args):
                 'dhcp_sha256': sha((ROOT / 'compatibility-check/runtime/diagnostic/dhcp').read_bytes()),
                 'usb_sha256': sha((ROOT / 'compatibility-check/runtime/diagnostic/usb').read_bytes())}
     (args.output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+
+
+def prepare(args):
+    if args.model not in ('k2-plus', 'k2-pro'):
+        raise ValueError('Unknown diagnostic model')
+    if args.output.exists() and any(args.output.iterdir()):
+        raise ValueError('Use a fresh output directory')
+    km = json.loads((args.kernel / 'manifest.json').read_text())
+    um = json.loads((args.userspace / 'manifest.json').read_text())
+    wireless, query = load_wireless_inputs(args, km, um)
+    kernel_inputs = verify_kernel_inputs(args, km)
+    config, pwm_stage, kernel, dtb, peripheral, stock_wait, watchdog_first, combined = kernel_inputs
+    busybox, logger, slot_logger, peripheral_marker, peripheral_binary = verify_userspace_binaries(
+        args, km, um, config)
+    operator, watchdog, expiry_probe = load_optional_runtime(
+        args, um, peripheral_marker, stock_wait, watchdog_first)
+    archive, compressed = ramdisk(busybox, logger, slot_logger, wireless, query, peripheral_binary, operator, watchdog)
+    verify_embedded_ramdisk(args, km, um, kernel, dtb, combined, archive)
+    trial = select_trial_options(args, expiry_probe, watchdog_first, operator, config)
+    image_data = assemble_diagnostic_image(args, kernel, dtb, combined, pwm_stage, peripheral, wireless, trial)
+    publish_diagnostic(args, kernel_inputs, (archive, compressed), image_data, wireless, query,
+                       operator, expiry_probe, trial)
     print('Prepared local diagnostic image; nothing uploaded or installed.')
 
 

@@ -21,6 +21,32 @@ METADATA = {"sw-description", "sw-description.sig", "cpio_item_md5",
 CHUNK = 128 * 1024
 
 
+def copy_member(read, destination, name, length, header, report):
+    remaining = length
+    checksum = 0
+    output = None
+    if name in PAYLOADS:
+        descriptor = os.open(destination / name,
+                             os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        output = os.fdopen(descriptor, "wb")
+    try:
+        while remaining:
+            chunk = read(min(remaining, CHUNK))
+            remaining -= len(chunk)
+            if output:
+                output.write(chunk)
+            if header[:6] == b"070702":
+                checksum = (checksum + sum(chunk)) & 0xffffffff
+            report()
+        if output:
+            output.flush()
+            os.fsync(output.fileno())
+    finally:
+        if output:
+            output.close()
+    return checksum
+
+
 def unpack(stream, destination, total, progress):
     position = 0
     seen = set()
@@ -54,28 +80,8 @@ def unpack(stream, destination, total, progress):
         seen.add(name)
         if name in METADATA:
             pair_storage.require(length <= 256 * 1024, "Installer metadata exceeds its size limit")
-        remaining = length
-        checksum = 0
-        output = None
-        if name in PAYLOADS:
-            descriptor = os.open(destination / name,
-                                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-            output = os.fdopen(descriptor, "wb")
-        try:
-            while remaining:
-                chunk = read(min(remaining, CHUNK))
-                remaining -= len(chunk)
-                if output:
-                    output.write(chunk)
-                if header[:6] == b"070702":
-                    checksum = (checksum + sum(chunk)) & 0xffffffff
-                progress(position * 100 // total)
-            if output:
-                output.flush()
-                os.fsync(output.fileno())
-        finally:
-            if output:
-                output.close()
+        checksum = copy_member(read, destination, name, length, header,
+                               lambda: progress(position * 100 // total))
         pair_storage.require(checksum == expected_crc and not any(read(-position % 4)),
                              "Installer checksum or padding differs")
 

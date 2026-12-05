@@ -90,35 +90,39 @@ def unpack_bundle(archive, destination, release, repository):
     return manifest
 
 
+def copy_download(response, stream, target, limit):
+    if urllib.parse.urlparse(response.geturl()).scheme != 'https':
+        raise ValueError('Refusing a non-HTTPS download redirect')
+    length = response.headers.get('Content-Length', '')
+    expected = int(length) if length.isdecimal() else 0
+    interactive = sys.stdout.isatty()
+    last_percent = -1
+    total = 0
+    while True:
+        block = response.read(128 * 1024)
+        if not block:
+            break
+        total += len(block)
+        if total > limit:
+            raise ValueError('Release download exceeds the size limit')
+        stream.write(block)
+        if interactive and expected:
+            percent = min(total * 100 // expected, 100)
+            if percent != last_percent:
+                blocks = percent // 5
+                print(f'\rDownloading {target.name} [{"#" * blocks}{"-" * (20 - blocks)}] {percent:3d}%',
+                      end='', flush=True)
+                last_percent = percent
+    if last_percent >= 0:
+        print()
+    print(f'Downloaded {target.name} ({total} bytes).', flush=True)
+
+
 def download(url, target, limit):
     request = urllib.request.Request(url, headers={'User-Agent': 'K2-Unlocked-kernel-test'})
     try:
         with urllib.request.urlopen(request, timeout=60) as response, target.open('xb') as stream:
-            if urllib.parse.urlparse(response.geturl()).scheme != 'https':
-                raise ValueError('Refusing a non-HTTPS download redirect')
-            length = response.headers.get('Content-Length', '')
-            expected = int(length) if length.isdecimal() else 0
-            interactive = sys.stdout.isatty()
-            last_percent = -1
-            total = 0
-            while True:
-                block = response.read(128 * 1024)
-                if not block:
-                    break
-                total += len(block)
-                if total > limit:
-                    raise ValueError('Release download exceeds the size limit')
-                stream.write(block)
-                if interactive and expected:
-                    percent = min(total * 100 // expected, 100)
-                    if percent != last_percent:
-                        blocks = percent // 5
-                        print(f'\rDownloading {target.name} [{"#" * blocks}{"-" * (20 - blocks)}] {percent:3d}%',
-                              end='', flush=True)
-                        last_percent = percent
-            if last_percent >= 0:
-                print()
-            print(f'Downloaded {target.name} ({total} bytes).', flush=True)
+            copy_download(response, stream, target, limit)
     except urllib.error.HTTPError as error:
         if error.code == 404:
             raise ValueError('Requested release asset is unavailable; check the release tag and publication status') from error
@@ -184,19 +188,7 @@ def latest_release(repository):
     return max(candidates)[1]
 
 
-def install(release, repository, directory, source_archive=None, expected_sha256=None):
-    automatic = release is None
-    if not automatic and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}', release):
-        raise ValueError('Use a release tag without slashes')
-    if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository):
-        raise ValueError('Repository must be owner/name')
-    if source_archive is not None:
-        if automatic:
-            raise ValueError('--archive requires an explicit --release')
-        if not isinstance(expected_sha256, str) or not re.fullmatch('[0-9a-f]{64}', expected_sha256):
-            raise ValueError('A separately obtained archive requires its explicit SHA-256')
-    elif expected_sha256 is not None:
-        raise ValueError('--sha256 requires --archive')
+def install_destination(directory):
     destination = directory.expanduser().absolute()
     if destination.exists() or destination.is_symlink():
         raise ValueError('Installation directory already exists; keep it for --report and recovery')
@@ -213,6 +205,42 @@ def install(release, repository, directory, source_archive=None, expected_sha256
             if (not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or
                     stat.S_IMODE(info.st_mode) != 0o700):
                 raise ValueError(f'{parent} must be a root-owned directory with permissions 0700')
+    return destination
+
+
+def verified_archive(base, archive, checksum, source_archive, expected_sha256):
+    if source_archive is None:
+        download(base + ASSET + '.sha256', checksum, 1024)
+        line = checksum.read_text(encoding='ascii').strip()
+        match = re.fullmatch(r'([0-9a-f]{64})  kernel-test\.zip', line)
+        if not match:
+            raise ValueError('Invalid release checksum file')
+        download(base + ASSET, archive, MAX_DOWNLOAD)
+        expected_sha256 = match[1]
+    else:
+        copy_archive(source_archive, archive)
+    digest = hashlib.sha256()
+    with archive.open('rb') as source:
+        for block in iter(lambda: source.read(128 * 1024), b''):
+            digest.update(block)
+    if digest.hexdigest() != expected_sha256:
+        raise ValueError('Downloaded ZIP checksum mismatch')
+
+
+def install(release, repository, directory, source_archive=None, expected_sha256=None):
+    automatic = release is None
+    if not automatic and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}', release):
+        raise ValueError('Use a release tag without slashes')
+    if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository):
+        raise ValueError('Repository must be owner/name')
+    if source_archive is not None:
+        if automatic:
+            raise ValueError('--archive requires an explicit --release')
+        if not isinstance(expected_sha256, str) or not re.fullmatch('[0-9a-f]{64}', expected_sha256):
+            raise ValueError('A separately obtained archive requires its explicit SHA-256')
+    elif expected_sha256 is not None:
+        raise ValueError('--sha256 requires --archive')
+    destination = install_destination(directory)
     if automatic:
         release = latest_release(repository)
     destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -220,22 +248,7 @@ def install(release, repository, directory, source_archive=None, expected_sha256
     with tempfile.TemporaryDirectory(prefix='.kernel-test-install-', dir=str(destination.parent)) as temporary:
         temporary = Path(temporary)
         archive, checksum = temporary / ASSET, temporary / (ASSET + '.sha256')
-        if source_archive is None:
-            download(base + ASSET + '.sha256', checksum, 1024)
-            line = checksum.read_text(encoding='ascii').strip()
-            match = re.fullmatch(r'([0-9a-f]{64})  kernel-test\.zip', line)
-            if not match:
-                raise ValueError('Invalid release checksum file')
-            download(base + ASSET, archive, MAX_DOWNLOAD)
-            expected_sha256 = match[1]
-        else:
-            copy_archive(source_archive, archive)
-        digest = hashlib.sha256()
-        with archive.open('rb') as source:
-            for block in iter(lambda: source.read(128 * 1024), b''):
-                digest.update(block)
-        if digest.hexdigest() != expected_sha256:
-            raise ValueError('Downloaded ZIP checksum mismatch')
+        verified_archive(base, archive, checksum, source_archive, expected_sha256)
         staged = temporary / 'package'
         manifest = unpack_bundle(archive, staged, release, repository)
         if destination == TEST_DIRECTORY / 'bundle' and manifest.get('bundle_layout') != 1:
@@ -252,6 +265,27 @@ def install(release, repository, directory, source_archive=None, expected_sha256
             shutil.rmtree(destination)
             raise
     return manifest, destination
+
+
+def launch_existing(args, parser):
+    if args.release or args.archive or args.sha256:
+        parser.error('Release and archive selection apply only to setup')
+    entry = args.directory.expanduser().absolute() / 'kernel-test'
+    if not entry.exists() and not entry.is_symlink():
+        parser.exit(1, 'Bundle missing. Run the launcher without options to set up the check.\n')
+    info = entry.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022
+            or any(parent.is_symlink() for parent in entry.parents)):
+        parser.exit(1, 'Unsafe bundle launcher path. Keep the original recovery files.\n')
+    options = [args.action, *(['--manual-recovery'] if args.manual_recovery else [])]
+    if args.keep_staged:
+        options.append('--keep-staged')
+    if args.reuse_staged:
+        options.append('--reuse-staged')
+    try:
+        sys.exit(subprocess.call([str(entry), *options]))
+    except KeyboardInterrupt:
+        sys.exit(130)
 
 
 def main():
@@ -279,24 +313,7 @@ def main():
             and args.directory.is_dir()):
         args.action = '--info'
     if args.action:
-        if args.release or args.archive or args.sha256:
-            parser.error('Release and archive selection apply only to setup')
-        entry = args.directory.expanduser().absolute() / 'kernel-test'
-        if not entry.exists() and not entry.is_symlink():
-            parser.exit(1, 'Bundle missing. Run the launcher without options to set up the check.\n')
-        info = entry.lstat()
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022
-                or any(parent.is_symlink() for parent in entry.parents)):
-            parser.exit(1, 'Unsafe bundle launcher path. Keep the original recovery files.\n')
-        options = [args.action, *(['--manual-recovery'] if args.manual_recovery else [])]
-        if args.keep_staged:
-            options.append('--keep-staged')
-        if args.reuse_staged:
-            options.append('--reuse-staged')
-        try:
-            sys.exit(subprocess.call([str(entry), *options]))
-        except KeyboardInterrupt:
-            sys.exit(130)
+        launch_existing(args, parser)
     try:
         manifest, directory = install(args.release, args.repository, args.directory, args.archive, args.sha256)
     except (OSError, ValueError, zipfile.BadZipFile) as error:

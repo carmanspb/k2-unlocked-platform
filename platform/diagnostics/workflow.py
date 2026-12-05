@@ -251,6 +251,94 @@ def start(package, state, receipt):
     return 0
 
 
+def cancel_pending_trial(state, original, current, env, observed):
+    if current['boot_id'] == original['boot_id'] and FLAG.read_text().strip() == '0x5f':
+        # The stock flag interface cannot clear a request. Route its consumption
+        # through the original normal boot, without loading the staged candidate.
+        require((state / 'trial-requested').is_file() and bool(env.get('boot_normal')),
+                'Cannot cancel an unowned request or missing normal boot command')
+        route = 'run boot_normal'
+        require(all(observed.get(key) == value for key, value in UPDATES.items() if key != 'boot_fastboot') and
+                observed.get('boot_fastboot') in (UPDATES['boot_fastboot'], route),
+                'Unexpected trial handlers; retain backups')
+        if not (state / 'cancellation-requested').exists():
+            stage_marker(state, 'cancellation-requested')
+        set_environment({'boot_fastboot': route})
+        require(environment() == dict(observed, boot_fastboot=route), 'Cancellation route readback failed')
+        if not (state / 'cancellation-routed').exists():
+            stage_marker(state, 'cancellation-routed')
+        print('Trial cancellation pending: one-time request now routes to the original normal boot.')
+        print('Reboot or power-cycle, reconnect to stock, then run --report to finish restoration.')
+        return True
+    return False
+
+
+def saved_or_new_assessment(package, state, original, current, result):
+    assessment = state / 'trial-assessment.json'
+    if assessment.exists():
+        saved = read_json(assessment)
+        require(saved['kernel_sha256'] == original['kernel_sha256'] and
+                saved['candidate_sha256'] == hashlib.sha256((package / 'boot.img').read_bytes()).hexdigest(),
+                'Saved assessment does not match this run')
+        result = saved['result']
+    else:
+        after = read_block(B, SIZE, 5)
+        image = (package / 'boot.img').read_bytes()
+        result['checks']['outside_log_window_unchanged'] = after[:OFFSET + PAGE] == image[:OFFSET + PAGE]
+        tools = slot_tools(package)
+        evidence = {}
+        for name, final in (('early', False), ('final', True)):
+            try:
+                evidence[name] = tools.recover_record(after, final=final).decode('utf-8', errors='replace')
+            except ValueError:
+                evidence[name] = ''
+            result['checks'][name + '_record'] = bool(evidence[name])
+        for name, text in evidence.items():
+            path = state / (name + '.log')
+            if not path.exists():
+                save_bytes(path, text.encode())
+        final = evidence['final']
+        result['checks']['checks_completed'] = 'kernel-test-checks-complete' in final
+        result['checks']['reboot_attempted'] = 'kernel-test-reboot-requested' in final
+        result['checks']['expected_kernel'] = 'kernel-release-' + read_json(package / 'qualification.json')['kernel_build'] in final
+        result['checks']['no_kernel_fault_observed'] = bool(final) and not any(term in final for term in
+            ('Kernel panic', 'Oops:', 'BUG:', 'WARNING: CPU:'))
+        for name, markers in read_json(package / 'qualification.json').get('required_markers', {}).items():
+            result['checks'][name] = bool(markers) and all(marker in final for marker in markers)
+        result['checks']['new_stock_boot'] = current['boot_id'] != original['boot_id']
+        # Commit the assessment before replacing the only on-device trial evidence.
+        pending = state / '.trial-assessment.pending'
+        if pending.exists():
+            pending.unlink()  # No restoration starts until the final assessment is durable.
+        baseline.save(pending, {'kernel_sha256': original['kernel_sha256'],
+                               'candidate_sha256': hashlib.sha256(image).hexdigest(), 'result': result})
+        os.replace(pending, assessment)
+    return result
+
+
+def restore_diagnostic_trial(state, backup, env, original, result):
+    descriptor = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+    trial_progress('Recovery: restoring the inactive kernel and checking the original boot settings.')
+    # Restore the complete inactive kernel and logical environment. Never restore raw env bytes.
+    write_b(backup)
+    set_environment({key: env.get(key) for key in UPDATES})
+    require(environment() == env, 'Boot environment restoration failed; retain backups')
+    require(baseline.Stock().sha256(A) == original['kernel_sha256']['bootA'], 'Original kernel A changed')
+    require(FLAG.read_text().strip() == '0x0', 'One-shot request did not clear')
+    result['checks']['original_slots_and_environment_restored'] = True
+    result['status'] = 'passed' if all(result['checks'].values()) else 'inconclusive'
+    if not result['checks']['outside_log_window_unchanged'] or (result['checks']['final_record'] and not result['checks']['no_kernel_fault_observed']):
+        result['status'] = 'failed'
+    if (state / 'cancellation-routed').exists():
+        result['status'] = 'cancelled'
+        result['kernel_checks_status'] = 'not run'
+    return result
+
+
 def report(package, state, manual_recovery=False):
     require(state.is_dir() and not state.is_symlink(), 'No safe run state exists')
     if manual_recovery and not (state / 'manual-recovery.json').exists():
@@ -278,82 +366,10 @@ def report(package, state, manual_recovery=False):
         observed = environment()
         require(all(value == env.get(key) for key, value in observed.items() if key not in UPDATES) and
                 all(key in observed for key in env if key not in UPDATES), 'Unrelated boot environment change; retain backups')
-        if current['boot_id'] == original['boot_id'] and FLAG.read_text().strip() == '0x5f':
-            # The stock flag interface cannot clear a request. Route its consumption
-            # through the original normal boot, without loading the staged candidate.
-            require((state / 'trial-requested').is_file() and bool(env.get('boot_normal')),
-                    'Cannot cancel an unowned request or missing normal boot command')
-            route = 'run boot_normal'
-            require(all(observed.get(key) == value for key, value in UPDATES.items() if key != 'boot_fastboot') and
-                    observed.get('boot_fastboot') in (UPDATES['boot_fastboot'], route),
-                    'Unexpected trial handlers; retain backups')
-            if not (state / 'cancellation-requested').exists():
-                stage_marker(state, 'cancellation-requested')
-            set_environment({'boot_fastboot': route})
-            require(environment() == dict(observed, boot_fastboot=route), 'Cancellation route readback failed')
-            if not (state / 'cancellation-routed').exists():
-                stage_marker(state, 'cancellation-routed')
-            print('Trial cancellation pending: one-time request now routes to the original normal boot.')
-            print('Reboot or power-cycle, reconnect to stock, then run --report to finish restoration.')
+        if cancel_pending_trial(state, original, current, env, observed):
             return 1
-        assessment = state / 'trial-assessment.json'
-        if assessment.exists():
-            saved = read_json(assessment)
-            require(saved['kernel_sha256'] == original['kernel_sha256'] and
-                    saved['candidate_sha256'] == hashlib.sha256((package / 'boot.img').read_bytes()).hexdigest(),
-                    'Saved assessment does not match this run')
-            result = saved['result']
-        else:
-            after = read_block(B, SIZE, 5)
-            image = (package / 'boot.img').read_bytes()
-            result['checks']['outside_log_window_unchanged'] = after[:OFFSET + PAGE] == image[:OFFSET + PAGE]
-            tools = slot_tools(package)
-            evidence = {}
-            for name, final in (('early', False), ('final', True)):
-                try:
-                    evidence[name] = tools.recover_record(after, final=final).decode('utf-8', errors='replace')
-                except ValueError:
-                    evidence[name] = ''
-                result['checks'][name + '_record'] = bool(evidence[name])
-            for name, text in evidence.items():
-                path = state / (name + '.log')
-                if not path.exists():
-                    save_bytes(path, text.encode())
-            final = evidence['final']
-            result['checks']['checks_completed'] = 'kernel-test-checks-complete' in final
-            result['checks']['reboot_attempted'] = 'kernel-test-reboot-requested' in final
-            result['checks']['expected_kernel'] = 'kernel-release-' + read_json(package / 'qualification.json')['kernel_build'] in final
-            result['checks']['no_kernel_fault_observed'] = bool(final) and not any(term in final for term in
-                ('Kernel panic', 'Oops:', 'BUG:', 'WARNING: CPU:'))
-            for name, markers in read_json(package / 'qualification.json').get('required_markers', {}).items():
-                result['checks'][name] = bool(markers) and all(marker in final for marker in markers)
-            result['checks']['new_stock_boot'] = current['boot_id'] != original['boot_id']
-            # Commit the assessment before replacing the only on-device trial evidence.
-            pending = state / '.trial-assessment.pending'
-            if pending.exists():
-                pending.unlink()  # No restoration starts until the final assessment is durable.
-            baseline.save(pending, {'kernel_sha256': original['kernel_sha256'],
-                                   'candidate_sha256': hashlib.sha256(image).hexdigest(), 'result': result})
-            os.replace(pending, assessment)
-        descriptor = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
-        trial_progress('Recovery: restoring the inactive kernel and checking the original boot settings.')
-        # Restore the complete inactive kernel and logical environment. Never restore raw env bytes.
-        write_b(backup)
-        set_environment({key: env.get(key) for key in UPDATES})
-        require(environment() == env, 'Boot environment restoration failed; retain backups')
-        require(baseline.Stock().sha256(A) == original['kernel_sha256']['bootA'], 'Original kernel A changed')
-        require(FLAG.read_text().strip() == '0x0', 'One-shot request did not clear')
-        result['checks']['original_slots_and_environment_restored'] = True
-        result['status'] = 'passed' if all(result['checks'].values()) else 'inconclusive'
-        if not result['checks']['outside_log_window_unchanged'] or (result['checks']['final_record'] and not result['checks']['no_kernel_fault_observed']):
-            result['status'] = 'failed'
-        if (state / 'cancellation-routed').exists():
-            result['status'] = 'cancelled'
-            result['kernel_checks_status'] = 'not run'
+        result = saved_or_new_assessment(package, state, original, current, result)
+        result = restore_diagnostic_trial(state, backup, env, original, result)
     elif (state / 'blocked.json').exists():
         result['status'] = 'blocked'
         result['preflight'] = read_json(state / 'blocked.json')

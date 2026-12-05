@@ -94,6 +94,35 @@ def installed_packages(target):
     return result
 
 
+def validate_accounts(target):
+    rows = [line.split(':') for line in (target / 'etc/shadow').read_text().splitlines()]
+    if any(len(row) != 9 or row[1] != '!' for row in rows):
+        raise ValueError('Generic system contains an unlocked account')
+    users = [line.split(':') for line in (target / 'etc/passwd').read_text().splitlines()]
+    if (any(len(user) != 7 for user in users) or
+            [user[0] for user in users if user[2] == '0'] != ['root'] or
+            any(user[0] != 'root' and user[6] != '/sbin/nologin' for user in users)):
+        raise ValueError('Only root may have an interactive account')
+    if not any(user[0] == 'klogd' and user[2] != '0' and user[6] == '/sbin/nologin' for user in users):
+        raise ValueError('Packaged kernel logger lacks its non-login service account')
+    for database, expected_entries in application_account_entries().items():
+        lines = (target / 'etc' / database).read_text().splitlines()
+        installed = [line for line in lines if line.partition(':')[0] in (APPLICATION_IDS.keys() | {CONFIG_GROUP})]
+        if sorted(installed) != sorted(expected_entries):
+            raise ValueError('Application service account contract differs in /etc/' + database)
+        if database == 'group':
+            for line in lines:
+                name, _, _, members = line.split(':')
+                if name in APPLICATION_IDS or name == CONFIG_GROUP:
+                    continue
+                installed = set(members.split(',')) & APPLICATION_IDS.keys()
+                if installed != set(DEVICE_GROUP_MEMBERS.get(name, ())):
+                    raise ValueError('Unexpected service membership in group ' + name)
+            if any(not any(line.startswith(name + ':') for line in lines)
+                   for name in DEVICE_GROUP_MEMBERS):
+                raise ValueError('Packaged device group missing')
+
+
 def validate_target(target, expected):
     if installed_packages(target) != expected:
         raise ValueError('Installed package inventory differs from pinned inputs')
@@ -122,33 +151,7 @@ def validate_target(target, expected):
                 'root-password.sha512') or relative == 'etc/wpa_supplicant/wpa_supplicant.conf' or
                 (name.startswith('dropbear_') and name.endswith('_host_key'))):
             raise ValueError('Private provisioning or diagnostic payload in generic system')
-    rows = [line.split(':') for line in (target / 'etc/shadow').read_text().splitlines()]
-    if any(len(row) != 9 or row[1] != '!' for row in rows):
-        raise ValueError('Generic system contains an unlocked account')
-    users = [line.split(':') for line in (target / 'etc/passwd').read_text().splitlines()]
-    if (any(len(user) != 7 for user in users) or
-            [user[0] for user in users if user[2] == '0'] != ['root'] or
-            any(user[0] != 'root' and user[6] != '/sbin/nologin' for user in users)):
-        raise ValueError('Only root may have an interactive account')
-    if not any(user[0] == 'klogd' and user[2] != '0' and user[6] == '/sbin/nologin' for user in users):
-        raise ValueError('Packaged kernel logger lacks its non-login service account')
-    for database, expected_entries in application_account_entries().items():
-        lines = (target / 'etc' / database).read_text().splitlines()
-        installed = [line for line in lines if line.partition(':')[0] in (APPLICATION_IDS.keys() | {CONFIG_GROUP})]
-        if sorted(installed) != sorted(expected_entries):
-            raise ValueError('Application service account contract differs in /etc/' + database)
-        if database == 'group':
-            for line in lines:
-                name, _, _, members = line.split(':')
-                if name in APPLICATION_IDS or name == CONFIG_GROUP:
-                    continue
-                installed = set(members.split(',')) & APPLICATION_IDS.keys()
-                if installed != set(DEVICE_GROUP_MEMBERS.get(name, ())):
-                    raise ValueError('Unexpected service membership in group ' + name)
-            if any(not any(line.startswith(name + ':') for line in lines)
-                   for name in DEVICE_GROUP_MEMBERS):
-                raise ValueError('Packaged device group missing')
-
+    validate_accounts(target)
 
 
 def package_ownership(target):

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
 set -euo pipefail
-source .github/scripts/host-tools.sh
+source platform/build/host-tools.sh
 ensure_packages gcc-arm-linux-gnueabihf flex bison bc libelf-dev libssl-dev kmod
 python3 kernel/build/build-kernel.py --shared --fetch --output work/ci/kernel --jobs "$(nproc)"
 python3 -m venv work/ci/audit
