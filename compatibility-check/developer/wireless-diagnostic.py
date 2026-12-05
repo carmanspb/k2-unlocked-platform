@@ -119,24 +119,24 @@ def load(folder, model='k2-plus'):
             'manifest_sha256': digest(raw)}
 
 
-def tree_properties(data):
-    """Read canonical v17 trees; return properties and leaf-node end offsets."""
-    if len(data) < 40:
-        raise ValueError('Truncated wireless tree')
-    h = list(struct.unpack_from('>10I', data))
-    magic, total, start, strings_start, reserve, version, compatible, _, strings_size, structure_size = h
-    if (magic != 0xd00dfeed or total != len(data) or version != 17 or compatible not in (16, 17) or
-            not 40 <= reserve < start or start % 4 or reserve % 8 or
-            strings_start != start + structure_size or strings_start + strings_size != total):
-        raise ValueError('Expected a canonical bounded wireless tree')
-    position = reserve
-    while position + 16 <= start:
-        address, size = struct.unpack_from('>QQ', data, position)
-        position += 16
-        if not address and not size:
-            break
-    else:
-        raise ValueError('Unterminated reservation map')
+def read_property(data, position, strings_start, strings, stack, properties):
+    if not stack or position + 8 > strings_start:
+        raise ValueError('Invalid tree property')
+    length, index = struct.unpack_from('>II', data, position)
+    position += 8
+    end = strings.find(b'\0', index)
+    if index >= len(strings) or end < 0 or position + length > strings_start:
+        raise ValueError('Invalid property bounds')
+    name = strings[index:end].decode('ascii')
+    key = ('/'.join(stack) or '/', name)
+    if not name or key in properties:
+        raise ValueError('Duplicate or empty property')
+    properties[key] = data[position:position + length]
+    position = (position + length + 3) & ~3
+    return position
+
+
+def read_tree_nodes(data, h, start, strings_start):
     strings = data[strings_start:]
     stack, properties, leaves, children, seen = [], {}, {}, set(), set()
     position = start
@@ -167,19 +167,7 @@ def tree_properties(data):
                 leaves[path] = tag
             stack.pop()
         elif token == 3:
-            if not stack or position + 8 > strings_start:
-                raise ValueError('Invalid tree property')
-            length, index = struct.unpack_from('>II', data, position)
-            position += 8
-            end = strings.find(b'\0', index)
-            if index >= len(strings) or end < 0 or position + length > strings_start:
-                raise ValueError('Invalid property bounds')
-            name = strings[index:end].decode('ascii')
-            key = ('/'.join(stack) or '/', name)
-            if not name or key in properties:
-                raise ValueError('Duplicate or empty property')
-            properties[key] = data[position:position + length]
-            position = (position + length + 3) & ~3
+            position = read_property(data, position, strings_start, strings, stack, properties)
         elif token == 9:
             if stack or position != strings_start or '/' not in seen:
                 raise ValueError('Invalid tree ending')
@@ -187,6 +175,27 @@ def tree_properties(data):
         elif token != 4:
             raise ValueError('Unknown tree token')
     raise ValueError('Missing tree end')
+
+
+def tree_properties(data):
+    """Read canonical v17 trees; return properties and leaf-node end offsets."""
+    if len(data) < 40:
+        raise ValueError('Truncated wireless tree')
+    h = list(struct.unpack_from('>10I', data))
+    magic, total, start, strings_start, reserve, version, compatible, _, strings_size, structure_size = h
+    if (magic != 0xd00dfeed or total != len(data) or version != 17 or compatible not in (16, 17) or
+            not 40 <= reserve < start or start % 4 or reserve % 8 or
+            strings_start != start + structure_size or strings_start + strings_size != total):
+        raise ValueError('Expected a canonical bounded wireless tree')
+    position = reserve
+    while position + 16 <= start:
+        address, size = struct.unpack_from('>QQ', data, position)
+        position += 16
+        if not address and not size:
+            break
+    else:
+        raise ValueError('Unterminated reservation map')
+    return read_tree_nodes(data, h, start, strings_start)
 
 
 def preserve_mac(data, value):

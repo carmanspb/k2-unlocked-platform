@@ -107,7 +107,7 @@ def restore_controls(saved):
             path.write_text(value + '\n')
 
 
-def run(name, seconds):
+def validate_peer_interface(name):
     if os.geteuid() != 0 or not hasattr(os, 'setns') or not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', name):
         raise ValueError('Root and an explicit physical Ethernet interface are required')
     device = Path('/sys/class/net') / name
@@ -123,6 +123,58 @@ def run(name, seconds):
     defaults = json.loads(ip('-j', '-4', 'route', 'show', 'default'))
     if os.stat('/proc/self/ns/net').st_ino != os.stat('/proc/1/ns/net').st_ino:
         raise ValueError('Peer must start in the host network namespace')
+    return before, controls, defaults
+
+
+def serve_peer(server, name, seconds):
+    carrier = False
+    for attempt in range(20):
+        carrier = 'LOWER_UP' in json.loads(ip('-j', 'link', 'show', 'dev', name))[0]['flags']
+        if carrier:
+            break
+        time.sleep(.5)
+    print(json.dumps({'peer_ready': True, 'temporary_only': True,
+                      'peer_link_carrier': carrier}), flush=True)
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        server.handle_request()
+
+
+def restore_peer(name, namespace, moved, created, added, controls, before, defaults, server):
+    if moved:
+        # Failure of either operation must not skip the other cleanup.
+        errors = []
+        commands = ([('address', 'del', '192.0.2.2/30', 'dev', name)] if added else [])
+        commands += [('link', 'set', 'dev', name, 'down'),
+                     ('link', 'set', 'dev', name, 'netns', '1')]
+        for command in commands:
+            try:
+                ip('-n', namespace, *command)
+            except (OSError, subprocess.SubprocessError) as error:
+                errors.append(type(error).__name__)
+        if created:
+            try:
+                ip('netns', 'delete', namespace)
+            except (OSError, subprocess.SubprocessError) as error:
+                errors.append(type(error).__name__)
+        try:
+            restore_controls(controls)
+        except OSError as error:
+            errors.append(type(error).__name__)
+        restored = (not errors and interface_state(name) == before and
+                    network_controls(name) == controls and
+                    json.loads(ip('-j', '-4', 'route', 'show', 'default')) == defaults)
+        print(json.dumps({'peer_settings_restored': restored,
+                          'download_completed': bool(server and server.download_completed),
+                          'upload_completed': bool(server and server.upload_completed)}), flush=True)
+        if not restored:
+            raise ValueError('Peer restoration requires attention')
+    elif created:
+        ip('netns', 'delete', namespace)
+
+
+def run(name, seconds):
+    before, controls, defaults = validate_peer_interface(name)
     original_namespace = os.open('/proc/self/ns/net', os.O_RDONLY | os.O_CLOEXEC)
     namespace = 'k2-kernel-test-' + str(os.getpid())
     created = moved = entered = False
@@ -146,53 +198,14 @@ def run(name, seconds):
         server = HTTPServer(('192.0.2.2', 18080), Handler)
         server.timeout = .5
         server.download_completed = server.upload_completed = False
-        carrier = False
-        for attempt in range(20):
-            carrier = 'LOWER_UP' in json.loads(ip('-j', 'link', 'show', 'dev', name))[0]['flags']
-            if carrier:
-                break
-            time.sleep(.5)
-        print(json.dumps({'peer_ready': True, 'temporary_only': True,
-                          'peer_link_carrier': carrier}), flush=True)
-        deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
-            server.handle_request()
+        serve_peer(server, name, seconds)
     finally:
         if server:
             server.server_close()
         if entered:
             os.setns(original_namespace, 0)
         os.close(original_namespace)
-        if moved:
-            # Failure of either operation must not skip the other cleanup.
-            errors = []
-            commands = ([('address', 'del', '192.0.2.2/30', 'dev', name)] if added else [])
-            commands += [('link', 'set', 'dev', name, 'down'),
-                         ('link', 'set', 'dev', name, 'netns', '1')]
-            for command in commands:
-                try:
-                    ip('-n', namespace, *command)
-                except (OSError, subprocess.SubprocessError) as error:
-                    errors.append(type(error).__name__)
-            if created:
-                try:
-                    ip('netns', 'delete', namespace)
-                except (OSError, subprocess.SubprocessError) as error:
-                    errors.append(type(error).__name__)
-            try:
-                restore_controls(controls)
-            except OSError as error:
-                errors.append(type(error).__name__)
-            restored = (not errors and interface_state(name) == before and
-                        network_controls(name) == controls and
-                        json.loads(ip('-j', '-4', 'route', 'show', 'default')) == defaults)
-            print(json.dumps({'peer_settings_restored': restored,
-                              'download_completed': bool(server and server.download_completed),
-                              'upload_completed': bool(server and server.upload_completed)}), flush=True)
-            if not restored:
-                raise ValueError('Peer restoration requires attention')
-        elif created:
-            ip('netns', 'delete', namespace)
+        restore_peer(name, namespace, moved, created, added, controls, before, defaults, server)
 
 
 def main():

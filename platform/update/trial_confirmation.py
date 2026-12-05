@@ -33,6 +33,27 @@ class ConfirmationIO:
     disable: Callable[[], None]
 
 
+def promote(trial, io, finish):
+    io.persist("promoting", None)
+    try:
+        io.set_default(trial.slot)
+    except (OSError, ValueError):
+        # The write can succeed despite an error. Decide from readback.
+        pass
+    try:
+        selected = io.default_slot()
+    except (OSError, ValueError):
+        selected = None
+    if selected == trial.slot:
+        return finish("confirmed")
+    if selected == trial.fallback:
+        return finish("failed", "promotion-refused")
+    # Keep the durable promotion intent. Confirmation cannot make a claim
+    # while the boot settings cannot be read back.
+    io.publish("promoting", "default-unverified")
+    return "promoting"
+
+
 def confirm(trial: Trial, state: str, io: ConfirmationIO) -> str:
     """Run one attempt. Persist intent before changing the boot default."""
     if state == "failed":
@@ -73,21 +94,4 @@ def confirm(trial: Trial, state: str, io: ConfirmationIO) -> str:
     if io.default_slot() != trial.fallback or io.running_identity() != expected:
         return finish("failed", "boot-state-changed")
 
-    io.persist("promoting", None)
-    try:
-        io.set_default(trial.slot)
-    except (OSError, ValueError):
-        # The write can succeed despite an error. Decide from readback.
-        pass
-    try:
-        selected = io.default_slot()
-    except (OSError, ValueError):
-        selected = None
-    if selected == trial.slot:
-        return finish("confirmed")
-    if selected == trial.fallback:
-        return finish("failed", "promotion-refused")
-    # Keep the durable promotion intent. Confirmation cannot make a claim
-    # while the boot settings cannot be read back.
-    io.publish("promoting", "default-unverified")
-    return "promoting"
+    return promote(trial, io, finish)

@@ -121,6 +121,25 @@ def installed_state(boot, verifier):
                 slot=slot, partitions=inventory)
 
 
+def install_selected(release, progress):
+    verifier = runpy.run_path(str(HERE / "update_manifest.py"))
+    progress("downloading", "Downloading firmware", 0)
+    previous = -1
+
+    def download_progress(percent):
+        nonlocal previous
+        if percent > previous:
+            previous = percent
+            progress("downloading", "Downloading firmware", percent)
+
+    digest = stage_release(BASE / "update", release, ETC / "update-trust.pem", verifier, download_progress)
+    progress("preparing", "Preparing your printer for the update", 100)
+    try:
+        install_digest(digest, verifier)
+    except (KeyError, subprocess.SubprocessError) as error:
+        raise ValueError("Unable to prepare maintenance boot") from error
+
+
 def serve():
     subprocess.run([str(HERE / "state-check")], check=True, timeout=10, stdout=subprocess.DEVNULL)
     record = pair_transaction.load(BASE / "system/platform", "system.json")
@@ -149,24 +168,6 @@ def serve():
         require(stat.S_ISSOCK(previous.st_mode) and previous.st_uid == 0, "Unsafe existing updater socket")
         endpoint.unlink()
     screen = pwd.getpwnam("touchscreen")
-    def install_selected(release, progress):
-        verifier = runpy.run_path(str(HERE / "update_manifest.py"))
-        progress("downloading", "Downloading firmware", 0)
-        previous = -1
-
-        def download_progress(percent):
-            nonlocal previous
-            if percent > previous:
-                previous = percent
-                progress("downloading", "Downloading firmware", percent)
-
-        digest = stage_release(BASE / "update", release, ETC / "update-trust.pem", verifier, download_progress)
-        progress("preparing", "Preparing your printer for the update", 100)
-        try:
-            install_digest(digest, verifier)
-        except (KeyError, subprocess.SubprocessError) as error:
-            raise ValueError("Unable to prepare maintenance boot") from error
-
     state = UpdateState(record["model"], record["firmware_version"], automatic,
                         discover=check_releases,
                         persist=lambda enabled: provision["publish"](

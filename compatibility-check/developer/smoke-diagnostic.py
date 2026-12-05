@@ -12,6 +12,49 @@ import urllib.error
 import urllib.request
 
 
+def verify_report(args, base, process):
+    deadline = time.monotonic() + 60
+    while True:
+        if process.poll() is not None:
+            raise RuntimeError('ARM VM exited before serving its report; inspect its local log')
+        try:
+            with urllib.request.urlopen(base + 'progress.log', timeout=1) as response:
+                progress = response.read().decode()
+            if 'diagnostic-startup-complete' in progress:
+                break
+        except (OSError, urllib.error.URLError):
+            pass
+        if time.monotonic() > deadline:
+            raise RuntimeError('Timed out waiting for the diagnostic report')
+        time.sleep(0.25)
+    with urllib.request.urlopen(base + 'kernel.txt', timeout=3) as response:
+        version = response.read().decode().strip()
+    if not version.endswith('-k2-unlocked-diagnostic'):
+        raise ValueError('Unexpected guest kernel version')
+    if 'wired-address-configured' not in progress:
+        time.sleep(2)
+        with urllib.request.urlopen(base + 'progress.log', timeout=3) as response:
+            progress = response.read().decode()
+    if 'wired-address-configured' not in progress:
+        raise ValueError('Guest DHCP did not complete')
+    for path in ('/../private/dmesg.txt', '/%2e%2e/private/dmesg.txt', '/init', '/dhcp', '/startup.log', '/../startup.log', '/%2e%2e/startup.log'):
+        connection = http.client.HTTPConnection('127.0.0.1', args.port, timeout=3)
+        try:
+            connection.request('GET', path)
+            response = connection.getresponse()
+            response.read()
+            if response.status not in (400, 403, 404):
+                raise ValueError('Report server exposed a non-report path')
+        finally:
+            connection.close()
+    if process.poll() is not None:
+        raise RuntimeError('ARM VM exited during report verification')
+    print(json.dumps({'kernel': version, 'vm_boot': True, 'dhcp': True,
+                      'report_http': True, 'private_paths_blocked': True,
+                      'unavailable_console': args.unavailable_console,
+                      'hardware_compatibility_tested': False}))
+
+
 def smoke(args):
     artifacts = args.image.resolve()
     manifest = json.loads((artifacts / 'manifest.json').read_text())
@@ -37,46 +80,7 @@ def smoke(args):
     with args.log.open('wb') as log:
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
         try:
-            deadline = time.monotonic() + 60
-            while True:
-                if process.poll() is not None:
-                    raise RuntimeError('ARM VM exited before serving its report; inspect its local log')
-                try:
-                    with urllib.request.urlopen(base + 'progress.log', timeout=1) as response:
-                        progress = response.read().decode()
-                    if 'diagnostic-startup-complete' in progress:
-                        break
-                except (OSError, urllib.error.URLError):
-                    pass
-                if time.monotonic() > deadline:
-                    raise RuntimeError('Timed out waiting for the diagnostic report')
-                time.sleep(0.25)
-            with urllib.request.urlopen(base + 'kernel.txt', timeout=3) as response:
-                version = response.read().decode().strip()
-            if not version.endswith('-k2-unlocked-diagnostic'):
-                raise ValueError('Unexpected guest kernel version')
-            if 'wired-address-configured' not in progress:
-                time.sleep(2)
-                with urllib.request.urlopen(base + 'progress.log', timeout=3) as response:
-                    progress = response.read().decode()
-            if 'wired-address-configured' not in progress:
-                raise ValueError('Guest DHCP did not complete')
-            for path in ('/../private/dmesg.txt', '/%2e%2e/private/dmesg.txt', '/init', '/dhcp', '/startup.log', '/../startup.log', '/%2e%2e/startup.log'):
-                connection = http.client.HTTPConnection('127.0.0.1', args.port, timeout=3)
-                try:
-                    connection.request('GET', path)
-                    response = connection.getresponse()
-                    response.read()
-                    if response.status not in (400, 403, 404):
-                        raise ValueError('Report server exposed a non-report path')
-                finally:
-                    connection.close()
-            if process.poll() is not None:
-                raise RuntimeError('ARM VM exited during report verification')
-            print(json.dumps({'kernel': version, 'vm_boot': True, 'dhcp': True,
-                              'report_http': True, 'private_paths_blocked': True,
-                              'unavailable_console': args.unavailable_console,
-                              'hardware_compatibility_tested': False}))
+            verify_report(args, base, process)
         finally:
             process.terminate()
             try:

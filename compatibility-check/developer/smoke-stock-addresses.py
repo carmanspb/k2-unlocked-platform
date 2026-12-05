@@ -117,7 +117,7 @@ class Remote:
     def read_prefix(self,address):return self.read_memory(address,256)
 
 
-def smoke(args):
+def checked_inputs(args):
     image=(args.image/'boot.img').read_bytes();kernel=(args.image/'zImage').read_bytes()
     manifest=json.loads((args.image/'manifest.json').read_text())
     if manifest.get('model') not in ('k2-plus','k2-pro'):raise ValueError('Unsupported candidate model')
@@ -131,11 +131,11 @@ def smoke(args):
     for name,data in [('boot.img',image),('zImage',kernel),(tree_name,tree)]:
         if hashlib.sha256(data).hexdigest()!=manifest['files'][name]:raise ValueError('Candidate hash mismatch')
     length,entry,tree_size,fdt_size,fdt_address=geometry(image,kernel)
-    output=args.output.resolve()
-    if any(x in str(output) for x in ('\n','\r','"')):raise ValueError('Unsupported monitor output path')
-    output.mkdir(mode=0o700,parents=True,exist_ok=False)
-    marker=b'k2_selected_tree=appended';wrong=b'k2_selected_tree=passedxx'
-    command_line='console=ttyAMA0 rdinit=/init init=/k2-diagnostic-no-fallback panic=0 k2_slot_log=1 k2_kernel_test=1 '+marker.decode()
+    return image, kernel, manifest, expected_prefix, regions, (length, entry, tree_size, fdt_size, fdt_address)
+
+
+def prepare_external_root(args, manifest, output, image, marker, command_line):
+    begin = end = slotlog = outside_before = vm = digest = None
     disk = None
     if args.rootfs:
         if manifest.get('profile') != 'minimal-paired-boot' or manifest.get('installable') is not False:
@@ -158,6 +158,11 @@ def smoke(args):
         outside_before=vm.digest_outside_log(disk,begin,end)
         command_line=('console=ttyAMA0 root=/dev/vda7 rootfstype=squashfs ro init=/usr/sbin/k2-minimal-init '
                       'panic=0 k2_slot_log=1 k2_kernel_test=1 k2_minimal_trial=1 '+marker.decode())
+    return disk, begin, end, slotlog, outside_before, vm, digest, command_line
+
+
+def prepare_virtual_payload(args, output, command_line, regions, kernel, geometry, marker, wrong):
+    length, entry, tree_size, fdt_size, fdt_address = geometry
     machine='virt,virtualization='+('on' if args.mode=='hyp' else 'off')
     base=[str(args.qemu.resolve()),'-M',machine,'-cpu','cortex-a7','-smp','2','-m','512','-nodefaults','-display','none','-no-reboot']
     raw=output/'raw.dtb'
@@ -174,6 +179,10 @@ def smoke(args):
     if len(payload)!=length:raise ValueError('The substituted payload changed candidate geometry')
     rounded=(length+3)&~3
     (output/'payload.bin').write_bytes(payload+bytes(rounded-length))
+    return base, passed, payload, rounded
+
+
+def build_entry(args, output, entry, rounded, fdt_address):
     source=f'''.syntax unified
 .arm
 .global _start
@@ -197,6 +206,9 @@ _start:
     (output/'entry.S').write_text(source)
     subprocess.run([args.cross_compile+'as','-o',str(output/'entry.o'),str(output/'entry.S')],check=True)
     subprocess.run([args.cross_compile+'objcopy','-O','binary',str(output/'entry.o'),str(output/'entry.bin')],check=True)
+
+
+def run_guest(args, output, base, disk, regions, entry, fdt_address, expected_prefix):
     console=output/'console.log'
     command=base+['-kernel',str(output/'payload.bin'),'-serial','file:'+str(console),'-monitor','stdio',
                   '-device',f'loader,file={output / "passed.dtb"},addr={fdt_address:#x},force-raw=on',
@@ -243,6 +255,13 @@ _start:
         if remote is not None:remote.socket.close()
         if process.poll() is None:process.kill();process.wait(timeout=5)
         gdb_directory.cleanup()
+    return console, before, after_decompression, entry_mode_word, decompressed_entry_matches, reserved_before, reserved_after
+
+
+def verify_result(args, output, kernel, passed, payload, geometry, regions, marker, wrong, external, observed):
+    length, entry, _, _, fdt_address = geometry
+    disk, begin, end, slotlog, outside_before, vm, digest, _ = external
+    console, before, after_decompression, entry_mode_word, decompressed_entry_matches, reserved_before, reserved_after = observed
     text=console.read_bytes() if console.exists() else b''
     prefix=(output/'passed-prefix.bin').read_bytes() if (output/'passed-prefix.bin').exists() else b''
     raw_mode=(output/'entry-mode.bin').read_bytes() if (output/'entry-mode.bin').exists() else entry_mode_word
@@ -276,6 +295,24 @@ _start:
     checks=[startup_key,'appended_tree_selected','passed_FDT_prefix_preserved_through_decompression','entry_mode_correct','payload_size_preserved','decompressed_entry_matches_candidate','coprocessor_reservations_preserved']
     if disk:checks+=['bounded_return_requested','outside_log_bytes_unchanged','external_rootfs_read_only','kernel_root_guard','unique_init_entry']
     return all(result[k] for k in checks)
+
+
+def smoke(args):
+    image, kernel, manifest, expected_prefix, regions, dimensions = checked_inputs(args)
+    _, entry, _, _, fdt_address = dimensions
+    output=args.output.resolve()
+    if any(x in str(output) for x in ('\n','\r','"')):raise ValueError('Unsupported monitor output path')
+    output.mkdir(mode=0o700,parents=True,exist_ok=False)
+    marker=b'k2_selected_tree=appended';wrong=b'k2_selected_tree=passedxx'
+    command_line='console=ttyAMA0 rdinit=/init init=/k2-diagnostic-no-fallback panic=0 k2_slot_log=1 k2_kernel_test=1 '+marker.decode()
+    external = prepare_external_root(args, manifest, output, image, marker, command_line)
+    disk, _, _, _, _, _, _, command_line = external
+    base, passed, payload, rounded = prepare_virtual_payload(
+        args, output, command_line, regions, kernel, dimensions, marker, wrong)
+    build_entry(args, output, entry, rounded, fdt_address)
+    observed = run_guest(args, output, base, disk, regions, entry, fdt_address, expected_prefix)
+    return verify_result(args, output, kernel, passed, payload, dimensions, regions, marker, wrong,
+                         external, observed)
 
 
 if __name__=='__main__':

@@ -13,6 +13,90 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def validate_report_case(run, name, wanted, query_mode, private, arguments, log, before, results):
+    query_ran = name.startswith('query-')
+    expected_log = wanted.copy()
+    if query_ran:
+        captured = (private / 'wireless-capabilities.txt').read_text()
+        expected_log += ['--- wireless capabilities ---']
+        # A capped stream can end mid-line; construct the exact bytes below.
+        status = 'command-complete' if query_mode == 'ok' else 'unavailable'
+        suffix = '--- wireless capabilities end ---\nwireless-capabilities-' + status + '\nfixture-parent-exit\n'
+        expected_text = '\n'.join(expected_log) + '\n' + captured + suffix
+        if query_mode == 'oversize' and len(captured.encode()) != 32768:
+            raise ValueError('ARM query output was not capped')
+        if arguments.read_text() != 'phy\n':
+            raise ValueError('Unexpected query arguments')
+    else:
+        expected_text = '\n'.join(expected_log + ['fixture-parent-exit']) + '\n'
+        if arguments.exists():
+            raise ValueError('Query ran without its identity/down prerequisites')
+    passed = (run.returncode == 0 and not run.stdout and not run.stderr and
+              log.read_text() == expected_text and
+              all(p.read_bytes() == value for p, value in before.items()))
+    if not passed:
+        raise ValueError('ARM wireless reporter failed: ' + name)
+    results[name] = True
+
+
+def prepare_query(query_mode, query, arguments):
+    if query_mode is not None:
+        body = '#!/bin/sh\nprintf "%s\\n" "$@" >' + shlex.quote(str(arguments)) + '\n'
+        body += '[ "$#" = 1 ] && [ "$1" = phy ] || exit 64\n'
+        if query_mode == 'ok':
+            body += "printf '* 2412 MHz [1]\\n* 5180 MHz [36]\\n'\n"
+        elif query_mode == 'error':
+            body += "echo fixture-query-error; exit 1\n"
+        elif query_mode == 'timeout':
+            body += 'exec sleep 30\n'
+        else:
+            body += 'while :; do echo fixture-query-output; done\n'
+        query.write_text(body)
+        query.chmod(0o700)
+
+
+def run_case(args, binary, block, name, expectation, interface, match, flags, wanted, query_mode, results):
+    with tempfile.TemporaryDirectory(prefix='k2-arm-reporter-') as temporary:
+        root = Path(temporary)
+        busybox = root / 'busybox'
+        busybox.write_bytes(binary)
+        busybox.chmod(0o700)
+        expected = root / 'wireless.expected-mac'
+        net = root / 'wlan0'
+        log = root / 'startup.log'
+        log.touch(mode=0o600)
+        private = root / 'private'
+        private.mkdir(mode=0o700)
+        query = root / 'fixture-iw'
+        arguments = root / 'query-arguments'
+        prepare_query(query_mode, query, arguments)
+        if expectation:
+            expected.write_text('02:00:00:00:00:01\n')
+        if interface:
+            net.mkdir()
+            (net / 'address').write_text('02:00:00:00:00:01\n' if match else '02:00:00:00:00:02\n')
+            (net / 'flags').write_text(flags + '\n')
+        before = {p: p.read_bytes() for p in root.rglob('*') if p.is_file() and p != log}
+        script = block.replace('/wireless.expected-mac', shlex.quote(str(expected)))
+        script = script.replace('/sys/class/net/wlan0', shlex.quote(str(net)))
+        script = script.replace('/startup.log', shlex.quote(str(log)))
+        script = script.replace('/run/private', shlex.quote(str(private)))
+        script = script.replace('/bin/iw', shlex.quote(str(query)))
+        script = script.replace('/wireless-regulatory', shlex.quote(str(root / 'no-regulatory-helper')))
+        # Skip time in this file-only fixture. An inherited child EXIT trap
+        # would add a second marker, exposing accidental PID-1 trap handling.
+        invocation = shlex.quote(args.qemu) + ' ' + shlex.quote(str(busybox))
+        script = ('set -eu\nsleep() { :; }\ncat() { ' + invocation + ' cat "$@"; }\n' +
+                  'head() { ' + invocation + ' head "$@"; }\n' +
+                  'timeout() { [ "$1" = -k ] && [ "$2" = 2 ] && [ "$3" = 8 ]; shift 3; ' +
+                  invocation + ' timeout -k 1 1 "$@"; }\ntrap ' +
+                  shlex.quote('echo fixture-parent-exit >>' + shlex.quote(str(log))) +
+                  ' EXIT\n' + script + '\nwait\n')
+        run = subprocess.run([args.qemu, str(busybox), 'ash', '-c', script],
+                             capture_output=True, timeout=10)
+        validate_report_case(run, name, wanted, query_mode, private, arguments, log, before, results)
+
+
 def smoke(args):
     manifest = json.loads((args.userspace / 'manifest.json').read_text())
     binary = (args.userspace / 'busybox').read_bytes()
@@ -44,79 +128,7 @@ def smoke(args):
         cases.append(('query-' + mode, True, True, True, '0x1002', base_report, mode))
     results = {}
     for name, expectation, interface, match, flags, wanted, query_mode in cases:
-        with tempfile.TemporaryDirectory(prefix='k2-arm-reporter-') as temporary:
-            root = Path(temporary)
-            busybox = root / 'busybox'
-            busybox.write_bytes(binary)
-            busybox.chmod(0o700)
-            expected = root / 'wireless.expected-mac'
-            net = root / 'wlan0'
-            log = root / 'startup.log'
-            log.touch(mode=0o600)
-            private = root / 'private'
-            private.mkdir(mode=0o700)
-            query = root / 'fixture-iw'
-            arguments = root / 'query-arguments'
-            if query_mode is not None:
-                body = '#!/bin/sh\nprintf "%s\\n" "$@" >' + shlex.quote(str(arguments)) + '\n'
-                body += '[ "$#" = 1 ] && [ "$1" = phy ] || exit 64\n'
-                if query_mode == 'ok':
-                    body += "printf '* 2412 MHz [1]\\n* 5180 MHz [36]\\n'\n"
-                elif query_mode == 'error':
-                    body += "echo fixture-query-error; exit 1\n"
-                elif query_mode == 'timeout':
-                    body += 'exec sleep 30\n'
-                else:
-                    body += 'while :; do echo fixture-query-output; done\n'
-                query.write_text(body)
-                query.chmod(0o700)
-            if expectation:
-                expected.write_text('02:00:00:00:00:01\n')
-            if interface:
-                net.mkdir()
-                (net / 'address').write_text('02:00:00:00:00:01\n' if match else '02:00:00:00:00:02\n')
-                (net / 'flags').write_text(flags + '\n')
-            before = {p: p.read_bytes() for p in root.rglob('*') if p.is_file() and p != log}
-            script = block.replace('/wireless.expected-mac', shlex.quote(str(expected)))
-            script = script.replace('/sys/class/net/wlan0', shlex.quote(str(net)))
-            script = script.replace('/startup.log', shlex.quote(str(log)))
-            script = script.replace('/run/private', shlex.quote(str(private)))
-            script = script.replace('/bin/iw', shlex.quote(str(query)))
-            script = script.replace('/wireless-regulatory', shlex.quote(str(root / 'no-regulatory-helper')))
-            # Skip time in this file-only fixture. An inherited child EXIT trap
-            # would add a second marker, exposing accidental PID-1 trap handling.
-            invocation = shlex.quote(args.qemu) + ' ' + shlex.quote(str(busybox))
-            script = ('set -eu\nsleep() { :; }\ncat() { ' + invocation + ' cat "$@"; }\n' +
-                      'head() { ' + invocation + ' head "$@"; }\n' +
-                      'timeout() { [ "$1" = -k ] && [ "$2" = 2 ] && [ "$3" = 8 ]; shift 3; ' +
-                      invocation + ' timeout -k 1 1 "$@"; }\ntrap ' +
-                      shlex.quote('echo fixture-parent-exit >>' + shlex.quote(str(log))) +
-                      ' EXIT\n' + script + '\nwait\n')
-            run = subprocess.run([args.qemu, str(busybox), 'ash', '-c', script],
-                                 capture_output=True, timeout=10)
-            query_ran = name.startswith('query-')
-            expected_log = wanted.copy()
-            if query_ran:
-                captured = (private / 'wireless-capabilities.txt').read_text()
-                expected_log += ['--- wireless capabilities ---']
-                # A capped stream can end mid-line; construct the exact bytes below.
-                status = 'command-complete' if query_mode == 'ok' else 'unavailable'
-                suffix = '--- wireless capabilities end ---\nwireless-capabilities-' + status + '\nfixture-parent-exit\n'
-                expected_text = '\n'.join(expected_log) + '\n' + captured + suffix
-                if query_mode == 'oversize' and len(captured.encode()) != 32768:
-                    raise ValueError('ARM query output was not capped')
-                if arguments.read_text() != 'phy\n':
-                    raise ValueError('Unexpected query arguments')
-            else:
-                expected_text = '\n'.join(expected_log + ['fixture-parent-exit']) + '\n'
-                if arguments.exists():
-                    raise ValueError('Query ran without its identity/down prerequisites')
-            passed = (run.returncode == 0 and not run.stdout and not run.stderr and
-                      log.read_text() == expected_text and
-                      all(p.read_bytes() == value for p, value in before.items()))
-            if not passed:
-                raise ValueError('ARM wireless reporter failed: ' + name)
-            results[name] = True
+        run_case(args, binary, block, name, expectation, interface, match, flags, wanted, query_mode, results)
     result = {'cases': results,
               'scope': 'Actual ARM BusyBox and current reporter block with synthetic files and a mock query process; '
                        'no mounts, network operations, SDIO hardware or firmware execution'}

@@ -101,26 +101,17 @@ static int k2_panel_command(struct k2_panel *ctx, u8 command)
 	return k2_panel_write(ctx, &command, 1);
 }
 
-static int k2_panel_prepare(struct drm_panel *panel)
+static int k2_panel_reset_and_select(struct k2_panel *ctx,
+			    const struct k2_panel_command **commands, size_t *count)
 {
-	struct k2_panel *ctx = to_k2_panel(panel);
-	const struct k2_panel_command *commands;
-	size_t count, i;
 	int ret;
 
-	ret = regulator_bulk_enable(ctx->supply_count, ctx->supplies);
-	if (ret)
-		return ret;
-	ctx->powered = true;
-	ret = gpiod_direction_output(ctx->reset, ctx->dsi ? 0 : 1);
-	if (ret)
-		goto fail;
 	if (ctx->dsi) {
 		msleep(20);
 		gpiod_set_value_cansleep(ctx->reset, 1);
 		msleep(150);
-		commands = k2_pro_commands;
-		count = ARRAY_SIZE(k2_pro_commands);
+		*commands = k2_pro_commands;
+		*count = ARRAY_SIZE(k2_pro_commands);
 	} else {
 		if (!ctx->stock_rgb) {
 			ret = gpiod_direction_output(ctx->cs, 1);
@@ -129,7 +120,7 @@ static int k2_panel_prepare(struct drm_panel *panel)
 			if (!ret)
 				ret = gpiod_direction_output(ctx->sda, 1);
 			if (ret)
-				goto fail;
+				return ret;
 		}
 		msleep(50);
 		gpiod_set_value_cansleep(ctx->reset, 0);
@@ -145,15 +136,35 @@ static int k2_panel_prepare(struct drm_panel *panel)
 			if (!ret)
 				ret = gpiod_direction_output(ctx->aux, 0);
 			if (ret)
-				goto fail;
-			commands = k2_stock_gc9503_rgb_commands;
-			count = ARRAY_SIZE(k2_stock_gc9503_rgb_commands);
+				return ret;
+			*commands = k2_stock_gc9503_rgb_commands;
+			*count = ARRAY_SIZE(k2_stock_gc9503_rgb_commands);
 		} else {
 			usleep_range(5000, 6000);
-			commands = k2_plus_commands;
-			count = ARRAY_SIZE(k2_plus_commands);
+			*commands = k2_plus_commands;
+			*count = ARRAY_SIZE(k2_plus_commands);
 		}
 	}
+	return 0;
+}
+
+static int k2_panel_prepare(struct drm_panel *panel)
+{
+	struct k2_panel *ctx = to_k2_panel(panel);
+	const struct k2_panel_command *commands;
+	size_t count, i;
+	int ret;
+
+	ret = regulator_bulk_enable(ctx->supply_count, ctx->supplies);
+	if (ret)
+		return ret;
+	ctx->powered = true;
+	ret = gpiod_direction_output(ctx->reset, ctx->dsi ? 0 : 1);
+	if (ret)
+		goto fail;
+	ret = k2_panel_reset_and_select(ctx, &commands, &count);
+	if (ret)
+		goto fail;
 	for (i = 0; i < count; i++) {
 		if (commands[i].count) {
 			ret = k2_panel_write(ctx, commands[i].bytes, commands[i].count);

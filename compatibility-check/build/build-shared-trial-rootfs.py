@@ -18,6 +18,18 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def populate_trial_tree(tree, busybox, release, init):
+    for directory in ('bin', 'dev', 'etc', 'persist', 'proc', 'run', 'sbin', 'sys'):
+        (tree / directory).mkdir()
+    (tree / 'bin/busybox').write_bytes(busybox)
+    (tree / 'bin/busybox').chmod(0o755)
+    for applet in APPLETS:
+        (tree / 'bin' / applet).symlink_to('busybox')
+    (tree / 'etc/kernel-release').write_text(release + '\n')
+    (tree / 'sbin/init').write_bytes(init.read_bytes())
+    (tree / 'sbin/init').chmod(0o755)
+
+
 def build(kernel, userspace, output, cc='arm-linux-gnueabihf-gcc'):
     release_builder = runpy.run_path(str(HERE / 'release-package.py'))
     _, _, kernel_digest, release = release_builder['read_shared_kernel'](kernel)
@@ -34,15 +46,7 @@ def build(kernel, userspace, output, cc='arm-linux-gnueabihf-gcc'):
     slot_writer = HERE.parent / 'runtime/diagnostic/root-slot-evidence.c'
     with tempfile.TemporaryDirectory(prefix='shared-trial-') as temporary:
         tree = Path(temporary)
-        for directory in ('bin', 'dev', 'etc', 'persist', 'proc', 'run', 'sbin', 'sys'):
-            (tree / directory).mkdir()
-        (tree / 'bin/busybox').write_bytes(busybox)
-        (tree / 'bin/busybox').chmod(0o755)
-        for applet in APPLETS:
-            (tree / 'bin' / applet).symlink_to('busybox')
-        (tree / 'etc/kernel-release').write_text(release + '\n')
-        (tree / 'sbin/init').write_bytes(init.read_bytes())
-        (tree / 'sbin/init').chmod(0o755)
+        populate_trial_tree(tree, busybox, release, init)
         logger_binary = tree / 'bin/k2-persist'
         subprocess.run([cc, '-static', '-O2', '-s', '-o', str(logger_binary), str(logger)], check=True)
         prepare['check_static_arm'](logger_binary.read_bytes())

@@ -15,6 +15,20 @@ load, ROOT = fixtures.load, fixtures.ROOT
 
 
 class PairControl(fixtures.PairFixture, unittest.TestCase):
+    def prepare_control_image(self, before):
+        image = bytearray(b'c' * (self.storage.CHUNK + 4096))
+        image[:4] = b'hsqs'
+        struct.pack_into('<2H', image, 28, 4, 0)
+        struct.pack_into('<Q', image, 40, len(image))
+        self.image = self.root / 'rootfs.squashfs'
+        self.image.write_bytes(image)
+        self.image.chmod(0o600)
+        self.image_hash = hashlib.sha256(image).hexdigest()
+        (self.root / 'release.json').write_text(json.dumps({'files': {'rootfs.squashfs': self.image_hash}}))
+        (self.root / 'pair_transaction.py').write_bytes((ROOT / 'shared/pair_transaction.py').read_bytes())
+        self.receipt = {'accepted': True, 'purpose': self.control.PURPOSE, 'serial_number': before['serial_number'],
+                        'rootfs_candidate_sha256': self.image_hash}
+
     def setUp(self):
         super().setUp()
         self.package = self.root
@@ -58,18 +72,7 @@ class PairControl(fixtures.PairFixture, unittest.TestCase):
                       mock.patch.object(self.storage, 'block_usage', return_value=({'179:6'}, set()))):
             patch.start()
             self.addCleanup(patch.stop)
-        image = bytearray(b'c' * (self.storage.CHUNK + 4096))
-        image[:4] = b'hsqs'
-        struct.pack_into('<2H', image, 28, 4, 0)
-        struct.pack_into('<Q', image, 40, len(image))
-        self.image = self.root / 'rootfs.squashfs'
-        self.image.write_bytes(image)
-        self.image.chmod(0o600)
-        self.image_hash = hashlib.sha256(image).hexdigest()
-        (self.root / 'release.json').write_text(json.dumps({'files': {'rootfs.squashfs': self.image_hash}}))
-        (self.root / 'pair_transaction.py').write_bytes((ROOT / 'shared/pair_transaction.py').read_bytes())
-        self.receipt = {'accepted': True, 'purpose': self.control.PURPOSE, 'serial_number': before['serial_number'],
-                        'rootfs_candidate_sha256': self.image_hash}
+        self.prepare_control_image(before)
 
     def begin(self):
         result = self.control.preflight(self.package, self.state)

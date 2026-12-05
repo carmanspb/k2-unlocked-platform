@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build an experimental, explicitly selected K2 kernel from a pinned archive."""
 import argparse
+from collections import namedtuple
 import hashlib
 import importlib.util
 import json
@@ -67,7 +68,12 @@ def protect_private_initramfs(output, data):
     return private
 
 
-def build(args):
+KernelProfile = namedtuple('KernelProfile', 'shared profile minimal maintenance developer_slot peripheral '
+                           'stock_wait model_restart watchdog_first pwm_controller')
+BuildIdentity = namedtuple('BuildIdentity', 'standard_version expected_release record mode localversion')
+
+
+def select_profile(args):
     if args.model not in MODELS:
         raise ValueError('Select k2-plus or k2-pro; base K2 is unsupported')
     shared = getattr(args, 'shared', False)
@@ -80,7 +86,6 @@ def build(args):
                         or getattr(args, 'initramfs', None)):
         raise ValueError('Maintenance initramfs requires the Plus standard kernel')
     developer_slot = getattr(args, 'developer_slot', None) or ('B' if getattr(args, 'developer_slot_b', False) else None)
-    boot_spec = ROOT / 'platform/diagnostics/boot_spec.py'
     if developer_slot and (args.model != 'k2-plus' or profile != 'standard' or getattr(args, 'initramfs', None) or maintenance):
         raise ValueError('A developer kernel requires a Plus standard kernel without initramfs')
     if minimal and (args.model != 'k2-plus' or getattr(args, 'initramfs', None) is not None):
@@ -105,6 +110,15 @@ def build(args):
     if shared and (not model_restart or args.model != 'k2-plus' or
                    getattr(args, 'initramfs', None)):
         raise ValueError('--shared requires the standard kernel')
+    return KernelProfile(shared, profile, minimal, maintenance, developer_slot, peripheral,
+                         stock_wait, model_restart, watchdog_first, pwm_controller)
+
+
+def select_identity(args, options):
+    shared, profile, minimal = options.shared, options.profile, options.minimal
+    maintenance, developer_slot = options.maintenance, options.developer_slot
+    peripheral, model_restart = options.peripheral, options.model_restart
+    localversion = None
     standard_version = None
     if model_restart and (shared or not maintenance):
         standard_version = (ROOT / 'kernel/VERSION').read_text().strip()
@@ -126,6 +140,10 @@ def build(args):
             raise ValueError('Kernel release exceeds Linux’s 64-byte limit')
     if expected_release:
         localversion = expected_release[len(VERSION):]
+    return BuildIdentity(standard_version, expected_release, record, mode, localversion)
+
+
+def prepare_sources(args, shared):
     archive, output = args.source_archive.resolve(), args.output.resolve()
     if shared and any(path.is_relative_to((ROOT / 'kernel/artifacts').resolve()) for path in (archive, output)):
         raise ValueError('Keep source archives and build workspaces outside kernel/artifacts')
@@ -136,6 +154,15 @@ def build(args):
     support.apply(source)
     obj = output / 'build'
     obj.mkdir(exist_ok=True)
+    return output, source, support, obj
+
+
+def configure_base(obj, options):
+    profile, minimal, developer_slot = options.profile, options.minimal, options.developer_slot
+    stock_wait, model_restart = options.stock_wait, options.model_restart
+    watchdog_first = options.watchdog_first
+    minimal_profile = command_line = None
+    boot_spec = ROOT / 'platform/diagnostics/boot_spec.py'
     config_name = 'diagnostic_defconfig' if profile in ('diagnostic', 'minimal-ssh') else 'k2_defconfig'
     shutil.copyfile(ROOT / 'kernel/configs' / config_name, obj / '.config')
     if minimal:
@@ -156,35 +183,45 @@ def build(args):
     if model_restart:
         with (obj / '.config').open('a') as config:
             config.write('CONFIG_K2_MODEL_RESTART=y\n')
-    if pwm_controller:
-        text = (obj / '.config').read_text()
-        symbols = ('PWM', 'K2_PWM', 'K2_PWM_BACKLIGHT_ONLY', 'PWM_SYSFS')
-        text = '\n'.join(line for line in text.splitlines()
-                         if not any(line.startswith('CONFIG_' + name + '=') or
-                                    line == '# CONFIG_' + name + ' is not set'
-                                    for name in symbols))
-        text += '\nCONFIG_PWM=y\nCONFIG_K2_PWM=y\nCONFIG_K2_PWM_BACKLIGHT_ONLY=y\n'
-        text += '# CONFIG_PWM_SYSFS is not set\n'
-        (obj / '.config').write_text(text)
-    if peripheral:
-        enabled = ('K2_PERIPHERAL_DIAGNOSTICS', 'DRM', 'DRM_SUN4I', 'DRM_SUN8I_MIXER',
-                   'DRM_FBDEV_EMULATION', 'DRM_CLIENT_DEFAULT_FBDEV', 'FB', 'K2_PANEL',
-                   'INPUT_EVDEV', 'INPUT_MISC', 'INPUT_UINPUT', 'MEDIA_SUPPORT', 'MEDIA_SUPPORT_FILTER',
-                   'MEDIA_CAMERA_SUPPORT', 'MEDIA_USB_SUPPORT', 'VIDEO_DEV', 'USB_VIDEO_CLASS')
-        disabled = ('DRM_SUN4I_HDMI', 'DRM_SUN4I_BACKEND', 'DRM_SUN6I_DSI', 'DRM_SUN8I_DW_HDMI',
-                    'USB_VIDEO_CLASS_INPUT_EVDEV', 'MEDIA_SUBDRV_AUTOSELECT', 'MEDIA_PLATFORM_SUPPORT', 'MEDIA_TEST_SUPPORT',
-                    'MEDIA_ANALOG_TV_SUPPORT', 'MEDIA_DIGITAL_TV_SUPPORT', 'MEDIA_RADIO_SUPPORT',
-                    'MEDIA_SDR_SUPPORT', 'VIDEO_CAMERA_SENSOR', 'VIDEO_CAMERA_LENS', 'VIDEO_V4L2_SUBDEV_API', 'FB_SIMPLE', 'DRM_SIMPLEDRM')
-        if minimal:
-            enabled = tuple(name for name in enabled if name != 'INPUT_UINPUT')
-            disabled += ('INPUT_UINPUT', 'USB_ACM', 'USB_SERIAL')
-        names = set(enabled + disabled)
-        text = '\n'.join(line for line in (obj / '.config').read_text().splitlines()
-                         if not any(line.startswith('CONFIG_' + name + '=') or
-                                    line == '# CONFIG_' + name + ' is not set' for name in names))
-        text += '\n' + ''.join('CONFIG_' + name + '=y\n' for name in enabled)
-        text += ''.join('# CONFIG_' + name + ' is not set\n' for name in disabled)
-        (obj / '.config').write_text(text)
+    return minimal_profile, command_line
+
+
+def configure_pwm(obj):
+    text = (obj / '.config').read_text()
+    symbols = ('PWM', 'K2_PWM', 'K2_PWM_BACKLIGHT_ONLY', 'PWM_SYSFS')
+    text = '\n'.join(line for line in text.splitlines()
+                     if not any(line.startswith('CONFIG_' + name + '=') or
+                                line == '# CONFIG_' + name + ' is not set'
+                                for name in symbols))
+    text += '\nCONFIG_PWM=y\nCONFIG_K2_PWM=y\nCONFIG_K2_PWM_BACKLIGHT_ONLY=y\n'
+    text += '# CONFIG_PWM_SYSFS is not set\n'
+    (obj / '.config').write_text(text)
+
+
+def configure_peripherals(obj, minimal):
+    enabled = ('K2_PERIPHERAL_DIAGNOSTICS', 'DRM', 'DRM_SUN4I', 'DRM_SUN8I_MIXER',
+               'DRM_FBDEV_EMULATION', 'DRM_CLIENT_DEFAULT_FBDEV', 'FB', 'K2_PANEL',
+               'INPUT_EVDEV', 'INPUT_MISC', 'INPUT_UINPUT', 'MEDIA_SUPPORT', 'MEDIA_SUPPORT_FILTER',
+               'MEDIA_CAMERA_SUPPORT', 'MEDIA_USB_SUPPORT', 'VIDEO_DEV', 'USB_VIDEO_CLASS')
+    disabled = ('DRM_SUN4I_HDMI', 'DRM_SUN4I_BACKEND', 'DRM_SUN6I_DSI', 'DRM_SUN8I_DW_HDMI',
+                'USB_VIDEO_CLASS_INPUT_EVDEV', 'MEDIA_SUBDRV_AUTOSELECT', 'MEDIA_PLATFORM_SUPPORT', 'MEDIA_TEST_SUPPORT',
+                'MEDIA_ANALOG_TV_SUPPORT', 'MEDIA_DIGITAL_TV_SUPPORT', 'MEDIA_RADIO_SUPPORT',
+                'MEDIA_SDR_SUPPORT', 'VIDEO_CAMERA_SENSOR', 'VIDEO_CAMERA_LENS', 'VIDEO_V4L2_SUBDEV_API', 'FB_SIMPLE', 'DRM_SIMPLEDRM')
+    if minimal:
+        enabled = tuple(name for name in enabled if name != 'INPUT_UINPUT')
+        disabled += ('INPUT_UINPUT', 'USB_ACM', 'USB_SERIAL')
+    names = set(enabled + disabled)
+    text = '\n'.join(line for line in (obj / '.config').read_text().splitlines()
+                     if not any(line.startswith('CONFIG_' + name + '=') or
+                                line == '# CONFIG_' + name + ' is not set' for name in names))
+    text += '\n' + ''.join('CONFIG_' + name + '=y\n' for name in enabled)
+    text += ''.join('# CONFIG_' + name + ' is not set\n' for name in disabled)
+    (obj / '.config').write_text(text)
+
+
+def configure_initramfs(args, options, identity, source, obj, output):
+    profile, maintenance = options.profile, options.maintenance
+    expected_release, localversion = identity.expected_release, identity.localversion
     if expected_release:
         config_path = obj / '.config'
         text = re.sub(r'^CONFIG_LOCALVERSION=.*$', f'CONFIG_LOCALVERSION="{localversion}"',
@@ -212,6 +249,10 @@ def build(args):
                 config.write('CONFIG_BLK_DEV_INITRD=y\n'
                              'CONFIG_KERNEL_GZIP=n\nCONFIG_KERNEL_XZ=y\n'
                              'CONFIG_INITRAMFS_COMPRESSION_GZIP=n\nCONFIG_INITRAMFS_COMPRESSION_XZ=y\n')
+    return initramfs_hash, private_identity
+
+
+def kernel_make(args, source, obj):
     env = os.environ.copy()
     env.update(KBUILD_BUILD_USER='builder', KBUILD_BUILD_HOST='k2-unlocked',
                KBUILD_BUILD_TIMESTAMP='Thu Jan 1 00:00:00 UTC 1970',
@@ -219,7 +260,15 @@ def build(args):
     make = ['make', '-C', str(source), f'O={obj}', 'ARCH=arm',
             f'CROSS_COMPILE={args.cross_compile}']
     subprocess.run(make + ['olddefconfig'], env=env, check=True)
-    config = (obj / '.config').read_text()
+    return make, env
+
+
+def validate_configuration(config, options, identity, minimal_profile, command_line):
+    profile, minimal, developer_slot = options.profile, options.minimal, options.developer_slot
+    peripheral, model_restart = options.peripheral, options.model_restart
+    watchdog_first, pwm_controller = options.watchdog_first, options.pwm_controller
+    diagnostic = None
+    record, localversion = identity.record, identity.localversion
     if developer_slot and not {f'CONFIG_CMDLINE="{command_line}"', 'CONFIG_CMDLINE_FORCE=y'} <= set(config.splitlines()):
         raise ValueError('The developer kernel must force its external-root arguments')
     if model_restart and 'CONFIG_K2_MODEL_RESTART=y' not in config.splitlines():
@@ -255,6 +304,12 @@ def build(args):
         for symbol in ('ARCH_VIRT', 'SERIAL_AMBA_PL011_CONSOLE', 'VIRTIO_NET'):
             if f'CONFIG_{symbol}=y' not in config.splitlines():
                 raise ValueError(f'Diagnostic VM validation requires CONFIG_{symbol}')
+    return diagnostic
+
+
+def compile_kernel(args, options, identity, obj, make, env):
+    profile, minimal, maintenance = options.profile, options.minimal, options.maintenance
+    expected_release = identity.expected_release
     subprocess.run(make + [f'-j{args.jobs}', 'zImage', 'scripts_dtc'] +
                    (['modules'] if minimal or profile == 'standard' else []), env=env, check=True)
     release = (obj / 'include/config/kernel.release').read_text().strip()
@@ -262,6 +317,11 @@ def build(args):
         raise ValueError(f'Resolved kernel release {release!r} differs from {expected_release!r}')
     if maintenance and (obj / 'arch/arm/boot/zImage').stat().st_size >= 14 * 1024 * 1024:
         raise ValueError('Maintenance kernel exceeds the qualified Android boot kernel limit')
+    return release
+
+
+def artifact_directory(args, options, output, release):
+    shared, profile, minimal = options.shared, options.profile, options.minimal
     if shared:
         artifacts = recreate_shared_artifacts(release)
     else:
@@ -271,6 +331,12 @@ def build(args):
         elif minimal:
             artifacts = artifacts / 'minimal-ssh'
         artifacts.mkdir(parents=True, exist_ok=True)
+    return artifacts
+
+
+def compile_device_tree(args, options, obj, artifacts, diagnostic):
+    shared, profile, minimal = options.shared, options.profile, options.minimal
+    pwm_controller, peripheral = options.pwm_controller, options.peripheral
     dtb = (obj if shared else artifacts) / f'{args.model}.dtb'
     dts = ROOT / 'kernel/dts' / f'{args.model}.dts'
     if profile in ('diagnostic', 'minimal-ssh'):
@@ -309,6 +375,11 @@ def build(args):
     if profile in ('diagnostic', 'minimal-ssh'):
         diagnostic.check_tree(dtb.read_bytes(), args.model, pwm_backlight_only=pwm_controller,
                               peripheral_drivers=peripheral, usb_host=minimal)
+    return dtb
+
+
+def package_kernel(options, obj, artifacts, dtb, release, minimal_profile):
+    shared, profile, minimal = options.shared, options.profile, options.minimal
     if minimal:
         minimal_profile.package_modules(obj, artifacts)
     elif profile == 'standard':
@@ -333,6 +404,13 @@ def build(args):
             for path in (kernel, dtb):
                 with path.open('rb') as stream:
                     shutil.copyfileobj(stream, image)
+    return kernel, inputs
+
+
+def collect_inputs(options, identity, support, inputs):
+    profile, minimal, developer_slot = options.profile, options.minimal, options.developer_slot
+    standard_version, record, mode = identity.standard_version, identity.record, identity.mode
+    boot_spec = ROOT / 'platform/diagnostics/boot_spec.py'
     for directory in ('boot', 'configs', 'drivers', 'dts'):
         inputs.extend(sorted((ROOT / 'kernel' / directory).rglob('*')))
     inputs.extend(sorted(support.PATCH_DIRECTORY.glob('*.patch')))
@@ -346,11 +424,21 @@ def build(args):
     if developer_slot:
         inputs.append(boot_spec)
     if record:
+        import build_identity
         if build_identity.identity(ROOT, mode) != record:
             raise ValueError('Platform build identity changed during compilation')
         inputs.extend((ROOT / 'platform/VERSION', ROOT / 'shared/build_identity.py'))
     if standard_version:
         inputs.append(ROOT / 'kernel/VERSION')
+
+
+def write_manifest(args, options, identity, artifacts, kernel, dtb, release, config, inputs, initramfs_hash, private_identity):
+    shared, profile, minimal = options.shared, options.profile, options.minimal
+    maintenance, developer_slot = options.maintenance, options.developer_slot
+    peripheral, stock_wait = options.peripheral, options.stock_wait
+    model_restart, watchdog_first = options.model_restart, options.watchdog_first
+    pwm_controller = options.pwm_controller
+    standard_version, record = identity.standard_version, identity.record
     boot_config = {}
     if shared:
         compression, = re.findall(r'^CONFIG_KERNEL_(GZIP|BZIP2|LZMA|XZ|LZO|LZ4|ZSTD|UNCOMPRESSED)=y$', config, re.M)
@@ -388,6 +476,28 @@ def build(args):
                   if path.is_file() and path.name != 'manifest.json'},
     }
     (artifacts / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+
+
+def build(args):
+    options = select_profile(args)
+    identity = select_identity(args, options)
+    output, source, support, obj = prepare_sources(args, options.shared)
+    minimal_profile, command_line = configure_base(obj, options)
+    if options.pwm_controller:
+        configure_pwm(obj)
+    if options.peripheral:
+        configure_peripherals(obj, options.minimal)
+    initramfs_hash, private_identity = configure_initramfs(args, options, identity, source, obj, output)
+    make, env = kernel_make(args, source, obj)
+    config = (obj / '.config').read_text()
+    diagnostic = validate_configuration(config, options, identity, minimal_profile, command_line)
+    release = compile_kernel(args, options, identity, obj, make, env)
+    artifacts = artifact_directory(args, options, output, release)
+    dtb = compile_device_tree(args, options, obj, artifacts, diagnostic)
+    kernel, inputs = package_kernel(options, obj, artifacts, dtb, release, minimal_profile)
+    collect_inputs(options, identity, support, inputs)
+    write_manifest(args, options, identity, artifacts, kernel, dtb, release, config, inputs,
+                   initramfs_hash, private_identity)
     print(f'Built kernel artifacts in {artifacts}.')
 
 

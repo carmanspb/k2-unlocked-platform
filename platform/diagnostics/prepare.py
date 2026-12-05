@@ -25,26 +25,7 @@ def boot_tools():
     return module
 
 
-def inspect_rootfs(path, release, candidate):
-    trial.require(path.is_file() and not path.is_symlink() and
-                  path.stat().st_size == trial.storage.PAYLOADS['rootfs' + candidate][1],
-                  'Use a complete 300 MiB offline ext4 image')
-    with path.open('rb') as image:
-        trial.ext4_image(image, path.stat().st_size)
-    subprocess.run(['e2fsck', '-fn', str(path)], check=True, timeout=60, capture_output=True)
-
-    def debugfs(command):
-        result = subprocess.run(['debugfs', '-R', command, str(path)], check=True, text=True,
-                                capture_output=True, timeout=20)
-        errors = result.stderr.splitlines()[1:]  # debugfs version banner
-        trial.require(not errors, 'Ext4 image failed inspection: ' + command)
-        return result.stdout
-
-    trial.require(debugfs('cat /etc/k2-unlocked/image-profile') == 'system\n',
-                  'Expected the K2 Unlocked system profile')
-    for name in ('/usr/libexec/k2-unlocked/storage-activate', '/sbin/init',
-                 '/usr/libexec/k2-unlocked/wifi-activate', '/usr/sbin/dropbear', '/mnt/UDISK', '/lib/modules/' + release):
-        trial.require('Inode:' in debugfs('stat ' + name), 'Missing input for developer boot: ' + name)
+def inspect_runlevels(debugfs):
     allowed = {
         'sysinit': {'devfs', 'dmesg', 'mdev', 'hwdrivers'},
         'boot': {'modules', 'sysctl', 'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd', 'k2-boot-splash'},
@@ -72,6 +53,29 @@ def inspect_rootfs(path, release, candidate):
         legacy = expected - {'k2-boot-splash', 'k2-boot-splash-finish'}
         trial.require(names in (expected, legacy, expected - {'k2-startup-checker'}, legacy - {'k2-startup-checker'}), 'Unexpected services in OpenRC runlevel: ' + level)
     trial.require(set(allowed) <= seen, 'Missing Platform OpenRC runlevels')
+
+
+def inspect_rootfs(path, release, candidate):
+    trial.require(path.is_file() and not path.is_symlink() and
+                  path.stat().st_size == trial.storage.PAYLOADS['rootfs' + candidate][1],
+                  'Use a complete 300 MiB offline ext4 image')
+    with path.open('rb') as image:
+        trial.ext4_image(image, path.stat().st_size)
+    subprocess.run(['e2fsck', '-fn', str(path)], check=True, timeout=60, capture_output=True)
+
+    def debugfs(command):
+        result = subprocess.run(['debugfs', '-R', command, str(path)], check=True, text=True,
+                                capture_output=True, timeout=20)
+        errors = result.stderr.splitlines()[1:]  # debugfs version banner
+        trial.require(not errors, 'Ext4 image failed inspection: ' + command)
+        return result.stdout
+
+    trial.require(debugfs('cat /etc/k2-unlocked/image-profile') == 'system\n',
+                  'Expected the K2 Unlocked system profile')
+    for name in ('/usr/libexec/k2-unlocked/storage-activate', '/sbin/init',
+                 '/usr/libexec/k2-unlocked/wifi-activate', '/usr/sbin/dropbear', '/mnt/UDISK', '/lib/modules/' + release):
+        trial.require('Inode:' in debugfs('stat ' + name), 'Missing input for developer boot: ' + name)
+    inspect_runlevels(debugfs)
     for directory in ('usr/lib/k2-unlocked/klipper', 'usr/lib/k2-unlocked/moonraker',
                       'usr/lib/k2-unlocked/touchscreen', 'usr/lib/k2-unlocked/camera',
                       'usr/lib/k2-unlocked/creality-bridge', 'var/www/fluidd', 'var/www/mainsail'):

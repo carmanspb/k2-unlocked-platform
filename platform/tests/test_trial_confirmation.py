@@ -150,58 +150,61 @@ class OpenRCConfirmation(unittest.TestCase):
         self.assertEqual(report.call_args.args[-1],
                          {"boot-confirmation": "failed", "k2-camera-not-ready": "failed"})
 
-    def test_first_install_and_update_record_status_before_disabling_service(self):
+    def run_confirmation_case(self, run, platform, runtime, root, selection, promote, command, retirement):
+        with patch.dict(sys.modules, {"update_prepare": SimpleNamespace(retire_confirmed=retirement)}), \
+             patch.dict(run.__globals__, {
+            "running_identity": lambda: ("B", "1.3.0", "6.18.66-k2"),
+            "default_slot": lambda: selection[0], "select_default": promote,
+            "health": lambda *_: None, "command": command, "trial_argument": lambda: True,
+        }):
+            with patch.dict(run.__globals__, {"trial_argument": lambda: False}):
+                with self.assertRaisesRegex(ValueError, "lacks the one-time trial"):
+                    run(platform, runtime, root / "services")
+            self.assertEqual(selection[0], "A")
+            self.assertEqual(run(platform, runtime, root / "services"), "confirmed")
+
+    def confirm_one_case(self, module, run, previous):
         import json
         import os
-        import runpy
-        import tempfile
-        from unittest.mock import patch
 
+        with self.subTest(previous=previous), tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            platform = root / "platform"
+            platform.mkdir()
+            runtime = root / "status"
+            selection = ["A"]
+            calls = []
+            handoff = {
+                "schema": 1, "phase": "trial-armed", "manifest_sha256": "a" * 64,
+                "from_version": previous, "version": "1.3.0", "target_slot": "B",
+                "kernel_release": "6.18.66-k2",
+            }
+            (platform / "update-handoff.json").write_text(json.dumps(handoff))
+
+            def promote(slot):
+                state = json.loads((platform / "boot-confirmation.json").read_text())
+                self.assertEqual(state["phase"], "promoting")
+                selection[0] = slot
+
+            def command(args):
+                status = json.loads((runtime / "installation.json").read_text())
+                self.assertEqual(status["state"], "confirmed")
+                self.assertEqual(status["attempt_id"], "a" * 64)
+                self.assertEqual(status["kind"], "install" if previous is None else "update")
+                calls.append(tuple(args))
+
+            original = module["provision"]
+            retirement = Mock()
+            with patch.dict(original["regular"].__globals__, ROOT_UID=os.getuid(), ROOT_GID=os.getgid()):
+                (platform / "update-handoff.json").chmod(0o600)
+                self.run_confirmation_case(run, platform, runtime, root, selection, promote, command, retirement)
+            self.assertEqual(selection[0], "B")
+            self.assertFalse((platform / "update-handoff.json").exists())
+            self.assertEqual(retirement.call_count, int(previous is not None))
+            self.assertEqual(calls, [("/sbin/rc-update", "del", "k2-boot-confirm", "default")])
+
+    def test_first_install_and_update_record_status_before_disabling_service(self):
         module = runpy.run_path(str(Path(__file__).resolve().parents[2] / "platform/update/boot-confirm"))
         run = module["run"]
         for previous in (None, "1.2.0"):
-            with self.subTest(previous=previous), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                platform = root / "platform"
-                platform.mkdir()
-                runtime = root / "status"
-                selection = ["A"]
-                calls = []
-                handoff = {
-                    "schema": 1, "phase": "trial-armed", "manifest_sha256": "a" * 64,
-                    "from_version": previous, "version": "1.3.0", "target_slot": "B",
-                    "kernel_release": "6.18.66-k2",
-                }
-                (platform / "update-handoff.json").write_text(json.dumps(handoff))
-
-                def promote(slot):
-                    state = json.loads((platform / "boot-confirmation.json").read_text())
-                    self.assertEqual(state["phase"], "promoting")
-                    selection[0] = slot
-
-                def command(args):
-                    status = json.loads((runtime / "installation.json").read_text())
-                    self.assertEqual(status["state"], "confirmed")
-                    self.assertEqual(status["attempt_id"], "a" * 64)
-                    self.assertEqual(status["kind"], "install" if previous is None else "update")
-                    calls.append(tuple(args))
-
-                original = module["provision"]
-                retirement = Mock()
-                with patch.dict(original["regular"].__globals__, ROOT_UID=os.getuid(), ROOT_GID=os.getgid()):
-                    (platform / "update-handoff.json").chmod(0o600)
-                    with patch.dict(sys.modules, {"update_prepare": SimpleNamespace(retire_confirmed=retirement)}), \
-                         patch.dict(run.__globals__, {
-                        "running_identity": lambda: ("B", "1.3.0", "6.18.66-k2"),
-                        "default_slot": lambda: selection[0], "select_default": promote,
-                        "health": lambda *_: None, "command": command, "trial_argument": lambda: True,
-                    }):
-                        with patch.dict(run.__globals__, {"trial_argument": lambda: False}):
-                            with self.assertRaisesRegex(ValueError, "lacks the one-time trial"):
-                                run(platform, runtime, root / "services")
-                        self.assertEqual(selection[0], "A")
-                        self.assertEqual(run(platform, runtime, root / "services"), "confirmed")
-                self.assertEqual(selection[0], "B")
-                self.assertFalse((platform / "update-handoff.json").exists())
-                self.assertEqual(retirement.call_count, int(previous is not None))
-                self.assertEqual(calls, [("/sbin/rc-update", "del", "k2-boot-confirm", "default")])
+            self.confirm_one_case(module, run, previous)

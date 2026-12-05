@@ -16,10 +16,8 @@ EXPECTED=['reboot-notifiers','disable-usermode-helpers','device-shutdown','resta
 EMERGENCY=['kmsg-dump','emergency-console-mode','console-flush','stop-secondary-cpus','restart-chain']
 
 
-def audit(path):
-    spec=importlib.util.spec_from_file_location('shutdown_model',ROOT/'compatibility-check/developer/audit-pwm-controller.py')
-    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-    class Model(module.KernelModel):
+def model_type(base):
+    class Model(base):
         drivers={'kernel_restart','kernel_restart_prepare','machine_restart','emergency_restart','sysrq_handle_reboot'}
         def memory(self,u,access,address,length,value,opaque):
             if access!=UC_MEM_WRITE:return
@@ -49,6 +47,13 @@ def audit(path):
             if stage=='kmsg-dump' and u.reg_read(UC_ARM_REG_R0)!=self.dump_reason:raise ValueError('Unexpected shutdown dump reason')
             if stage==self.stall or stage=='restart-chain':u.emu_stop();return
             u.reg_write(UC_ARM_REG_R0,0);u.reg_write(UC_ARM_REG_PC,u.reg_read(UC_ARM_REG_LR))
+    return Model
+
+
+def audit(path):
+    spec=importlib.util.spec_from_file_location('shutdown_model',ROOT/'compatibility-check/developer/audit-pwm-controller.py')
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    Model = model_type(module.KernelModel)
     cases=[]
     for command in (False,True):
         for stall in (None,*EXPECTED[:-1]):
