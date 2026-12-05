@@ -32,9 +32,11 @@ credentials, private evidence, and recovery backups outside release assets.
 
 ## GitHub Actions builds
 
-All workflows use Ubuntu 26.04 x64. Pull requests run the host tests, branch
-coverage report, and Python maintainability check, without building all
-artifacts.
+All workflows use Ubuntu 26.04 x64. **Develop PR Checks** runs the host tests,
+branch coverage report, and Python maintainability check for pull requests,
+including promotion PRs to `main`. **Main PR Checks** checks the promotion
+source. The promotion ruleset also requires a successful develop build for
+the exact PR head.
 
 | Event | Required work |
 | --- | --- |
@@ -44,7 +46,7 @@ artifacts.
 | Push to `main` | Host verification and incremental artifact build using the latest eligible published Platform Services release. |
 | Manual release preparation | Verify the outputs of a selected successful main build and create a formatted release draft; no rebuild or dependency resolution. |
 
-The optional **Pre-promotion validation** workflow runs on `develop` with the
+The optional **Pre-Promotion Verification for Main** workflow runs on `develop` with the
 published Platform Services dependency selected for the Platform version. It checks both Developer Boot archives,
 installs the compatibility bundle into a temporary directory, and runs an ARM
 BusyBox arithmetic check under QEMU. It is not a required PR check. Run it
@@ -109,9 +111,9 @@ Source exports use the version file and the label `exported`.
 
 ### Prepare a verified main build release
 
-1. Confirm that **Main validation** succeeded for the exact `main` revision
+1. Confirm that **Main Platform Build** succeeded for the exact `main` revision
    you want to release. Note its Actions run ID.
-2. Open **Prepare Platform release draft** in the Actions tab.
+2. Open **Prepare Platform Release Draft** in the Actions tab.
 3. Select `main`, enter the version from `platform/VERSION`, and enter the
    verified run ID. Enter optional release highlights. The workflow selects
    the previous published tag on the main history; you can specify a
@@ -136,7 +138,7 @@ and separate publication requirements.
 ### Roll out the promotion check
 
 After the workflow changes merge into `develop`, confirm a successful
-**Develop build** records `platform/develop-build-verified` on the exact
+**Develop Build & Verification** records `platform/develop-build-verified` on the exact
 commit. The owner can then apply the
 [main promotion ruleset](../../.github/rulesets/main-promotion-checks.json)
 while preserving the other branch protections. The ruleset restricts promotion to merge commits. Do not enable the required

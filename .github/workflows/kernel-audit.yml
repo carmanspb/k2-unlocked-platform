@@ -1,4 +1,4 @@
-name: Shared ARM kernel audit
+name: Test kernel boot compatibility (ARM emulation)
 on:
   workflow_dispatch:
 permissions:
