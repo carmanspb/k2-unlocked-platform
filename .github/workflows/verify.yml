@@ -1,4 +1,4 @@
-name: Platform verification
+name: Develop PR Checks
 on:
   pull_request:
   workflow_dispatch:

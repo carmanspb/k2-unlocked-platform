@@ -1,4 +1,4 @@
-name: Pre-promotion validation
+name: Pre-Promotion Verification for Main
 on:
   workflow_dispatch:
     inputs:
