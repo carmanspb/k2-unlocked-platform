@@ -196,7 +196,7 @@ class KernelTestSetup(unittest.TestCase):
         self.assertEqual(shared_bundle['trial_kind'], 'shared-kernel-rootfs')
         self.assertEqual(shared_bundle['trial_models'], ['k2-plus', 'k2-pro'])
         self.assertEqual(shared_bundle['recovery_url'],
-                         'https://github.com/example/kernel-project/blob/release/docs/user-guide/kernel-compatibility.md#recovery')
+                         'https://github.com/example/kernel-project/blob/main/docs/user-guide/kernel-compatibility.md#recovery')
         self.assertEqual({name for name in shared_bundle['files'] if name.startswith('WARNING')},
                          {'WARNING.txt'})
         self.assertIn('BOTH inactive payloads', (installed / 'WARNING.txt').read_text())
