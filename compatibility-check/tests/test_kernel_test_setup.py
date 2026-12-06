@@ -54,6 +54,32 @@ class KernelTestSetup(unittest.TestCase):
         latest.assert_not_called()
         self.assertFalse(target.exists())
 
+    def test_stock_cleanup_validates_layout_before_clearing_a_developer_handler(self):
+        with mock.patch.object(sys, 'path', [str(ROOT / 'shared'), *sys.path]):
+            workflow = load('shared_cleanup_workflow', 'shared_workflow.py')
+        stock = {'partitions': {'fixture': 'layout'}, 'root': '/dev/mmcblk0p6'}
+        values = {'boot_fastboot': 'run k2_compat_load k2_compat_boot'}
+        restored = {'boot_fastboot': 'fastboot'}
+        clear = mock.Mock(return_value=restored)
+        boot = {'clear_saved_developer_boot': clear}
+        with (mock.patch.object(workflow.storage, 'block_usage', return_value=({'mounted'}, {'held'})),
+              mock.patch.object(workflow.storage, 'qualify_layout') as qualify,
+              mock.patch.object(workflow.stock_workflow, 'idle') as idle):
+            qualify.side_effect = ValueError('Running root and persistent normal pair do not match')
+            with self.assertRaisesRegex(ValueError, 'Running root'):
+                workflow.clear_consumed_developer_route(boot, 'config', stock, 'A', values)
+            idle.assert_not_called()
+            clear.assert_not_called()
+
+            qualify.side_effect = None
+            self.assertEqual(workflow.clear_consumed_developer_route(
+                boot, 'config', stock, 'A', values), restored)
+            qualify.assert_called_with(stock['partitions'], stock['partitions'], 'A',
+                                       '/dev/mmcblk0p6', values, {'mounted'}, {'held'})
+            idle.assert_called_once_with()
+            clear.assert_called_once_with('A', 'A', command=workflow.stock_boot_command,
+                                          config='config', runtime='/tmp')
+
     def test_shared_start_checks_logging_parent_before_creating_state(self):
         package = self.unpack()
         engine = mock.Mock()
