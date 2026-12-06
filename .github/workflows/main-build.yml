@@ -1,59 +1,14 @@
-name: Main release build
+name: Main Platform Build
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      version:
-        description: Platform release version matching platform/VERSION
-        required: true
-        type: string
-      publish:
-        description: Publish the verified assets to a GitHub release
-        type: boolean
-        default: false
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
-    permissions:
-      contents: read
-      actions: read
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/build-artifacts.yml
     with:
-      release-version: ${{ inputs.version }}
-  release:
-    name: Publish tagged Platform assets
-    if: github.ref == 'refs/heads/main' && inputs.publish
-    needs: build
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: platform-artifacts
-          path: work/ci/export
-      - name: Publish release
-        env:
-          PLATFORM_VERSION: ${{ inputs.version }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          python3 .github/scripts/build-artifacts.py validate-release "$PLATFORM_VERSION"
-          python3 .github/scripts/build-artifacts.py release-assets work/ci/export work/ci/release
-          tag="v$PLATFORM_VERSION"
-          flags=()
-          if [[ "$PLATFORM_VERSION" == *-* ]]; then
-            flags+=(--prerelease)
-          fi
-          if git show-ref --verify --quiet "refs/tags/$tag"; then
-            test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$GITHUB_SHA"
-          else
-            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
-              -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" --silent
-          fi
-          gh release create "$tag" --verify-tag --generate-notes "${flags[@]}" work/ci/release/*
+      services-channel: release

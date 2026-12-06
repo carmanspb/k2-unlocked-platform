@@ -8,10 +8,10 @@ from Alpine Linux 3.24.4.
 
 | Area | What the base includes |
 | --- | --- |
-| System startup | OpenRC, BusyBox, apk, and K2 services for storage setup, first-boot provisioning, and the boot splash. |
-| Storage and logging | Filesystem and mount tools, RAM-backed temporary files and bounded system logs, and helpers for preparing persistent printer data. |
+| System startup | OpenRC, BusyBox, apk, the K2 boot splash, and boot/update integration. |
+| Storage and logging | Filesystem and mount tools, RAM-backed temporary files and bounded system logs, and boot/update helpers. |
 | Networking and time | Ethernet and Wi-Fi configuration, DHCP tooling, `wpa_supplicant`, wireless regulatory data, and Chrony time synchronization. |
-| SSH and permissions | Dropbear password login for root, per-printer host-key setup, and separate non-login accounts for Klipper, Moonraker, touchscreen, camera, and Creality Bridge. |
+| SSH and permissions | The Dropbear package and separate non-login accounts for Klipper, Moonraker, touchscreen, camera, and Creality Bridge. |
 | Device and admin tools | `mdev`, USB enumeration, module tools, process and network diagnostics, and `/usr/bin/taskset` for CPU affinity. |
 | Application dependencies | Python 3.14, separate prebuilt Klipper and Moonraker environments, native libraries such as OpenBLAS and libsodium, and FFmpeg for camera and media processing. |
 | Web serving | nginx and reserved destinations for the Fluidd and Mainsail static files. Firmware assembly supplies the sites and enables the web configuration it needs. |
@@ -25,10 +25,18 @@ and modules, application files, and printer configuration defaults.
 | --- | --- | --- |
 | Alpine | Locked Alpine APKs and ARM wheelhouse | `alpine/` with runtime packages and Python environments |
 | Linux base | Alpine archive | `linux-base/` with OpenRC boot, basic networking, and Dropbear |
-| Platform | Linux base archive | `platform/` with the K2 filesystem layout and services |
+| Platform | Linux base archive and pinned ARMv7 services package | `platform/` with the K2 splash and boot/update integration |
+| Developer Boot | Platform archive, the same ARMv7 services package, and matching kernel | `developer-boot/` with standalone A/B-installer ZIPs (ext4 and SquashFS variants) |
 
-Each layer writes a `rootfs.tar` and `manifest.json`. Firmware assembly
-uses the archive from `platform/`.
+The first three layers write a `rootfs.tar` and `manifest.json`. These are
+build inputs, not firmware-installation packages. Developer Boot and assembled
+firmware share the [firmware ZIP contract and installer](../architecture/firmware-assembly.md#installer-handoff);
+only the root filesystem profile and contents differ. Firmware assembly
+uses the archive from `platform/`. Developer Boot inherits the splash and
+adds the services selected for its profile. Its network service prepares
+credentials before OpenRC starts Dropbear. See the
+[Platform Services overview](https://github.com/carmanspb/k2-unlocked-platform-services/blob/main/docs/services-overview.md)
+for service selection and dependencies.
 
 ## Firmware assembly input
 
@@ -37,8 +45,8 @@ The [Alpine build guide](../development/alpine-base.md) produces these files in
 
 | File | Contents and use |
 | --- | --- |
-| `rootfs.tar` | Base filesystem archive for firmware assembly. It contains the installed runtime packages, Python environments, accounts, and Platform services. Firmware assembly adds the kernel modules and application files before creating an installable image. |
-| `manifest.json` | Archive SHA-256 and size, Alpine version and architecture, package inventory, Python runtime and dependency records, and input digests. Versioned builds also record the Platform version and source revision. |
+| `rootfs.tar` | Base filesystem archive for firmware assembly. It contains the installed runtime packages, Python environments, accounts, and the K2 splash. Firmware assembly adds the kernel modules and application files before creating an installable image. |
+| `manifest.json` | Archive SHA-256 and size, Alpine version and architecture, package inventory, Python runtime and dependency records, and input digests, including `platform_services_sha256`. Versioned builds also record the Platform version and source revision. |
 
 Keep the archive and its manifest together. Before assembly, compare the
 archive checksum with the `sha256` field in
@@ -48,12 +56,11 @@ how these files are paired with the kernel and application artifacts.
 
 ## What runs on the printer
 
-- [Storage and startup provisioning](../architecture/platform-storage.md)
+- [Platform storage integration](../architecture/platform-storage.md)
   maps image defaults, persistent printer data, and runtime files.
-- [OpenRC service ordering](../development/platform-services.md#boot-services)
+- [Platform services and startup dependencies](../development/platform-services.md)
   describes the storage, networking, SSH, and application dependencies.
-- [Accounts and SSH](../development/platform-services.md) covers service
-  identities and Dropbear provisioning.
+- [Application service integration](../development/application-service-integration.md) covers OpenRC definitions and service accounts.
 - [Networking and time](../development/platform-networking.md) covers the
   generated configuration and network checks.
 - [Python runtime](../development/python-runtime.md) lists the installed

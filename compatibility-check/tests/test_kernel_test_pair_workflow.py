@@ -19,72 +19,7 @@ load, ROOT = fixtures.load, fixtures.ROOT
 
 
 class PairedWorkflow(fixtures.PairFixture, unittest.TestCase):
-    def setUp(self):
-        super().setUp()
-        self.package = self.root
-        self.base = load('paired_baseline', 'baseline.py')
-        self.recovery = load('paired_recovery', 'pair_recovery.py')
-        self.image_guard = load('paired_image', 'pair_image.py')
-        self.boot_id, self.flag = 'original-boot', '0x0'
-        self.environment = {'bootcmd': 'run setargs_nand boot_normal',
-                            'boot_normal': 'sunxi_flash read 43000000 ${boot_partition};bootm 43000000',
-                            'boot_partition': 'bootA', 'root_partition': 'rootfsA', 'boot_fastboot': 'fastboot',
-                            'setargs_nand': 'setenv bootargs root=${nand_root} ro', 'nand_root': '/dev/ubiblock0_5'}
-        self.original_environment = dict(self.environment)
-        self.updates = {'k2_diag_load': 'sunxi_flash read 43000000 bootB',
-                        'k2_diag_boot': 'setenv bootargs ${bootargs} k2_diagnostic_trial=1; bootm 43000000',
-                        'boot_fastboot': 'run k2_diag_load k2_diag_boot'}
-        self.layouts = {}
-        start = 2048
-        for name, (minor, size) in self.storage.PAYLOADS.items():
-            self.layouts['mmcblk0p' + str(minor)] = dict(label=name, partition=str(minor), start=str(start),
-                                                       size=str(size // 512), dev='179:' + str(minor), ro='0')
-            start += size // 512
-        def capture(**kwargs):
-            return {'schema': 2, 'errors': [], 'model': 'Fixture K2 Plus', 'kernel': 'stock-fixture',
-                    'serial_number': '00000000000001', 'root': '/dev/mmcblk0p6', 'boot_id': self.boot_id,
-                    'network': {'wlan0': {'address': '02:00:00:00:00:01'}}, 'partitions': copy.deepcopy(self.layouts),
-                    'boot_settings': {key: self.environment[key] for key in
-                                      ('bootcmd', 'boot_normal', 'boot_partition', 'root_partition', 'boot_fastboot')},
-                    'kernel_sha256': {name: digest for name, digest in self.tx.inventory_hashes().items() if name.startswith('boot')}}
-        self.capture = capture
-        before = capture()
-        self.q = dict(stock=before, normal_slot='A', stock_mac='02:00:00:00:00:01',
-                      stock_tree_fingerprint={'fixture': True}, kernel_build='6.18.66-k2-unlocked-minimal',
-                      required_stock_processes=['fixture-service'])
-        def set_env(values):
-            self.assertTrue(set(values) <= set(self.updates))
-            for key, value in values.items():
-                if value is None:
-                    self.environment.pop(key, None)
-                else:
-                    self.environment[key] = value
-        self.logs = {'early': b'minimal-linux-rootfs-entered\n',
-                     'final': b'kernel-release-6.18.66-k2-unlocked-minimal\nminimal-linux-base-ready\n'
-                              b'K2 minimal root policy accepted read-only external root\n'
-                              b'Run /usr/sbin/k2-minimal-init as init process\n'
-                              b'VFS: Mounted root (squashfs filesystem) readonly on device 179:7.\n'
-                              b'minimal-linux-reboot-requested\n'}
-        tools = SimpleNamespace(recover_record=lambda image, final=False: self.logs['final' if final else 'early'])
-        flag = mock.Mock()
-        flag.read_text.side_effect = lambda: self.flag
-        flag.write_text.side_effect = lambda value: setattr(self, 'flag', '0x5f')
-        self.legacy = SimpleNamespace(UPDATES=self.updates, FLAG=flag, idle=mock.Mock(),
-            trial_progress=mock.Mock(), print_trial_result=mock.Mock(),
-            environment=lambda: dict(self.environment), set_environment=mock.Mock(side_effect=set_env),
-            read_json=lambda path: json.loads(path.read_text()),
-            qualified_stock=lambda package, current: self.q,
-            read_block=lambda path, size, minor: self.files['bootB'].read_bytes() if minor == 5 else b'fixture-env',
-            SIZE=self.storage.PAYLOADS['bootB'][1], OFFSET=self.storage.CHUNK, PAGE=4096,
-            B='/dev/mmcblk0p5', slot_tools=lambda package: tools,
-            save_bytes=lambda path, data: self.private_bytes(path, data))
-        with mock.patch.dict(sys.modules, baseline=self.base, pair_storage=self.storage,
-                             pair_transaction=self.tx, workflow=self.legacy):
-            self.control = load('paired_control', 'pair_control.py')
-        with mock.patch.dict(sys.modules, baseline=self.base, pair_storage=self.storage, pair_transaction=self.tx,
-                             workflow=self.legacy, pair_control=self.control, pair_image=self.image_guard,
-                             pair_recovery=self.recovery):
-            self.engine = load('paired_workflow', 'pair_workflow.py')
+    def prepare_workflow_evidence(self, before, capture):
         self.candidate = self.candidates()
         self.private_bytes(self.root / 'boot.img', self.candidate['bootB']['path'].read_bytes())
         self.private_bytes(self.root / 'rootfs.squashfs', self.candidate['rootfsB']['path'].read_bytes())
@@ -128,6 +63,77 @@ class PairedWorkflow(fixtures.PairFixture, unittest.TestCase):
         self.receipt = dict(accepted=True, purpose=self.engine.PURPOSE, serial_number=before['serial_number'],
                             candidate_sha256=self.candidate['bootB']['sha256'],
                             rootfs_candidate_sha256=self.candidate['rootfsB']['sha256'])
+
+    def prepare_workflow_models(self, set_env):
+        self.logs = {'early': b'minimal-linux-rootfs-entered\n',
+                     'final': b'kernel-release-6.18.66-k2-unlocked-minimal\nminimal-linux-base-ready\n'
+                              b'K2 minimal root policy accepted read-only external root\n'
+                              b'Run /usr/sbin/k2-minimal-init as init process\n'
+                              b'VFS: Mounted root (squashfs filesystem) readonly on device 179:7.\n'
+                              b'minimal-linux-reboot-requested\n'}
+        tools = SimpleNamespace(recover_record=lambda image, final=False: self.logs['final' if final else 'early'])
+        flag = mock.Mock()
+        flag.read_text.side_effect = lambda: self.flag
+        flag.write_text.side_effect = lambda value: setattr(self, 'flag', '0x5f')
+        self.legacy = SimpleNamespace(UPDATES=self.updates, FLAG=flag, idle=mock.Mock(),
+            trial_progress=mock.Mock(), print_trial_result=mock.Mock(),
+            environment=lambda: dict(self.environment), set_environment=mock.Mock(side_effect=set_env),
+            read_json=lambda path: json.loads(path.read_text()),
+            qualified_stock=lambda package, current: self.q,
+            read_block=lambda path, size, minor: self.files['bootB'].read_bytes() if minor == 5 else b'fixture-env',
+            SIZE=self.storage.PAYLOADS['bootB'][1], OFFSET=self.storage.CHUNK, PAGE=4096,
+            B='/dev/mmcblk0p5', slot_tools=lambda package: tools,
+            save_bytes=lambda path, data: self.private_bytes(path, data))
+        with mock.patch.dict(sys.modules, baseline=self.base, pair_storage=self.storage,
+                             pair_transaction=self.tx, workflow=self.legacy):
+            self.control = load('paired_control', 'pair_control.py')
+        with mock.patch.dict(sys.modules, baseline=self.base, pair_storage=self.storage, pair_transaction=self.tx,
+                             workflow=self.legacy, pair_control=self.control, pair_image=self.image_guard,
+                             pair_recovery=self.recovery):
+            self.engine = load('paired_workflow', 'pair_workflow.py')
+
+    def setUp(self):
+        super().setUp()
+        self.package = self.root
+        self.base = load('paired_baseline', 'baseline.py')
+        self.recovery = load('paired_recovery', 'pair_recovery.py')
+        self.image_guard = load('paired_image', 'pair_image.py')
+        self.boot_id, self.flag = 'original-boot', '0x0'
+        self.environment = {'bootcmd': 'run setargs_nand boot_normal',
+                            'boot_normal': 'sunxi_flash read 43000000 ${boot_partition};bootm 43000000',
+                            'boot_partition': 'bootA', 'root_partition': 'rootfsA', 'boot_fastboot': 'fastboot',
+                            'setargs_nand': 'setenv bootargs root=${nand_root} ro', 'nand_root': '/dev/ubiblock0_5'}
+        self.original_environment = dict(self.environment)
+        self.updates = {'k2_diag_load': 'sunxi_flash read 43000000 bootB',
+                        'k2_diag_boot': 'setenv bootargs ${bootargs} k2_diagnostic_trial=1; bootm 43000000',
+                        'boot_fastboot': 'run k2_diag_load k2_diag_boot'}
+        self.layouts = {}
+        start = 2048
+        for name, (minor, size) in self.storage.PAYLOADS.items():
+            self.layouts['mmcblk0p' + str(minor)] = dict(label=name, partition=str(minor), start=str(start),
+                                                       size=str(size // 512), dev='179:' + str(minor), ro='0')
+            start += size // 512
+        def capture(**kwargs):
+            return {'schema': 2, 'errors': [], 'model': 'Fixture K2 Plus', 'kernel': 'stock-fixture',
+                    'serial_number': '00000000000001', 'root': '/dev/mmcblk0p6', 'boot_id': self.boot_id,
+                    'network': {'wlan0': {'address': '02:00:00:00:00:01'}}, 'partitions': copy.deepcopy(self.layouts),
+                    'boot_settings': {key: self.environment[key] for key in
+                                      ('bootcmd', 'boot_normal', 'boot_partition', 'root_partition', 'boot_fastboot')},
+                    'kernel_sha256': {name: digest for name, digest in self.tx.inventory_hashes().items() if name.startswith('boot')}}
+        self.capture = capture
+        before = capture()
+        self.q = dict(stock=before, normal_slot='A', stock_mac='02:00:00:00:00:01',
+                      stock_tree_fingerprint={'fixture': True}, kernel_build='6.18.66-k2-unlocked-minimal',
+                      required_stock_processes=['fixture-service'])
+        def set_env(values):
+            self.assertTrue(set(values) <= set(self.updates))
+            for key, value in values.items():
+                if value is None:
+                    self.environment.pop(key, None)
+                else:
+                    self.environment[key] = value
+        self.prepare_workflow_models(set_env)
+        self.prepare_workflow_evidence(before, capture)
 
     def private_bytes(self, path, data):
         with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as out:

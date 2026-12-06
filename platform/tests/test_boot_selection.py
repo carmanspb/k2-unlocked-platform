@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[2]
-backend = runpy.run_path(str(ROOT / "platform/services/platform/boot-selection"))
+backend = runpy.run_path(str(ROOT / "platform/update/boot-selection"))
 
 
 class BootSelection(unittest.TestCase):

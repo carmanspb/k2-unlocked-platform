@@ -161,10 +161,30 @@ class PairTransaction(PairFixture, unittest.TestCase):
         self.normal = 'B'
         self.run_cycle()
 
+    def verify_shared_report(self, rtc, shared, model, release, reconcile, environment, original):
+        rtc['value'] = '0x0'
+        root = '7' if self.normal == 'A' else '6'
+        self.tx.publish(self.state, 'shared-trial.log',
+                        (f'K2 compatibility check booted\nmodel={model}\nkernel={release}\n'
+                         f'root=/dev/mmcblk0p{root}\nCompatibility startup checks completed.\n').encode())
+
+        def verify():
+            self.assert_originals()
+            return environment == original
+
+        result = shared.report(self.state, self.guard, reconcile, verify)
+        self.assertEqual(result['status'], 'passed')
+        shared.discard_restored_backups(self.state, self.guard)
+        self.assertFalse((self.state / 'pair-backup').exists())
+        before = list(self.writes)
+        self.assertEqual(shared.report(self.state, self.guard, reconcile, verify), result)
+        self.assertEqual(self.writes, before)
+        self.assertEqual(set(self.writes), set(self.storage.pair(self.normal)))
+
     def shared_cycle(self, model):
         with mock.patch.dict(sys.modules, pair_storage=self.storage, pair_transaction=self.tx):
             shared = load('shared_transaction_integration', 'shared_transaction.py')
-        boot = runpy.run_path(str(ROOT / 'platform/services/platform/boot-selection'))
+        boot = runpy.run_path(str(ROOT / 'platform/update/boot-selection'))
         template = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text().strip()
         original = {'bootcmd': boot['BOOT_COMMAND'], 'boot_normal': boot['NORMAL_ROUTE'],
                     'boot_partition': 'boot' + self.normal, 'root_partition': 'rootfs' + self.normal,
@@ -206,24 +226,7 @@ class PairTransaction(PairFixture, unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'still active'):
             shared.report(self.state, self.guard, reconcile, lambda: False)
         self.assertTrue((self.state / 'pair-backup/verified.json').exists())
-        rtc['value'] = '0x0'
-        root = '7' if self.normal == 'A' else '6'
-        self.tx.publish(self.state, 'shared-trial.log',
-                        (f'K2 compatibility check booted\nmodel={model}\nkernel={release}\n'
-                         f'root=/dev/mmcblk0p{root}\nCompatibility startup checks completed.\n').encode())
-
-        def verify():
-            self.assert_originals()
-            return environment == original
-
-        result = shared.report(self.state, self.guard, reconcile, verify)
-        self.assertEqual(result['status'], 'passed')
-        shared.discard_restored_backups(self.state, self.guard)
-        self.assertFalse((self.state / 'pair-backup').exists())
-        before = list(self.writes)
-        self.assertEqual(shared.report(self.state, self.guard, reconcile, verify), result)
-        self.assertEqual(self.writes, before)
-        self.assertEqual(set(self.writes), set(self.storage.pair(self.normal)))
+        self.verify_shared_report(rtc, shared, model, release, reconcile, environment, original)
 
     def test_shared_trial_from_a_to_b_and_back(self):
         self.shared_cycle('k2-plus')

@@ -15,6 +15,50 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def run_case(args, binary, source, start, end, mode, results):
+    with tempfile.TemporaryDirectory(prefix='k2-arm-RTC-') as temporary:
+        root = Path(temporary)
+        bb = root / 'busybox'
+        bb.write_bytes(binary)
+        bb.chmod(0o700)
+        devices = root / 'rtc'
+        devices.mkdir()
+        value = {'malformed': 'not-a-clock', 'signed': '-1', 'oversize': '9' * 1000}.get(mode, '1700000000')
+        if mode != 'absent':
+            rtc = devices / 'rtc0'
+            rtc.mkdir()
+            (rtc / 'name').write_text('unrelated-rtc\n' if mode == 'wrong-name' else 'sun6i-rtc 7090000.rtc\n')
+            if mode != 'missing-epoch':
+                (rtc / 'since_epoch').write_text(value + '\n')
+            for name in ('wakealarm', 'nvram', 'flag', 'date', 'time'):
+                (rtc / name).write_text('fixture-protected-RTC-state\n')
+        other = devices / 'rtc1'
+        other.mkdir()
+        (other / 'name').write_text('unrelated-rtc\n')
+        (other / 'since_epoch').write_text('fixture-protected-RTC-state\n')
+        before = {p: p.read_bytes() for p in devices.rglob('*') if p.is_file()}
+        log = root / 'startup.log'
+        sleeps = root / 'sleep-arguments'
+        invocation = shlex.quote(args.qemu) + ' ' + shlex.quote(str(bb))
+        functions = ('cat() { ' + invocation + ' cat "$@"; }\n' +
+                     'head() { ' + invocation + ' head "$@"; }\n' +
+                     'sleep() { printf "%s\\n" "$*" >>' + shlex.quote(str(sleeps)) + '; }\n')
+        script = source[start:end].replace('/sys/class/rtc', shlex.quote(str(devices)))
+        script = script.replace('/startup.log', shlex.quote(str(log)))
+        script = ('set -eu\n' + functions + 'trap ' +
+                  shlex.quote('echo fixture-parent-exit >>' + shlex.quote(str(log))) +
+                  ' EXIT\n' + script + '\nwait\n')
+        run = subprocess.run([args.qemu, str(bb), 'ash', '-c', script], capture_output=True, timeout=8)
+        expected = [('rtc-since-epoch ' + str(sample) + ' rtc0 ' + value[:32]
+                     if mode in ('present', 'oversize') else 'rtc-time-unavailable ' + str(sample))
+                    for sample in range(1, 5)] + ['fixture-parent-exit']
+        assert run.returncode == 0 and not run.stdout and not run.stderr, mode
+        assert log.read_text() == '\n'.join(expected) + '\n', mode
+        assert sleeps.read_text() == '5\n' * 3, mode
+        assert all(p.read_bytes() == data for p, data in before.items()), mode
+        results[mode] = True
+
+
 def smoke(args):
     binary = (args.userspace / 'busybox').read_bytes()
     manifest = json.loads((args.userspace / 'manifest.json').read_text())
@@ -26,47 +70,7 @@ def smoke(args):
     end = source.index('\nif [ -d /sys/class/net/eth0 ]; then', start)
     results = {}
     for mode in ('present', 'absent', 'wrong-name', 'missing-epoch', 'malformed', 'signed', 'oversize'):
-        with tempfile.TemporaryDirectory(prefix='k2-arm-RTC-') as temporary:
-            root = Path(temporary)
-            bb = root / 'busybox'
-            bb.write_bytes(binary)
-            bb.chmod(0o700)
-            devices = root / 'rtc'
-            devices.mkdir()
-            value = {'malformed': 'not-a-clock', 'signed': '-1', 'oversize': '9' * 1000}.get(mode, '1700000000')
-            if mode != 'absent':
-                rtc = devices / 'rtc0'
-                rtc.mkdir()
-                (rtc / 'name').write_text('unrelated-rtc\n' if mode == 'wrong-name' else 'sun6i-rtc 7090000.rtc\n')
-                if mode != 'missing-epoch':
-                    (rtc / 'since_epoch').write_text(value + '\n')
-                for name in ('wakealarm', 'nvram', 'flag', 'date', 'time'):
-                    (rtc / name).write_text('fixture-protected-RTC-state\n')
-            other = devices / 'rtc1'
-            other.mkdir()
-            (other / 'name').write_text('unrelated-rtc\n')
-            (other / 'since_epoch').write_text('fixture-protected-RTC-state\n')
-            before = {p: p.read_bytes() for p in devices.rglob('*') if p.is_file()}
-            log = root / 'startup.log'
-            sleeps = root / 'sleep-arguments'
-            invocation = shlex.quote(args.qemu) + ' ' + shlex.quote(str(bb))
-            functions = ('cat() { ' + invocation + ' cat "$@"; }\n' +
-                         'head() { ' + invocation + ' head "$@"; }\n' +
-                         'sleep() { printf "%s\\n" "$*" >>' + shlex.quote(str(sleeps)) + '; }\n')
-            script = source[start:end].replace('/sys/class/rtc', shlex.quote(str(devices)))
-            script = script.replace('/startup.log', shlex.quote(str(log)))
-            script = ('set -eu\n' + functions + 'trap ' +
-                      shlex.quote('echo fixture-parent-exit >>' + shlex.quote(str(log))) +
-                      ' EXIT\n' + script + '\nwait\n')
-            run = subprocess.run([args.qemu, str(bb), 'ash', '-c', script], capture_output=True, timeout=8)
-            expected = [('rtc-since-epoch ' + str(sample) + ' rtc0 ' + value[:32]
-                         if mode in ('present', 'oversize') else 'rtc-time-unavailable ' + str(sample))
-                        for sample in range(1, 5)] + ['fixture-parent-exit']
-            assert run.returncode == 0 and not run.stdout and not run.stderr, mode
-            assert log.read_text() == '\n'.join(expected) + '\n', mode
-            assert sleeps.read_text() == '5\n' * 3, mode
-            assert all(p.read_bytes() == data for p, data in before.items()), mode
-            results[mode] = True
+        run_case(args, binary, source, start, end, mode, results)
     args.output.write_text(json.dumps({'cases': results, 'scope':
         'Actual ARM BusyBox with synthetic sysfs and skipped delays; no RTC hardware, setters or GP access'},
         indent=2) + '\n')

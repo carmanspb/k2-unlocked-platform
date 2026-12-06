@@ -67,22 +67,7 @@ def cross_environment(cc, target, output, env):
                 PKG_CONFIG_LIBDIR=str(library / 'pkgconfig'))
 
 
-def build(args):
-    base = args.base_target.resolve()
-    if (not (base / 'lib/apk/db/installed').is_file() or
-            (base / 'etc/k2-unlocked/image-profile').exists() or
-            (base / 'usr/lib/k2-unlocked/venvs').exists()):
-        raise ValueError('Use the fresh APK-only Alpine build target before installing Python environments')
-    packages = json.loads(TOOLCHAIN.read_text())
-    lock = json.loads(INPUTS.read_text())
-    entries = {item['filename']: item for environment in lock['environments'].values()
-               for item in environment['inputs']}
-    entries[lock['installer']['filename']] = lock['installer']
-    if args.fetch:
-        for cache, items in ((args.apk_cache, packages), (args.python_cache, entries.values())):
-            cache.mkdir(parents=True, exist_ok=True)
-            for item in items:
-                cached({**item, 'file': item.get('file') or item['filename']}, cache, True)
+def stage_inputs(args, base, packages, entries):
     output = args.output.resolve()
     output.mkdir()
     guest_root = output / 'builder'
@@ -96,15 +81,10 @@ def build(args):
     for name, item in sorted(entries.items()):
         destination = wheels if item['type'] == 'bdist_wheel' else build_inputs
         copy_verified(args.python_cache, name, item['sha256'], destination)
+    return output, guest_root, build_inputs, wheels
 
-    guest = [str(args.proot.resolve()), '-0', '-r', str(guest_root), '-q', str(args.qemu.resolve()),
-             '-b', '/dev/null', '-b', '/dev/urandom', '-b', str(build_inputs) + ':/build-inputs',
-             '-b', str(wheels) + ':/built-wheels', '-w', '/']
-    env = dict(os.environ, PROOT_NO_SECCOMP='1', LC_ALL='C', TZ='UTC',
-               PYTHONHASHSEED='0', SOURCE_DATE_EPOCH='315532800', OPENBLAS_NUM_THREADS='1')
-    subprocess.run([*guest, '/sbin/apk', '--no-network', '--no-cache', '--repositories-file', '/dev/null',
-                    'add', *('/build-inputs/' + item['file'] for item in packages)],
-                   env=env, check=True, timeout=900)
+
+def build_source_wheels(args, entries, guest, env, guest_root, output, wheels, build_inputs):
     cross_cc = args.cross_cc.absolute() if args.cross_cc is not None else None
     cross_env = None
     if cross_cc is not None:
@@ -131,6 +111,36 @@ def build(args):
                         '--wheel-dir', '/built-wheels',
                         '/build-inputs/' + name],
                        env=env, check=True, timeout=1200)
+    return cross_cc, cross_sources
+
+
+def build(args):
+    base = args.base_target.resolve()
+    if (not (base / 'lib/apk/db/installed').is_file() or
+            (base / 'etc/k2-unlocked/image-profile').exists() or
+            (base / 'usr/lib/k2-unlocked/venvs').exists()):
+        raise ValueError('Use the fresh APK-only Alpine build target before installing Python environments')
+    packages = json.loads(TOOLCHAIN.read_text())
+    lock = json.loads(INPUTS.read_text())
+    entries = {item['filename']: item for environment in lock['environments'].values()
+               for item in environment['inputs']}
+    entries[lock['installer']['filename']] = lock['installer']
+    if args.fetch:
+        for cache, items in ((args.apk_cache, packages), (args.python_cache, entries.values())):
+            cache.mkdir(parents=True, exist_ok=True)
+            for item in items:
+                cached({**item, 'file': item.get('file') or item['filename']}, cache, True)
+    output, guest_root, build_inputs, wheels = stage_inputs(args, base, packages, entries)
+    guest = [str(args.proot.resolve()), '-0', '-r', str(guest_root), '-q', str(args.qemu.resolve()),
+             '-b', '/dev/null', '-b', '/dev/urandom', '-b', str(build_inputs) + ':/build-inputs',
+             '-b', str(wheels) + ':/built-wheels', '-w', '/']
+    env = dict(os.environ, PROOT_NO_SECCOMP='1', LC_ALL='C', TZ='UTC',
+               PYTHONHASHSEED='0', SOURCE_DATE_EPOCH='315532800', OPENBLAS_NUM_THREADS='1')
+    subprocess.run([*guest, '/sbin/apk', '--no-network', '--no-cache', '--repositories-file', '/dev/null',
+                    'add', *('/build-inputs/' + item['file'] for item in packages)],
+                   env=env, check=True, timeout=900)
+    cross_cc, cross_sources = build_source_wheels(
+        args, entries, guest, env, guest_root, output, wheels, build_inputs)
     result = {name: choose_wheel(item, wheels, digest).name for name, item in sorted(entries.items())}
     manifest = {'schema': 1, 'inputs_sha256': digest(INPUTS), 'build_apks_sha256': digest(TOOLCHAIN),
                 'builder_sha256': digest(Path(__file__).resolve()),

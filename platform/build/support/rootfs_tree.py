@@ -12,6 +12,11 @@ CONFIG_GROUP = 'k2-config'
 CONFIG_GID = 415
 APPLICATION_IDS = {'klipper': 410, 'moonraker': 411, 'touchscreen': 412,
                    'camera': 413, 'creality-bridge': 414}
+DEVICE_GROUP_MEMBERS = {
+    'dialout': ('klipper',),
+    'video': ('camera', 'touchscreen'),
+    'input': ('touchscreen',),
+}
 
 
 def extract_base(archive, target, *, preserve_modes=False):
@@ -35,7 +40,8 @@ def application_account_entries():
     return {
         'passwd': [f'{name}:x:{number}:{number}:{name}:/dev/null:/sbin/nologin'
                    for name, number in APPLICATION_IDS.items()],
-        'group': [f'{name}:x:{number}:' for name, number in APPLICATION_IDS.items()] +
+        'group': [f'{name}:x:{number}:' + ('moonraker' if name == 'klipper' else '')
+                  for name, number in APPLICATION_IDS.items()] +
                  [f'{CONFIG_GROUP}:x:{CONFIG_GID}:' + ','.join(APPLICATION_IDS)],
         'shadow': [f'{name}:!:0:0:99999:7:::' for name in APPLICATION_IDS],
     }
@@ -57,9 +63,24 @@ def add_application_accounts(target):
                 raise ValueError('Packaged account conflicts with reserved application identity: ' + fields[0])
             if database == 'group' and set(fields[3].split(',')) & APPLICATION_IDS.keys():
                 raise ValueError('Packaged group already grants access to an application account: ' + fields[0])
+        if database == 'group':
+            lines = add_device_group_members(lines)
         databases[path] = lines + additions
     for path, lines in databases.items():
         path.write_text('\n'.join(lines) + '\n')
+
+
+def add_device_group_members(lines):
+    pending = dict(DEVICE_GROUP_MEMBERS)
+    result = []
+    for line in lines:
+        group, password, gid, members = line.split(':')
+        wanted = pending.pop(group, ())
+        members = ','.join(dict.fromkeys(filter(None, (*members.split(','), *wanted))))
+        result.append(':'.join((group, password, gid, members)))
+    if pending:
+        raise ValueError('Packaged device group missing: ' + ', '.join(sorted(pending)))
+    return result
 
 
 def installed_packages(target):
@@ -73,7 +94,36 @@ def installed_packages(target):
     return result
 
 
-def validate_target(target, expected, *, linux_base=False):
+def validate_accounts(target):
+    rows = [line.split(':') for line in (target / 'etc/shadow').read_text().splitlines()]
+    if any(len(row) != 9 or row[1] != '!' for row in rows):
+        raise ValueError('Generic system contains an unlocked account')
+    users = [line.split(':') for line in (target / 'etc/passwd').read_text().splitlines()]
+    if (any(len(user) != 7 for user in users) or
+            [user[0] for user in users if user[2] == '0'] != ['root'] or
+            any(user[0] != 'root' and user[6] != '/sbin/nologin' for user in users)):
+        raise ValueError('Only root may have an interactive account')
+    if not any(user[0] == 'klogd' and user[2] != '0' and user[6] == '/sbin/nologin' for user in users):
+        raise ValueError('Packaged kernel logger lacks its non-login service account')
+    for database, expected_entries in application_account_entries().items():
+        lines = (target / 'etc' / database).read_text().splitlines()
+        installed = [line for line in lines if line.partition(':')[0] in (APPLICATION_IDS.keys() | {CONFIG_GROUP})]
+        if sorted(installed) != sorted(expected_entries):
+            raise ValueError('Application service account contract differs in /etc/' + database)
+        if database == 'group':
+            for line in lines:
+                name, _, _, members = line.split(':')
+                if name in APPLICATION_IDS or name == CONFIG_GROUP:
+                    continue
+                installed = set(members.split(',')) & APPLICATION_IDS.keys()
+                if installed != set(DEVICE_GROUP_MEMBERS.get(name, ())):
+                    raise ValueError('Unexpected service membership in group ' + name)
+            if any(not any(line.startswith(name + ':') for line in lines)
+                   for name in DEVICE_GROUP_MEMBERS):
+                raise ValueError('Packaged device group missing')
+
+
+def validate_target(target, expected):
     if installed_packages(target) != expected:
         raise ValueError('Installed package inventory differs from pinned inputs')
     required = ('sbin/apk', 'sbin/openrc', 'sbin/openrc-run', 'usr/sbin/dropbear', 'usr/bin/python3',
@@ -93,9 +143,7 @@ def validate_target(target, expected, *, linux_base=False):
         raise ValueError('Generic system has an enabled web server')
     if (target / 'usr/libexec/k2-unlocked/storage-activate').exists():
         raise ValueError('Distribution storage activation is not a generic platform input')
-    forbidden = ('k2-diagnostic', 'k2-slotlog', 'kernel-test')
-    if not linux_base:
-        forbidden += ('k2-minimal',)
+    forbidden = ('k2-diagnostic', 'k2-slotlog', 'kernel-test', 'k2-minimal')
     for path in target.rglob('*'):
         name = path.name
         relative = path.relative_to(target).as_posix()
@@ -103,22 +151,7 @@ def validate_target(target, expected, *, linux_base=False):
                 'root-password.sha512') or relative == 'etc/wpa_supplicant/wpa_supplicant.conf' or
                 (name.startswith('dropbear_') and name.endswith('_host_key'))):
             raise ValueError('Private provisioning or diagnostic payload in generic system')
-    rows = [line.split(':') for line in (target / 'etc/shadow').read_text().splitlines()]
-    if any(len(row) != 9 or row[1] != '!' for row in rows):
-        raise ValueError('Generic system contains an unlocked account')
-    users = [line.split(':') for line in (target / 'etc/passwd').read_text().splitlines()]
-    if (any(len(user) != 7 for user in users) or
-            [user[0] for user in users if user[2] == '0'] != ['root'] or
-            any(user[0] != 'root' and user[6] != '/sbin/nologin' for user in users)):
-        raise ValueError('Only root may have an interactive account')
-    if not any(user[0] == 'klogd' and user[2] != '0' and user[6] == '/sbin/nologin' for user in users):
-        raise ValueError('Packaged kernel logger lacks its non-login service account')
-    for database, expected_entries in application_account_entries().items():
-        lines = (target / 'etc' / database).read_text().splitlines()
-        installed = [line for line in lines if line.partition(':')[0] in (APPLICATION_IDS.keys() | {CONFIG_GROUP})]
-        if sorted(installed) != sorted(expected_entries):
-            raise ValueError('Application service account contract differs in /etc/' + database)
-
+    validate_accounts(target)
 
 
 def package_ownership(target):

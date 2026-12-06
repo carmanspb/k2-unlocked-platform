@@ -183,6 +183,28 @@ def source_open(path, size, expected, *, progress=None):
         raise
 
 
+def write_and_sync(target, source_fd, size, expected, progress, write_progress):
+    digest = hashlib.sha256()
+    offset = 0
+    while offset < size:
+        data = os.pread(source_fd, min(storage.CHUNK, size - offset), offset)
+        require(bool(data), 'Payload source was truncated during staging')
+        digest.update(data)
+        done = 0
+        while done < len(data):
+            count = os.pwrite(target, data[done:], offset + done)
+            require(count > 0, 'Short inactive payload write')
+            done += count
+        offset += len(data)
+        if write_progress:
+            write_progress(offset, size)
+    if progress:
+        progress('      Saving the write to storage before readback…')
+    os.fsync(target)
+    require(digest.hexdigest() == expected and os.fstat(source_fd).st_size == size,
+            'Payload source changed during staging; recover from backups')
+
+
 def write_payload(name, normal, source, size, expected, *, progress=None):
     """Write only the verified prefix, then read it back through a fresh handle."""
     require(name in storage.pair(normal), 'Refusing an original/default payload write')
@@ -200,25 +222,7 @@ def write_payload(name, normal, source, size, expected, *, progress=None):
             write_progress(0, size)
         target = storage.block_open(name, normal_slot=normal)
         try:
-            digest = hashlib.sha256()
-            offset = 0
-            while offset < size:
-                data = os.pread(source_fd, min(storage.CHUNK, size - offset), offset)
-                require(bool(data), 'Payload source was truncated during staging')
-                digest.update(data)
-                done = 0
-                while done < len(data):
-                    count = os.pwrite(target, data[done:], offset + done)
-                    require(count > 0, 'Short inactive payload write')
-                    done += count
-                offset += len(data)
-                if write_progress:
-                    write_progress(offset, size)
-            if progress:
-                progress('      Saving the write to storage before readback…')
-            os.fsync(target)
-            require(digest.hexdigest() == expected and os.fstat(source_fd).st_size == size,
-                    'Payload source changed during staging; recover from backups')
+            write_and_sync(target, source_fd, size, expected, progress, write_progress)
         finally:
             os.close(target)
     finally:
@@ -245,6 +249,17 @@ def verified_backups(state, context, *, progress=None):
                                context['serial_number'], context['layout_sha256'], progress=progress)
 
 
+def verify_candidate_files(names, candidates):
+    for name in names:
+        candidate = candidates[name]
+        size = candidate['size']
+        require(type(size) is int and 0 < size <= storage.PAYLOADS[name][1], 'Candidate payload does not fit')
+        if name.startswith('boot'):
+            require(size == storage.PAYLOADS[name][1], 'Kernel candidate must include the full guarded slot image')
+        descriptor = source_open(candidate['path'], size, candidate['sha256'])
+        os.close(descriptor)
+
+
 def stage(state, guard, candidates, *, progress=None, staged_baseline=None):
     """Stage a pair with durable intent before the first device write; never boot."""
     state = state_directory(state)
@@ -259,14 +274,7 @@ def stage(state, guard, candidates, *, progress=None, staged_baseline=None):
     names = storage.pair(context['normal_slot'])
     require(set(candidates) == set(names), 'Candidate must contain both inactive payloads')
     verified_backups(state, context, progress=progress)
-    for name in names:
-        candidate = candidates[name]
-        size = candidate['size']
-        require(type(size) is int and 0 < size <= storage.PAYLOADS[name][1], 'Candidate payload does not fit')
-        if name.startswith('boot'):
-            require(size == storage.PAYLOADS[name][1], 'Kernel candidate must include the full guarded slot image')
-        descriptor = source_open(candidate['path'], size, candidate['sha256'])
-        os.close(descriptor)
+    verify_candidate_files(names, candidates)
     if progress:
         progress('Checking that both slots still match the backup inventory before staging…')
     guard_context(state, guard, all_payloads=True, staged_baseline=staged_baseline)

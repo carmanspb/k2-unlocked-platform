@@ -1,0 +1,12 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+description="Record bounded Developer Boot startup evidence on UDISK"
+command="/usr/libexec/k2-unlocked/trial-report"
+command_background=true
+pidfile="/run/k2-trial-report.pid"
+
+depend() {
+    need k2-trial-storage
+}

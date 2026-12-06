@@ -16,9 +16,7 @@ RUNTIME_ROOTS = {"bin", "etc", "lib", "sbin", "usr"}
 HELPERS = "usr/libexec/k2-unlocked"
 
 
-def pack(runtime, destination, verifier=None, trust=None, boot_template=None):
-    if not runtime.is_dir() or runtime.is_symlink():
-        raise ValueError("Expected a prepared maintenance runtime directory")
+def maintenance_files(runtime, verifier, trust, boot_template):
     files = {f"{HELPERS}/boot-arguments": (HERE / "boot-arguments", 0o644),
              "init": (HERE / "init", 0o755)}
     required = {"bin/sh", "bin/mount", "bin/switch_root", "bin/cat", "bin/sleep"}
@@ -46,11 +44,15 @@ def pack(runtime, destination, verifier=None, trust=None, boot_template=None):
             f"{HELPERS}/update_report.py": (HERE / "update_report.py", 0o644),
             f"{HELPERS}/pair_storage.py": (HERE.parents[1] / "shared/pair_storage.py", 0o644),
             f"{HELPERS}/pair_transaction.py": (HERE.parents[1] / "shared/pair_transaction.py", 0o644),
-            f"{HELPERS}/boot-selection": (HERE.parents[1] / "platform/services/platform/boot-selection", 0o755),
+            f"{HELPERS}/boot-selection": (HERE.parents[1] / "platform/update/boot-selection", 0o755),
             f"{HELPERS}/update_manifest.py": (verifier, 0o644),
             "etc/k2-unlocked/update-trust.pem": (trust, 0o644),
             "etc/k2-unlocked/boot-argument-template": (boot_template, 0o644),
         })
+    return files, required
+
+
+def runtime_entries(runtime, files, required, trust):
     entries = []
     size = 0
     names = set()
@@ -89,6 +91,14 @@ def pack(runtime, destination, verifier=None, trust=None, boot_template=None):
         raise ValueError("Boot environment configuration must be inside the runtime tree")
     if trust is not None and not any(name.endswith("/site-packages/PIL/__init__.py") for name in included):
         raise ValueError("Trusted maintenance runtime requires Pillow for the local display")
+    return entries
+
+
+def pack(runtime, destination, verifier=None, trust=None, boot_template=None):
+    if not runtime.is_dir() or runtime.is_symlink():
+        raise ValueError("Expected a prepared maintenance runtime directory")
+    files, required = maintenance_files(runtime, verifier, trust, boot_template)
+    entries = runtime_entries(runtime, files, required, trust)
     entries += [(name, stat.S_IFDIR | 0o755, b"", 0, 0)
                 for name in ("dev", "proc", "sys", "run", "newroot")]
     if trust is not None:

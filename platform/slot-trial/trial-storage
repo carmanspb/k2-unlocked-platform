@@ -3,6 +3,7 @@
 # Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
 # Source: https://github.com/carmanspb/k2-unlocked-platform
 set -efu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
 partition_matches() {
     sys=/sys/class/block/mmcblk0p$1
@@ -10,73 +11,65 @@ partition_matches() {
         [ "$(cat "$sys/start")" = "$2" ] && [ "$(cat "$sys/size")" = "$3" ] &&
         grep -qx "PARTNAME=$4" "$sys/uevent"
 }
-origin=
-for arg in $(cat /proc/cmdline); do
-    case "$arg" in
-        k2_dev_origin=A|k2_dev_origin=B)
-            [ -z "$origin" ] || exit 1
-            origin=${arg#*=}
-            ;;
+select_roles() {
+    origin=
+    active=
+    for arg in $1; do
+        case "$arg" in
+            root=/dev/mmcblk0p6|root=/dev/mmcblk0p7)
+                [ -z "$active" ] || return 1
+                active=${arg##*p}
+                ;;
+            root=*) return 1 ;;
+            k2_dev_origin=A|k2_dev_origin=B)
+                [ -z "$origin" ] || return 1
+                origin=${arg#*=}
+                ;;
+            k2_dev_origin=*) return 1 ;;
+        esac
+    done
+    protected_boot=
+    protected_root=
+    case "$active:$origin" in
+        6:|7:) ;;  # Normal boot: neither inactive partition is protected by the trial.
+        7:A) protected_boot=4; protected_root=6 ;;
+        6:B) protected_boot=5; protected_root=7 ;;
+        *) return 1 ;;
     esac
-done
-case "$origin" in
-    A) protected_boot=4; protected_root=6; active=7 ;;
-    B) protected_boot=5; protected_root=7; active=6 ;;
-    *) exit 1 ;;
-esac
+}
+
+select_roles "$(cat /proc/cmdline)"
 partition_matches 4 94208 32768 bootA
 partition_matches 5 126976 32768 bootB
 partition_matches 6 159744 614400 rootfsA
 partition_matches 7 774144 614400 rootfsB
 partition_matches 14 2209792 58861535 UDISK
 active_dev=$(cat "/sys/class/block/mmcblk0p$active/dev")
-for part in "$protected_boot" "$protected_root"; do
-    dev=$(cat "/sys/class/block/mmcblk0p$part/dev")
-    awk -v active="$active_dev" -v protected="$dev" '
-        $3==protected {bad=1}
-        $3==active && $5=="/" {root++}
-        END {exit !(root==1 && !bad)}' /proc/self/mountinfo
-    blockdev --setro "/dev/mmcblk0p$part"
-    [ "$(blockdev --getro "/dev/mmcblk0p$part")" = 1 ]
-done
+awk -v active="$active_dev" '
+    $3==active && $5=="/" {root++}
+    $3==active && $5=="/.k2-slot" && $4=="/" {
+        for (i=7;i<NF;i++) if ($i=="-" && $(i+1)=="ext4") container++
+    }
+    $5=="/" {
+        for (i=7;i<NF;i++) if ($i=="-" && $(i+1)=="overlay") merged++
+    }
+    END {exit !(root==1 || (container==1 && merged==1))}' /proc/self/mountinfo
+if [ -n "$protected_boot" ]; then
+    for part in "$protected_boot" "$protected_root"; do
+        dev=$(cat "/sys/class/block/mmcblk0p$part/dev")
+        awk -v protected="$dev" '$3==protected {bad=1} END {exit bad}' /proc/self/mountinfo
+        blockdev --setro "/dev/mmcblk0p$part"
+        [ "$(blockdev --getro "/dev/mmcblk0p$part")" = 1 ]
+    done
+fi
 [ -d /mnt/UDISK ] && [ ! -L /mnt/UDISK ]
-if ! mountpoint -q /mnt/UDISK; then
-    mount -t ext4 -o nodev,nosuid,noexec /dev/mmcblk0p14 /mnt/UDISK
-fi
+mountpoint -q /mnt/UDISK
 awk -v dev="$(cat /sys/class/block/mmcblk0p14/dev)" '
-    $5=="/mnt/UDISK" && $3==dev && $4=="/" && $6 ~ /^rw(,|$)/ {found++}
-    END {exit found!=1}' /proc/self/mountinfo
-runtime=/run/k2-unlocked/minimal
-
-trial=/mnt/UDISK/.k2-unlocked-minimal-trial
-wifi=$trial/wifi
-if [ -e "$wifi" ] || [ -L "$wifi" ]; then
-    for dir in "$trial" "$wifi"; do
-        [ -d "$dir" ] && [ ! -L "$dir" ] && [ "$(stat -c '%u:%a' "$dir")" = 0:700 ]
-    done
-    for file in wpa_supplicant.conf brcmfmac43456-sdio.bin brcmfmac43456-sdio.txt expected_mac; do
-        path=$wifi/$file
-        [ -f "$path" ] && [ ! -L "$path" ] && [ "$(stat -c '%u:%a:%h' "$path")" = 0:600:1 ]
-    done
-    mkdir -p "$runtime/firmware/brcm"
-    for file in brcmfmac43456-sdio.bin brcmfmac43456-sdio.txt; do
-        cp "$wifi/$file" "$runtime/firmware/brcm/"
-    done
-    cp "$wifi/wpa_supplicant.conf" /run/k2-unlocked/wpa_supplicant.conf
-    printf '%s\n' "$runtime/firmware" >/sys/module/firmware_class/parameters/path
-    country=$(sed -n 's/^country=//p' /run/k2-unlocked/wpa_supplicant.conf)
-    printf '%s\n' "$country" | grep -Eq '^(00|[A-Z]{2})$'
-    ignore=0
-    [ "$country" != 00 ] || ignore=1
-    modprobe brcmfmac feature_disable=0x2000 ignore_country_ie="$ignore"
-    for attempt in 1 2 3 4 5; do
-        [ ! -e /sys/class/net/wlan0 ] || break
-        sleep 1
-    done
-    mac=$(cat "$wifi/expected_mac")
-    printf '%s\n' "$mac" | grep -Eq '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'
-    ip link set dev wlan0 down
-    ip link set dev wlan0 address "$mac"
-    iw reg set "$country"
-    printf 'auto wlan0\niface wlan0 inet dhcp\n    wifi-config-path /run/k2-unlocked/wpa_supplicant.conf\n' >>/run/k2-unlocked/interfaces
-fi
+    $5=="/mnt/UDISK" {
+        count++
+        if ($3==dev && $4=="/" && $6 ~ /^rw(,|$)/ &&
+            ("," $6 ",") ~ /,nodev,/ && ("," $6 ",") ~ /,nosuid,/ &&
+            ("," $6 ",") ~ /,noexec,/)
+            for (i=7;i<NF;i++) if ($i=="-" && $(i+1)=="ext4") found++
+    }
+    END {exit !(count==1 && found==1)}' /proc/self/mountinfo

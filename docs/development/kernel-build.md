@@ -39,7 +39,7 @@ before extraction. The builder applies the patch set under
    `--fetch` and use the cached archive, or pass a verified local path
    with `--source-archive`. Use `--reuse` only with this builder's
    existing output directory. For a signed firmware candidate, see
-   [installer handoff](../architecture/firmware-assembly.md#installer-handoff)
+   [signed maintenance update handoff](../architecture/firmware-assembly.md#separate-signed-maintenance-updates)
    before building the final kernel.
 
 3. In `kernel/artifacts/<kernel-release>/`, confirm that the versioned boot image,
@@ -97,8 +97,9 @@ The audit checks these properties of the build.
 - **Resolved config.** Appended DTB support, ATAG-to-DTB handoff, and
   bootloader command-line handling are built in. Forced kernel arguments
   are disabled. GPT, MMC and MMC block, Sunxi MMC, devtmpfs and its
-  automount, SquashFS with gzip, and writes outside a mounted block
-  filesystem for the bounded evidence writer are built in.
+  automount, SquashFS with gzip and Zstd, loop devices, OverlayFS, and
+  writes outside a mounted block filesystem for the bounded evidence writer
+  are built in.
 - **Compiled trees.** Both board identities, the eMMC controller and its
   supplies, the Goodix I²C address and interrupt/reset wiring, and each
   board's panel and regulator references match the expected layout.
@@ -114,7 +115,7 @@ The [maintenance init host test](../../platform/tests/test_maintenance_bootstrap
 runs the compatibility boot-argument parser and init script with stubbed
 mount and `switch_root` commands. It verifies the read-only SquashFS mount
 request and the handoff to `/sbin/init`. Follow the
-[installer handoff](../architecture/firmware-assembly.md#installer-handoff)
+[signed maintenance update handoff](../architecture/firmware-assembly.md#separate-signed-maintenance-updates)
 to verify the module archive and the kernel digest used in assembly.
 
 Apply [hardware acceptance criteria](kernel-validation.md)
