@@ -6,6 +6,47 @@ handler. Use the printer's own partition labels and boot settings to
 identify the running slot, the default slot, and the workflow that created
 the request before choosing a recovery command.
 
+## Developer command reference
+
+Use the K2 installer from the package directory. Use the compatibility
+check directory for the stock environment configuration and the report.
+
+**Read the request.** On stock Creality, run this from the compatibility
+check directory. On K2 Unlocked, set `config=/etc/k2-unlocked/fw_env.config`
+instead.
+
+```sh
+config=bundle/fw_env.config
+cat /sys/class/rtc/rtc0/device/flag
+fw_printenv -c "$config" boot_partition root_partition boot_fastboot
+fw_printenv -c "$config" k2_compat_load k2_compat_boot
+```
+
+The RTC flag tells you whether the request is armed. The boot handler
+tells you the target. See [Read the boot state](#1-read-the-boot-state)
+for how to interpret each value.
+
+**Clear a consumed developer request.** From the K2 installer directory,
+while running from the default slot with the RTC flag clear, run:
+
+```sh
+python3 k2-install.py --clear-boot-once
+```
+
+If the handler belongs to a compatibility check, use
+`python3 kernel-test.py --report` from its original directory after stock
+returns.
+
+**Create a new developer request.** From the directory containing the
+reviewed K2 Unlocked package, run:
+
+```sh
+python3 k2-install.py --boot-once
+```
+
+This writes and verifies the package in the inactive slot, arms a
+one-time boot, and reboots. The default slot stays the same.
+
 ## 1. Read the boot state
 
 Connect over SSH. On stock Creality, go to the compatibility check
@@ -96,15 +137,17 @@ Compare the journal with the live route:
   installer version that created the request. Running a new setup cannot
   recreate the missing record.
 
-From the updated compatibility check's directory, run:
+From the updated K2 installer’s directory, while running from the default
+slot with the RTC flag clear, run:
 
 ```sh
-python3 kernel-test.py --start
+python3 k2-install.py --clear-boot-once
 ```
 
-Look for `Cleared a consumed developer boot handler.` If you're only
-recovering the route, press **Ctrl+C** at the confirmation prompt. If
-preflight stops before that message, preserve its output and the journal.
+This clears a consumed developer handler without installing, switching, or
+rebooting. It requires the original developer journal. A legacy journal can
+be used if the installer verifies its saved baseline and exact route.
+If the command refuses the state, keep its output and the journal.
 
 ## 3. Verify the result
 
@@ -120,10 +163,17 @@ slots, RTC flag, handler marker, and exact error. See
 
 ## Create a new request or change the target
 
-Finish the existing trial or clear its leftover handler before creating
-another request. The supported commands derive the one-time target from
-the configured default. With A as the default they target B, and with B
-as the default they target A.
+Clear the previous request before creating another one. From the
+original tool’s directory, use the command that matches the handler:
+
+| Existing handler | Cleanup command |
+| --- | --- |
+| Consumed developer trial, running from the default slot | `python3 k2-install.py --clear-boot-once` |
+| Compatibility trial, after stock returns | `python3 kernel-test.py --report` |
+
+Verify the cleanup using the read-only commands above. Then use one of
+the commands below. A one-time request targets the slot opposite the
+configured default.
 
 | Goal | Command and effect |
 | --- | --- |

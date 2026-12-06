@@ -188,6 +188,25 @@ class Installer(unittest.TestCase):
                     clear(other, TEMPLATE)
             commit.assert_not_called()
 
+    def test_clear_boot_once_checks_stock_then_only_restores_saved_intent(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            clear = runpy.run_path(str(TOOLS / 'k2-install.py'))['clear_boot_once']
+        values = {'boot_fastboot': 'run k2_compat_load k2_compat_boot'}
+        inventory = Mock(return_value=(values, {'normal_slot': 'B'}))
+        idle, restore, command = Mock(), Mock(), Mock()
+        with patch.dict(clear.__globals__, inventory=inventory, idle=idle,
+                        restore_boot_intent=restore, stock_command=command):
+            clear(BOOT, 'fixture-config', TEMPLATE)
+            self.assertTrue(inventory.call_args.kwargs['for_write'])
+            idle.assert_called_once_with()
+            restore.assert_called_once_with(BOOT, 'fixture-config', TEMPLATE, 'B')
+            command.assert_not_called()
+            restore.reset_mock()
+            inventory.side_effect = ValueError('A one-time boot request is already active')
+            with self.assertRaisesRegex(ValueError, 'already active'):
+                clear(BOOT, 'fixture-config', TEMPLATE)
+            restore.assert_not_called()
+
     def test_failed_inactive_write_never_selects_or_reboots(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             install = runpy.run_path(str(TOOLS / 'k2-install.py'))['install']

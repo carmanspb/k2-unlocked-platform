@@ -11,6 +11,7 @@ firmware. It does not automatically promote a successful trial.
 | --- | --- | --- | --- |
 | No arguments, `-h`, or `--help` | No | Unchanged | No |
 | `--boot-once` | Inactive kernel/rootfs pair | Unchanged | One boot into the new pair |
+| `--clear-boot-once` | No | Unchanged | No. Clears a verified, consumed developer handler. |
 | `--switch` | No | Opposite of the configured default | No |
 | `--install` | Inactive kernel/rootfs pair | New pair selected after verified writes | Yes |
 
