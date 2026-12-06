@@ -9,11 +9,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Cache pinned Linux source and audit wheel
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
           path: |
             work/cache
