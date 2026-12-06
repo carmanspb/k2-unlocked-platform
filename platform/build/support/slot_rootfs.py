@@ -4,6 +4,7 @@
 """Pack an assembled root filesystem into a K2 slot with a local APK overlay."""
 from pathlib import Path
 import subprocess
+import tarfile
 import struct
 import re
 import tempfile
@@ -30,6 +31,7 @@ def build_slot_rootfs(rootfs_tar, destination, compiler):
         upper = work / 'upper'
         (upper / 'upper').mkdir(mode=0o755, parents=True)
         (upper / 'work').mkdir(mode=0o700)
+        copy_build_identity(rootfs_tar, slot)
         base = slot / 'base.squashfs'
         with rootfs_tar.open('rb') as source:
             subprocess.run(['sqfstar', '-numeric-owner', '-default-uid', '0', '-default-gid', '0',
@@ -45,6 +47,15 @@ def build_slot_rootfs(rootfs_tar, destination, compiler):
         destination.hardlink_to(image)
         return {'layout': 'squashfs-overlay', 'compressed_bytes': base.stat().st_size,
                 'writable_image_bytes': writable_size}
+
+
+def copy_build_identity(rootfs_tar, slot):
+    with tarfile.open(rootfs_tar, 'r:*') as archive:
+        records = [entry for entry in archive if entry.name.removeprefix('./') == 'etc/k2-unlocked/build.json']
+        if len(records) != 1 or not records[0].isfile() or not 0 < records[0].size <= 4096:
+            return
+        with archive.extractfile(records[0]) as identity:
+            (slot / 'k2-build.json').write_bytes(identity.read())
 
 
 def ext4_free_bytes(image):
