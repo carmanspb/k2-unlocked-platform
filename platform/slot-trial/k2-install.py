@@ -261,8 +261,9 @@ def deploy_slot_switcher():
         source = builder['switch_source']()
     base = UDISK / '.k2-unlocked'
     directory = base / 'tools'
+    stock_wifi.ensure_staging_parent(base, 0o711)
     for path in (base, directory):
-        path.mkdir(mode=0o711 if path == base else 0o755, exist_ok=True)
+        path.mkdir(mode=0o755, exist_ok=True)
         info = path.lstat()
         require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o022,
                 f'Unsafe slot switcher directory: {path}')

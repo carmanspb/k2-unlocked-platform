@@ -71,7 +71,11 @@ class Installer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             udisk = Path(directory)
             staged = wifi.staged_radio(udisk)
-            wifi.publish_wifi_bundle(udisk, staged, {'country': b'US\n'})
+            previous_umask = os.umask(0o077)
+            try:
+                wifi.publish_wifi_bundle(udisk, staged, {'country': b'US\n'})
+            finally:
+                os.umask(previous_umask)
             self.assertEqual(staged, udisk / '.k2-unlocked/system/platform/wifi/radio.staged')
             self.assertEqual((udisk / '.k2-unlocked').stat().st_mode & 0o777, 0o711)
             self.assertEqual(staged.stat().st_mode & 0o777, 0o700)
