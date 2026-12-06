@@ -8,26 +8,7 @@ import subprocess
 import time
 
 
-def smoke(args):
-    out = args.output.resolve()
-    out.mkdir(parents=True, exist_ok=False)
-    image = args.image.read_bytes()
-    if image[:8] != b'ANDROID!':
-        raise ValueError('Expected Android boot image')
-    length, entry = struct.unpack_from('<II', image, 8)
-    address = struct.unpack_from('<Q', image, 1652)[0]
-    if entry != 0x40008000 or length % 4 or not 0x40000000 <= address < 0x43000000:
-        raise ValueError('Unsupported image geometry')
-    payload = out / 'payload.bin'
-    payload.write_bytes(image[2048:2048 + length])
-    tree = out / 'virt.dtb'
-    common = [args.qemu, '-M', 'virt', '-cpu', 'cortex-a7', '-smp', '2', '-m', '512',
-              '-nodefaults', '-display', 'none', '-no-reboot', '-kernel', str(payload)]
-    dump = common.copy()
-    dump[dump.index('virt')] = f'virt,dumpdtb={tree}'
-    subprocess.run(dump + ['-append', 'console=ttyAMA0 rdinit=/init '
-                          'init=/k2-diagnostic-no-fallback panic=0 k2_handoff_address_probe=1'],
-                   check=True, capture_output=True, timeout=15)
+def build_entry(args, out, length, address):
     # QEMU initially loads at 0x40010000. Reproduce stock's 0x40008000 entry.
     source = out / 'entry.S'
     source.write_text(f'''.syntax unified
@@ -50,6 +31,34 @@ _start:
     subprocess.run([args.cross_compile + 'as', '-o', str(out / 'entry.o'), str(source)], check=True)
     subprocess.run([args.cross_compile + 'objcopy', '-O', 'binary', str(out / 'entry.o'),
                     str(out / 'entry.bin')], check=True)
+
+
+def checked_image(args):
+    image = args.image.read_bytes()
+    if image[:8] != b'ANDROID!':
+        raise ValueError('Expected Android boot image')
+    length, entry = struct.unpack_from('<II', image, 8)
+    address = struct.unpack_from('<Q', image, 1652)[0]
+    if entry != 0x40008000 or length % 4 or not 0x40000000 <= address < 0x43000000:
+        raise ValueError('Unsupported image geometry')
+    return image, length, entry, address
+
+
+def smoke(args):
+    out = args.output.resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    image, length, entry, address = checked_image(args)
+    payload = out / 'payload.bin'
+    payload.write_bytes(image[2048:2048 + length])
+    tree = out / 'virt.dtb'
+    common = [args.qemu, '-M', 'virt', '-cpu', 'cortex-a7', '-smp', '2', '-m', '512',
+              '-nodefaults', '-display', 'none', '-no-reboot', '-kernel', str(payload)]
+    dump = common.copy()
+    dump[dump.index('virt')] = f'virt,dumpdtb={tree}'
+    subprocess.run(dump + ['-append', 'console=ttyAMA0 rdinit=/init '
+                          'init=/k2-diagnostic-no-fallback panic=0 k2_handoff_address_probe=1'],
+                   check=True, capture_output=True, timeout=15)
+    build_entry(args, out, length, address)
     console = out / 'console.log'
     command = common + ['-monitor', 'stdio', '-serial', f'file:{console}',
                         '-device', f'loader,file={tree},addr={address:#x},force-raw=on',

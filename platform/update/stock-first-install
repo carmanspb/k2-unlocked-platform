@@ -65,6 +65,40 @@ def discard_empty_stock_state(base):
         pair_storage.sync_directory(base.parent)
 
 
+def setup_runtime(staging, signed, approved, public_key, verifier, recovery):
+    for name in SUPPORT:
+        shutil.copyfile(HERE / name, RUNTIME / name)
+    shutil.copyfile(HERE / "stock-dispatch", RUNTIME / "dispatch")
+    (RUNTIME / "dispatch").chmod(0o700)
+    (RUNTIME / "trusted.pem").write_bytes(verifier["bounded"](public_key, 4096))
+    (RUNTIME / "fw_env.config").write_text(
+        "/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n", encoding="ascii")
+    pair_transaction.save(RUNTIME, APPROVAL, dict(
+        approved, staging=str(staging), manifest_sha256=hashlib.sha256(signed).hexdigest(),
+        recovery=recovery))
+
+
+def run_stock_installer(stock_image, signed, approved, base, recovery):
+    slot = approved["slot"]
+    target = pair_storage.pair(slot)[0][-1]
+    try:
+        subprocess.run(["/sbin/swupdate", "-M", "-i", str(stock_image),
+                        "-e", f"stable,now_{slot}_next_{target}"], check=True, timeout=900)
+        backend = runpy.run_path(str(RUNTIME / "boot-selection"))
+        config = RUNTIME / "fw_env.config"
+        backend["verify_devices"](config)
+        environment = backend["environment"](
+            lambda args: backend["run"](
+                ["/usr/sbin/fw_printenv", "-l", str(RUNTIME), *args[1:]]), str(config))
+        verify_trial(base, slot, target, hashlib.sha256(signed).hexdigest(),
+                     approved["boot_template"], backend, environment,
+                     backend["RTC_FLAG"].read_text().strip())
+    except Exception:
+        if not recovery:
+            discard_empty_stock_state(base)
+        raise
+
+
 def install(image, image_digest, public_key, qualification, qualification_signature, recovery=False):
     pair_storage.require(os.geteuid() == 0 and UDISK.stat().st_dev == os.makedev(179, 14),
                          "First installation requires root and the factory UDISK")
@@ -83,37 +117,11 @@ def install(image, image_digest, public_key, qualification, qualification_signat
             signed, _ = verify_package(payloads, public_key, verifier)
             RUNTIME.mkdir(mode=0o700)
             try:
-                for name in SUPPORT:
-                    shutil.copyfile(HERE / name, RUNTIME / name)
-                shutil.copyfile(HERE / "stock-dispatch", RUNTIME / "dispatch")
-                (RUNTIME / "dispatch").chmod(0o700)
-                (RUNTIME / "trusted.pem").write_bytes(verifier["bounded"](public_key, 4096))
-                (RUNTIME / "fw_env.config").write_text(
-                    "/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n", encoding="ascii")
-                pair_transaction.save(RUNTIME, APPROVAL, dict(
-                    approved, staging=str(staging), manifest_sha256=hashlib.sha256(signed).hexdigest(),
-                    recovery=recovery))
+                setup_runtime(staging, signed, approved, public_key, verifier, recovery)
                 base = UDISK / ".k2-unlocked"
                 if not recovery:
                     stock_state(base)
-                slot = approved["slot"]
-                target = pair_storage.pair(slot)[0][-1]
-                try:
-                    subprocess.run(["/sbin/swupdate", "-M", "-i", str(stock_image),
-                                    "-e", f"stable,now_{slot}_next_{target}"], check=True, timeout=900)
-                    backend = runpy.run_path(str(RUNTIME / "boot-selection"))
-                    config = RUNTIME / "fw_env.config"
-                    backend["verify_devices"](config)
-                    environment = backend["environment"](
-                        lambda args: backend["run"](
-                            ["/usr/sbin/fw_printenv", "-l", str(RUNTIME), *args[1:]]), str(config))
-                    verify_trial(base, slot, target, hashlib.sha256(signed).hexdigest(),
-                                 approved["boot_template"], backend, environment,
-                                 backend["RTC_FLAG"].read_text().strip())
-                except Exception:
-                    if not recovery:
-                        discard_empty_stock_state(base)
-                    raise
+                run_stock_installer(stock_image, signed, approved, base, recovery)
             finally:
                 shutil.rmtree(RUNTIME)
     finally:

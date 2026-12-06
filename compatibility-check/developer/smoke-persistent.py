@@ -12,14 +12,7 @@ def run(command, **kwargs):
     return subprocess.run(command, check=True, capture_output=True, **kwargs)
 
 
-def test(args):
-    out = args.output.resolve()
-    out.mkdir(parents=True, exist_ok=False)
-    image = args.image.resolve()
-    manifest = json.loads((image / 'manifest.json').read_text())
-    kernel = image / 'zImage'
-    if hashlib.sha256(kernel.read_bytes()).hexdigest() != manifest['files']['zImage']:
-        raise ValueError('Kernel checksum mismatch')
+def prepare_disk(args, out):
     filesystem = out / 'udisk.ext4'
     with filesystem.open('wb') as f:
         f.truncate(256 * 1024 * 1024)
@@ -53,6 +46,28 @@ def test(args):
         while block := source.read(1024 * 1024):
             f.write(block)
     original = hashlib.sha256(disk.read_bytes()[:offset]).hexdigest()
+    return filesystem, disk, offset, original
+
+
+def await_startup(vm, log, args):
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if vm.poll() is not None:
+            raise RuntimeError('VM exited before logging; inspect console.log')
+        text = log.read_text(errors='replace')
+        if 'diagnostic-startup-complete' in text:
+            expected = ('persistent-logging-started' if args.case == 'clean'
+                        else 'persistent-logging-unavailable')
+            if expected not in text:
+                raise RuntimeError('Unexpected persistence outcome; inspect console.log')
+            time.sleep(2)
+            break
+        time.sleep(0.25)
+    else:
+        raise RuntimeError('VM startup timeout')
+
+
+def run_guest(args, out, kernel, disk):
     command = [args.qemu, '-M', 'virt', '-cpu', 'cortex-a7', '-smp', '2', '-m', '512',
                '-nodefaults', '-display', 'none', '-monitor', 'none', '-serial', 'stdio',
                '-no-reboot', '-kernel', str(kernel), '-append', 'console=ttyAMA0 rdinit=/init panic=0',
@@ -62,37 +77,14 @@ def test(args):
     with log.open('wb') as stream:
         vm = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=stream, stderr=stream)
         try:
-            deadline = time.monotonic() + 60
-            while time.monotonic() < deadline:
-                if vm.poll() is not None:
-                    raise RuntimeError('VM exited before logging; inspect console.log')
-                text = log.read_text(errors='replace')
-                if 'diagnostic-startup-complete' in text:
-                    expected = ('persistent-logging-started' if args.case == 'clean'
-                                else 'persistent-logging-unavailable')
-                    if expected not in text:
-                        raise RuntimeError('Unexpected persistence outcome; inspect console.log')
-                    time.sleep(2)
-                    break
-                time.sleep(0.25)
-            else:
-                raise RuntimeError('VM startup timeout')
+            await_startup(vm, log, args)
         finally:
             # No orderly unmount: model a sudden loss of power.
             vm.kill()
             vm.wait(timeout=10)
-    if hashlib.sha256(disk.read_bytes()[:offset]).hexdigest() != original:
-        raise ValueError('Protected partition or GPT changed')
-    if args.case != 'clean':
-        if args.case in ('wrong-label', 'dirty', 'symlink'):
-            # Refusal must not write the filesystem, including its journal.
-            with disk.open('rb') as source:
-                source.seek(offset)
-                if source.read(256 * 1024 * 1024) != filesystem.read_bytes():
-                    raise ValueError('Refused filesystem was modified')
-        print(json.dumps({'case': args.case, 'persistence_refused': True,
-                          'ram_startup_completed': True, 'protected_partition_unchanged': True}))
-        return
+
+
+def recover_logs(out, disk, filesystem, offset):
     with disk.open('rb') as source, filesystem.open('wb') as target:
         source.seek(offset)
         remaining = 256 * 1024 * 1024
@@ -135,6 +127,31 @@ def test(args):
     print(json.dumps({'no_guest_network': True, 'abrupt_vm_stop': True,
                       'early_kernel_logs_recovered': True, 'progress_recovered': True,
                       'protected_partition_unchanged': True, 'hardware_tested': False}))
+
+
+def test(args):
+    out = args.output.resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    image = args.image.resolve()
+    manifest = json.loads((image / 'manifest.json').read_text())
+    kernel = image / 'zImage'
+    if hashlib.sha256(kernel.read_bytes()).hexdigest() != manifest['files']['zImage']:
+        raise ValueError('Kernel checksum mismatch')
+    filesystem, disk, offset, original = prepare_disk(args, out)
+    run_guest(args, out, kernel, disk)
+    if hashlib.sha256(disk.read_bytes()[:offset]).hexdigest() != original:
+        raise ValueError('Protected partition or GPT changed')
+    if args.case != 'clean':
+        if args.case in ('wrong-label', 'dirty', 'symlink'):
+            # Refusal must not write the filesystem, including its journal.
+            with disk.open('rb') as source:
+                source.seek(offset)
+                if source.read(256 * 1024 * 1024) != filesystem.read_bytes():
+                    raise ValueError('Refused filesystem was modified')
+        print(json.dumps({'case': args.case, 'persistence_refused': True,
+                          'ram_startup_completed': True, 'protected_partition_unchanged': True}))
+        return
+    recover_logs(out, disk, filesystem, offset)
 
 
 if __name__ == '__main__':

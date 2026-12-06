@@ -35,21 +35,7 @@ static void put32(unsigned char *p, uint32_t value) {
     for (unsigned i = 0; i < 4; i++) p[i] = value >> (8 * i);
 }
 
-int main(int argc, char **argv) {
-    if (argc != 2 || strlen(argv[1]) != 1 || argv[1][0] < '0' || argv[1][0] > '2')
-        return 2;
-
-    struct stat root, device;
-    struct statfs fs;
-    struct statvfs mount;
-    if (stat("/", &root) || statfs("/", &fs) || statvfs("/", &mount) ||
-        fs.f_type != SQUASHFS_MAGIC || !(mount.f_flag & ST_RDONLY) ||
-        major(root.st_dev) != 179 || (minor(root.st_dev) != 6 && minor(root.st_dev) != 7)) {
-        fputs("Evidence requires a read-only test root on internal eMMC\n", stderr);
-        return 1;
-    }
-
-    const char *path = minor(root.st_dev) == 6 ? "/dev/mmcblk0p6" : "/dev/mmcblk0p7";
+static int verify_boot_arguments(const char *path) {
     char args[4096];
     FILE *cmdline = fopen("/proc/cmdline", "r");
     if (!cmdline || !fgets(args, sizeof(args), cmdline) || !strchr(args, '\n')) {
@@ -71,6 +57,25 @@ int main(int argc, char **argv) {
         fputs("Could not verify test boot arguments\n", stderr);
         return 1;
     }
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 2 || strlen(argv[1]) != 1 || argv[1][0] < '0' || argv[1][0] > '2')
+        return 2;
+
+    struct stat root, device;
+    struct statfs fs;
+    struct statvfs mount;
+    if (stat("/", &root) || statfs("/", &fs) || statvfs("/", &mount) ||
+        fs.f_type != SQUASHFS_MAGIC || !(mount.f_flag & ST_RDONLY) ||
+        major(root.st_dev) != 179 || (minor(root.st_dev) != 6 && minor(root.st_dev) != 7)) {
+        fputs("Evidence requires a read-only test root on internal eMMC\n", stderr);
+        return 1;
+    }
+
+    const char *path = minor(root.st_dev) == 6 ? "/dev/mmcblk0p6" : "/dev/mmcblk0p7";
+    if (verify_boot_arguments(path)) return 1;
     int fd = open(path, O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_DSYNC);
     uint64_t size = 0;
     unsigned char guard[PAGE];

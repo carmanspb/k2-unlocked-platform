@@ -1,7 +1,10 @@
 # Validate a kernel on hardware
 
 Maintainers use this checklist to qualify one exact image and recovery route.
-Obtain authorization for the physical trial before using the printer.
+Obtain authorization for the physical trial before using the printer. This
+checklist covers the Compatibility Check and Developer Boot base-image
+validation. Validate full application readiness separately during distribution
+firmware trials.
 
 ## Host checks
 
@@ -29,8 +32,9 @@ results separately from physical tests.
 ## Model-specific qualification
 
 The shared image targets K2 Plus and K2 Pro. The current compatibility
-bundle enables trial profiles for both models. K2 Pro physical
-qualification is pending. Record model and stock boot inputs for each
+bundle enables trial profiles for both models. The manual A/B installer currently
+qualifies only the reference K2 Plus layout. K2 Pro physical qualification is
+pending. Record model and stock boot inputs for each
 board and verify the route for the exact candidate
 pair. For release qualification, observe the candidate boot, consumption
 of the temporary request, and return to the original firmware for each
@@ -48,6 +52,10 @@ below apply when the candidate includes the Alpine base.
 ## Developer base-image boot
 
 Use this checklist when validating the kernel with the Platform base image.
+Use the [shared firmware installer](alpine-base.md#install-or-try-developer-boot)
+with `--boot-once`. Unlike the kernel compatibility check, Developer Boot
+replaces the inactive payloads without creating an inactive-slot backup.
+Keep the configured default unchanged until the trial is accepted.
 Record which checks passed, failed, or remain inconclusive. Record unavailable
 hardware or evidence alongside the affected check.
 
@@ -67,16 +75,21 @@ hardware or evidence alongside the affected check.
 | Runtime storage | Verify RAM-backed temporary files and logs, check log limits and rotation, and look for unexpected persistent writes. |
 | Ports | Inventory listeners. Confirm that Klipper, Moonraker, camera, and Creality Bridge expose no application listeners. |
 
-See [Platform storage and startup provisioning](../architecture/platform-storage.md)
-for the expected layout and [Platform services](platform-services.md) for
-accounts and SSH.
+See the [firmware assembly layout](https://github.com/carmanspb/k2-unlocked/blob/main/docs/development/firmware-assembly-layout.md)
+for installed paths and [application service integration](application-service-integration.md) for
+application accounts and permissions.
 
 ## Return and restoration
 
 Use the return procedure for the route under test. For the K2 kernel
 compatibility check, reporting restores the backed-up inactive payloads.
-For a separately authorized developer boot, record whether the inactive
-slot was designated to retain the staged base image.
+For a separately authorized Developer Boot or assembled-firmware trial,
+the newly installed inactive pair remains in place. Confirm the temporary
+request was consumed and the configured default did not change. If the
+owner accepts the trial, use `--switch` to make the other slot the default;
+the next installer operation clears a recognized consumed handler.
+
+The restoration evidence below applies to the Compatibility Check.
 
 | Area | Evidence |
 | --- | --- |

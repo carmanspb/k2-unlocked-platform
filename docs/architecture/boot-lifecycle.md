@@ -1,58 +1,73 @@
 # Firmware boot lifecycle and recovery
 
-Use this reference to determine which slot boots after a successful
-installation, a failed check, or an interruption. The bootloader's persistent
-selection and its one-time boot request are separate.
+The bootloader tracks a persistent default slot separately from the running
+slot and any temporary one-time boot request. The shared A/B installer,
+`k2-install.py`, uses these three values for Developer Boot and assembled
+firmware. It does not automatically promote a successful trial.
 
-| Boot state | Persistent selection | Temporary request |
-| --- | --- | --- |
-| First installation | Stock Creality remains selected. | The installer stages the other slot, verifies readback, and requests one boot into it. |
-| Update preparation | The current selection stays in place through preflight. | The updater starts the incoming package's maintenance environment. |
-| Update writes | Maintenance selects and verifies the opposite slot before writing the installed K2 Unlocked slot. | The incoming firmware is requested only after both writes pass readback. |
-| Confirmed boot | The boot checker selects the new firmware slot and verifies the selection. | The bootloader has consumed the one-time request. |
+## Manual firmware installation
 
-The updater checks package identity, backup, slot geometry, and image fit before
-changing persistent slot selection. A changed kernel also goes through the
-maintenance kernel and device-tree check before this point.
+| Command | Writes firmware | Persistent selection | Reboot |
+| --- | --- | --- | --- |
+| No arguments, `-h`, or `--help` | No | Unchanged | No |
+| `--boot-once` | Inactive kernel/rootfs pair | Unchanged | One boot into the new pair |
+| `--switch` | No | Opposite of the configured default | No |
+| `--install` | Inactive kernel/rootfs pair | New pair selected after verified writes | Yes |
 
-```mermaid
-sequenceDiagram
-    participant S as Installer or maintenance
-    participant B as Bootloader
-    participant C as Boot checker
-    S->>S: Verify staged boot image and root filesystem
-    S->>B: Arm one-time boot
-    B->>B: Consume request and keep persistent fallback
-    B->>C: Boot staged firmware with trial marker
-    C->>C: Verify handoff, provisioning, and required service starts
-    alt Checks pass
-        C->>B: Set and verify persistent selection
-    else Checks fail
-        C->>C: Record reason and leave session running
-    end
-```
+For installation, the running slot must also be the configured default.
+If you are still running a one-time trial, either switch the default to the
+running slot and reboot, or reboot back to the existing default before installing.
 
-Slot handling uses the detected layout. The boot selection helper verifies
-that both persistent selectors agree and that the factory geometry and
-bootloader commands match the supported layout. Promotion writes the paired
-selectors together and reads the result back.
+For example, with A as the running and default slot:
 
-A failed confirmation leaves the existing persistent selection in place.
-A subsequent power cycle is expected to follow that selection once the
-one-time request has been consumed. During an update, the opposite slot is
-the fallback. Its contents depend on what the owner has installed there.
-An early kernel hang can prevent the touchscreen and SSH from coming up.
+1. Run `--boot-once` to install B and request a one-time boot.
+2. Test B. The persistent selection remains A.
+3. If you want to retain B as the default, run `--switch` from either B
+   or A after the request is consumed.
+4. If you do nothing, the next normal reboot follows the default A.
 
-See [boot layout](boot-layout.md) for storage and boot arguments,
-[service startup](service-startup.md) for confirmation criteria, and
-[recovery](../user-guide/kernel-compatibility.md#recovery) for recovery references.
+The process works in either direction on the qualified K2 Plus layout. A normal reboot doesn't restore the
+inactive slot's previous contents. The installer verifies package hashes,
+partition geometry, printer readiness, completed writes and boot-selection
+readback, but doesn't compare an already installed writable filesystem
+against the original image when switching slots.
+
+The bootloader consumes the one-time RTC request. On the next installer
+operation, the installer clears a recognized leftover developer boot handler
+and cleans up its own staged Wi-Fi profile, when present. It refuses an active
+request or an unrecognized temporary handler rather than changing another
+workflow's state.
+
+## Separate update and compatibility workflows
+
+The signed maintenance updater uses its own handoff, configuration backup,
+boot trial and [automatic confirmation](boot-confirmation.md). During an
+update, maintenance verifies and selects a fallback before writing the
+installed K2 Unlocked pair. It requests a boot only after both writes pass
+readback. A successful confirmation selects the incoming firmware; a
+failed confirmation leaves the fallback selected. Those controls
+are not part of manual `k2-install.py --boot-once` or `--switch`.
+
+The [Compatibility Check](../compatibility-check/README.md) is a separate
+diagnostic procedure. It backs up and restores the inactive payloads and
+verifies the restoration. An ordinary firmware installation instead replaces
+the inactive pair and retains the existing default as the available fallback.
+
+A slot switch does not reverse shared UDISK or configuration changes.
+Arrange a recovery path before a physical trial; an early kernel failure can
+prevent SSH and the touchscreen from starting. See [boot layout](boot-layout.md)
+and the [hardware validation guide](../development/kernel-validation.md).
 
 ## Implementation
 
-The [boot selection helper](../../platform/services/platform/boot-selection)
-owns the one-time request and paired persistent selectors. The
-[update preparer](../../platform/update/update_prepare.py) prepares the
-request and configuration backup. The
-[boot selection tests](../../platform/tests/test_boot_selection.py) and
-[maintenance storage tests](../../platform/tests/test_maintenance_storage.py)
-cover those boundaries on the host.
+- [Installer](../../platform/slot-trial/k2-install.py): manual A/B installation
+  and switching.
+- [Boot selection helper](../../platform/update/boot-selection): temporary
+  requests, paired persistent selectors, and readback.
+- [Installer tests](../../platform/tests/test_installer.py): running/default
+  slot distinctions, write ordering, and consumed-handler handling.
+- [Update preparer](../../platform/update/update_prepare.py): separate
+  maintenance update and configuration backup.
+- [Boot selection tests](../../platform/tests/test_boot_selection.py) and
+  [maintenance storage tests](../../platform/tests/test_maintenance_storage.py):
+  shared boot and update safeguards.

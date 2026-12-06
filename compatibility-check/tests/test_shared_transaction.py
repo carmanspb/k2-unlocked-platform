@@ -70,6 +70,21 @@ class SharedTransaction(unittest.TestCase):
             call.reconcile('A', 'compatibility-k2-pro'), call.restore(self.state, self.guard, progress=None, check_layout=None),
         ])
 
+    def check_touchscreen_results(self, request, output):
+        found = shared.assess(request, output + b'touchscreen=found\n', stock_restored=True)
+        self.assertEqual(found['checks']['touchscreen_found'], 'passed')
+        for count in (0, 3, 5):
+            tapped = shared.assess(request, output + f'physical-touch-targets-result {count}/5\n'.encode(),
+                                   stock_restored=True)
+            self.assertEqual(tapped['status'], found['status'])
+            self.assertEqual(tapped['touch_targets'], count)
+            self.assertEqual(tapped['checks'].get('touchscreen'), 'passed' if count == 5 else None)
+
+        missing = shared.assess(request, output + b'touchscreen=missing\n', stock_restored=True)
+        self.assertEqual(missing['status'], 'inconclusive')
+        self.assertEqual(missing['reason'], 'touchscreen-not-found')
+        self.assertEqual(missing['checks']['touchscreen_found'], 'failed')
+
     def test_report_requires_verified_stock_and_complete_matching_output(self):
         request = {'slot': 'B', 'mode': 'compatibility-k2-plus',
                    'kernel_release': '6.18.66-k2unlocked-0.1.0'}
@@ -109,19 +124,7 @@ class SharedTransaction(unittest.TestCase):
         self.assertEqual(wrong_slot['checks']['test_filesystem'], 'failed')
         self.assertEqual(wrong_slot['checks']['device_tree'], 'passed')
 
-        found = shared.assess(request, output + b'touchscreen=found\n', stock_restored=True)
-        self.assertEqual(found['checks']['touchscreen_found'], 'passed')
-        for count in (0, 3, 5):
-            tapped = shared.assess(request, output + f'physical-touch-targets-result {count}/5\n'.encode(),
-                                   stock_restored=True)
-            self.assertEqual(tapped['status'], found['status'])
-            self.assertEqual(tapped['touch_targets'], count)
-            self.assertEqual(tapped['checks'].get('touchscreen'), 'passed' if count == 5 else None)
-
-        missing = shared.assess(request, output + b'touchscreen=missing\n', stock_restored=True)
-        self.assertEqual(missing['status'], 'inconclusive')
-        self.assertEqual(missing['reason'], 'touchscreen-not-found')
-        self.assertEqual(missing['checks']['touchscreen_found'], 'failed')
+        self.check_touchscreen_results(request, output)
 
     def test_root_slot_evidence_keeps_only_committed_records(self):
         image = self.state / 'sparse-root'

@@ -1,0 +1,63 @@
+"""Test real dynamically sized ext4 containers and standalone installer output."""
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'platform/build/support'))
+from installer_bundle import installer_source, export_licenses
+from slot_rootfs import build_slot_rootfs, MIB, verify_capacity, writable_capacity
+
+
+class SlotPacker(unittest.TestCase):
+    def test_standalone_help_without_support_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / 'k2-install.py'
+            script.write_text(installer_source())
+            for args in ([], ['--help'], ['-h']):
+                result = subprocess.run([sys.executable, script, *args], check=True, capture_output=True, text=True)
+                self.assertIn('inactive A/B slot', result.stdout)
+                for option in ('--boot-once', '--switch', '--install'):
+                    self.assertIn(option, result.stdout)
+
+    @unittest.skipUnless(all(shutil.which(tool) for tool in ('sqfstar', 'mke2fs', 'e2fsck', 'debugfs')), 'filesystem tools')
+    def test_dynamic_overlay_and_license_export(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'LICENSE'
+            source.write_text('fixture license')
+            tar = root / 'root.tar'
+            with tarfile.open(tar, 'w') as archive:
+                archive.add(source, arcname='usr/share/licenses/fixture/LICENSE')
+            compiler = root / 'compiler'
+            compiler.write_text('#!/bin/sh\nif [ "$1" = -dumpmachine ]; then echo arm-linux-musleabihf; exit; fi\n'
+                                'while [ "$1" != -o ]; do shift; done\nprintf init > "$2"\nchmod 755 "$2"\n')
+            compiler.chmod(0o700)
+            image = root / 'rootfs.ext4'
+            manifest = build_slot_rootfs(tar, image, compiler)
+            self.assertGreater(manifest['writable_image_bytes'], 128 * MIB)
+            self.assertEqual(image.stat().st_size, 300 * MIB)
+            verify_capacity(image, manifest['writable_image_bytes'])
+            licenses = root / 'licenses'
+            export_licenses(tar, licenses)
+            self.assertEqual((licenses / 'fixture/LICENSE').read_text(), 'fixture license')
+
+
+    @unittest.skipUnless(all(shutil.which(tool) for tool in ('mke2fs', 'e2fsck')), 'filesystem tools')
+    def test_actual_base_size_limits_writable_capacity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            slot = work / 'slot'
+            slot.mkdir()
+            tiny = writable_capacity(slot, work)
+            with (slot / 'base.squashfs').open('wb') as stream:
+                for _ in range(110):
+                    stream.write(b'x' * MIB)
+            larger = writable_capacity(slot, work)
+            self.assertGreater(tiny, larger)
+            self.assertGreater(larger, 128 * MIB)
+            self.assertLess(larger, 190 * MIB)

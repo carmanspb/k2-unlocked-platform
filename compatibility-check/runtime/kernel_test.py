@@ -138,19 +138,7 @@ def workflow(manifest):
     return engine
 
 
-def start(manifest, engine, *, reuse_staged=False):
-    engine.check_logging_parent(PACKAGE)
-    state = PACKAGE / 'state'
-    engine.discard_unstarted(state)
-    if not reuse_staged:
-        if state.exists() or state.is_symlink():
-            raise ValueError('A run already exists. Use --report before starting another check.')
-        state.mkdir(mode=0o700)
-    notice('Checking the current boot slot and printer readiness…')
-    baseline = (engine.reuse_preflight(PACKAGE, state) if reuse_staged else engine.preflight(PACKAGE, state))
-    if baseline.get('safe_to_trial') is not True:
-        print('BLOCKED: preflight did not establish eligibility for a trial.')
-        return engine.report(PACKAGE, state)
+def show_warning(manifest, baseline):
     for name in ('model', 'serial_number', 'mac_address', 'kernel_build'):
         value = baseline.get(name)
         if not isinstance(value, str) or not value or len(value) > 128 or not value.isprintable():
@@ -173,6 +161,50 @@ def start(manifest, engine, *, reuse_staged=False):
         warning, separator, explanation = text.partition('\n\n')
         text = '\033[1;31m' + warning + '\033[0m' + separator + explanation
     print(text)
+    return template, wait_seconds
+
+
+def make_receipt(manifest, baseline, template, wait_seconds, acknowledgment, engine):
+    notice('Acknowledgment accepted. Rechecking the test files and boot settings before backup…')
+    receipt = {key: baseline[key] for key in ('model', 'serial_number', 'mac_address', 'kernel_build')}
+    receipt.update(accepted=True, accepted_at_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                   warning_sha256=hashlib.sha256(template.encode()).hexdigest(),
+                   warning_version=manifest.get('warning_version', 1), release=manifest['release'],
+                   acknowledgment=acknowledgment, recovery_wait_seconds=wait_seconds,
+                   candidate_sha256=manifest.get('files', {}).get(manifest.get('kernel', {}).get('filename', 'boot.img')),
+                   rootfs_candidate_sha256=manifest.get('files', {}).get('rootfs.squashfs'),
+                   purpose=getattr(engine, 'PURPOSE', 'kernel-compatibility-trial'))
+    return receipt
+
+
+def save_consent(state, receipt):
+    descriptor = os.open(state / 'consent.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, 'w') as stream:
+        json.dump(receipt, stream, indent=2)
+        stream.write('\n')
+        stream.flush()
+        os.fsync(stream.fileno())
+    descriptor = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def start(manifest, engine, *, reuse_staged=False):
+    engine.check_logging_parent(PACKAGE)
+    state = PACKAGE / 'state'
+    engine.discard_unstarted(state)
+    if not reuse_staged:
+        if state.exists() or state.is_symlink():
+            raise ValueError('A run already exists. Use --report before starting another check.')
+        state.mkdir(mode=0o700)
+    notice('Checking the current boot slot and printer readiness…')
+    baseline = (engine.reuse_preflight(PACKAGE, state) if reuse_staged else engine.preflight(PACKAGE, state))
+    if baseline.get('safe_to_trial') is not True:
+        print('BLOCKED: preflight did not establish eligibility for a trial.')
+        return engine.report(PACKAGE, state)
+    template, wait_seconds = show_warning(manifest, baseline)
     acknowledgment = 'I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE'
     try:
         accepted = input('Acknowledgment: ').strip() == acknowledgment
@@ -185,28 +217,10 @@ def start(manifest, engine, *, reuse_staged=False):
         if not reuse_staged:
             engine.discard_unstarted(state)
         raise ValueError('Risk acknowledgment was not accepted. No trial was authorized.')
-    notice('Acknowledgment accepted. Rechecking the test files and boot settings before backup…')
-    receipt = {key: baseline[key] for key in ('model', 'serial_number', 'mac_address', 'kernel_build')}
-    receipt.update(accepted=True, accepted_at_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                   warning_sha256=hashlib.sha256(template.encode()).hexdigest(),
-                   warning_version=manifest.get('warning_version', 1), release=manifest['release'],
-                   acknowledgment=acknowledgment, recovery_wait_seconds=wait_seconds,
-                   candidate_sha256=manifest.get('files', {}).get(manifest.get('kernel', {}).get('filename', 'boot.img')),
-                   rootfs_candidate_sha256=manifest.get('files', {}).get('rootfs.squashfs'),
-                   purpose=getattr(engine, 'PURPOSE', 'kernel-compatibility-trial'))
+    receipt = make_receipt(manifest, baseline, template, wait_seconds, acknowledgment, engine)
     if reuse_staged:
         engine.prepare_reuse(PACKAGE, state)
-    descriptor = os.open(state / 'consent.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, 'w') as stream:
-        json.dump(receipt, stream, indent=2)
-        stream.write('\n')
-        stream.flush()
-        os.fsync(stream.fileno())
-    descriptor = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
+    save_consent(state, receipt)
     if reuse_staged:
         return engine.start(PACKAGE, state, receipt, reuse_staged=True)
     return engine.start(PACKAGE, state, receipt)
@@ -263,26 +277,52 @@ def show_info(manifest):
     print('To start the check, run: python3 kernel-test.py --start')
 
 
-def main():
-    os.umask(0o077)
-    parser = argparse.ArgumentParser(description=__doc__)
-    action = parser.add_mutually_exclusive_group(required=True)
-    action.add_argument('--baseline', action='store_true', help='Capture read-only stock inventory; no trial')
-    action.add_argument('--verify-baseline', action='store_true', help='Compare a second stock inventory; no trial')
-    action.add_argument('--info', action='store_true', help='Show what this bundle checks and what it changes')
-    action.add_argument('--preflight', action='store_true', help='Check shared kernel model and boot selector without staging')
-    action.add_argument('--start', action='store_true', help='Capture stock baseline, preflight and request a trial')
-    action.add_argument('--report', action='store_true', help='Complete recovery, report and cleanup after reconnecting')
-    parser.add_argument('--manual-recovery', action='store_true', help='Report that a manual power cycle was required')
-    parser.add_argument('--reuse-staged', action='store_true', help='Developer start: reuse the original verified backup')
-    parser.add_argument('--keep-staged', action='store_true', help='Developer report: leave the test slot staged')
-    args = parser.parse_args()
-    if args.manual_recovery and not args.report:
-        parser.error('--manual-recovery requires --report')
-    if args.reuse_staged and not args.start:
-        parser.error('--reuse-staged requires --start')
-    if args.keep_staged and not args.report:
-        parser.error('--keep-staged requires --report')
+def check_bundle_preflight(manifest):
+    try:
+        baseline = load_baseline()
+        stock = baseline.Stock()
+        model = shared_preflight(manifest, stock)
+        if 'trial_rootfs' in manifest:
+            from pair_storage import validate_partition_map
+
+            notice('Checking that both A and B firmware slots are available…')
+            partitions, errors = baseline.partition_inventory(stock)
+            if errors:
+                raise ValueError('Could not read stock partition metadata: ' + ', '.join(errors))
+            validate_partition_map(partitions)
+            if manifest.get('workflow_qualified') is True and model not in manifest.get('trial_models', []):
+                raise ValueError('This bundle does not offer a trial for this model')
+            roots = [item[5:] for item in stock.read('/proc/cmdline').split()
+                     if item.startswith('root=')]
+            slots = {'/dev/mmcblk0p6': 'A', '/dev/mmcblk0p7': 'B'}
+            if len(roots) != 1 or roots[0] not in slots:
+                raise ValueError('Stock boot arguments do not identify one supported root slot')
+            shared_payloads(PACKAGE, manifest, slots[roots[0]])
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise ValueError(f'Shared kernel preflight failed: {error}') from error
+
+
+def run_locked(manifest, args):
+    engine = workflow(manifest)
+    descriptor = os.open(PACKAGE / 'kernel-test.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, 'w') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError('Another kernel-test operation is running')
+        if args.reuse_staged:
+            return start(manifest, engine, reuse_staged=True)
+        if args.start:
+            return start(manifest, engine)
+        if args.keep_staged:
+            return engine.report(PACKAGE, PACKAGE / 'state', manual_recovery=args.manual_recovery,
+                                 keep_staged=True)
+        if args.manual_recovery:
+            return engine.report(PACKAGE, PACKAGE / 'state', manual_recovery=True)
+        return engine.report(PACKAGE, PACKAGE / 'state')
+
+
+def execute(args, parser):
     try:
         if args.start:
             announce(START_STAGES, 'verify')
@@ -303,52 +343,38 @@ def main():
         if args.preflight or (args.start and 'kernel' in manifest):
             if 'baseline.py' not in manifest['files']:
                 raise ValueError('Stock baseline module is missing from the verified package')
-            try:
-                baseline = load_baseline()
-                stock = baseline.Stock()
-                model = shared_preflight(manifest, stock)
-                if 'trial_rootfs' in manifest:
-                    from pair_storage import validate_partition_map
-
-                    notice('Checking that both A and B firmware slots are available…')
-                    partitions, errors = baseline.partition_inventory(stock)
-                    if errors:
-                        raise ValueError('Could not read stock partition metadata: ' + ', '.join(errors))
-                    validate_partition_map(partitions)
-                    if manifest.get('workflow_qualified') is True and model not in manifest.get('trial_models', []):
-                        raise ValueError('This bundle does not offer a trial for this model')
-                    roots = [item[5:] for item in stock.read('/proc/cmdline').split()
-                             if item.startswith('root=')]
-                    slots = {'/dev/mmcblk0p6': 'A', '/dev/mmcblk0p7': 'B'}
-                    if len(roots) != 1 or roots[0] not in slots:
-                        raise ValueError('Stock boot arguments do not identify one supported root slot')
-                    shared_payloads(PACKAGE, manifest, slots[roots[0]])
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
-                raise ValueError(f'Shared kernel preflight failed: {error}') from error
+            check_bundle_preflight(manifest)
             if args.preflight:
                 print('Preflight passed.')
                 return 0
-        engine = workflow(manifest)
-        descriptor = os.open(PACKAGE / 'kernel-test.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(descriptor, 'w') as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise ValueError('Another kernel-test operation is running')
-            if args.reuse_staged:
-                return start(manifest, engine, reuse_staged=True)
-            if args.start:
-                return start(manifest, engine)
-            if args.keep_staged:
-                return engine.report(PACKAGE, PACKAGE / 'state', manual_recovery=args.manual_recovery,
-                                     keep_staged=True)
-            if args.manual_recovery:
-                return engine.report(PACKAGE, PACKAGE / 'state', manual_recovery=True)
-            return engine.report(PACKAGE, PACKAGE / 'state')
+        return run_locked(manifest, args)
     except KeyboardInterrupt:
         parser.exit(130, '\nKernel test interrupted. If staging began, run --report from stock Creality.\n')
     except (OSError, ValueError, KeyError, EOFError, subprocess.SubprocessError) as error:
         parser.exit(1, 'Kernel test stopped: ' + str(error) + '\n')
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument('--baseline', action='store_true', help='Capture read-only stock inventory; no trial')
+    action.add_argument('--verify-baseline', action='store_true', help='Compare a second stock inventory; no trial')
+    action.add_argument('--info', action='store_true', help='Show what this bundle checks and what it changes')
+    action.add_argument('--preflight', action='store_true', help='Check shared kernel model and boot selector without staging')
+    action.add_argument('--start', action='store_true', help='Capture stock baseline, preflight and request a trial')
+    action.add_argument('--report', action='store_true', help='Complete recovery, report and cleanup after reconnecting')
+    parser.add_argument('--manual-recovery', action='store_true', help='Report that a manual power cycle was required')
+    parser.add_argument('--reuse-staged', action='store_true', help='Developer start: reuse the original verified backup')
+    parser.add_argument('--keep-staged', action='store_true', help='Developer report: leave the test slot staged')
+    args = parser.parse_args()
+    if args.manual_recovery and not args.report:
+        parser.error('--manual-recovery requires --report')
+    if args.reuse_staged and not args.start:
+        parser.error('--reuse-staged requires --start')
+    if args.keep_staged and not args.report:
+        parser.error('--keep-staged requires --report')
+    return execute(args, parser)
 
 
 if __name__ == '__main__':

@@ -1,0 +1,12 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-only
+description="Dropbear with credentials prepared by K2 networking"
+command="/usr/sbin/dropbear"
+command_args="-F -j -k -G root -D /etc/k2-unlocked/no-authorized-keys -r /run/k2-unlocked/ssh/dropbear_ed25519_host_key"
+command_background=true
+pidfile="/run/dropbear.pid"
+
+depend() {
+    need k2-network
+    after networking firewall
+}

@@ -73,30 +73,22 @@ static int k2_pwm_get_state(struct pwm_chip *chip, struct pwm_device *pwm,
 	return ret;
 }
 
-static int k2_pwm_apply(struct pwm_chip *chip, struct pwm_device *pwm,
-			const struct pwm_state *state)
+static int k2_pwm_enable_locked(struct pwm_chip *chip, struct pwm_device *pwm,
+				 const struct pwm_state *state)
 {
 	struct k2_pwm *priv = pwmchip_get_drvdata(chip);
 	struct pwm_state existing = {};
 	unsigned int channel = pwm->hwpwm;
 	u32 control, packed, prescaler, entire, active, pair;
 	u64 rate;
-	int ret = 0;
+	int ret;
 
-	if (!k2_pwm_channel_allowed(pwm))
-		return -EPERM;
-	mutex_lock(&priv->lock);
-	if (!state->enabled) {
-		writel(readl(priv->base + K2_ENABLE) & ~BIT(channel), priv->base + K2_ENABLE);
-		writel(readl(priv->base + K2_GATE) & ~BIT(channel), priv->base + K2_GATE);
-		goto done;
-	}
 	ret = k2_pwm_read(chip, pwm, &existing);
 	if (ret)
-		goto done;
+		return ret;
 	if (!state->period || state->duty_cycle > state->period) {
 		ret = -EINVAL;
-		goto done;
+		return ret;
 	}
 	control = readl(priv->base + K2_CONTROL(channel));
 	packed = readl(priv->base + K2_PERIOD(channel));
@@ -104,13 +96,13 @@ static int k2_pwm_apply(struct pwm_chip *chip, struct pwm_device *pwm,
 		/* Keep running regulator timing and shared pair clocks unchanged. */
 		if (state->period != existing.period || state->polarity != existing.polarity) {
 			ret = -EBUSY;
-			goto done;
+			return ret;
 		}
 		entire = (packed >> 16) + 1;
 		active = mul_u64_u64_div_u64(state->duty_cycle, entire, state->period);
 		if (active > 65535) {
 			ret = -ERANGE;
-			goto done;
+			return ret;
 		}
 	} else {
 		pair = readl(priv->base + K2_PAIR(channel));
@@ -118,7 +110,7 @@ static int k2_pwm_apply(struct pwm_chip *chip, struct pwm_device *pwm,
 		if (k2_pwm_ticks(rate, state->period, state->duty_cycle,
 				 &prescaler, &entire, &active)) {
 			ret = -ERANGE;
-			goto done;
+			return ret;
 		}
 		control &= ~(255 | K2_ACTIVE_HIGH | K2_PULSE_MODE);
 		control |= prescaler;
@@ -129,6 +121,25 @@ static int k2_pwm_apply(struct pwm_chip *chip, struct pwm_device *pwm,
 	writel(((entire - 1) << 16) | active, priv->base + K2_PERIOD(channel));
 	writel(readl(priv->base + K2_GATE) | BIT(channel), priv->base + K2_GATE);
 	writel(readl(priv->base + K2_ENABLE) | BIT(channel), priv->base + K2_ENABLE);
+	return 0;
+}
+
+static int k2_pwm_apply(struct pwm_chip *chip, struct pwm_device *pwm,
+			const struct pwm_state *state)
+{
+	struct k2_pwm *priv = pwmchip_get_drvdata(chip);
+	unsigned int channel = pwm->hwpwm;
+	int ret = 0;
+
+	if (!k2_pwm_channel_allowed(pwm))
+		return -EPERM;
+	mutex_lock(&priv->lock);
+	if (!state->enabled) {
+		writel(readl(priv->base + K2_ENABLE) & ~BIT(channel), priv->base + K2_ENABLE);
+		writel(readl(priv->base + K2_GATE) & ~BIT(channel), priv->base + K2_GATE);
+		goto done;
+	}
+	ret = k2_pwm_enable_locked(chip, pwm, state);
 done:
 	mutex_unlock(&priv->lock);
 	return ret;

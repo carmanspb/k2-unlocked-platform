@@ -83,6 +83,62 @@ def stage_boot_device_tree_selection(source):
     shutil.copyfile(ROOT / 'kernel/boot/k2-device-tree.h', compressed / 'k2-device-tree.h')
 
 
+def apply_board_patches(source):
+    apply_emac_clock_patch(source)
+    stage_boot_device_tree_selection(source)
+    apply_rtc_epoch_patch(source)
+    apply_peripheral_bias_patch(source)
+    apply_minimal_root_patch(source)
+    apply_wifi_country_hint_patch(source)
+    patch = PATCH_DIRECTORY / "0011-clk-k2-ignore-stock-clock-override.patch"
+    command = ["patch", "--batch", "--force", "--fuzz=0", "-p1", "-d", str(source), "-i", str(patch)]
+    if subprocess.run(command + ["--dry-run", "--reverse"], capture_output=True).returncode:
+        subprocess.run(command, check=True, capture_output=True)
+    patch = PATCH_DIRECTORY / "0012-pinctrl-sunxi-serialize-bank-regulators.patch"
+    command = ["patch", "--batch", "--force", "--fuzz=0", "-p1", "-d", str(source), "-i", str(patch)]
+    if subprocess.run(command + ["--dry-run", "--reverse"], capture_output=True).returncode:
+        subprocess.run(command, check=True, capture_output=True)
+    patch = PATCH_DIRECTORY / "0013-vt-hide-console-cursor-by-default.patch"
+    command = ["patch", "--batch", "--force", "--fuzz=0", "-p1", "-d", str(source), "-i", str(patch)]
+    if subprocess.run(command + ["--dry-run", "--reverse"], capture_output=True).returncode:
+        subprocess.run(command, check=True, capture_output=True)
+    patch = PATCH_DIRECTORY / "0005-watchdog-k2-stock-wait-probe.patch"
+    command = ["patch", "--batch", "--force", "--fuzz=0", "-p1", "-d", str(source), "-i", str(patch)]
+    if subprocess.run(command + ["--dry-run", "--reverse"], capture_output=True).returncode:
+        if subprocess.run(command + ["--dry-run"], capture_output=True).returncode:
+            raise ValueError("Unexpected watchdog source; diagnostic wait patch not applied")
+        subprocess.run(command, check=True, capture_output=True)
+    patch = PATCH_DIRECTORY / "0006-watchdog-k2-first-restart-probe.patch"
+    command = ["patch", "--batch", "--force", "--fuzz=0", "-p1", "-d", str(source), "-i", str(patch)]
+    if subprocess.run(command + ["--dry-run", "--reverse"], capture_output=True).returncode:
+        if subprocess.run(command + ["--dry-run"], capture_output=True).returncode:
+            raise ValueError("Unexpected watchdog source; restart-priority patch not applied")
+        subprocess.run(command, check=True, capture_output=True)
+    patch = PATCH_DIRECTORY / "0009-watchdog-select-k2-restart-by-board.patch"
+    command = ["patch", "--batch", "--force", "--fuzz=0", "-p1", "-d", str(source),
+               "-i", str(patch)]
+    if subprocess.run(command + ["--dry-run", "--reverse"], capture_output=True).returncode:
+        subprocess.run(command, check=True, capture_output=True)
+
+
+def install_board_files(source, destination, policy_header):
+    destination.mkdir(exist_ok=True)
+    (destination / ".k2-owned").write_text(MARKER + "\n")
+    for path in (ROOT / "kernel/drivers").iterdir():
+        if path.is_file():
+            shutil.copyfile(path, destination / path.name)
+    policy_header.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / 'kernel/drivers/k2-root-policy.h', policy_header)
+    for relative, addition in [
+        ("drivers/Kconfig", 'source "drivers/k2/Kconfig"'),
+        ("drivers/Makefile", "obj-$(CONFIG_K2_BOARD_SUPPORT) += k2/"),
+    ]:
+        target = source / relative
+        text = target.read_text()
+        if addition not in text.splitlines():
+            target.write_text(text.rstrip() + f"\n\n# {MARKER}\n{addition}\n")
+
+
 def apply(source):
     makefile = (source / "Makefile").read_text()
     fields = [re.search(rf"^{key}\s*=\s*(\d+)$", makefile, re.M)
@@ -115,44 +171,8 @@ def apply(source):
         if machine_text.count(machine_anchor) != 1:
             raise ValueError("Unexpected sunxi machine source")
         machine_text = machine_text.replace(machine_anchor, machine_anchor + machine_addition)
-    apply_emac_clock_patch(source)
-    stage_boot_device_tree_selection(source)
-    apply_rtc_epoch_patch(source)
-    apply_peripheral_bias_patch(source)
-    apply_minimal_root_patch(source)
-    apply_wifi_country_hint_patch(source)
-    patch = PATCH_DIRECTORY / "0005-watchdog-k2-stock-wait-probe.patch"
-    command = ["patch", "--batch", "--force", "--fuzz=0", "-p1", "-d", str(source), "-i", str(patch)]
-    if subprocess.run(command + ["--dry-run", "--reverse"], capture_output=True).returncode:
-        if subprocess.run(command + ["--dry-run"], capture_output=True).returncode:
-            raise ValueError("Unexpected watchdog source; diagnostic wait patch not applied")
-        subprocess.run(command, check=True, capture_output=True)
-    patch = PATCH_DIRECTORY / "0006-watchdog-k2-first-restart-probe.patch"
-    command = ["patch", "--batch", "--force", "--fuzz=0", "-p1", "-d", str(source), "-i", str(patch)]
-    if subprocess.run(command + ["--dry-run", "--reverse"], capture_output=True).returncode:
-        if subprocess.run(command + ["--dry-run"], capture_output=True).returncode:
-            raise ValueError("Unexpected watchdog source; restart-priority patch not applied")
-        subprocess.run(command, check=True, capture_output=True)
-    patch = PATCH_DIRECTORY / "0009-watchdog-select-k2-restart-by-board.patch"
-    command = ["patch", "--batch", "--force", "--fuzz=0", "-p1", "-d", str(source),
-               "-i", str(patch)]
-    if subprocess.run(command + ["--dry-run", "--reverse"], capture_output=True).returncode:
-        subprocess.run(command, check=True, capture_output=True)
-    destination.mkdir(exist_ok=True)
-    (destination / ".k2-owned").write_text(MARKER + "\n")
-    for path in (ROOT / "kernel/drivers").iterdir():
-        if path.is_file():
-            shutil.copyfile(path, destination / path.name)
-    policy_header.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ROOT / 'kernel/drivers/k2-root-policy.h', policy_header)
-    for relative, addition in [
-        ("drivers/Kconfig", 'source "drivers/k2/Kconfig"'),
-        ("drivers/Makefile", "obj-$(CONFIG_K2_BOARD_SUPPORT) += k2/"),
-    ]:
-        target = source / relative
-        text = target.read_text()
-        if addition not in text.splitlines():
-            target.write_text(text.rstrip() + f"\n\n# {MARKER}\n{addition}\n")
+    apply_board_patches(source)
+    install_board_files(source, destination, policy_header)
 
     cpufreq_target.write_text(cpufreq_text)
     machine_target.write_text(machine_text)

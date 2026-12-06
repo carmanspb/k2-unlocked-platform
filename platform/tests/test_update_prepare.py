@@ -75,7 +75,7 @@ class UpdatePreparation(unittest.TestCase):
         self.assertTrue((self.update / "config-backup.tar").is_file())
 
     def test_restart_restores_only_owned_environment_and_releases_preparation(self):
-        backend = runpy.run_path(str(ROOT / "platform/services/platform/boot-selection"))
+        backend = runpy.run_path(str(ROOT / "platform/update/boot-selection"))
         backend["verify_devices"] = Mock()
         template = "setenv bootargs root=${nand_root} ro"
         values = dict(bootcmd=backend["BOOT_COMMAND"], boot_normal=backend["NORMAL_ROUTE"],

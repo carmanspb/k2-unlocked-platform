@@ -1,8 +1,9 @@
-name: Shared ARM kernel audit
+name: Test kernel boot compatibility (ARM emulation)
 on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   audit:
     runs-on: ubuntu-26.04
@@ -17,7 +18,7 @@ jobs:
           path: |
             work/cache
             work/ci/downloads/pip
-          key: platform-kernel-inputs-ubuntu26-${{ hashFiles('kernel/build/**', '.github/scripts/build-kernel.sh') }}
+          key: platform-kernel-inputs-ubuntu26-${{ hashFiles('kernel/build/**', 'platform/build/build-kernel.sh') }}
       - name: Build and audit the shared kernel
         uses: ./.github/actions/platform-layer
         with:

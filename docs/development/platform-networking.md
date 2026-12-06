@@ -1,24 +1,24 @@
 # Configure Platform networking and time
 
-Use this guide when assembling or inspecting network configuration for an
-installed Platform system. The base image starts with loopback configuration.
-Device-specific network inputs belong to provisioning.
+Use this guide to inspect network and time configuration in Developer Boot
+images built with the Platform Services package. Linux base starts with a
+loopback interface. Developer Boot supplies a bundled Ethernet profile and
+prepares `/run/k2-unlocked/interfaces` for Alpine networking. A staged Wi-Fi
+profile can supply wireless settings through
+[`k2-dev-wifi`](https://github.com/carmanspb/k2-unlocked-platform-services/blob/main/docs/k2-dev-wifi.md).
 
-## Verify networking
+When the stock printer is connected over Wi-Fi, the A/B installer
+reads the active profile and the radio country mapping. On Alpine, it can query
+the running Broadcom driver with `iw` when `wl` is unavailable. It writes a private
+profile for `k2-dev-wifi` under
+`/mnt/UDISK/.k2-unlocked/system/platform/wifi/staged`. On the next installer
+operation, the installer removes that staging profile if it remains present
+and its files still match the recorded checksums.
 
-1. Confirm the storage handoff before starting services that use generated
-   configuration.
-2. Inspect the deployed interfaces and routing. On the printer, confirm the
-   intended wireless or Ethernet interface is present and that the selected
-   network can provide an address and route.
-3. Confirm DHCP and DNS using the connection selected for the printer.
-   Keep credentials and full identity details out of shared logs.
-4. Check `chronyd` after networking is available. Platform reads its generated
-   configuration from `/run/k2-unlocked/chrony.conf`.
-
-The wireless service uses `/run/k2-unlocked/wpa_supplicant.conf`.
-Keep personal wireless profiles out of generic artifacts. See the
-[storage handoff](../architecture/platform-storage.md).
+Keep printer-specific network settings out of generic artifacts and omit
+credentials and full printer identities from shared logs. For images built
+with `k2-storage`, use the storage handoff and OpenRC definitions from that
+image's Platform revision.
 
 ## Inspect a running system
 
@@ -27,7 +27,7 @@ interface and DNS name for the network you are checking.
 
 | Check | Command | Expected result |
 | --- | --- | --- |
-| Storage and networking | `rc-service k2-storage status` and `rc-service networking status` | Both services report started. |
+| Network preparation | `rc-service k2-network status` and `rc-service networking status` | Both services report started. Inspect the interface status separately to confirm connectivity. |
 | Wi-Fi association | `iw dev wlan0 link` | The interface is associated with the intended access point. |
 | Address and route | `ip -br address` and `ip route` | The selected interface has an address and a default route when the network provides one. |
 | DNS | `nslookup example.org` | The configured resolver returns an answer. |

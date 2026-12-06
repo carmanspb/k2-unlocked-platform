@@ -40,21 +40,7 @@ def tree_with_root(data):
     return result
 
 
-def build(args):
-    km = json.loads((args.kernel / 'manifest.json').read_text())
-    rm = json.loads((args.rootfs / 'manifest.json').read_text())
-    if (km.get('model') != 'k2-plus' or km.get('profile') != 'minimal-ssh' or
-            km.get('linux') != '6.18.66' or rm.get('profile') != 'k2-minimal-trial'):
-        raise ValueError('Expected the matching Plus minimal kernel and assembled trial rootfs')
-    private = rm.get('contains_printer_identity') is True
-    if km.get('contains_printer_identity') is not False or type(rm.get('contains_printer_identity')) is not bool:
-        raise ValueError('Generic boot assembly refuses private inputs')
-    if private:
-        if not getattr(args, 'allow_private', False) or rm.get('distributable') is not False or rm.get('contains_credentials') is not True:
-            raise ValueError('Private rootfs requires explicit --allow-private and non-distributable metadata')
-        private_profile.private_output(args.output)
-    elif rm.get('contains_credentials', False) is not False or rm.get('distributable', True) is not True:
-        raise ValueError('Generic rootfs cannot carry private credential metadata')
+def verify_sources(args, km, rm):
     for key, name in (('trial_source_sha256', 'compatibility-check/runtime/minimal-linux/trial'),
                       ('network_source_sha256', 'compatibility-check/runtime/minimal-linux/network'),
                       ('dhcp_source_sha256', 'compatibility-check/runtime/minimal-linux/dhcp'),
@@ -67,6 +53,9 @@ def build(args):
         common.checked(args.kernel, km, name)
     for name in ('rootfs.squashfs', 'rootfs.tar'):
         common.checked(args.rootfs, rm, name, nested=True)
+
+
+def verify_pair_inputs(args, km, rm):
     kernel = (args.kernel / 'zImage').read_bytes()
     config = (args.kernel / 'kernel.config').read_bytes()
     if prepare.embedded_config(kernel) != config:
@@ -109,6 +98,26 @@ def build(args):
     boot = prepare.boot_image(combined, prepare.pad_bootloader_tree(tree), 'k2-plus',
                               command_line=COMMAND_LINE)
     pair_image.validate(boot)
+    return kernel, config, release, image, tree, peripherals, combined, boot
+
+
+def build(args):
+    km = json.loads((args.kernel / 'manifest.json').read_text())
+    rm = json.loads((args.rootfs / 'manifest.json').read_text())
+    if (km.get('model') != 'k2-plus' or km.get('profile') != 'minimal-ssh' or
+            km.get('linux') != '6.18.66' or rm.get('profile') != 'k2-minimal-trial'):
+        raise ValueError('Expected the matching Plus minimal kernel and assembled trial rootfs')
+    private = rm.get('contains_printer_identity') is True
+    if km.get('contains_printer_identity') is not False or type(rm.get('contains_printer_identity')) is not bool:
+        raise ValueError('Generic boot assembly refuses private inputs')
+    if private:
+        if not getattr(args, 'allow_private', False) or rm.get('distributable') is not False or rm.get('contains_credentials') is not True:
+            raise ValueError('Private rootfs requires explicit --allow-private and non-distributable metadata')
+        private_profile.private_output(args.output)
+    elif rm.get('contains_credentials', False) is not False or rm.get('distributable', True) is not True:
+        raise ValueError('Generic rootfs cannot carry private credential metadata')
+    verify_sources(args, km, rm)
+    kernel, config, release, image, tree, peripherals, combined, boot = verify_pair_inputs(args, km, rm)
     output = args.output.resolve()
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     files = {'boot.img': boot, 'zImage': kernel, 'k2-plus.dtb': tree,

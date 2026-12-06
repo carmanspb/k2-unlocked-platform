@@ -16,13 +16,14 @@ def configure_linux(target):
         '::wait:/sbin/openrc default\n::shutdown:/sbin/openrc shutdown\n')
     levels = {
         'sysinit': ('devfs', 'dmesg', 'mdev', 'hwdrivers'),
-        'boot': ('modules', 'sysctl', 'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd'),
+        'boot': ('modules', 'sysctl', 'hostname', 'loopback', 'localmount', 'bootmisc', 'syslog', 'klogd'),
         'default': ('networking',),
         'shutdown': ('killprocs', 'mount-ro'),
     }
     enable_services(target, levels)
     (target / 'etc/fstab').write_text(
-        '# Runtime RAM mounts only; distribution activation owns persistent storage.\n'
+        '# Shared UDISK partition, independent of the boot slot.\n'
+        'PARTLABEL=UDISK /mnt/UDISK ext4 rw,nodev,nosuid,noexec,nofail 0 0\n'
         'tmpfs /tmp tmpfs rw,nosuid,nodev,mode=1777,size=32m 0 0\n'
         'tmpfs /var/log tmpfs rw,nosuid,nodev,noexec,mode=0755,size=8m 0 0\n')
     (target / 'etc/network/interfaces').write_text('auto lo\niface lo inet loopback\n')
@@ -33,12 +34,4 @@ def configure_linux(target):
     (home / '.profile').chmod(0o644)
     (target / 'mnt/UDISK').mkdir(mode=0o755, parents=True, exist_ok=True)
     (target / 'etc/k2-unlocked').mkdir(exist_ok=True)
-    password = target / 'etc/k2-unlocked/default-root.sha512'
-    password.write_text('$6$K2DeveloperBase$Uu9Kqfu3Lg5gJO0PSBLelHQ3zPaq4yDPJ/QbBwHUY8I6Vpk/AZDt2rVqTuw6XwYnz/S90.SXqzsd2Wbh4Z24V1\n')
-    password.chmod(0o600)
-    (target / 'etc/modprobe.d').mkdir(exist_ok=True)
-    (target / 'etc/modprobe.d/k2-radio.conf').write_text(
-        '# Activate board firmware, calibration and identity before explicit module load.\n'
-        'blacklist brcmfmac\n')
-    (target / 'etc/k2-unlocked/no-authorized-keys').mkdir(mode=0o555)
     (target / 'etc/conf.d/syslog').write_text('SYSLOGD_OPTS="-t -s 128 -b 2"\n')

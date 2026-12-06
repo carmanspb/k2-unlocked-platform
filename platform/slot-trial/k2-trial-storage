@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-only
+description="Verify firmware storage and protect the default slot during a trial"
+command="/usr/libexec/k2-unlocked/trial-storage"
+
+depend() {
+    need localmount
+}
+
+start() {
+    ebegin "Verifying firmware storage"
+    "$command"
+    eend $?
+}

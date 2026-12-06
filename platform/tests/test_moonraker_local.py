@@ -6,7 +6,7 @@ import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "platform/services/platform"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "platform/update"))
 import moonraker_local
 
 

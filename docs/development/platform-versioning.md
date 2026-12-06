@@ -32,28 +32,118 @@ credentials, private evidence, and recovery backups outside release assets.
 
 ## GitHub Actions builds
 
-Pull requests run the host suite. A push to `develop` reruns that suite on
-the resulting commit and attaches the shared kernel and all four Platform
-outputs to its Actions run. The build index records the source commit,
-a `git describe` label, and the original source and checksums of each
-artifact. To print the same label locally, run
-`python3 .github/scripts/build-artifacts.py identity`. Source exports use
-the version file and the label `exported`.
+All workflows use Ubuntu 26.04 x64. **Develop PR Checks** runs the host tests,
+branch coverage report, and Python maintainability check for pull requests,
+including promotion PRs to `main`. **Main PR Checks** checks the promotion
+source. The promotion ruleset also requires a successful develop build for
+the exact PR head.
 
-For a release, run **Main release build** on a `main` revision that contains
-the workflow and build sources. Enter the version in `platform/VERSION`.
-The run can reuse matching outputs from the latest successful `develop`
-build. Each layer's key includes its source inputs and the digests of the
-parent outputs it consumes. Missing cached inputs are rebuilt.
+| Event | Required work |
+| --- | --- |
+| Pull request to `develop` | Host verification. |
+| Push to `develop` | Host verification and incremental artifact build using the latest successful Platform Services `main` build. |
+| Promotion pull request to `main` | Host verification, same-repository `develop` source, and a successful artifact build for the exact PR head. |
+| Push to `main` | Host verification and incremental artifact build using the latest eligible published Platform Services release. |
+| Manual release preparation | Verify the outputs of a selected successful main build and create a formatted release draft; no rebuild or dependency resolution. |
 
-Select **Publish** in the manual run to create the tagged release with the
-kernel, modules, Platform archive, developer boot ZIP, and build index.
-The Actions run also retains the Alpine and Linux base intermediate
-archives for 14 days. A version with a prerelease suffix is published as
-a prerelease.
+The optional **Pre-Promotion Verification for Main** workflow runs on `develop` with the
+published Platform Services dependency selected for the Platform version. It checks both Developer Boot archives,
+installs the compatibility bundle into a temporary directory, and runs an ARM
+BusyBox arithmetic check under QEMU. It is not a required PR check. Run it
+from the Actions tab before promoting if you want these additional checks.
+To ignore cached outputs for one component, select a stage in **Rebuild stage**.
+Other stages still reuse matching artifacts.
 
-Artifact builds use Ubuntu 26.04 x64 for the cross-build tools and ext4
-archive support and run the host tests on the same runner. PR verification
-uses Ubuntu 24.04 x64. Cold
-builds install the missing host tools. Cached artifact layers skip their
-builders and package installation.
+Platform release builds use published Platform Services packages:
+
+| Platform version | Eligible Services releases |
+| --- | --- |
+| Alpha, beta, or release candidate | Published prerelease and stable releases. |
+| Stable | Published stable releases only. |
+
+The resolver selects the most recently published eligible release once,
+verifies its ARMv7 asset digest, and records the release tag, revision,
+release and asset IDs, and package SHA-256. Drafts are never eligible.
+If no eligible release exists, the build fails; it does not fall back to a
+development artifact.
+
+### Reuse artifacts locally
+
+The [build coordinator](../../platform/build/build-artifacts.py) invokes
+the same component builders locally and in Actions. It tracks the relevant
+source files, host architecture and OS, stage recipe revisions, selected
+Platform Services package digest, and parent output checksums. A matching
+receipt permits reuse. Changing the Platform Services package invalidates
+Platform and dependent Developer Boot artifacts, not the shared kernel or
+Linux base.
+
+The coordinator expects to run from the repository root and uses the local
+build prerequisites in the [kernel](kernel-build.md) and
+[Alpine](alpine-base.md) guides. In a fresh build workspace, authenticate
+GitHub CLI for read-only dependency access, resolve the dependency, and
+build all stages:
+
+```sh
+python3 platform/build/build-artifacts.py resolve-services development
+export K2_PLATFORM_SERVICES_METADATA=work/ci/platform-services/resolved.json
+python3 platform/build/build-artifacts.py all
+python3 platform/build/build-artifacts.py bundle work/ci/export
+```
+
+Use `release` instead of `development` to select the latest eligible published
+Platform Services release for the version in `platform/VERSION`. The generated metadata identifies the exact run
+or release, asset, source revision, and package SHA-256. Explicit component
+builds that don't select metadata continue to use the checked-in package lock.
+The coordinator rejects incompatible or corrupt existing outputs. Move them
+aside before rebuilding a stage.
+
+Each Actions build attaches its build index, shared kernel, Alpine and Linux
+base, Platform archive, both Developer Boot variants, diagnostic userspace,
+compatibility rootfs, and compatibility bundle for 14 days. The index records
+the exact checkout, selected dependency, and original revision and checksums
+of each artifact. To print the checkout identity, run:
+
+```sh
+python3 platform/build/build-artifacts.py identity
+```
+
+Source exports use the version file and the label `exported`.
+
+### Prepare a verified main build release
+
+1. Confirm that **Main Platform Build** succeeded for the exact `main` revision
+   you want to release. Note its Actions run ID.
+2. Open **Prepare Platform Release Draft** in the Actions tab.
+3. Select `main`, enter the version from `platform/VERSION`, and enter the
+   verified run ID. Enter optional release highlights. The workflow selects
+   the previous published tag on the main history; you can specify a
+   different published ancestor tag for the notes.
+4. Review the draft's tag, kernel, modules, kernel manifest and configuration,
+   Platform archive and manifest, build index, and generated release notes. Follow the
+   [shared release notes policy](https://github.com/carmanspb/k2-unlocked/blob/develop/docs/development/release-notes.md)
+   to add highlights and required migration instructions, check the previous
+   tag range, and remove irrelevant entries.
+5. The owner publishes the verified draft when ready.
+
+The workflow checks the run identity, released dependency provenance, and
+artifact checksums without rebuilding or resolving Platform Services again.
+A version with a prerelease suffix is marked as a prerelease. The
+[release categories](../../.github/release.yml),
+[template](../../.github/release-notes-template.md), and renderer match the
+Platform Services release format. Developer Boot ZIPs stay in the develop and
+main Actions artifacts and are not included in the Platform release. The
+compatibility bundle remains subject to the [model-specific qualification procedure](compatibility-build.md)
+and separate publication requirements.
+
+### Roll out the promotion check
+
+After the workflow changes merge into `develop`, confirm a successful
+**Develop Build & Verification** records `platform/develop-build-verified` on the exact
+commit. The owner can then apply the
+[main promotion ruleset](../../.github/rulesets/main-promotion-checks.json)
+while preserving the other branch protections. The ruleset restricts promotion to merge commits. Do not enable the required
+check before a workflow can report it. **Main PR Checks** reports
+`platform/main-promotion-source` as a regular, read-only pull request check.
+Apply `skip-changelog` when opening a promotion PR. The optional
+pre-promotion and release draft workflows become manually dispatchable after
+they reach the default branch.

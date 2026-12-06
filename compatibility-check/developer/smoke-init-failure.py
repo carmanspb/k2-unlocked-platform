@@ -11,6 +11,23 @@ import tempfile
 import time
 
 
+def verify_init_failure(args, process):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        text = args.log.read_text(errors='replace')
+        if 'Requested init /k2-diagnostic-no-fallback failed' in text:
+            if 'diagnostic-init-entered' in text:
+                raise ValueError('Negative fixture unexpectedly ran diagnostic init')
+            print(json.dumps({'diagnostic_exec_failure_observed': True,
+                              'explicit_fallback_panicked': True,
+                              'hardware_tested': False}))
+            return
+        if process.poll() is not None:
+            raise RuntimeError('VM exited without the expected fail-closed panic')
+        time.sleep(0.1)
+    raise RuntimeError('Timed out waiting for fail-closed init panic')
+
+
 def smoke(args):
     manifest = json.loads((args.image / 'manifest.json').read_text())
     kernel = args.image / 'zImage'
@@ -35,20 +52,7 @@ def smoke(args):
         with args.log.open('wb') as log:
             process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
             try:
-                deadline = time.monotonic() + 30
-                while time.monotonic() < deadline:
-                    text = args.log.read_text(errors='replace')
-                    if 'Requested init /k2-diagnostic-no-fallback failed' in text:
-                        if 'diagnostic-init-entered' in text:
-                            raise ValueError('Negative fixture unexpectedly ran diagnostic init')
-                        print(json.dumps({'diagnostic_exec_failure_observed': True,
-                                          'explicit_fallback_panicked': True,
-                                          'hardware_tested': False}))
-                        return
-                    if process.poll() is not None:
-                        raise RuntimeError('VM exited without the expected fail-closed panic')
-                    time.sleep(0.1)
-                raise RuntimeError('Timed out waiting for fail-closed init panic')
+                return verify_init_failure(args, process)
             finally:
                 if process.poll() is None:
                     process.kill()

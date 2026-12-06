@@ -28,19 +28,13 @@ static int k2_read_bin(struct device_node *node, const char *name, u32 *value)
 	return ret ? -EINVAL : 0;
 }
 
-static int k2_cpufreq_probe(struct platform_device *pdev)
+static int k2_cpufreq_read_profile(struct platform_device *pdev, struct device *cpu,
+				  unsigned int *profile)
 {
-	struct device *cpu = get_cpu_device(0);
 	struct device_node *opp;
-	struct dev_pm_opp_config config = {};
-	struct platform_device *child;
-	unsigned int index, profile, mask;
 	u32 speed, bin;
-	int *tokens, ret;
-	char name[16];
+	int ret;
 
-	if (!cpu)
-		return -ENODEV;
 	opp = dev_pm_opp_of_get_opp_desc_node(cpu);
 	if (!opp)
 		return -ENOENT;
@@ -54,7 +48,24 @@ static int k2_cpufreq_probe(struct platform_device *pdev)
 	of_node_put(opp);
 	if (ret)
 		return dev_err_probe(&pdev->dev, ret, "Cannot read CPU bin cells\n");
-	profile = k2_speed_profile(speed, bin);
+	*profile = k2_speed_profile(speed, bin);
+	return 0;
+}
+
+static int k2_cpufreq_probe(struct platform_device *pdev)
+{
+	struct device *cpu = get_cpu_device(0);
+	struct dev_pm_opp_config config = {};
+	struct platform_device *child;
+	unsigned int index, profile, mask;
+	int *tokens, ret;
+	char name[16];
+
+	if (!cpu)
+		return -ENODEV;
+	ret = k2_cpufreq_read_profile(pdev, cpu, &profile);
+	if (ret)
+		return ret;
 	snprintf(name, sizeof(name), "speed%u", profile);
 	mask = BIT(profile);
 	config.prop_name = name;

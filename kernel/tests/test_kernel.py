@@ -280,6 +280,58 @@ class SourceIntegration(unittest.TestCase):
                 build.build(SimpleNamespace(model=model,jobs=1,profile=profile,peripheral_drivers=peripheral,
                                             stock_watchdog_wait_probe=wait,watchdog_first_restart_probe=True))
 
+    def test_qualified_profiles_preserve_restart_and_pwm_selection(self):
+        build = load_script('build-kernel')
+        cases = [
+            ({'shared': True}, (True, False, False)),
+            ({'profile': 'minimal-ssh'}, (False, True, False)),
+            ({'profile': 'diagnostic', 'peripheral_drivers': True}, (False, False, True)),
+            ({'profile': 'diagnostic', 'peripheral_drivers': True,
+              'watchdog_first_restart_probe': True}, (False, True, True)),
+            ({'developer_slot': 'A'}, (False, True, False)),
+            ({'developer_slot_b': True}, (False, True, False)),
+        ]
+        for values, expected in cases:
+            with self.subTest(values=values):
+                profile = build.select_profile(SimpleNamespace(model='k2-plus', jobs=1, **values))
+                self.assertEqual((profile.model_restart, profile.watchdog_first, profile.pwm_controller), expected)
+
+    def test_kernel_build_does_not_publish_after_failed_validation(self):
+        build = load_script('build-kernel')
+        args = SimpleNamespace(model='k2-plus', jobs=1)
+        with mock.patch.object(build, 'prepare_sources', return_value=(None, None, None, self.source)), \
+                mock.patch.object(build, 'configure_base', return_value=(None, None)), \
+                mock.patch.object(build, 'configure_initramfs', return_value=(None, False)), \
+                mock.patch.object(build, 'kernel_make', return_value=(None, None)), \
+                mock.patch.object(build, 'validate_configuration', side_effect=ValueError('invalid config')), \
+                mock.patch.object(build, 'compile_kernel') as compile_kernel, \
+                mock.patch.object(build, 'artifact_directory') as artifact_directory:
+            (self.source / '.config').write_text('synthetic configuration')
+            with self.assertRaisesRegex(ValueError, 'invalid config'):
+                build.build(args)
+            compile_kernel.assert_not_called()
+            artifact_directory.assert_not_called()
+
+    def test_diagnostic_initramfs_preserves_privacy_and_source_identity(self):
+        build = load_script('build-kernel')
+        output = self.source / 'output'
+        output.mkdir()
+        obj = output / 'build'
+        obj.mkdir()
+        (obj / '.config').write_text('')
+        archive = output / 'diagnostic.cpio'
+        archive.write_bytes(b'070701synthetic')
+        args = SimpleNamespace(model='k2-plus', jobs=1, profile='diagnostic', initramfs=archive)
+        options = build.select_profile(args)
+        identity = build.select_identity(args, options)
+        with mock.patch.object(build, 'protect_private_initramfs', return_value=True) as protect:
+            digest, private = build.configure_initramfs(args, options, identity, self.source, obj, output)
+        protect.assert_called_once_with(output, archive.read_bytes())
+        self.assertTrue(private)
+        self.assertEqual(digest, hashlib.sha256(archive.read_bytes()).hexdigest())
+        self.assertEqual((self.source / 'k2-diagnostic/initramfs.cpio').read_bytes(), archive.read_bytes())
+        self.assertIn('CONFIG_INITRAMFS_SOURCE="k2-diagnostic/initramfs.cpio"', (obj / '.config').read_text())
+
     def test_unknown_model_rejected_without_build(self):
         build = load_script('build-kernel')
         with self.assertRaises(ValueError):

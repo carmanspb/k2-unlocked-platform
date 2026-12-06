@@ -418,6 +418,74 @@ def finish_cleanup(package, state, saved):
     return 0 if saved['status'] == 'passed' else 1
 
 
+def restore_and_assess_pair(package, state, original, manual_recovery):
+    guard(package, state, recovering=True)
+    if legacy.FLAG.read_text().strip() == '0x5f':
+        if not (state / 'cancellation-intent.json').exists():
+            transaction.save(state, 'cancellation-intent.json', {'route': CANCEL})
+        before = legacy.environment()
+        legacy.set_environment({'boot_fastboot': CANCEL})
+        require(legacy.environment() == dict(before, boot_fastboot=CANCEL), 'Normal-boot cancellation readback failed')
+        print('Unconsumed request now routes to original stock. Power-cycle, reconnect and run --report; backups retained.')
+        return None, None
+    current = baseline.capture()
+    assessed = assessment(package, state, current)
+    release = legacy.read_json(package / 'release.json')
+    require(assessed['candidate_sha256'] == release['files']['boot.img'] and
+            assessed['rootfs_candidate_sha256'] == release['files']['rootfs.squashfs'], 'Saved paired assessment differs from this package')
+    trial_progress('Recovery: restoring the inactive slot and checking the original boot settings.')
+    transaction.restore(state, lambda: guard(package, state, recovering=True))
+    original_env = transaction.load(state, 'environment.json')
+    guard(package, state, recovering=True)
+    if legacy.environment() != original_env:
+        legacy.set_environment({key: original_env.get(key) for key in legacy.UPDATES})
+    require(legacy.environment() == original_env and legacy.FLAG.read_text().strip() == '0x0', 'Paired boot-state restoration failed')
+    final_sample = guard(package, state, recovering=True)
+    require(final_sample == transaction.load(state, 'pair-context.json'), 'Final paired restoration differs from original bytes')
+    stock_services(package)
+    check_usb_host_role()
+    require(baseline.compare(original, baseline.capture())['status'] == 'passed', 'Stock services/inventory differ after restoration')
+    checks = dict(assessed['checks'], original_pair_and_boot_state_restored=True)
+    passed = all(checks.values()) and not manual_recovery and not (state / 'paired-error.json').exists()
+    status = 'passed' if passed else 'inconclusive'
+    if manual_recovery or not checks['outside_log_window_unchanged'] or (checks['final_record'] and not checks['no_kernel_fault_observed']):
+        status = 'failed'
+    if (state / 'cancellation-intent.json').exists() and not manual_recovery:
+        status = 'cancelled'
+    result = dict(schema=1, status=status, checks=checks, restoration_verified=True,
+                  network_observations=assessed.get('network_observations', {}))
+    return result, final_sample
+
+
+def publish_pair_report(package, state, original, result, final_sample, manual_recovery):
+    result.update(purpose=PURPOSE, serial_number=original.get('serial_number'),
+                  mac_address=original.get('network', {}).get('wlan0', {}).get('address'),
+                  acknowledgment=transaction.load(state, 'consent.json') if (state / 'consent.json').exists() else None,
+                  manual_power_cycle_required=manual_recovery, automatic_return='not independently determined',
+                  authenticated_wifi_ssh='not independently verified by this report',
+                  scope='Kernel/rootfs boot and restoration; physical Wi-Fi SSH requires separate observed authentication evidence.',
+                  privacy='Contains printer serial and MAC; no account credentials or recovery backups are included.')
+    for name in ('blocked.json', 'paired-error.json'):
+        if (state / name).exists():
+            result[name.removesuffix('.json')] = transaction.load(state, name)
+    control.atomic_json(package, 'report.json', result)
+    if result['status'] != 'passed':
+        result['private_evidence_retained'] = retain_evidence(package, state)
+        if result['private_evidence_retained']:
+            result['private_evidence_directory'] = 'private-evidence/' + transaction.load(state, 'evidence-run.json')['id']
+        control.atomic_json(package, 'report.json', result)
+        control.issue_zip(package)
+    finished = {'stock_inventory_sha256': stock_hash(original) if final_sample else None,
+                'environment_sha256': digest_json(transaction.load(state, 'environment.json')) if (state / 'environment.json').exists() else None,
+                'payload_sha256': final_sample['payload_sha256'] if final_sample else {},
+                'metadata_only': final_sample is None, 'status': result['status']}
+    control.atomic_json(package, 'paired-restoration.json', finished)
+    transaction.save(state, 'paired-finished.json', finished)
+    cleanup(state)
+    print_trial_result(result['status'], result.get('restoration_verified', False))
+    return 0 if result['status'] == 'passed' else 1
+
+
 def report(package, state, manual_recovery=False):
     if not state.exists():
         result = legacy.read_json(package / 'report.json')
@@ -445,64 +513,7 @@ def report(package, state, manual_recovery=False):
         result = dict(schema=1, status='blocked' if blocked else 'cancelled', checks={})
         final_sample = None
     else:
-        guard(package, state, recovering=True)
-        if legacy.FLAG.read_text().strip() == '0x5f':
-            if not (state / 'cancellation-intent.json').exists():
-                transaction.save(state, 'cancellation-intent.json', {'route': CANCEL})
-            before = legacy.environment()
-            legacy.set_environment({'boot_fastboot': CANCEL})
-            require(legacy.environment() == dict(before, boot_fastboot=CANCEL), 'Normal-boot cancellation readback failed')
-            print('Unconsumed request now routes to original stock. Power-cycle, reconnect and run --report; backups retained.')
+        result, final_sample = restore_and_assess_pair(package, state, original, manual_recovery)
+        if result is None:
             return 1
-        current = baseline.capture()
-        assessed = assessment(package, state, current)
-        release = legacy.read_json(package / 'release.json')
-        require(assessed['candidate_sha256'] == release['files']['boot.img'] and
-                assessed['rootfs_candidate_sha256'] == release['files']['rootfs.squashfs'], 'Saved paired assessment differs from this package')
-        trial_progress('Recovery: restoring the inactive slot and checking the original boot settings.')
-        transaction.restore(state, lambda: guard(package, state, recovering=True))
-        original_env = transaction.load(state, 'environment.json')
-        guard(package, state, recovering=True)
-        if legacy.environment() != original_env:
-            legacy.set_environment({key: original_env.get(key) for key in legacy.UPDATES})
-        require(legacy.environment() == original_env and legacy.FLAG.read_text().strip() == '0x0', 'Paired boot-state restoration failed')
-        final_sample = guard(package, state, recovering=True)
-        require(final_sample == transaction.load(state, 'pair-context.json'), 'Final paired restoration differs from original bytes')
-        stock_services(package)
-        check_usb_host_role()
-        require(baseline.compare(original, baseline.capture())['status'] == 'passed', 'Stock services/inventory differ after restoration')
-        checks = dict(assessed['checks'], original_pair_and_boot_state_restored=True)
-        passed = all(checks.values()) and not manual_recovery and not (state / 'paired-error.json').exists()
-        status = 'passed' if passed else 'inconclusive'
-        if manual_recovery or not checks['outside_log_window_unchanged'] or (checks['final_record'] and not checks['no_kernel_fault_observed']):
-            status = 'failed'
-        if (state / 'cancellation-intent.json').exists() and not manual_recovery:
-            status = 'cancelled'
-        result = dict(schema=1, status=status, checks=checks, restoration_verified=True,
-                      network_observations=assessed.get('network_observations', {}))
-    result.update(purpose=PURPOSE, serial_number=original.get('serial_number'),
-                  mac_address=original.get('network', {}).get('wlan0', {}).get('address'),
-                  acknowledgment=transaction.load(state, 'consent.json') if (state / 'consent.json').exists() else None,
-                  manual_power_cycle_required=manual_recovery, automatic_return='not independently determined',
-                  authenticated_wifi_ssh='not independently verified by this report',
-                  scope='Kernel/rootfs boot and restoration; physical Wi-Fi SSH requires separate observed authentication evidence.',
-                  privacy='Contains printer serial and MAC; no account credentials or recovery backups are included.')
-    for name in ('blocked.json', 'paired-error.json'):
-        if (state / name).exists():
-            result[name.removesuffix('.json')] = transaction.load(state, name)
-    control.atomic_json(package, 'report.json', result)
-    if result['status'] != 'passed':
-        result['private_evidence_retained'] = retain_evidence(package, state)
-        if result['private_evidence_retained']:
-            result['private_evidence_directory'] = 'private-evidence/' + transaction.load(state, 'evidence-run.json')['id']
-        control.atomic_json(package, 'report.json', result)
-        control.issue_zip(package)
-    finished = {'stock_inventory_sha256': stock_hash(original) if final_sample else None,
-                'environment_sha256': digest_json(transaction.load(state, 'environment.json')) if (state / 'environment.json').exists() else None,
-                'payload_sha256': final_sample['payload_sha256'] if final_sample else {},
-                'metadata_only': final_sample is None, 'status': result['status']}
-    control.atomic_json(package, 'paired-restoration.json', finished)
-    transaction.save(state, 'paired-finished.json', finished)
-    cleanup(state)
-    print_trial_result(result['status'], result.get('restoration_verified', False))
-    return 0 if result['status'] == 'passed' else 1
+    return publish_pair_report(package, state, original, result, final_sample, manual_recovery)

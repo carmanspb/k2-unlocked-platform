@@ -36,6 +36,124 @@ def bind_kernel_release(script, release):
     return script.replace(legacy_release, release.encode('ascii'))
 
 
+def populate_base(tree, archive, args, output, init_name, release):
+    with tarfile.open(archive) as source:
+        source.extractall(tree, filter=common.root_filter)
+    if any(path.name == 'authorized_keys' or (path.name.startswith('ssh_host_') and path.name.endswith('_key'))
+           for path in tree.rglob('*')) or (tree / 'etc/k2-unlocked/private').exists():
+        raise ValueError('Generic assembly refuses private SSH provisioning')
+    with tarfile.open(args.kernel / 'modules.tar') as source:
+        source.extractall(tree, filter='data')
+    init = common.safe_target(tree, 'usr/sbin/k2-minimal-init')
+    if sha(init) != sha(ROOT / init_name):
+        raise ValueError('Base rootfs startup script differs from its manifest')
+    init.write_bytes(bind_kernel_release(init.read_bytes(), release))
+    logger = common.safe_target(tree, 'usr/sbin/k2-slotlog')
+    command = [args.cc, '-static', '-O2', '-std=c11', '-Wall', '-Wextra', '-Werror',
+               '-ffile-prefix-map=' + str(ROOT) + '=.', '-o', str(logger),
+               str(ROOT / 'compatibility-check/runtime/diagnostic/slotlog.c')]
+    with (output / 'compile.log').open('wb') as log:
+        subprocess.run(command, check=True, stdout=log, stderr=log,
+                       env=dict(os.environ, SOURCE_DATE_EPOCH='0', LC_ALL='C', TZ='UTC'))
+    prepare.check_slot_logger(logger.read_bytes())
+
+
+def install_peripherals(tree, args, output, release):
+    screen = module('screen_assets', 'compatibility-check/support/screen-assets.py')
+    screen.install(tree, common)
+    helper = common.safe_target(tree, 'usr/sbin/k2-peripherals')
+    command = [args.cc, '-static', '-O2', '-std=c11', '-Wall', '-Wextra', '-Werror',
+               '-ffile-prefix-map=' + str(ROOT) + '=.', '-o', str(helper),
+               str(ROOT / 'compatibility-check/runtime/diagnostic/peripherals.c')]
+    with (output / 'peripheral-compile.log').open('wb') as log:
+        subprocess.run(command, check=True, stdout=log, stderr=log)
+    prepare.check_static_arm(helper.read_bytes())
+    for source, name in (('hardware-check', 'k2-hardware-check'), ('ethernet-check', 'k2-ethernet-check'),
+                         ('screen-status', 'k2-screen-status')):
+        script = common.safe_target(tree, 'usr/sbin/' + name)
+        data = (ROOT / 'compatibility-check/runtime/minimal-linux' / source).read_bytes()
+        script.write_bytes(data if source == 'ethernet-check' else bind_kernel_release(data, release))
+        script.chmod(0o755)
+    marker = common.safe_target(tree, 'etc/k2-unlocked/peripheral-batch')
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text('guarded-peripheral-batch-v1\n')
+    inittab = common.safe_target(tree, 'etc/inittab')
+    inittab.write_text(inittab.read_text() + '\n::once:/usr/sbin/k2-hardware-check --boot-display\n')
+    return screen
+
+
+def install_trial_helpers(tree, release, private_files, private_profile):
+    trial = common.safe_target(tree, 'usr/sbin/k2-minimal-trial')
+    trial.write_bytes(bind_kernel_release((ROOT / 'compatibility-check/runtime/minimal-linux/trial').read_bytes(), release))
+    trial.chmod(0o755)
+    for source, name in (('network', 'k2-minimal-network'), ('dhcp', 'k2-minimal-dhcp')):
+        target = common.safe_target(tree, 'usr/sbin/' + name)
+        data = (ROOT / 'compatibility-check/runtime/minimal-linux' / source).read_bytes()
+        target.write_bytes(bind_kernel_release(data, release))
+        target.chmod(0o755)
+    if private_files is not None:
+        destination = common.safe_target(tree, 'etc/k2-unlocked/private')
+        destination.mkdir(mode=0o700, parents=True)
+        for name, data in private_files.items():
+            if name in (private_profile.wireless.FIRMWARE, private_profile.wireless.NVRAM):
+                target = common.safe_target(tree, 'lib/firmware/brcm/' + name)
+                target.parent.mkdir(parents=True, exist_ok=True)
+            else:
+                target = destination / name
+            target.write_bytes(data)
+            target.chmod(0o600)
+
+
+def export_trial_rootfs(tree, output, scratch):
+    pseudo = scratch / 'pseudo.txt'
+    pseudo.write_text('dev/console c 0600 0 0 5 1\n')
+    with (output / 'image-build.log').open('wb') as log:
+        subprocess.run(['mksquashfs', str(tree), str(output / 'rootfs.squashfs'), '-noappend',
+                        '-all-root', '-comp', 'gzip', '-no-xattrs', '-no-progress',
+                        '-mkfs-time', '0', '-all-time', '0', '-processors', '2', '-pf', str(pseudo)],
+                       check=True, stdout=log, stderr=log)
+    if (output / 'rootfs.squashfs').stat().st_size > 300 * 1024 * 1024:
+        raise ValueError('Rootfs exceeds the existing rootfs slot')
+    with tarfile.open(output / 'rootfs.tar', 'w', format=tarfile.PAX_FORMAT) as target:
+        for path in sorted(tree.rglob('*')):
+            info = target.gettarinfo(str(path), path.relative_to(tree).as_posix())
+            info.uid = info.gid = info.mtime = 0
+            info.uname = info.gname = ''
+            info.pax_headers = {}
+            if info.isfile():
+                with path.open('rb') as stream:
+                    target.addfile(info, stream)
+            else:
+                target.addfile(info)
+        console = tarfile.TarInfo('dev/console')
+        console.type, console.mode, console.devmajor, console.devminor = tarfile.CHRTYPE, 0o600, 5, 1
+        target.addfile(console)
+
+
+def write_manifest(args, output, archive, private, peripherals, screen, compiler, release):
+    result = {'schema': 1, 'profile': 'k2-minimal-trial', 'contains_printer_identity': private is not None,
+              'diagnostic_peripherals': peripherals,
+              'screen_asset_inputs': {name: sha(ROOT / name) for name in screen.INPUTS} if peripherals else None,
+              'peripheral_source_sha256': sha(ROOT / 'compatibility-check/runtime/diagnostic/peripherals.c') if peripherals else None,
+              'hardware_check_source_sha256': sha(ROOT / 'compatibility-check/runtime/minimal-linux/hardware-check') if peripherals else None,
+              'ethernet_check_source_sha256': sha(ROOT / 'compatibility-check/runtime/minimal-linux/ethernet-check') if peripherals else None,
+              'contains_credentials': private is not None, 'distributable': private is None,
+              'private_profile_sha256': sha(private / 'manifest.json') if private is not None else None,
+              'installable': False, 'hardware_qualified': False, 'compiler': compiler,
+              'module_release': release, 'kernel_sha256': sha(args.kernel / 'zImage'), 'modules_sha256': sha(args.kernel / 'modules.tar'),
+              'base_rootfs_sha256': sha(archive), 'slot_logger_source_sha256': sha(ROOT / 'compatibility-check/runtime/diagnostic/slotlog.c'),
+              'trial_source_sha256': sha(ROOT / 'compatibility-check/runtime/minimal-linux/trial'),
+              'network_source_sha256': sha(ROOT / 'compatibility-check/runtime/minimal-linux/network'),
+              'dhcp_source_sha256': sha(ROOT / 'compatibility-check/runtime/minimal-linux/dhcp'),
+              'builder_source_sha256': sha(Path(__file__)),
+              'extraction_source_sha256': sha(ROOT / 'compatibility-check/support/minimal-rootfs-common.py'),
+              'artifacts': {name: {'sha256': sha(output / name), 'bytes': (output / name).stat().st_size}
+                            for name in ('rootfs.tar', 'rootfs.squashfs')},
+              'scope': 'Module-complete rootfs with bounded B-tail logs/return; private inputs are non-distributable. Paired installation and hardware qualification remain separate.'}
+    (output / 'manifest.json').write_text(json.dumps(result, indent=2) + '\n')
+    print('Prepared local minimal trial rootfs; installation remains blocked.')
+
+
 def build(args):
     km = json.loads((args.kernel / 'manifest.json').read_text())
     rm = json.loads((args.rootfs / 'manifest.json').read_text())
@@ -71,109 +189,11 @@ def build(args):
         scratch = Path(temporary)
         tree = scratch / 'root'
         tree.mkdir()
-        with tarfile.open(archive) as source:
-            source.extractall(tree, filter=common.root_filter)
-        if any(path.name == 'authorized_keys' or (path.name.startswith('ssh_host_') and path.name.endswith('_key'))
-               for path in tree.rglob('*')) or (tree / 'etc/k2-unlocked/private').exists():
-            raise ValueError('Generic assembly refuses private SSH provisioning')
-        with tarfile.open(args.kernel / 'modules.tar') as source:
-            source.extractall(tree, filter='data')
-        init = common.safe_target(tree, 'usr/sbin/k2-minimal-init')
-        if sha(init) != sha(ROOT / init_name):
-            raise ValueError('Base rootfs startup script differs from its manifest')
-        init.write_bytes(bind_kernel_release(init.read_bytes(), release))
-        logger = common.safe_target(tree, 'usr/sbin/k2-slotlog')
-        command = [args.cc, '-static', '-O2', '-std=c11', '-Wall', '-Wextra', '-Werror',
-                   '-ffile-prefix-map=' + str(ROOT) + '=.', '-o', str(logger),
-                   str(ROOT / 'compatibility-check/runtime/diagnostic/slotlog.c')]
-        with (output / 'compile.log').open('wb') as log:
-            subprocess.run(command, check=True, stdout=log, stderr=log,
-                           env=dict(os.environ, SOURCE_DATE_EPOCH='0', LC_ALL='C', TZ='UTC'))
-        prepare.check_slot_logger(logger.read_bytes())
-        if peripherals:
-            screen = module('screen_assets', 'compatibility-check/support/screen-assets.py')
-            screen.install(tree, common)
-            helper = common.safe_target(tree, 'usr/sbin/k2-peripherals')
-            command = [args.cc, '-static', '-O2', '-std=c11', '-Wall', '-Wextra', '-Werror',
-                       '-ffile-prefix-map=' + str(ROOT) + '=.', '-o', str(helper),
-                       str(ROOT / 'compatibility-check/runtime/diagnostic/peripherals.c')]
-            with (output / 'peripheral-compile.log').open('wb') as log:
-                subprocess.run(command, check=True, stdout=log, stderr=log)
-            prepare.check_static_arm(helper.read_bytes())
-            for source, name in (('hardware-check', 'k2-hardware-check'), ('ethernet-check', 'k2-ethernet-check'),
-                                 ('screen-status', 'k2-screen-status')):
-                script = common.safe_target(tree, 'usr/sbin/' + name)
-                data = (ROOT / 'compatibility-check/runtime/minimal-linux' / source).read_bytes()
-                script.write_bytes(data if source == 'ethernet-check' else bind_kernel_release(data, release))
-                script.chmod(0o755)
-            marker = common.safe_target(tree, 'etc/k2-unlocked/peripheral-batch')
-            marker.parent.mkdir(parents=True, exist_ok=True)
-            marker.write_text('guarded-peripheral-batch-v1\n')
-            inittab = common.safe_target(tree, 'etc/inittab')
-            inittab.write_text(inittab.read_text() + '\n::once:/usr/sbin/k2-hardware-check --boot-display\n')
-        trial = common.safe_target(tree, 'usr/sbin/k2-minimal-trial')
-        trial.write_bytes(bind_kernel_release((ROOT / 'compatibility-check/runtime/minimal-linux/trial').read_bytes(), release))
-        trial.chmod(0o755)
-        for source, name in (('network', 'k2-minimal-network'), ('dhcp', 'k2-minimal-dhcp')):
-            target = common.safe_target(tree, 'usr/sbin/' + name)
-            data = (ROOT / 'compatibility-check/runtime/minimal-linux' / source).read_bytes()
-            target.write_bytes(bind_kernel_release(data, release))
-            target.chmod(0o755)
-        if private_files is not None:
-            destination = common.safe_target(tree, 'etc/k2-unlocked/private')
-            destination.mkdir(mode=0o700, parents=True)
-            for name, data in private_files.items():
-                if name in (private_profile.wireless.FIRMWARE, private_profile.wireless.NVRAM):
-                    target = common.safe_target(tree, 'lib/firmware/brcm/' + name)
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                else:
-                    target = destination / name
-                target.write_bytes(data)
-                target.chmod(0o600)
-        pseudo = scratch / 'pseudo.txt'
-        pseudo.write_text('dev/console c 0600 0 0 5 1\n')
-        with (output / 'image-build.log').open('wb') as log:
-            subprocess.run(['mksquashfs', str(tree), str(output / 'rootfs.squashfs'), '-noappend',
-                            '-all-root', '-comp', 'gzip', '-no-xattrs', '-no-progress',
-                            '-mkfs-time', '0', '-all-time', '0', '-processors', '2', '-pf', str(pseudo)],
-                           check=True, stdout=log, stderr=log)
-        if (output / 'rootfs.squashfs').stat().st_size > 300 * 1024 * 1024:
-            raise ValueError('Rootfs exceeds the existing rootfs slot')
-        with tarfile.open(output / 'rootfs.tar', 'w', format=tarfile.PAX_FORMAT) as target:
-            for path in sorted(tree.rglob('*')):
-                info = target.gettarinfo(str(path), path.relative_to(tree).as_posix())
-                info.uid = info.gid = info.mtime = 0
-                info.uname = info.gname = ''
-                info.pax_headers = {}
-                if info.isfile():
-                    with path.open('rb') as stream:
-                        target.addfile(info, stream)
-                else:
-                    target.addfile(info)
-            console = tarfile.TarInfo('dev/console')
-            console.type, console.mode, console.devmajor, console.devminor = tarfile.CHRTYPE, 0o600, 5, 1
-            target.addfile(console)
-        result = {'schema': 1, 'profile': 'k2-minimal-trial', 'contains_printer_identity': private is not None,
-                  'diagnostic_peripherals': peripherals,
-                  'screen_asset_inputs': {name: sha(ROOT / name) for name in screen.INPUTS} if peripherals else None,
-                  'peripheral_source_sha256': sha(ROOT / 'compatibility-check/runtime/diagnostic/peripherals.c') if peripherals else None,
-                  'hardware_check_source_sha256': sha(ROOT / 'compatibility-check/runtime/minimal-linux/hardware-check') if peripherals else None,
-                  'ethernet_check_source_sha256': sha(ROOT / 'compatibility-check/runtime/minimal-linux/ethernet-check') if peripherals else None,
-                  'contains_credentials': private is not None, 'distributable': private is None,
-                  'private_profile_sha256': sha(private / 'manifest.json') if private is not None else None,
-                  'installable': False, 'hardware_qualified': False, 'compiler': compiler,
-                  'module_release': release, 'kernel_sha256': sha(args.kernel / 'zImage'), 'modules_sha256': sha(args.kernel / 'modules.tar'),
-                  'base_rootfs_sha256': sha(archive), 'slot_logger_source_sha256': sha(ROOT / 'compatibility-check/runtime/diagnostic/slotlog.c'),
-                  'trial_source_sha256': sha(ROOT / 'compatibility-check/runtime/minimal-linux/trial'),
-                  'network_source_sha256': sha(ROOT / 'compatibility-check/runtime/minimal-linux/network'),
-                  'dhcp_source_sha256': sha(ROOT / 'compatibility-check/runtime/minimal-linux/dhcp'),
-                  'builder_source_sha256': sha(Path(__file__)),
-                  'extraction_source_sha256': sha(ROOT / 'compatibility-check/support/minimal-rootfs-common.py'),
-                  'artifacts': {name: {'sha256': sha(output / name), 'bytes': (output / name).stat().st_size}
-                                for name in ('rootfs.tar', 'rootfs.squashfs')},
-                  'scope': 'Module-complete rootfs with bounded B-tail logs/return; private inputs are non-distributable. Paired installation and hardware qualification remain separate.'}
-        (output / 'manifest.json').write_text(json.dumps(result, indent=2) + '\n')
-        print('Prepared local minimal trial rootfs; installation remains blocked.')
+        populate_base(tree, archive, args, output, init_name, release)
+        screen = install_peripherals(tree, args, output, release) if peripherals else None
+        install_trial_helpers(tree, release, private_files, private_profile if private_files is not None else None)
+        export_trial_rootfs(tree, output, scratch)
+        write_manifest(args, output, archive, private, peripherals, screen, compiler, release)
 
 
 def main():
