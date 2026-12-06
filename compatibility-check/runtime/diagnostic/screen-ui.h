@@ -54,7 +54,7 @@ static const char *ui_stage_text(const char *stage) {
     if(!strcmp(stage,"internet"))return "Checking internet access";
     if(!strcmp(stage,"display"))return "Preparing screen and touch checks";
     if(!strcmp(stage,"touchdetect"))return "Checking for touchscreen input";
-    if(!strcmp(stage,"udiskcheck"))return "Checking UDISK read-only mount";
+    if(!strcmp(stage,"udiskcheck"))return "Checking printer storage";
     if(!strcmp(stage,"gathering"))return "Gathering system details and kernel logs";
     if(!strcmp(stage,"saving"))return "Saving results";
     if(!strcmp(stage,"returning"))return "Returning to original firmware";
@@ -66,10 +66,9 @@ static const char *ui_stage_text(const char *stage) {
     return "Kernel compatibility test";
 }
 static const char *ui_evidence_detail(const char *detail) {
-    if(!strcmp(detail,"journal"))return "UDISK journal recovery required";
     if(!strcmp(detail,"device"))return "Expected UDISK device unavailable";
     if(!strcmp(detail,"protection"))return "Could not protect printer storage";
-    if(!strcmp(detail,"inspect"))return "Could not mount UDISK read-only";
+    if(!strcmp(detail,"inspect"))return "Could not access printer storage";
     if(!strcmp(detail,"writable"))return "Could not mount UDISK for logging";
     if(!strcmp(detail,"space"))return "Not enough free space on UDISK";
     if(!strcmp(detail,"folder"))return "Could not verify the evidence folder";

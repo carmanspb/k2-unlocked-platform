@@ -20,9 +20,7 @@ screen_stage() {
 
 evidence_failure_reason() {
     case "$1" in 124|137) printf 'timeout\n'; return ;; esac
-    if grep -q '^UDISK needs stock filesystem recovery:' "$2"; then
-        printf 'journal\n'
-    elif grep -Eq '^(expected exactly one UDISK partition|UDISK is not internal MMC|UDISK block node mismatch|partition parent|device numbers):' "$2"; then
+    if grep -Eq '^(expected exactly one UDISK partition|UDISK is not internal MMC|UDISK block node mismatch|partition parent|device numbers):' "$2"; then
         printf 'device\n'
     elif grep -Eq '^(protect non-log partition|verify partition protection|protect UDISK inspection):' "$2"; then
         printf 'protection\n'
@@ -58,7 +56,8 @@ persist_snapshot() {
         evidence_reason=$(evidence_failure_reason "$writer_status" /run/evidence-writer.log)
         printf 'Could not save compatibility evidence (%s).\n' "$1"
         printf 'evidence-write-failed=%s exit=%s reason=%s\n' "$1" "$writer_status" "$evidence_reason" >>"$log"
-        head -c 2048 /run/evidence-writer.log >>"$log" || :
+        head -c 2048 /run/evidence-writer.log |
+            grep -v '^UDISK needs stock filesystem recovery:' >>"$log" || :
         printf '\n' >>"$log"
     fi
 }
@@ -193,8 +192,6 @@ if timeout -k 2 15 /bin/k2-persist probe-udisk >/run/udisk-check.log 2>/run/udis
     cat /run/udisk-check.log >>"$log"
 else
     printf '%s\n' 'udisk=read-only-mount-failed' >>"$log"
-    head -c 2048 /run/udisk-check.err >>"$log" || :
-    printf '\n' >>"$log"
 fi
 screen_stage gathering
 {

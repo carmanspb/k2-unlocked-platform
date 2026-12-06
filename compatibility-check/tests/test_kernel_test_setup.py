@@ -203,6 +203,36 @@ class KernelTestSetup(unittest.TestCase):
         self.assertIn('Touchscreen input verified (Not run)', report)
         self.assertIn('Inactive slot restored and verified.', report)
 
+        self.assertNotIn('UDISK', report)
+
+        for outcome, status, reason, line in (
+                ('passed', 'passed', 'shared-kernel-startup-confirmed', 'PASS: Printer storage (UDISK)'),
+                ('failed', 'inconclusive', 'udisk-not-verified',
+                 'FAIL: Printer storage (UDISK) could not be accessed.')):
+            result = {'status': status, 'reason': reason, 'checks': {'udisk': outcome},
+                      'udisk_mount': 'mounted-read-only-journal-recovery-required'}
+            report = []
+            backend.show_report(result, restored=True, output=report.append)
+            self.assertEqual([item.strip() for item in report if 'storage' in item], [line])
+
+            legacy_log = (
+                b'K2 compatibility check booted\n'
+                b'udisk=mounted-read-only-journal-recovery-required\n'
+                b'evidence-write-failed=shared-checkpoint exit=1 reason=journal\n'
+                b'UDISK needs stock filesystem recovery: Structure needs cleaning\n'
+                b'[    1.0] EXT4-fs (mmcblk0p9): mounted filesystem without journal\n'
+            )
+            with mock.patch.object(backend.shared_transaction, 'read_evidence', return_value=legacy_log):
+                archive = backend.build_results_archive(self.directory, result, 'kernel-fixture', '0123456789ABCD')
+            with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+                saved = json.loads(bundle.read('result.json'))
+                self.assertEqual(saved['checks']['udisk'], outcome)
+                self.assertNotIn('udisk_mount', saved)
+                self.assertIn(line.encode(), bundle.read('summary.txt'))
+                for name in ('startup.log', 'early-startup.log', 'device-tree-checkpoint.log'):
+                    self.assertEqual(bundle.read(name), b'K2 compatibility check booted\n')
+
+
     def verify_qualified_bundle(self, kernel, trial, version):
         with self.assertRaisesRegex(ValueError, 'No supported stock boot profile'):
             self.builder.build('v-test', 'example/kernel-project', self.directory / 'pro',
