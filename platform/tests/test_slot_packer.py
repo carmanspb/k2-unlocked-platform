@@ -43,8 +43,11 @@ class SlotPacker(unittest.TestCase):
             source = root / 'LICENSE'
             source.write_text('fixture license')
             tar = root / 'root.tar'
+            identity = root / 'build.json'
+            identity.write_text('{"platform_version": "0.1.0"}')
             with tarfile.open(tar, 'w') as archive:
                 archive.add(source, arcname='usr/share/licenses/fixture/LICENSE')
+                archive.add(identity, arcname='etc/k2-unlocked/build.json')
             compiler = root / 'compiler'
             compiler.write_text('#!/bin/sh\nif [ "$1" = -dumpmachine ]; then echo arm-linux-musleabihf; exit; fi\n'
                                 'while [ "$1" != -o ]; do shift; done\nprintf init > "$2"\nchmod 755 "$2"\n')
@@ -54,6 +57,9 @@ class SlotPacker(unittest.TestCase):
             self.assertGreater(manifest['writable_image_bytes'], 128 * MIB)
             self.assertEqual(image.stat().st_size, 300 * MIB)
             verify_capacity(image, manifest['writable_image_bytes'])
+            record = subprocess.check_output(['debugfs', '-R', 'cat /k2-build.json', image],
+                                             stderr=subprocess.DEVNULL, text=True)
+            self.assertEqual(record, identity.read_text())
             licenses = root / 'licenses'
             export_licenses(tar, licenses)
             self.assertEqual((licenses / 'fixture/LICENSE').read_text(), 'fixture license')

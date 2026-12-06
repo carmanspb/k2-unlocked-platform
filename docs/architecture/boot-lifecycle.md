@@ -19,7 +19,17 @@ If you are still running a one-time trial, either select the running slot
 and reboot, or reboot back to the existing default before installing.
 
 The package includes `k2-switch.py`. The installer places a copy on UDISK
-so you can use it from either system:
+so you can use it from either system. Run it in a terminal to view both slots
+and choose which one boots by default. Press Enter to cancel. The list marks
+the running and default slots and shows `Unknown` when an installed system
+cannot be identified. The switcher reads slot identity without writing to either
+slot or using shared UDISK data.
+
+```sh
+python3 /mnt/UDISK/.k2-unlocked/tools/k2-switch.py
+```
+
+For scripts, give the target explicitly.
 
 ```sh
 python3 /mnt/UDISK/.k2-unlocked/tools/k2-switch.py --slot A
