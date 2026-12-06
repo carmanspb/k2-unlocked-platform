@@ -37,7 +37,7 @@ K2 Unlocked verifies the saved developer boot intent and clears its temporary
 handler. If stock returns first, the compatibility preflight can clear an
 exact, consumed developer handler. The installer also checks for a leftover
 handler and cleans up its staged Wi-Fi profile on its next operation.
-See [Verify developer one-time boot cleanup](../development/developer-boot-recovery.md).
+See [Diagnose a leftover one-time boot request](../development/developer-boot-recovery.md).
 
 ## Separate update and compatibility workflows
 
