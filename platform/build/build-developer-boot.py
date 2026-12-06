@@ -20,7 +20,7 @@ from rootfs_layers import artifact_root, digest, read_rootfs, release_version
 from platform_services import firmware_only_paths
 from service_package import DATA_LAYOUT, DEVELOPER_SERVICES, service_digest, service_files
 from slot_rootfs import build_slot_rootfs
-from installer_bundle import README_TEXT, installer_source, export_licenses
+from installer_bundle import README_TEXT, installer_source, switch_source, export_licenses
 DEVELOPER = ROOT / 'platform/slot-trial'
 BOOT_TOOL = ROOT / 'platform/update/boot-selection'
 TEMPLATE = ROOT / 'compatibility-check/runtime/stock-boot-template'
@@ -149,6 +149,7 @@ def build_trial_archive(directory, output, rootfs, modules, services_package, st
                     files={name: digest(staged / name) for name in ('boot.img', 'rootfs.ext4')})
     (staged / 'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
     (staged / 'k2-install.py').write_text(installer_source())
+    (staged / 'k2-switch.py').write_text(switch_source())
     (staged / 'README.md').write_text(README_TEXT)
     export_licenses(tar, staged / 'licenses')
     for path in staged.iterdir():

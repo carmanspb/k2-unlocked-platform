@@ -7,7 +7,16 @@ import subprocess
 from rootfs_layers import ROOT, digest
 from rootfs_tree import RUNTIME_PREFIX
 from linux_layout import enable_services
+from installer_bundle import MODULES, switch_source
 from service_package import LOCK, SPLASH, install_service_files, service_files
+
+SWITCH_SOURCES = (
+    ROOT / 'platform/build/support/installer_bundle.py',
+    ROOT / 'platform/slot-trial/k2-install.py',
+    ROOT / 'platform/slot-trial/k2-switch.py',
+    ROOT / 'compatibility-check/runtime/stock-boot-template',
+    *(ROOT / name for name in MODULES),
+)
 
 UPDATE_BOOT_SOURCES = (
     ROOT / 'platform/update/update_boot.py',
@@ -39,7 +48,7 @@ def firmware_only_paths():
 
 def source_inputs():
     return (
-        Path(__file__).resolve(), Path(__file__).with_name('service_package.py'), LOCK, *UPDATE_BOOT_SOURCES,
+        Path(__file__).resolve(), Path(__file__).with_name('service_package.py'), LOCK, *UPDATE_BOOT_SOURCES, *SWITCH_SOURCES,
         ROOT / 'platform/rootfs/profiles/system/native/state-check.c',
         *(ROOT / 'platform/update' / name for name in FIRMWARE_ONLY_HELPERS),
     )
@@ -149,6 +158,9 @@ def install_helpers(target, compiler):
     for source in UPDATE_BOOT_SOURCES:
         shutil.copyfile(source, destination / source.name)
         (destination / source.name).chmod(0o644)
+    switcher = target / 'usr/bin/k2-switch'
+    switcher.write_text('#!/usr/bin/python3\n' + switch_source())
+    switcher.chmod(0o755)
     (target / 'etc/k2-unlocked/fw_env.config').write_text(
         '/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n')
     return {'target': machine, 'version': version, 'driver_sha256': digest(Path(executable).resolve())}

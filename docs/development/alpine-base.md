@@ -182,9 +182,9 @@ python3 k2-install.py --boot-once
 The installer requires the payload files to be owned by the invoking root user
 and have mode `0600`. It verifies their manifest hashes, replaces only the
 inactive slot, and requests one boot into that slot without changing the configured default.
-After reviewing the trial, run `python3 k2-install.py --switch` to change
-the default slot. The switch doesn't rewrite either slot or reboot.
-The next installer operation automatically clears a recognized consumed one-time handler.
+After reviewing the trial, use the [standalone slot switcher](../architecture/boot-lifecycle.md#manual-installation-and-slot-selection)
+to choose the default slot. The switcher leaves both slot images in place
+and does not reboot.
 Use `--install` to write the inactive slot, make it the default, and reboot
 without a trial. If the running slot differs from the default, switch to it and reboot,
 or return to the default before installing another image.

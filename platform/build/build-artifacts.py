@@ -47,6 +47,8 @@ SOURCES = {
                'shared/build_cache.py', 'platform/build/build-alpine.sh'),
     'linux-base': ('platform/build/build-linux-base.py', DERIVE, TREE, LINUX_LAYOUT, LAYERS),
     'platform': ('platform/build/build-platform.py', 'platform/build/support/platform_services.py',
+                 'platform/build/support/installer_bundle.py', 'platform/slot-trial',
+                 'compatibility-check/runtime/stock-boot-template', 'shared/baseline.py', 'shared/stock_helpers.py',
                  'platform/update',
                  'platform/rootfs/profiles/system/native',
                  'platform/build/support/service_package.py', LOCK.relative_to(ROOT).as_posix(),
