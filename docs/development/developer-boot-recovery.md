@@ -180,7 +180,7 @@ configured default.
 | Try a K2 Unlocked package once | From the package folder, run `python3 k2-install.py --boot-once`. It writes and verifies the package in the inactive slot, saves the boot intent, arms the RTC request, and reboots. The default stays the same. |
 | Run a compatibility trial | From the test folder on stock, run `python3 kernel-test.py --start`. After confirmation, it backs up the inactive slot, stages the test, arms the request, and reboots. Run `--report` after returning to stock. |
 | Repeat a compatibility trial with the original backup | From stock, run `python3 kernel-test.py --report --keep-staged`, then `python3 kernel-test.py --start --reuse-staged`. This keeps the same trial target and original backup. Run plain `--report` after the last trial to restore the slot. |
-| Change which slot is the permanent default | With the existing trial resolved, `python3 k2-install.py --switch` selects the other slot as the default. This persists across reboots and does not arm a trial. |
+| Change which slot is the permanent default | With the existing trial resolved, run `python3 /mnt/UDISK/.k2-unlocked/tools/k2-switch.py --opposite` to select the other slot as the default. This persists across reboots and does not arm a trial. |
 
 The supported commands have no option to retarget an existing handler
 or to arm a developer boot into an already installed slot without

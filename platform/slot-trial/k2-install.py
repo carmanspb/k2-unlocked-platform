@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
 # Source: https://github.com/carmanspb/k2-unlocked-platform
-"""Install K2 firmware into the inactive A/B slot or switch the default slot."""
+"""Install K2 firmware into the inactive A/B slot."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -241,6 +242,7 @@ def install(directory, digest, boot, config, template, *, once):
         transaction.write_payload(name, normal, source, size, expected,
                                   progress=lambda message: print(message, flush=True))
     require(inventory(stock, boot, config, for_write=True) == (values, layout), 'Boot state changed before selection')
+    deploy_slot_switcher()
     if once or seeds:
         STATE.mkdir(mode=0o700)
         if seeds:
@@ -260,12 +262,36 @@ def install(directory, digest, boot, config, template, *, once):
     stock_command(['reboot'])
 
 
-def switch(boot, config, template):
-    values, layout = ready(baseline.Stock(), boot, config, template)
-    target = storage.pair(layout['normal_slot'])[0][-1]
-    require(inventory(baseline.Stock(), boot, config) == (values, layout), 'Boot state changed before switching')
-    boot['promote'](target, command=stock_command, config=config)
-    print(f'Default boot slot: {target}. Reboot when ready.', flush=True)
+def deploy_slot_switcher():
+    if 'BUNDLED_SWITCH_SOURCE' in globals():
+        source = BUNDLED_SWITCH_SOURCE
+    else:
+        builder = runpy.run_path(str(HERE.parents[1] / 'platform/build/support/installer_bundle.py'))
+        source = builder['switch_source']()
+    base = UDISK / '.k2-unlocked'
+    directory = base / 'tools'
+    for path in (base, directory):
+        path.mkdir(mode=0o755, exist_ok=True)
+        info = path.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o022,
+                f'Unsafe slot switcher directory: {path}')
+    destination = directory / 'k2-switch.py'
+    if os.path.lexists(destination):
+        info = destination.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1 and
+                not info.st_mode & 0o022, 'Unsafe existing slot switcher')
+    with tempfile.TemporaryDirectory(prefix='.slot-switch-', dir=directory) as temporary:
+        staged = Path(temporary) / destination.name
+        with staged.open('x', encoding='utf-8') as stream:
+            os.fchmod(stream.fileno(), 0o644)
+            stream.write(source)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(staged, destination)
+    storage.sync_directory(directory)
+    storage.sync_directory(base)
+    storage.sync_directory(UDISK)
+    print(f'Slot switcher installed at {destination}.', flush=True)
 
 
 def restore_boot_intent(boot, config, template, normal):
@@ -322,7 +348,8 @@ def boot_tools(files):
             (root / 'compatibility-check/runtime/stock-boot-template').read_text().strip())
 
 
-def execute(args):
+@contextmanager
+def boot_session():
     require(os.geteuid() == 0, 'Run as root')
     with tempfile.TemporaryDirectory(prefix='k2-install-') as work:
         files = Path(work)
@@ -331,26 +358,28 @@ def execute(args):
         boot, template = boot_tools(files)
         verify_udisk(baseline.Stock())
         with boot['developer_lock']():
-            if args.clear_boot_once:
-                clear_boot_once(boot, config, template)
-            elif args.switch:
-                switch(boot, config, template)
-            else:
-                install(args.image.resolve(), args.sha256, boot, config, template, once=args.boot_once)
+            yield boot, config, template
+
+
+def execute(args):
+    with boot_session() as (boot, config, template):
+        if args.clear_boot_once:
+            clear_boot_once(boot, config, template)
+        else:
+            install(args.image.resolve(), args.sha256, boot, config, template, once=args.boot_once)
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Install K2 firmware into the inactive A/B slot or switch the default slot.')
+    parser = argparse.ArgumentParser(description='Install K2 firmware into the inactive A/B slot.')
     action = parser.add_mutually_exclusive_group()
     action.add_argument('--boot-once', action='store_true', help='Install into the inactive slot; reboot once without changing the default')
     action.add_argument('--clear-boot-once', action='store_true',
                         help='Clear a consumed developer boot handler without installing, switching, or rebooting')
-    action.add_argument('--switch', action='store_true', help='Switch the configured default slot; do not install or reboot')
     action.add_argument('--install', action='store_true', help='Install into the inactive slot, make it default, and reboot')
     parser.add_argument('image', type=Path, nargs='?', default=HERE, help='Firmware package directory (defaults to the script directory)')
     parser.add_argument('--sha256', help='Optional reviewed SHA-256 of manifest.json')
     args = parser.parse_args()
-    if not (args.boot_once or args.clear_boot_once or args.switch or args.install):
+    if not (args.boot_once or args.clear_boot_once or args.install):
         parser.print_help()
         return
     if args.sha256 is not None and not re.fullmatch('[0-9a-f]{64}', args.sha256):

@@ -7,12 +7,26 @@ import tarfile
 import shutil
 
 ROOT = Path(__file__).resolve().parents[3]
-README_TEXT = '# K2 Unlocked firmware\n\nRun python3 k2-install.py --help for available commands.\n'
+README_TEXT = (
+    '# K2 Unlocked firmware\n\n'
+    'Run `python3 k2-install.py --help` for installation commands.\n'
+    'Run `python3 k2-switch.py --help` to choose the default boot slot.\n'
+    'The installer also places the switcher at `/mnt/UDISK/.k2-unlocked/tools/k2-switch.py`.\n'
+)
 MODULES = ('shared/baseline.py', 'shared/pair_storage.py', 'shared/pair_transaction.py',
            'shared/stock_helpers.py', 'platform/slot-trial/stock_wifi.py')
 
 
 def installer_source(root=ROOT):
+    return _installer_source(root, switch_source(root))
+
+
+def switch_source(root=ROOT):
+    installer = _installer_source(root)
+    return f'BUNDLED_INSTALLER_SOURCE = {installer!r}\n' + (root / 'platform/slot-trial/k2-switch.py').read_text()
+
+
+def _installer_source(root, switcher=None):
     header = ['#!/usr/bin/env python3', '# Generated from Platform installer and qualified shared helpers.',
               'import sys as _sys', 'import types as _types']
     for path in MODULES:
@@ -23,6 +37,8 @@ def installer_source(root=ROOT):
                        f'exec(compile({source!r}, {path!r}, "exec"), _module.__dict__)'))
     header.append(f'BUNDLED_BOOT_SOURCE = {(root / "platform/update/boot-selection").read_text()!r}')
     header.append(f'BUNDLED_BOOT_TEMPLATE = {(root / "compatibility-check/runtime/stock-boot-template").read_text().strip()!r}')
+    if switcher is not None:
+        header.append(f'BUNDLED_SWITCH_SOURCE = {switcher!r}')
     return '\n'.join(header) + '\n' + (root / 'platform/slot-trial/k2-install.py').read_text()
 
 

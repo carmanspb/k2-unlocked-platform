@@ -86,8 +86,8 @@ compatibility check, reporting restores the backed-up inactive payloads.
 For a separately authorized Developer Boot or assembled-firmware trial,
 the newly installed inactive pair remains in place. Confirm the temporary
 request was consumed and the configured default did not change. If the
-owner accepts the trial, use `--switch` to make the other slot the default;
-the next installer operation clears a recognized consumed handler.
+owner accepts the trial, use [the slot switcher](../architecture/boot-lifecycle.md#manual-installation-and-slot-selection)
+with `--slot A` or `--slot B` to select the tested slot.
 
 The restoration evidence below applies to the Compatibility Check.
 
