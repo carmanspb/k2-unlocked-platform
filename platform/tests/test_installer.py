@@ -3,6 +3,7 @@
 # Source: https://github.com/carmanspb/k2-unlocked-platform
 """Exercise developer staging decisions without opening printer devices."""
 import os
+from contextlib import nullcontext
 from pathlib import Path
 from itertools import product
 import runpy
@@ -207,6 +208,22 @@ class Installer(unittest.TestCase):
             self.assertEqual(identify(root, tools), 'Unknown')
             (stock / 'get_sn_mac.sh').touch()
             self.assertEqual(identify(root, tools), 'Creality stock')
+
+    def test_inactive_slot_recognizes_stock_squashfs_and_ext4(self):
+        identify = runpy.run_path(str(TOOLS / 'k2-switch.py'))['inactive_identity']
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / 'rootfs'
+            for magic, filesystem, options, identity in (
+                    (b'hsqs', 'squashfs', 'ro,nodev,nosuid,noexec', 'Creality stock'),
+                    (b'\0' * 4, 'ext4', 'ro,noload,nodev,nosuid,noexec', 'K2 Unlocked 0.1.0')):
+                image.write_bytes(magic)
+                mount = Mock(return_value=nullcontext(Path(directory)))
+                read = Mock(return_value=identity)
+                tools = {'stock_command': Mock()}
+                with patch.dict(identify.__globals__, mounted_root=mount, root_identity=read):
+                    self.assertEqual(identify(image, tools), identity)
+                mount.assert_called_once_with(tools['stock_command'], image, filesystem, options)
+                self.assertEqual(read.call_args.kwargs, {'inspect_base': filesystem == 'ext4'})
 
     def test_slot_mount_is_read_only_and_released_after_inspection(self):
         mount = runpy.run_path(str(TOOLS / 'k2-switch.py'))['mounted_root']
