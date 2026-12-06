@@ -88,6 +88,24 @@ class StageFingerprints(unittest.TestCase):
                 with patch.object(ci, 'read_json', return_value={'files': {}}):
                     self.assertNotEqual(platform, ci.fingerprint('platform'))
 
+    def test_release_version_override_changes_rootfs_key_but_not_kernel_key(self):
+        with patch.multiple(ci, git=lambda *_: '', host_identity=lambda: {'distribution': 'test'}):
+            with patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION='2.0.0-beta.1'):
+                kernel = ci.fingerprint('kernel')
+                alpine = ci.fingerprint('alpine')
+                self.assertEqual(ci.artifact_root().name, '2.0.0-beta.1')
+            with patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION='2.0.0'):
+                self.assertEqual(kernel, ci.fingerprint('kernel'))
+                self.assertNotEqual(alpine, ci.fingerprint('alpine'))
+
+    def test_release_version_override_accepts_supported_versions(self):
+        for version in ('2.1.0', '2.1.0-alpha.1', '2.1.0-beta.2', '2.1.0-rc.3'):
+            with self.subTest(version=version), patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION=version):
+                self.assertEqual(ci.release_version(), version)
+        with patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION='../2.1.0'):
+            with self.assertRaisesRegex(ValueError, 'Expected a Platform version'):
+                ci.release_version()
+
     def test_kernel_is_not_a_linux_base_parent(self):
         self.assertNotIn('kernel', ci.PARENTS['linux-base'])
         self.assertEqual(ci.PARENTS['developer-boot'], ('platform', 'kernel'))
@@ -199,7 +217,7 @@ class ReleaseDependency(unittest.TestCase):
                 for name in names:
                     path = source / base / name
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_text(json.dumps({'platform_services_sha256': checksum}))
+                    path.write_text(json.dumps({'platform_version': version, 'platform_services_sha256': checksum}))
                     files[path.relative_to(source).as_posix()] = ci.digest(path)
                 index['artifacts'][stage] = {'files': files}
             (source / 'build-index.json').write_text(json.dumps(index))
