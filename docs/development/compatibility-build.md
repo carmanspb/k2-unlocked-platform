@@ -92,7 +92,7 @@ inputs, and a live trial needs separate hardware verification.
   area before recovery and includes `summary.txt`. Confirm that normal
   recovery restores the full partition, including the evidence area.
   Check UDISK with a read-only mount using `noload`. A successful mount
-  passes. Report an unclean ext4 superblock separately.
+  passes. Verify that the results ZIP retains the journal state in `result.json`.
 
 ## Prepare release assets
 
