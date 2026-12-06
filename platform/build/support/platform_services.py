@@ -9,6 +9,9 @@ from rootfs_tree import RUNTIME_PREFIX
 from linux_layout import enable_services
 from service_package import LOCK, SPLASH, install_service_files, service_files
 
+DEVELOPER_BOOT_TEMPLATE = ROOT / 'compatibility-check/runtime/stock-boot-template'
+BOOT_ENV_CONFIG = b'/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n'
+
 UPDATE_BOOT_SOURCES = (
     ROOT / 'platform/update/update_boot.py',
     ROOT / 'platform/update/update_prepare.py',
@@ -33,13 +36,14 @@ def firmware_only_paths():
         *(f'usr/libexec/k2-unlocked/{name}' for name in (*FIRMWARE_ONLY_HELPERS, 'state-check')),
         *(f'usr/libexec/k2-unlocked/{source.name}' for source in UPDATE_BOOT_SOURCES),
         'etc/k2-unlocked/fw_env.config',
+        'etc/k2-unlocked/developer-boot-template',
         'etc/k2-unlocked/default-root.sha512',
     }
 
 
 def source_inputs():
     return (
-        Path(__file__).resolve(), Path(__file__).with_name('service_package.py'), LOCK, *UPDATE_BOOT_SOURCES,
+        Path(__file__).resolve(), Path(__file__).with_name('service_package.py'), LOCK, DEVELOPER_BOOT_TEMPLATE, *UPDATE_BOOT_SOURCES,
         ROOT / 'platform/rootfs/profiles/system/native/state-check.c',
         *(ROOT / 'platform/update' / name for name in FIRMWARE_ONLY_HELPERS),
     )
@@ -149,8 +153,8 @@ def install_helpers(target, compiler):
     for source in UPDATE_BOOT_SOURCES:
         shutil.copyfile(source, destination / source.name)
         (destination / source.name).chmod(0o644)
-    (target / 'etc/k2-unlocked/fw_env.config').write_text(
-        '/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n')
+    (target / 'etc/k2-unlocked/fw_env.config').write_bytes(BOOT_ENV_CONFIG)
+    shutil.copyfile(DEVELOPER_BOOT_TEMPLATE, target / 'etc/k2-unlocked/developer-boot-template')
     return {'target': machine, 'version': version, 'driver_sha256': digest(Path(executable).resolve())}
 
 

@@ -10,5 +10,15 @@ depend() {
 start() {
     ebegin "Verifying firmware storage"
     "$command"
-    eend $?
+    result=$?
+    eend "$result"
+    [ "$result" -eq 0 ] || return "$result"
+    case " $(cat /proc/cmdline) " in
+        *" k2_dev_origin="*)
+            if ! /usr/libexec/k2-unlocked/boot-selection confirm-developer-boot; then
+                ewarn "Developer boot handler was not cleared. Follow the boot trial runbook."
+            fi
+            ;;
+    esac
+    return 0
 }

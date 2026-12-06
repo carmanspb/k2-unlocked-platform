@@ -1,11 +1,14 @@
 """Validate the paired boot selectors before applying a redundant transaction."""
 
+from contextlib import nullcontext
 from pathlib import Path
 import runpy
 import subprocess
+import sys
+from types import SimpleNamespace
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 backend = runpy.run_path(str(ROOT / "platform/update/boot-selection"))
@@ -19,6 +22,32 @@ class BootSelection(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.runtime = temporary.name
+
+    def test_startup_confirms_only_a_matching_journaled_developer_boot(self):
+        confirm = backend["confirm_developer_boot"]
+        cmdline = Mock()
+        cmdline.read_text.return_value = "root=/dev/mmcblk0p7 k2_dev_origin=A"
+        restore = Mock()
+        journal = SimpleNamespace(load=Mock(return_value={"mode": "developer", "slot": "B", "stock_run": True}),
+                                  state_directory=lambda state: state)
+        template = Mock()
+        template.read_text.return_value = "qualified"
+        with (patch.dict(sys.modules, pair_transaction=journal),
+              patch.dict(confirm.__globals__, Path=lambda _path: cmdline, verify_devices=Mock(),
+                         developer_lock=nullcontext, environment=lambda: self.values,
+                         restore_one_shot=restore, DEVELOPER_TEMPLATE=template),
+              patch.object(sys, "dont_write_bytecode", sys.dont_write_bytecode)):
+            confirm()
+            restore.assert_called_once_with(journal.load.return_value, "qualified")
+            restore.reset_mock()
+            cmdline.read_text.return_value = "root=/dev/mmcblk0p6 k2_dev_origin=A"
+            with self.assertRaisesRegex(ValueError, "Running trial does not match"):
+                confirm()
+            cmdline.read_text.return_value = "root=/dev/mmcblk0p7 k2_dev_origin=A"
+            journal.load.return_value["mode"] = "compatibility-k2-plus"
+            with self.assertRaisesRegex(ValueError, "No matching developer boot intent"):
+                confirm()
+            restore.assert_not_called()
 
     def test_interrupted_arming_can_restore_only_the_owned_handler(self):
         template = "setenv bootargs root=${nand_root} ro"

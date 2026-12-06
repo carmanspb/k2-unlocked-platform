@@ -22,6 +22,7 @@ For a first checkout, follow [Start developing Platform](getting-started.md).
 
 - [Plan and assess hardware validation](kernel-validation.md)
 - [Validate boot-image layout](boot-layout-validation.md)
+- [Verify developer one-time boot cleanup](developer-boot-recovery.md)
 - [Run the host regression suite](../../tests/README.md)
 
 ## Integrate the base system

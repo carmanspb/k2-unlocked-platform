@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Install K2 firmware into the inactive A/B slot or switch the default slot."""
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -206,18 +205,6 @@ def payloads(directory, digest, normal):
     return candidates, manifest
 
 
-def clear_recognized_route(values, normal, boot, config, template):
-    stock = dict(values, boot_fastboot=boot['STOCK_FASTBOOT'])
-    for key in boot['STOCK_RUN_KEYS']:
-        stock.pop(key, None)
-    target = storage.pair(normal)[0][-1]
-    route = boot['one_shot_route'](stock, target, 'developer', template, stock_run=True)
-    require(values == dict(stock, **route), 'Unrecognized temporary boot handler; refusing to clear it')
-    require(boot['environment'](command=stock_command, config=config) == values and
-            boot['RTC_FLAG'].read_text().strip() == '0x0', 'Boot state changed before clearing the handler')
-    boot['commit'](values, {key: stock.get(key) for key in route}, stock_command, config, '/run')
-
-
 def ready(stock, boot, config, template):
     values, layout = inventory(stock, boot, config)
     if not Path('/etc/k2-unlocked/minimal-linux').is_file():
@@ -226,7 +213,8 @@ def ready(stock, boot, config, template):
         cleanup(boot, config, template)
         values, layout = inventory(stock, boot, config)
     if values.get('boot_fastboot') != boot['STOCK_FASTBOOT'] or any(key in values for key in boot['STOCK_RUN_KEYS']):
-        clear_recognized_route(values, layout['normal_slot'], boot, config, template)
+        boot['clear_developer_route'](values, template, command=stock_command,
+                                      config=config, runtime=tempfile.gettempdir())
         values, layout = inventory(stock, boot, config)
     return values, layout
 
@@ -319,12 +307,7 @@ def execute(args):
         config.write_text('/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n')
         boot, template = boot_tools(files)
         verify_udisk(baseline.Stock())
-        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
-        with os.fdopen(os.open(UDISK / '.k2-unlocked-minimal-trial.lock', flags, 0o600), 'rb') as lock:
-            info = os.fstat(lock.fileno())
-            require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and
-                    stat.S_IMODE(info.st_mode) == 0o600, 'Unsafe installer lock file')
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with boot['developer_lock']():
             if args.switch:
                 switch(boot, config, template)
             else:
