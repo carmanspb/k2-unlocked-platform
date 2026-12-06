@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE / 'support'))
 from rootfs_layers import artifact_root, digest, read_rootfs, release_version
-from platform_services import firmware_only_paths
+from platform_services import BOOT_ENV_CONFIG, firmware_only_paths
 from service_package import DATA_LAYOUT, DEVELOPER_SERVICES, service_digest, service_files
 from slot_rootfs import build_slot_rootfs
 from installer_bundle import README_TEXT, installer_source, export_licenses
@@ -57,6 +57,10 @@ def developer_files(package, startup_report=False):
         DATA_LAYOUT: ((json.dumps(inspection, indent=2) + '\n').encode(), 0o644),
         'etc/init.d/dropbear': ((DEVELOPER / 'dropbear').read_bytes(), 0o755),
         'etc/k2-unlocked/minimal-linux': (b'minimal-linux\n', 0o644),
+        'etc/k2-unlocked/fw_env.config': (BOOT_ENV_CONFIG, 0o644),
+        'usr/libexec/k2-unlocked/boot-selection': (BOOT_TOOL.read_bytes(), 0o755),
+        'usr/libexec/k2-unlocked/pair_storage.py': ((ROOT / 'shared/pair_storage.py').read_bytes(), 0o644),
+        'usr/libexec/k2-unlocked/pair_transaction.py': ((ROOT / 'shared/pair_transaction.py').read_bytes(), 0o644),
         'etc/k2-unlocked/network/interfaces': (b'auto lo\niface lo inet loopback\nauto eth0\niface eth0 inet dhcp\n', 0o644),
     })
     files['etc/init.d/k2-trial-storage'] = ((DEVELOPER / 'k2-trial-storage').read_bytes(), 0o755)
