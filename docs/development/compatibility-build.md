@@ -144,10 +144,11 @@ running the published check.
 ## Compatibility test command-line reference
 
 Run `python3 kernel-test.py` from the test folder on stock Creality. With
-no flags, the launcher selects the most recently published GitHub release
-with all three uploaded assets if the bundle is missing. Published
-prereleases are eligible. Use `--release TAG` to choose a specific release.
-If a bundle is already installed, the launcher shows bundle information.
+no flags, the launcher selects the most recently published stable GitHub
+release that includes all three assets. Use `--release TAG` to choose an
+exact published release, including an alpha or beta. Setup stops when a
+bundle is already installed. Use `--info` to inspect that bundle and
+`--report` to finish a pending test before moving it aside.
 
 | Launcher flag | Behavior |
 | --- | --- |
