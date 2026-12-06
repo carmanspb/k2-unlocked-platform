@@ -168,8 +168,7 @@ class Installer(unittest.TestCase):
 
 
     def test_clears_only_recognized_consumed_developer_handler(self):
-        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
-            clear = runpy.run_path(str(TOOLS / 'k2-install.py'))['clear_recognized_route']
+        clear = BOOT['clear_developer_route']
         stock = dict(bootcmd=BOOT['BOOT_COMMAND'], boot_normal=BOOT['NORMAL_ROUTE'],
                      boot_partition='bootA', root_partition='rootfsA',
                      boot_fastboot=BOOT['STOCK_FASTBOOT'], setargs_nand=TEMPLATE)
@@ -177,14 +176,20 @@ class Installer(unittest.TestCase):
         values = dict(stock, **route)
         flag = Mock()
         flag.read_text.return_value = '0x0'
-        boot = dict(BOOT, environment=Mock(return_value=values), RTC_FLAG=flag, commit=Mock())
-        clear(values, 'A', boot, 'config', TEMPLATE)
-        self.assertEqual(boot['commit'].call_args.args[:2],
-                         (values, {key: stock.get(key) for key in route}))
-        boot['commit'].reset_mock()
-        with self.assertRaisesRegex(ValueError, 'Unrecognized temporary boot handler'):
-            clear(dict(values, k2_compat_boot='unrecognized'), 'A', boot, 'config', TEMPLATE)
-        boot['commit'].assert_not_called()
+        commit = Mock()
+        with patch.dict(clear.__globals__, environment=Mock(return_value=values), RTC_FLAG=flag, commit=commit):
+            self.assertEqual(clear(values, TEMPLATE), stock)
+            self.assertEqual(commit.call_args.args[:2], (values, {key: stock.get(key) for key in route}))
+            commit.reset_mock()
+            flag.read_text.return_value = '0x5f'
+            with self.assertRaisesRegex(ValueError, 'still active'):
+                clear(values, TEMPLATE)
+            for other in (dict(values, k2_compat_boot='unrecognized'),
+                          dict(stock, **BOOT['one_shot_route'](stock, 'B', 'compatibility-k2-plus',
+                                                               TEMPLATE, stock_run=True))):
+                with self.assertRaisesRegex(ValueError, 'Unrecognized temporary boot handler'):
+                    clear(other, TEMPLATE)
+            commit.assert_not_called()
 
     def test_failed_inactive_write_never_selects_or_reboots(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
