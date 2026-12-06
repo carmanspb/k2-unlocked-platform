@@ -13,6 +13,8 @@ from linux_layout import enable_services
 from installer_bundle import MODULES, switch_source
 from service_package import LOCK, SPLASH, install_service_files, service_files
 
+BOOT_ENV_CONFIG = b'/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n'
+
 SWITCH_SOURCES = (
     ROOT / 'platform/build/support/installer_bundle.py',
     ROOT / 'platform/slot-trial/k2-install.py',
@@ -164,8 +166,7 @@ def install_helpers(target, compiler):
     switcher = target / 'usr/bin/k2-switch'
     switcher.write_text('#!/usr/bin/python3\n' + switch_source())
     switcher.chmod(0o755)
-    (target / 'etc/k2-unlocked/fw_env.config').write_text(
-        '/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n')
+    (target / 'etc/k2-unlocked/fw_env.config').write_bytes(BOOT_ENV_CONFIG)
     return {'target': machine, 'version': version, 'driver_sha256': digest(Path(executable).resolve())}
 
 
