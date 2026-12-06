@@ -1,101 +1,93 @@
-# Verify developer one-time boot cleanup
+# Diagnose a leftover one-time boot request
 
-Use this runbook on an authorized K2 Plus test printer to verify two paths.
-A successful K2 Unlocked trial clears its temporary boot handler at startup.
-If stock Creality returns with a consumed developer handler still present,
-the compatibility check can restore the boot changes recorded by the installer.
-Both paths use the same journal. It binds the saved settings to the printer
-storage and preserves the default slot and both slot images.
+Start here when preflight reports **Stock fastboot route is already
+changed**, or K2 Unlocked warns that it couldn't clear a developer boot
+handler. Identify the running slot, the default slot, and the workflow
+that created the request before choosing a recovery command.
 
-Finish any print, set heater targets to zero, and let the printer cool.
-Have physical access to the power switch and the model-specific recovery
-procedure. Keep any earlier trial's folder and backups until its report
-verifies restoration. See the [owner recovery steps](../user-guide/kernel-compatibility.md#recovery).
+## 1. Read the boot state
 
-## Read the current boot state
-
-Connect as root over SSH. On stock Creality, use the boot environment
-configuration from the installed compatibility bundle.
+Connect over SSH. On stock Creality, go to the compatibility check
+directory and set:
 
 ```sh
-config=/mnt/UDISK/k2-unlocked/kernel-test/bundle/fw_env.config
+config=bundle/fw_env.config
+```
+
+If you're running K2 Unlocked, use this instead:
+
+```sh
+config=/etc/k2-unlocked/fw_env.config
+```
+
+Read the current state:
+
+```sh
 tr ' ' '\n' </proc/cmdline | grep -E '^(root=|k2_dev_origin=|k2_compatibility=)'
+grep -H -E '^PARTNAME=rootfs[AB]$' /sys/class/block/*/uevent
 cat /sys/class/rtc/rtc0/device/flag
 fw_printenv -c "$config" boot_partition root_partition boot_fastboot
-fw_printenv -c "$config" k2_compat_load k2_compat_boot
+fw_printenv -c "$config" k2_compat_boot
 ```
 
-On K2 Unlocked, set `config=/etc/k2-unlocked/fw_env.config` instead.
+- **Running slot**. Match the device in `root=` to the partition labels
+  returned by `grep`. If you can't match it, stop and record the output.
+- **Default slot**. `boot_partition` and `root_partition` should end in the
+  same slot letter. If they disagree, stop.
+- **One-time request**. `0x5f` means the request is still armed. `0x0` means
+  no request is armed. A saved handler can remain after the flag clears.
+- **Handler owner**. `k2_dev_origin=` identifies a developer trial.
+  `k2_compatibility=1` identifies a compatibility trial. Look for these in
+  the running boot arguments and in the saved `k2_compat_boot` command.
+  `boot_fastboot=fastboot` with the helper undefined is the stock route.
 
-| Output | How to read it |
+## 2. Choose the next action
+
+| What you found | What to do |
 | --- | --- |
-| `root=...` | The running root filesystem device. Compare it with the qualified layout for your printer. On the reference K2 Plus layout, `mmcblk0p6` is A and `mmcblk0p7` is B. |
-| `boot_partition=bootA` and `root_partition=rootfsA` | A is the default. The corresponding B values mean B is the default. Stop if the two selectors disagree. |
-| `k2_dev_origin=A` | The current K2 Unlocked trial started from default A. The boot command saved in `k2_compat_boot` also includes this marker when the developer handler is still installed. |
-| `k2_compatibility=1` | The current boot is a compatibility check. Its report owns that trial's cleanup. |
-| `0x5f` | A one-time request is armed. Let that request finish before trying another operation. |
-| `0x0` | No RTC boot request is active. Check `boot_fastboot` separately. |
-| `boot_fastboot=fastboot` and both helper variables undefined | The stock route is restored. An undefined-variable message from the last command is expected here. |
-| `boot_fastboot=run k2_compat_load k2_compat_boot` | A saved handler is present. Read `k2_compat_boot` to distinguish the developer marker from the compatibility marker. The route name alone cannot identify the workflow. |
+| The RTC request is still armed | Wait for the request to finish. If stock doesn't return, follow [Recovery](../user-guide/kernel-compatibility.md#recovery). |
+| Stock has returned after a compatibility trial | Run `python3 kernel-test.py --report` from that trial's original folder. The report restores the test slot and verifies it against the backup. |
+| K2 Unlocked is running from the developer trial slot | Storage startup should clear the developer handler. If it warned or the handler remains, save the output and journal. Reboot normally to the original default, then inspect the state from stock. |
+| Stock is running from the default, the RTC flag is clear, and a developer handler remains | Check the developer journal below. If it matches the trial, use the updated compatibility check to reconcile it. |
+| The handler is unfamiliar, or the journal is missing or disagrees | Keep the original files and the readback. Investigate the mismatch before changing the environment. |
 
-## Verify cleanup after a successful developer boot
-
-1. On stock Creality, run the read-only checks above. Verify that the running
-   slot is the default and the boot route is clean.
-2. In the directory with the reviewed Developer Boot or assembled K2
-   Unlocked package, run:
-
-   ```sh
-   python3 k2-install.py --boot-once
-   ```
-
-   This installs the package into the inactive slot and reboots. Keep the
-   package and the installer's private UDISK state.
-3. When SSH returns in K2 Unlocked, use the K2 Unlocked path for `config`
-   and repeat the read-only checks. Expect the other running root, the
-   `k2_dev_origin` marker, the original default pair, `0x0`, and
-   `boot_fastboot=fastboot`. Both temporary helper variables should be
-   undefined. The storage startup service should report that it cleared
-   the consumed developer handler.
-4. Reboot normally and verify that stock Creality returns on the original
-   default slot. If cleanup warned or the temporary route is still present,
-   save the readback and use the next procedure from stock.
-
-## Verify cleanup when stock returns first
-
-Use a controlled printer with a leftover developer handler and a journal
-written by the updated installer. Confirm that stock is running in its
-configured default slot, the RTC flag is `0x0`, and the saved handler's boot
-arguments contain `k2_dev_origin=`. Keep the original developer state and
-any compatibility backups.
-
-On the printer, check that the installer recorded the boot changes:
+For a leftover developer handler, inspect the saved intent without
+printing the recorded environment values:
 
 ```sh
-python3 -c 'import json; p="/mnt/UDISK/.k2-unlocked-minimal-trial/boot-intent.json"; d=json.load(open(p)); print("target:", d.get("slot")); print("mode:", d.get("mode")); print("device-bound journal:", all(k in d for k in ("device_sha256", "armed", "restore")))'
+python3 - <<'PY'
+import json
+
+with open('/mnt/UDISK/.k2-unlocked-minimal-trial/boot-intent.json') as journal:
+    intent = json.load(journal)
+print('Target slot:', intent.get('slot'))
+print('Mode:', intent.get('mode'))
+print('Device-bound journal:', all(key in intent for key in ('device_sha256', 'armed', 'restore')))
+PY
 ```
 
-Expect the inactive slot, `mode: developer`, and `device-bound journal: True`.
-If the journal is missing or from an older installer, stop and keep the
-boot settings for investigation. Automatic cleanup requires the new
-journal.
+Expect the slot opposite the default, `Mode: developer`, and
+`Device-bound journal: True`. The helper also compares the journal's
+device identity and saved settings with the live environment.
 
-Use a compatibility bundle containing this change. In its test directory,
-run:
+From the updated compatibility check's directory, run:
 
 ```sh
 python3 kernel-test.py --start
 ```
 
-At preflight, look for `Cleared a consumed developer boot handler.` The
-checker should reach the risk-acknowledgment prompt. To validate cleanup
-without starting a new compatibility trial, press **Ctrl+C** at that
-prompt, then repeat the read-only checks. The default selectors should
-match the starting values and the stock route should be restored.
+Look for `Cleared a consumed developer boot handler.` If you're only
+recovering the route, press **Ctrl+C** at the confirmation prompt. If
+preflight stops before that message, preserve its output and the journal.
 
-If the checker reports an active or unrecognized request, keep its output
-and the saved state. For a previous compatibility check, run
-`python3 kernel-test.py --report` from that check's original folder after
-stock returns. Use [Recovery](../user-guide/kernel-compatibility.md#recovery)
-if stock doesn't return. Record the model, running and default slots, RTC
-flag, and preflight or startup messages when reporting a failure.
+## 3. Verify the result
+
+Repeat the read-only commands. Expect the same default selectors,
+`0x0`, and `boot_fastboot=fastboot`. The temporary helper variables
+should be undefined. A successful cleanup leaves both slot images in
+place. If an earlier compatibility trial had backed up the inactive
+slot, its report must still verify restoration.
+
+When sharing a failure, include the printer model, running and default
+slots, RTC flag, handler marker, and exact error. See
+[Hardware validation](kernel-validation.md) for planning a new trial.
