@@ -39,8 +39,7 @@ count cannot distinguish a skipped tap from an unregistered attempt, and
 the optional tap check does not change the kernel verdict.
 
 The trial checks whether UDISK mounts read-only with journal replay
-disabled. A successful mount passes. The results ZIP
-records the ext4 journal state separately for diagnostics.
+disabled. The report shows whether the storage check passed or failed.
 
 ## How the check reduces risk
 

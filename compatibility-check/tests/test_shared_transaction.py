@@ -117,10 +117,11 @@ class SharedTransaction(unittest.TestCase):
             shared.assess(request, bytes(133 * 1024), stock_restored=True)
 
         journal_state = 'mounted-read-only-journal-recovery-required'
-        for mount, verdict in ((journal_state, 'passed'), ('read-only-mount-failed', 'inconclusive')):
+        for mount, verdict in (('mounted-read-only', 'passed'), (journal_state, 'passed'),
+                               ('read-only-mount-failed', 'inconclusive')):
             result = shared.assess(request, output + f'udisk={mount}\n'.encode(), stock_restored=True)
             self.assertEqual(result['status'], verdict)
-            self.assertEqual(result['udisk_mount'], mount)
+            self.assertNotIn('udisk_mount', result)
             self.assertEqual(result['checks']['udisk'], 'passed' if verdict == 'passed' else 'failed')
 
         earliest = b'checkpoint=ram-workspace\n'
