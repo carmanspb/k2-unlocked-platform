@@ -177,6 +177,22 @@ class KernelTestSetup(unittest.TestCase):
         self.assertIn('Touchscreen input verified (Not run)', report)
         self.assertIn('Inactive slot restored and verified.', report)
 
+        result = {'status': 'passed', 'reason': 'shared-kernel-startup-confirmed',
+                  'checks': {'udisk': 'passed'},
+                  'udisk_mount': 'mounted-read-only-journal-recovery-required'}
+        with mock.patch.object(backend.stock_workflow, 'trial_progress') as progress:
+            backend.show_report(result, restored=True)
+        report = '\n'.join(message.args[0] for message in progress.call_args_list)
+        self.assertIn('UDISK read-only mount (Passed)', report)
+        self.assertNotIn('unclean', report)
+        self.assertNotIn('journal', report)
+        archive = backend.build_results_archive(self.directory, result, 'kernel-fixture', '0123456789ABCD')
+        with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+            self.assertEqual(json.loads(bundle.read('result.json'))['udisk_mount'], result['udisk_mount'])
+            self.assertIn(b'UDISK read-only mount (Passed)', bundle.read('summary.txt'))
+            self.assertNotIn(b'journal', bundle.read('summary.txt'))
+
+
     def verify_qualified_bundle(self, kernel, trial, version):
         with self.assertRaisesRegex(ValueError, 'No supported stock boot profile'):
             self.builder.build('v-test', 'example/kernel-project', self.directory / 'pro',

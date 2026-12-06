@@ -322,8 +322,6 @@ def show_report(result, *, restored=False, color=False, output=None):
     if result['reason'] in reasons:
         prefix = emphasize('X', 'failed') + ' ' if status == 'failed' else ''
         output(prefix + reasons[result['reason']])
-    if result.get('udisk_mount') == 'mounted-read-only-journal-recovery-required':
-        output('UDISK mounted read-only with journal replay disabled. The ext4 superblock indicated that the filesystem was not clean.')
     checkpoint = shared_transaction.CHECKPOINTS.get(result.get('last_checkpoint'))
     if status != 'passed' and checkpoint:
         output('Last recorded step: ' + checkpoint + '.')
