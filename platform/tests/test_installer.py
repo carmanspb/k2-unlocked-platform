@@ -296,25 +296,24 @@ class Installer(unittest.TestCase):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             execute = runpy.run_path(str(TOOLS / 'k2-install.py'))['execute']
         namespace = execute.__globals__
-        for has_platform, has_trial_marker in ((True, False), (False, True), (False, False)):
-            for once in (False, True):
-                with self.subTest(platform=has_platform, trial=has_trial_marker, once=once):
-                    stock, session, install = Mock(), Mock(), Mock()
-                    stock.read.return_value = 'root=/dev/mmcblk0p7' + (' k2_dev_origin=A' if has_trial_marker else '')
-                    with (patch.dict(namespace, boot_session=session, install=install,
-                                     Path=Mock(return_value=Mock(**{'is_dir.return_value': has_platform}))),
-                          patch.object(namespace['baseline'], 'Stock', return_value=stock)):
-                        args = Mock(clear_boot_once=False, boot_once=once)
-                        if has_platform or has_trial_marker:
-                            with self.assertRaisesRegex(ValueError, 'Reboot into stock Creality firmware'):
-                                execute(args)
-                            session.assert_not_called()
-                            install.assert_not_called()
-                        else:
-                            session.return_value = nullcontext(('boot', 'config', TEMPLATE))
-                            execute(args)
-                            install.assert_called_once_with(args.image.resolve(), args.sha256, 'boot', 'config',
-                                                            TEMPLATE, once=once)
+        for (has_platform, has_trial_marker), once in product(
+                ((True, False), (False, True), (False, False)), (False, True)):
+            with self.subTest(platform=has_platform, trial=has_trial_marker, once=once):
+                stock, session, install = Mock(), Mock(), Mock()
+                stock.read.return_value = 'root=/dev/mmcblk0p7' + (' k2_dev_origin=A' if has_trial_marker else '')
+                with (patch.dict(namespace, boot_session=session, install=install,
+                                 Path=Mock(return_value=Mock(**{'is_dir.return_value': has_platform}))),
+                      patch.object(namespace['baseline'], 'Stock', return_value=stock)):
+                    args = Mock(clear_boot_once=False, boot_once=once)
+                    if has_platform or has_trial_marker:
+                        self.assertRaisesRegex(ValueError, 'Reboot into stock Creality firmware', execute, args)
+                        session.assert_not_called()
+                        install.assert_not_called()
+                    else:
+                        session.return_value = nullcontext(('boot', 'config', TEMPLATE))
+                        execute(args)
+                        install.assert_called_once_with(args.image.resolve(), args.sha256, 'boot', 'config',
+                                                        TEMPLATE, once=once)
 
 
     def test_clears_only_recognized_consumed_developer_handler(self):
