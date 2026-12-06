@@ -62,6 +62,9 @@ int main(void)
         return EXIT_FAILURE;
     if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) < 0)
         fail("make slot mounts private");
+    /* A stock boot can mount the slot read-only before starting PID 1. */
+    if (mount(NULL, "/", NULL, MS_REMOUNT, NULL) < 0)
+        fail("remount slot read-write");
     mount_image("/base.squashfs", "/lower", "squashfs", MS_RDONLY);
     mount_image("/writable.ext4", "/writable", "ext4", 0);
     if (mount("overlay", "/newroot", "overlay", 0,
