@@ -56,7 +56,7 @@ the backups.
 | Startup evidence | Which CPU cores are online, how much RAM the kernel sees, and what the bounded startup log recorded. |
 | Touchscreen found | Whether the test kernel detects a direct multitouch input device. |
 | Touchscreen input verified | Tap each of the five targets as it appears. If you try a target and the screen fails to register the tap, the touch input check failed. If you skip the targets, touch input remains inconclusive. The report records the number of targets that registered. |
-| UDISK | Whether the kernel can mount UDISK read-only with journal replay disabled. A successful mount passes. |
+| Printer storage (UDISK) | Whether the test kernel can access the printer’s shared storage. |
 | Return and restoration | Whether stock Creality starts again and the inactive slot matches its backup. |
 
 A pass applies to kernel kernel, printer, and the checks the release ran.It gives no result for printing, motion, or heating.

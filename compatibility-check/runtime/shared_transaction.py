@@ -119,15 +119,13 @@ def classify_trial(log, lines, checks, fault, fields, udisk):
     return status, reason
 
 
-def add_trial_details(result, checks, lines, udisk, udisk_statuses):
+def add_trial_details(result, checks, lines):
     touch_counts = [int(match[1]) for line in lines
                     if (match := re.fullmatch(r'physical-touch-targets-result ([0-5])/5', line))]
     if len(touch_counts) == 1:
         result['touch_targets'] = touch_counts[0]
         if touch_counts[0] == 5:
             checks['touchscreen'] = 'passed'
-    if len(udisk) == 1 and udisk[0] in udisk_statuses:
-        result['udisk_mount'] = udisk[0]
     checkpoints = [line.partition('=')[2] for line in lines if line.startswith('checkpoint=')]
     last = next((name for name in reversed(checkpoints) if name in CHECKPOINTS), None)
     if last:
@@ -177,7 +175,7 @@ def assess(request, log, *, stock_restored):
         checks['device_tree'] = 'failed'
     status, reason = classify_trial(log, lines, checks, fault, fields, udisk)
     result = {'status': status, 'reason': reason, 'checks': checks}
-    add_trial_details(result, checks, lines, udisk, udisk_statuses)
+    add_trial_details(result, checks, lines)
     return result
 
 
