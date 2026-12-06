@@ -99,6 +99,16 @@ def check_logging_parent(package):
         transaction.state_directory(package.parent.parent)
 
 
+def clear_consumed_developer_route(boot, config, stock, normal, values):
+    mounted, held = storage.block_usage(baseline.Stock())
+    storage.qualify_layout(stock['partitions'], stock['partitions'], normal, stock['root'], values, mounted, held)
+    stock_workflow.idle()
+    restored = boot['clear_saved_developer_boot'](normal, normal, command=stock_boot_command,
+                                                 config=config, runtime='/tmp')
+    stock_workflow.trial_progress('Cleared a consumed developer boot handler.')
+    return restored
+
+
 def preflight(package, state):
     release, model, template = inputs(package)
     boot = runpy.run_path(str(package / 'boot-selection.py'))
@@ -108,9 +118,12 @@ def preflight(package, state):
     normal = boot['selected'](config_values)
     stock = baseline.capture()
     inactive = storage.pair(normal)[0][-1]
-    boot['one_shot_route'](config_values, inactive, 'compatibility-' + model, template, stock_run=True)
     storage.require(not stock['errors'], 'Incomplete stock baseline: ' + ', '.join(stock['errors']))
     check_stock_storage(package, stock['partitions'])
+    if config_values.get('boot_fastboot') != boot['STOCK_FASTBOOT'] or any(
+            key in config_values for key in boot['STOCK_RUN_KEYS']):
+        config_values = clear_consumed_developer_route(boot, config, stock, normal, config_values)
+    boot['one_shot_route'](config_values, inactive, 'compatibility-' + model, template, stock_run=True)
     snapshot = {key: stock[key] for key in ('model', 'compatible', 'kernel', 'partitions')}
     snapshot['active_boot_sha256'] = stock['kernel_sha256']['boot' + normal]
     snapshot['tree_fingerprint'] = baseline.tree_fingerprint(Path('/sys/firmware/fdt').read_bytes())

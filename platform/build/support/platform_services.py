@@ -9,6 +9,8 @@ from rootfs_tree import RUNTIME_PREFIX
 from linux_layout import enable_services
 from service_package import LOCK, SPLASH, install_service_files, service_files
 
+BOOT_ENV_CONFIG = b'/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n'
+
 UPDATE_BOOT_SOURCES = (
     ROOT / 'platform/update/update_boot.py',
     ROOT / 'platform/update/update_prepare.py',
@@ -149,8 +151,7 @@ def install_helpers(target, compiler):
     for source in UPDATE_BOOT_SOURCES:
         shutil.copyfile(source, destination / source.name)
         (destination / source.name).chmod(0o644)
-    (target / 'etc/k2-unlocked/fw_env.config').write_text(
-        '/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n')
+    (target / 'etc/k2-unlocked/fw_env.config').write_bytes(BOOT_ENV_CONFIG)
     return {'target': machine, 'version': version, 'driver_sha256': digest(Path(executable).resolve())}
 
 

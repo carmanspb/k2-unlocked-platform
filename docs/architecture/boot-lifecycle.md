@@ -11,6 +11,7 @@ firmware. It does not automatically promote a successful trial.
 | --- | --- | --- | --- |
 | No arguments, `-h`, or `--help` | No | Unchanged | No |
 | `--boot-once` | Inactive kernel/rootfs pair | Unchanged | One boot into the new pair |
+| `--clear-boot-once` | No | Unchanged | No. Clears a verified, consumed developer handler. |
 | `--switch` | No | Opposite of the configured default | No |
 | `--install` | Inactive kernel/rootfs pair | New pair selected after verified writes | Yes |
 
@@ -32,11 +33,12 @@ partition geometry, printer readiness, completed writes and boot-selection
 readback, but doesn't compare an already installed writable filesystem
 against the original image when switching slots.
 
-The bootloader consumes the one-time RTC request. On the next installer
-operation, the installer clears a recognized leftover developer boot handler
-and cleans up its own staged Wi-Fi profile, when present. It refuses an active
-request or an unrecognized temporary handler rather than changing another
-workflow's state.
+The bootloader consumes the one-time RTC request. After storage startup,
+K2 Unlocked verifies the saved developer boot intent and clears its temporary
+handler. If stock returns first, the compatibility preflight can clear an
+exact, consumed developer handler. The installer also checks for a leftover
+handler and cleans up its staged Wi-Fi profile on its next operation.
+See [Diagnose a leftover one-time boot request](../development/developer-boot-recovery.md).
 
 ## Separate update and compatibility workflows
 
