@@ -1,5 +1,6 @@
 """Exercise developer staging decisions without opening printer devices."""
 import os
+from contextlib import nullcontext
 from pathlib import Path
 from itertools import product
 import runpy
@@ -166,6 +167,72 @@ class Installer(unittest.TestCase):
                     boot['promote'].assert_called_once_with(target, command=command, config='config')
                 command.assert_not_called()
 
+
+    def test_interactive_switch_lists_two_k2_versions_and_cancels(self):
+        choose = runpy.run_path(str(TOOLS / 'k2-switch.py'))['choose_slot']
+        layout = {'running_slot': 'B', 'normal_slot': 'A'}
+        tools = {'baseline': Mock(), 'inventory': Mock(return_value=({}, layout))}
+        for answer, target in (('b', 'B'), ('', '')):
+            with (patch.dict(choose.__globals__, installed_system=Mock(
+                      side_effect=['K2 Unlocked 0.1.0-alpha.1', 'K2 Unlocked 0.1.0-beta.2'])),
+                  patch('builtins.input', return_value=answer) as prompt,
+                  patch('builtins.print') as screen):
+                self.assertEqual(choose({}, 'config', tools), (target, ({}, layout)))
+            self.assertIn('K2 Unlocked 0.1.0-alpha.1', screen.call_args_list[0].args[0])
+            self.assertTrue(screen.call_args_list[0].args[0].endswith('Default'))
+            self.assertIn('K2 Unlocked 0.1.0-beta.2', screen.call_args_list[1].args[0])
+            self.assertTrue(screen.call_args_list[1].args[0].endswith('Running'))
+            self.assertIn('Enter to cancel', prompt.call_args.args[0])
+
+    def test_slot_identity_requires_local_evidence(self):
+        identify = runpy.run_path(str(TOOLS / 'k2-switch.py'))['root_identity']
+        tools = {'read_private': lambda path, limit: path.read_bytes()}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / 'etc/k2-unlocked/build.json'
+            marker.parent.mkdir(parents=True)
+            marker.write_text('{"platform_version": "0.1.0-beta.2", "source_revision": "' + 'a' * 40 + '"}')
+            self.assertEqual(identify(root, tools), 'K2 Unlocked 0.1.0-beta.2')
+            packaged = root / 'k2-build.json'
+            marker.rename(packaged)
+            self.assertEqual(identify(root, tools, inspect_base=True), 'K2 Unlocked 0.1.0-beta.2')
+            marker.symlink_to(packaged)
+            packaged.write_text('{"platform_version": "0.1.0-beta.2"}')
+            self.assertEqual(identify(root, tools), 'Unknown')
+            stock = root / 'usr/bin'
+            stock.mkdir(parents=True)
+            (stock / 'keybox').touch()
+            self.assertEqual(identify(root, tools), 'Unknown')
+            (stock / 'get_sn_mac.sh').touch()
+            self.assertEqual(identify(root, tools), 'Creality stock')
+
+    def test_inactive_slot_recognizes_stock_squashfs_and_ext4(self):
+        identify = runpy.run_path(str(TOOLS / 'k2-switch.py'))['inactive_identity']
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / 'rootfs'
+            for magic, filesystem, options, identity in (
+                    (b'hsqs', 'squashfs', 'ro,nodev,nosuid,noexec', 'Creality stock'),
+                    (b'\0' * 4, 'ext4', 'ro,noload,nodev,nosuid,noexec', 'K2 Unlocked 0.1.0')):
+                image.write_bytes(magic)
+                mount = Mock(return_value=nullcontext(Path(directory)))
+                read = Mock(return_value=identity)
+                tools = {'stock_command': Mock()}
+                with patch.dict(identify.__globals__, mounted_root=mount, root_identity=read):
+                    self.assertEqual(identify(image, tools), identity)
+                mount.assert_called_once_with(tools['stock_command'], image, filesystem, options)
+                self.assertEqual(read.call_args.kwargs, {'inspect_base': filesystem == 'ext4'})
+
+    def test_slot_mount_is_read_only_and_released_after_inspection(self):
+        mount = runpy.run_path(str(TOOLS / 'k2-switch.py'))['mounted_root']
+        command = Mock()
+        with self.assertRaisesRegex(ValueError, 'test inspection'):
+            with mount(command, '/dev/example', 'ext4', 'ro,noload,nodev,nosuid,noexec') as root:
+                self.assertEqual(command.call_args.args[0],
+                                 ['mount', '-t', 'ext4', '-o', 'ro,noload,nodev,nosuid,noexec',
+                                  '/dev/example', str(root)])
+                raise ValueError('test inspection')
+        self.assertEqual(command.call_args.args[0], ['umount', str(root)])
+        self.assertFalse(root.exists())
 
     def test_switch_refuses_a_changed_boot_state(self):
         switch = runpy.run_path(str(TOOLS / 'k2-switch.py'))['switch']
