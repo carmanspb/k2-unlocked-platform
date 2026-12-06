@@ -90,29 +90,42 @@ report verifies restoration.
 
 ## Set up the check
 
-Once the Platform repository is public and the launcher is on `release`, run
-this in your stock Creality SSH session.
+Run this in your stock Creality SSH session to download and set up the
+compatibility check.
 
 ```sh
 umask 077
 mkdir -p /mnt/UDISK/k2-unlocked/kernel-test &&
 cd /mnt/UDISK/k2-unlocked/kernel-test &&
-python3 -c "from urllib.request import urlretrieve; urlretrieve('https://raw.githubusercontent.com/carmanspb/k2-unlocked-platform/release/compatibility-check/installer/install.py', 'kernel-test.py')" &&
+python3 -c "from urllib.request import urlretrieve; urlretrieve('https://raw.githubusercontent.com/carmanspb/k2-unlocked-platform/main/compatibility-check/installer/install.py', 'kernel-test.py')" &&
 python3 kernel-test.py
 ```
 
-The launcher verifies the latest published bundle and installs it in
+The launcher finds the latest published release with the complete compatibility
+check, verifies the ZIP checksum, and unpacks the scripts and test images into
 `bundle/` under the test folder. Keep both directories private and
 root-owned. Keep any older installation in place until its recovery
 and reporting are complete.
 
-To set up a specific release, use the following command in place of the
-last setup command. Use `--info` to inspect an installed check.
+To set up a specific published release, replace the last setup command with
+`python3 kernel-test.py --release RELEASE_TAG` and use the exact tag,
+including its `v` prefix. Use `--info` to inspect an installed check.
+
+### Test a draft release
+
+On a computer signed into GitHub with access to the draft, download
+`kernel-test.py`, `kernel-test.zip`, and `kernel-test.zip.sha256` from the
+draft's Assets list. Transfer the three files to the printer's private test
+directory from the setup step. In that directory, run the following command
+with the exact draft tag in place of `RELEASE_TAG`.
 
 ```sh
-python3 kernel-test.py --release RELEASE_TAG
-python3 kernel-test.py --info
+python3 kernel-test.py --release RELEASE_TAG --archive kernel-test.zip \
+  --sha256 "$(cut -d ' ' -f 1 kernel-test.zip.sha256)"
 ```
+
+Draft assets require GitHub access. With the local ZIP and checksum, the
+launcher can verify and unpack the draft without signing in from the printer.
 
 If the bundle supplies setup tools only, stop here. Keep this directory
 until the report verifies restoration.

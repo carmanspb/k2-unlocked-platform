@@ -118,7 +118,7 @@ def build(release, repository, output=None, *, kernel=None, trial_rootfs=None, t
         add_trial_rootfs(contents, manifest, trial_rootfs, digest, kernel_release)
     if trial_model is not None:
         if recovery_url is None:
-            recovery_url = (f'https://github.com/{repository}/blob/release/'
+            recovery_url = (f'https://github.com/{repository}/blob/main/'
                             'docs/user-guide/kernel-compatibility.md#recovery')
         url = urlparse(recovery_url or '')
         if trial_rootfs is None or url.scheme != 'https' or not url.netloc:
@@ -141,7 +141,7 @@ def main():
     parser.add_argument('--trial-rootfs', type=Path, required=True, help='Include the matching read-only trial rootfs')
     parser.add_argument('--trial-model', default='all', choices=('all', 'k2-plus', 'k2-pro'),
                         help='Limit the stock boot profile to one model (default: both)')
-    parser.add_argument('--recovery-url', help='Override the release branch’s HTTPS recovery guide')
+    parser.add_argument('--recovery-url', help='Override the default HTTPS recovery guide')
     parser.add_argument('--output', type=Path,
                         help='Override the default artifacts/compatibility-check-<kernel-release> directory')
     args = parser.parse_args()
