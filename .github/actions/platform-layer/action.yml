@@ -16,7 +16,7 @@ runs:
     - name: Restore exact layer
       id: cache
       if: inputs.layer != env.K2_FORCE_STAGE
-      uses: actions/cache@v4
+      uses: actions/cache@v6.1.0
       with:
         path: ${{ steps.inputs.outputs.path }}
         key: ${{ steps.inputs.outputs.key }}

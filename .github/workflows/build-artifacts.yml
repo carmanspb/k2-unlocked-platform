@@ -30,7 +30,7 @@ jobs:
       K2_PLATFORM_RELEASE_VERSION: ${{ inputs.release-version }}
       K2_FORCE_STAGE: ${{ inputs.rebuild-stage }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -48,7 +48,7 @@ jobs:
           SERVICES_CHANNEL: ${{ inputs.services-channel }}
         run: python3 platform/build/build-artifacts.py resolve-services "$SERVICES_CHANNEL"
       - name: Cache pinned downloads
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
           path: |
             work/cache
@@ -64,7 +64,7 @@ jobs:
         with:
           layer: kernel
       - name: Alpine wheelhouse
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
           path: work/ci/downloads/wheelhouse
           key: platform-armv7-wheels-ubuntu26-${{ hashFiles('platform/rootfs/profiles/system/*.lock.json', 'platform/build/build-component-wheels.py', 'platform/build/support/runtime_python.py', 'platform/build/build-alpine.sh') }}
@@ -105,7 +105,7 @@ jobs:
       - name: Collect the build and its source identity
         run: python3 platform/build/build-artifacts.py bundle work/ci/export
       - name: Attach artifacts to the workflow run
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: platform-artifacts
           path: work/ci/export/
