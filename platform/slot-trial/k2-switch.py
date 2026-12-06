@@ -103,8 +103,19 @@ def installed_system(slot, running, stock, tools):
         return 'Unknown'
     if not stat.S_ISBLK(info.st_mode) or info.st_rdev != os.makedev(179, minor):
         return 'Unknown'
-    with mounted_root(tools['stock_command'], device, 'ext4', 'ro,noload,nodev,nosuid,noexec') as root:
-        return root_identity(root, tools, inspect_base=True) if root else 'Unknown'
+    return inactive_identity(device, tools)
+
+
+def inactive_identity(device, tools):
+    try:
+        with device.open('rb') as stream:
+            squashfs = stream.read(4) == b'hsqs'
+    except OSError:
+        return 'Unknown'
+    filesystem = 'squashfs' if squashfs else 'ext4'
+    options = 'ro,nodev,nosuid,noexec' if squashfs else 'ro,noload,nodev,nosuid,noexec'
+    with mounted_root(tools['stock_command'], device, filesystem, options) as root:
+        return root_identity(root, tools, inspect_base=not squashfs) if root else 'Unknown'
 
 
 def choose_slot(boot, config, tools):
