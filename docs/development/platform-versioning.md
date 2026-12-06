@@ -24,9 +24,8 @@ The module archive belongs to the exact kernel release used by firmware assembly
 3. Compare the kernel SHA-256 with the firmware assembly input.
 4. Build and verify the [compatibility bundle](compatibility-build.md) when
    releasing the K2 kernel compatibility check.
-5. Prepare the release with the boot image, matching modules and kernel
-   manifest, and the Platform archive and manifest. Include checksums and the
-   qualification scope for those files.
+5. Prepare the Platform root filesystem archive for assembly and the complete
+   compatibility download set. Record the compatibility qualification scope.
 
 Record run outcomes in the release or PR. Keep machine-specific setup,
 credentials, private evidence, and recovery backups outside release assets.
@@ -119,8 +118,8 @@ Source exports use the version file and the label `exported`.
 3. Enter optional release highlights. The workflow selects the previous
    published tag on the main history. You can specify a different published
    ancestor tag for the notes.
-4. Review the draft's tag, kernel, modules, kernel manifest and configuration,
-   Platform archive and manifest, build index, and generated release notes. Follow the
+4. Review the draft's tag, Platform archive, three compatibility check files,
+   and generated release notes. Follow the
    [shared release notes policy](https://github.com/carmanspb/k2-unlocked/blob/develop/docs/development/release-notes.md)
    to add highlights and required migration instructions, check the previous
    tag range, and remove irrelevant entries.
@@ -134,10 +133,21 @@ the draft, the workflow verifies the revision, version, dependency provenance,
 and artifact checksums. The
 [release categories](../../.github/release.yml),
 [template](../../.github/release-notes-template.md), and renderer match the
-Platform Services release format. Developer Boot ZIPs stay in the develop and
-main Actions artifacts and are not included in the Platform release. The
-compatibility bundle remains subject to the [model-specific qualification procedure](compatibility-build.md)
-and separate publication requirements.
+Platform Services release format.
+
+The draft contains two deliverables:
+
+- **Platform archive** — `rootfs.tar` contains the unpacked filesystem tree
+  for the firmware assembler.
+- **Compatibility check** — `kernel-test.py`, `kernel-test.zip`, and
+  `kernel-test.zip.sha256` implement the download and verification flow in
+  the [printer owner's guide](../user-guide/kernel-compatibility.md).
+  The ZIP includes the check scripts, matching boot image, test rootfs,
+  and stock boot template.
+
+Standalone kernel files, Developer Boot ZIPs, and build provenance stay in
+the Actions artifacts. Before publishing the compatibility check, complete the
+[model-specific qualification procedure](compatibility-build.md).
 
 ### Roll out the promotion check
 
