@@ -1,37 +1,33 @@
-# Run the K2 kernel compatibility check
+# K2 kernel compatibility check
 
-## Why do I need to do this?
+**TL;DR**
 
-The kernel is fully custom build specifically for **K2Plus** and **K2Pro**.
-It was fully tested on my Creality K2 Plus. But this does not guarantee that Creality did
-not silently introduce new mainboard revision, that use different hardware components.
-Hardware revisions, including mainboards with different components, may behave differently.
+This check temporarily boots a test kernel on your printer.
+When the original Creality software returns, run the report to restore the test slot and see the result.
 
-Another limitation is in the kernel, that Creality FW uses.
-It does not allow proper test of another kernel in memory.
-
+The K2 Unlocked kernel is fully custom build specifically for **K2Plus** and **K2Pro**.
 Running this compatibility check will help you to make sure that new kernel will safely start after
 full K2Unlocked fw installation.
 
-As the kernel was not excessively tested on **K2Pro**, this compatibility check helps to minimize
+Because this kernel was not excessively tested on **K2Pro**, this compatibility check helps to minimize
 risks of issues during K2Unlocked installation on that printer model.
 
 Compatibility check also gathers logs, that can help narrow down root cause of inconclusive or failed
 reports and potentially bring support for those cases in the future,
 
-## No warranty or obligation to repair
+[Jump to instructions](#before-you-begin)
 
-The tool, test images and instructions are provided "as is", without warranty,
-to the extent permitted by applicable law. You accept the risks of running the
-test, including damage to the printer, loss of data and recovery costs.
+## Why should I even care?
+K2unlocked kernel was fully tested on my Creality K2 Plus.
+Also there is no guarantee that Creality did not silently introduce new mainboard revision, that use different hardware components.
+Hardware revisions, including mainboards with different components, may behave differently.
+Another limitation is in the kernel, that Creality FW uses. It does not allow proper test of another kernel
+in memory as,for example, Ubuntu does.
 
-To the extent permitted by applicable law, the project's authors, contributors
-and distributors are not liable for losses or damage arising from use of the
-test and have no obligation to provide support, recovery, repairs, replacement
-hardware or compensation, unless separately agreed in writing or required by
-law. Reporting a problem does not create such an obligation.
+> [!IMPORTANT]
+> Only basic kernel tests were done on K2Pro.
 
-## How the check protects your stock installation
+## How exactly the check protects your stock installation
 
 Supported Creality K2 printers have two firmware slots, A and B. The tool
 checks which slot is currently running and confirms that it is also the
@@ -63,8 +59,7 @@ the backups.
 | UDISK | Whether the kernel can mount UDISK read-only with journal replay disabled. A successful mount passes. An unclean filesystem is reported separately. |
 | Return and restoration | Whether stock Creality starts again and the inactive slot matches its backup. |
 
-A pass applies to kernel kernel, printer, and the checks the release ran.
-It gives no result for printing, motion, or heating.
+A pass applies to kernel kernel, printer, and the checks the release ran.It gives no result for printing, motion, or heating.
 
 ## What if the printer hangs?
 
@@ -78,7 +73,19 @@ report verifies restoration.
 
 ## Before you begin
 
-- Confirm that the release covers your model and stock firmware and supports running the compatibility check.
+> [!WARNING]
+> ### No warranty or obligation to repair
+>
+> The tool, test images and instructions are provided "as is", without warranty,
+> to the extent permitted by applicable law. You accept the risks of running the
+> test, including damage to the printer, loss of data and recovery costs.
+>
+> To the extent permitted by applicable law, the project's authors, contributors
+> and distributors are not liable for losses or damage arising from use of the
+> test and have no obligation to provide support, recovery, repairs, replacement
+> hardware or compensation, unless separately agreed in writing or required by
+> law. Reporting a problem does not create such an obligation.
+
 - Confirm root SSH access to stock Creality and Internet access from the printer to GitHub. [Creality SSH guide](https://bbraeu.github.io/Creality-Helper-Script-Wiki-K2/firmwares/ssh-connection/)
 - Make sure you have at least 500 MB on /mnt/UDISK for the compatibility test files and logs
   ```sh
@@ -90,74 +97,56 @@ report verifies restoration.
 
 ## Set up the check
 
-Once the Platform repository is public and the launcher is on `release`, run
-this in your stock Creality SSH session.
+Paste this block into a root SSH session on stock Creality. It downloads the launcher and verifies and
+unpacks the latest published check, including the test images.
 
 ```sh
-umask 077
-mkdir -p /mnt/UDISK/k2-unlocked/kernel-test &&
-cd /mnt/UDISK/k2-unlocked/kernel-test &&
-python3 -c "from urllib.request import urlretrieve; urlretrieve('https://raw.githubusercontent.com/carmanspb/k2-unlocked-platform/release/compatibility-check/installer/install.py', 'kernel-test.py')" &&
-python3 kernel-test.py
+umask 077 &&
+  mkdir -p /mnt/UDISK/k2-unlocked/kernel-test &&
+  cd /mnt/UDISK/k2-unlocked/kernel-test &&
+  python3 -c "from urllib.request import urlretrieve; urlretrieve('https://raw.githubusercontent.com/carmanspb/k2-unlocked-platform/main/compatibility-check/installer/install.py', 'kernel-test.py')" &&
+  python3 kernel-test.py
 ```
 
-The launcher verifies the latest published bundle and installs it in
-`bundle/` under the test folder. Keep both directories private and
-root-owned. Keep any older installation in place until its recovery
-and reporting are complete.
+> [!TIP]
+> To select an exact published version, append `--release RELEASE_TAG` to
+> the last line. Use the full tag, including any alpha or beta suffix.
 
-To set up a specific release, use the following command in place of the
-last setup command. Use `--info` to inspect an installed check.
-
-```sh
-python3 kernel-test.py --release RELEASE_TAG
-python3 kernel-test.py --info
-```
-
-If the bundle supplies setup tools only, stop here. Keep this directory
-until the report verifies restoration.
+Wait for `Installed kernel-test` message. If setup fails or says the bundle supplies
+setup tools only, stop here.
 
 ## Start the check
 
-1. While stock Creality is running, run `python3 kernel-test.py --start` from the test
-   directory. If preflight blocks the trial, keep the message and stop.
-2. Read the warning and note the recovery wait. To authorize the trial, type
-   `I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE`.
-3. Let the printer run the checks. Your SSH session closes during reboot.
-   At the printer, tap each of the five targets as it appears. The test
-   continues after all five taps register or after five minutes. A skipped
-   touch check leaves touch input unverified and does not affect the overall
-   kernel verdict. The report cannot tell whether an unregistered tap
-   was attempted.
+```sh
+cd /mnt/UDISK/k2-unlocked/kernel-test && python3 kernel-test.py --start
+```
+The script stages the test(it make take a while) and restarts the printer, closing SSH.
 
-After the tool says it is restarting the printer and SSH disconnects, wait up to 10 minutes.
+> [!NOTE]
+> Compatibility test includes touchscreen test, that ask you to touch 5 different targer
+> touchscreen targets as they appear. If you skip them, the test continues
+> after five minutes and leaves the touchscreen unverified.
 
-If stock Creality has not returned and you still cannot reconnect over SSH, turn the printer off,
-wait 10–15 seconds, then turn it back on. Follow steps 3-4 in [recovery section](#recovery)
-
+> [!IMPORTANT]
+> If stock Creality has not returned and SSH is still unavailable
+> 10 minutes after restart, follow [Recovery](#recovery).
 
 ## Get the result
 
-1. After stock Creality returns, reconnect to it over SSH.
-2. Go to thesame test dirrectory and get result
-   ```sh
-    cd /mnt/UDISK/k2-unlocked/kernel-test && python3 kernel-test.py --report
-   ```
-3. Running report will take some time as it also restires the contents of the slot used for compatibility check.
-   Confirm that the report says restoration verified. If it cannot verify
-   restoration or SSH does not return within the recorded wait, follow
-   the [recovery steps](#recovery).
+After reboot is done and stock Creality returns, reconnect over SSH and run:
 
-   A pass covers this kernel, printer, and the checks completed. The report
-   saves any early checkpoint and full startup log it recovered in a
-   [results ZIP](#what-is-in-the-results-zip) in
-   `results/` alongside `kernel-test.py`, named `compatibility-check-<kernel>-sn<last-four>-<timestamp>.zip`.
-    After the [results ZIP](#what-is-in-the-results-zip) is saved and restoration is verified, the tool removes its temporary
-    working files. If restoration cannot be verified, keep the test directory
-    and its recovery files.
+```sh
+cd /mnt/UDISK/k2-unlocked/kernel-test && python3 kernel-test.py --report
+```
 
-    If the result is failed or inconclusive, review the [results ZIP](#what-is-in-the-results-zip) before attaching it
-    to a [compatibility issue](https://github.com/carmanspb/k2-unlocked/issues/new/choose).
+The report restores the test slot and saves a
+[results ZIP](#what-is-in-the-results-zip) in `results/`. Keep the test
+folder and backups until the report confirms restoration. If restoration
+fails, follow [Recovery](#recovery).
+
+If the check fails or is inconclusive,
+review the ZIP before attaching it to a
+[compatibility issue](https://github.com/carmanspb/k2-unlocked/issues/new/choose).
 
 ## What is in the results ZIP?
 

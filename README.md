@@ -15,7 +15,9 @@ web interfaces, application service definitions, and printer configuration defau
 
 See [what Platform includes](docs/platform/README.md#what-platform-adds-on-top-of-the-kernel) for the base filesystem inventory.
 
-If you own a K2 printer, start with the [K2 kernel compatibility check guide](docs/user-guide/kernel-compatibility.md).
+If you own a K2 printer, start with the [K2 kernel compatibility check guide](docs/user-guide/kernel-compatibility.md). Its SSH setup command downloads and verifies the compatibility check scripts
+and test images. The release's `rootfs.tar` is the filesystem tree used by
+the firmware assembler.
 If you build or maintain Platform, start with the [developer quickstart](docs/development/getting-started.md)
 or browse the [documentation index](docs/README.md).
 

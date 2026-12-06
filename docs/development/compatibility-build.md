@@ -107,7 +107,7 @@ same tag recorded in `release.json`.
 The builder enables K2 Plus and K2 Pro by default. Use
 `--trial-model k2-plus` or `--trial-model k2-pro` to limit a local bundle
 to one model. The warning links to the recovery and USB flashing sections
-of the owner's guide on the release branch. Before staging, the runner
+of the owner's guide on `main`. Before staging, the runner
 checks the model, boot layout, and stock boot arguments. K2 Pro's physical
 trial and return-to-stock verification are pending. The shared test filesystem
 contains its startup script, BusyBox, the evidence logger, and the branded
@@ -135,8 +135,8 @@ example `work/compatibility-check/trial-rootfs`. With `--kernel` and no
 `--output` override, the packager writes the download set to
 `compatibility-check/artifacts/compatibility-check-<kernel-release>/`.
 
-Attach `kernel-test.py`, `kernel-test.zip`, and `kernel-test.zip.sha256`
-together. The ZIP includes the trial rootfs and supporting files. The
+The Platform release draft attaches `kernel-test.py`, `kernel-test.zip`,
+and `kernel-test.zip.sha256` together. The ZIP includes the trial rootfs and supporting files. The
 launcher installs the verified ZIP contents under `bundle/`. The
 [printer owner's guide](../user-guide/kernel-compatibility.md) covers
 running the published check.
