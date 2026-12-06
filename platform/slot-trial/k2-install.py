@@ -268,16 +268,32 @@ def switch(boot, config, template):
     print(f'Default boot slot: {target}. Reboot when ready.', flush=True)
 
 
+def restore_boot_intent(boot, config, template, normal):
+    intent = transaction.load(transaction.state_directory(STATE), 'boot-intent.json')
+    require(isinstance(intent, dict) and intent.get('mode') == 'developer' and
+            intent.get('slot') == storage.pair(normal)[0][-1], 'No matching developer boot intent')
+    if 'device_sha256' in intent:
+        boot['restore_developer_intent'](intent, normal, command=stock_command,
+                                         config=config, runtime=str(STATE))
+    else:
+        boot['restore_one_shot'](intent, template, command=stock_command, config=config, runtime=str(STATE))
+
+
+def clear_boot_once(boot, config, template):
+    values, layout = inventory(baseline.Stock(), boot, config, for_write=True)
+    if not Path('/etc/k2-unlocked/minimal-linux').is_file():
+        idle()
+    normal = layout['normal_slot']
+    if values.get('boot_fastboot') != boot['STOCK_FASTBOOT'] or any(key in values for key in boot['STOCK_RUN_KEYS']):
+        restore_boot_intent(boot, config, template, normal)
+    print(f'One-time developer boot handler is clear. Default slot: {normal}.', flush=True)
+
+
 def cleanup(boot, config, template):
     _, layout = inventory(baseline.Stock(), boot, config)
     transaction.state_directory(STATE)
     if (STATE / 'boot-intent.json').exists():
-        intent = transaction.load(STATE, 'boot-intent.json')
-        if 'device_sha256' in intent:
-            boot['restore_developer_intent'](intent, layout['normal_slot'], command=stock_command,
-                                             config=config, runtime=str(STATE))
-        else:
-            boot['restore_one_shot'](intent, template, command=stock_command, config=config, runtime=str(STATE))
+        restore_boot_intent(boot, config, template, layout['normal_slot'])
     wifi = STATE / 'wifi'
     if wifi.exists() or wifi.is_symlink():
         transaction.state_directory(wifi)
@@ -315,7 +331,9 @@ def execute(args):
         boot, template = boot_tools(files)
         verify_udisk(baseline.Stock())
         with boot['developer_lock']():
-            if args.switch:
+            if args.clear_boot_once:
+                clear_boot_once(boot, config, template)
+            elif args.switch:
                 switch(boot, config, template)
             else:
                 install(args.image.resolve(), args.sha256, boot, config, template, once=args.boot_once)
@@ -325,12 +343,14 @@ def main():
     parser = argparse.ArgumentParser(description='Install K2 firmware into the inactive A/B slot or switch the default slot.')
     action = parser.add_mutually_exclusive_group()
     action.add_argument('--boot-once', action='store_true', help='Install into the inactive slot; reboot once without changing the default')
+    action.add_argument('--clear-boot-once', action='store_true',
+                        help='Clear a consumed developer boot handler without installing, switching, or rebooting')
     action.add_argument('--switch', action='store_true', help='Switch the configured default slot; do not install or reboot')
     action.add_argument('--install', action='store_true', help='Install into the inactive slot, make it default, and reboot')
     parser.add_argument('image', type=Path, nargs='?', default=HERE, help='Firmware package directory (defaults to the script directory)')
     parser.add_argument('--sha256', help='Optional reviewed SHA-256 of manifest.json')
     args = parser.parse_args()
-    if not (args.boot_once or args.switch or args.install):
+    if not (args.boot_once or args.clear_boot_once or args.switch or args.install):
         parser.print_help()
         return
     if args.sha256 is not None and not re.fullmatch('[0-9a-f]{64}', args.sha256):
