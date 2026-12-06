@@ -102,13 +102,11 @@ def check_logging_parent(package):
         transaction.state_directory(package.parent.parent)
 
 
-def clear_consumed_developer_route(boot, config, template, stock, model, normal, values):
-    storage.require(model == 'k2-plus', 'Cannot clear a developer handler on this model')
+def clear_consumed_developer_route(boot, config, stock, normal, values):
     mounted, held = storage.block_usage(baseline.Stock())
     storage.qualify_layout(stock['partitions'], stock['partitions'], normal, stock['root'], values, mounted, held)
     stock_workflow.idle()
-    with boot['developer_lock']():
-        restored = boot['clear_developer_route'](values, template, command=stock_boot_command,
+    restored = boot['clear_saved_developer_boot'](normal, normal, command=stock_boot_command,
                                                  config=config, runtime='/tmp')
     stock_workflow.trial_progress('Cleared a consumed developer boot handler.')
     return restored
@@ -127,7 +125,7 @@ def preflight(package, state):
     check_stock_storage(package, stock['partitions'])
     if config_values.get('boot_fastboot') != boot['STOCK_FASTBOOT'] or any(
             key in config_values for key in boot['STOCK_RUN_KEYS']):
-        config_values = clear_consumed_developer_route(boot, config, template, stock, model, normal, config_values)
+        config_values = clear_consumed_developer_route(boot, config, stock, normal, config_values)
     boot['one_shot_route'](config_values, inactive, 'compatibility-' + model, template, stock_run=True)
     snapshot = {key: stock[key] for key in ('model', 'compatible', 'kernel', 'partitions')}
     snapshot['active_boot_sha256'] = stock['kernel_sha256']['boot' + normal]

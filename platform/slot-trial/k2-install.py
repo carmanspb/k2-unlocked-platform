@@ -250,7 +250,8 @@ def install(directory, digest, boot, config, template, *, once):
         storage.sync_directory(UDISK)
     if once:
         boot['arm_one_shot'](target, 'developer', template,
-                             lambda intent: transaction.save(STATE, 'boot-intent.json', intent),
+                             lambda intent: transaction.save(STATE, 'boot-intent.json',
+                                 boot['developer_intent'](intent, values, template, config)),
                              command=stock_command, config=config, runtime=str(STATE),
                              expected_environment=values, stock_run=True)
     else:
@@ -268,11 +269,15 @@ def switch(boot, config, template):
 
 
 def cleanup(boot, config, template):
-    inventory(baseline.Stock(), boot, config)
+    _, layout = inventory(baseline.Stock(), boot, config)
     transaction.state_directory(STATE)
     if (STATE / 'boot-intent.json').exists():
         intent = transaction.load(STATE, 'boot-intent.json')
-        boot['restore_one_shot'](intent, template, command=stock_command, config=config, runtime=str(STATE))
+        if 'device_sha256' in intent:
+            boot['restore_developer_intent'](intent, layout['normal_slot'], command=stock_command,
+                                             config=config, runtime=str(STATE))
+        else:
+            boot['restore_one_shot'](intent, template, command=stock_command, config=config, runtime=str(STATE))
     wifi = STATE / 'wifi'
     if wifi.exists() or wifi.is_symlink():
         transaction.state_directory(wifi)
