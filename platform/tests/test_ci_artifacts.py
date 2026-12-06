@@ -195,7 +195,7 @@ class ReleaseDependency(unittest.TestCase):
             ci.validate_release_dependency(index, '0.1.0-alpha.1')
 
 
-    def test_release_exports_only_kernel_platform_and_provenance(self):
+    def test_release_exports_only_platform_archive_and_compatibility_downloads(self):
         version = '0.1.0-alpha.1'
         checksum = 'a' * 64
         with tempfile.TemporaryDirectory() as directory:
@@ -211,6 +211,8 @@ class ReleaseDependency(unittest.TestCase):
                 names = ['rootfs.tar', 'manifest.json'] if stage == 'platform' else ['fixture']
                 if stage == 'kernel':
                     base, names = 'kernel/artifacts/shared', ['shared.img', 'modules.tar', 'kernel.config', 'manifest.json']
+                elif stage == 'compatibility-bundle':
+                    names = ci.COMPATIBILITY_ASSETS
                 elif stage == 'developer-boot':
                     names = [f'k2-linux-base-trial-{version}.zip', f'k2-linux-base-trial-squashfs-{version}.zip']
                 files = {}
@@ -221,8 +223,13 @@ class ReleaseDependency(unittest.TestCase):
                     files[path.relative_to(source).as_posix()] = ci.digest(path)
                 index['artifacts'][stage] = {'files': files}
             (source / 'build-index.json').write_text(json.dumps(index))
-            with patch.multiple(ci, release_version=lambda: version, git=lambda *_: 'revision'):
+            with (patch.multiple(ci, release_version=lambda: version, git=lambda *_: 'revision'),
+                  patch.object(ci, 'verify_compatibility_bundle') as verify_bundle):
                 ci.release_assets(source, destination)
+                verify_bundle.assert_called_once_with(source / f'platform/artifacts/{version}/compatibility-bundle')
+                del index['artifacts']['compatibility-bundle']['files'][f'platform/artifacts/{version}/compatibility-bundle/kernel-test.py']
+                (source / 'build-index.json').write_text(json.dumps(index))
+                with self.assertRaisesRegex(ValueError, 'release files missing from the build index'):
+                    ci.release_assets(source, Path(directory) / 'incomplete')
             self.assertEqual({path.name for path in destination.iterdir()},
-                             {'shared.img', 'modules.tar', 'kernel.config', 'kernel-manifest.json',
-                              'rootfs.tar', 'manifest.json', 'build-index.json'})
+                             {'rootfs.tar', 'kernel-test.py', 'kernel-test.zip', 'kernel-test.zip.sha256'})
