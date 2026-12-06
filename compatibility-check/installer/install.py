@@ -178,20 +178,24 @@ def latest_release(repository):
     for release in releases:
         tag = release.get('tag_name')
         published = release.get('published_at')
-        if (release.get('draft') is False and isinstance(tag, str) and
-                re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}', tag) and isinstance(published, str) and published and
+        if (release.get('draft') is False and release.get('prerelease') is False and
+                isinstance(tag, str) and re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag) and
+                isinstance(published, str) and published and
                 required <= {asset.get('name') for asset in release.get('assets', [])
                              if asset.get('state') == 'uploaded'}):
             candidates.append((published, tag))
     if not candidates:
-        raise ValueError('No published GitHub release contains a complete kernel-test bundle')
+        raise ValueError('No stable published GitHub release contains a complete kernel-test bundle')
     return max(candidates)[1]
 
 
 def install_destination(directory):
     destination = directory.expanduser().absolute()
     if destination.exists() or destination.is_symlink():
-        raise ValueError('Installation directory already exists; keep it for --report and recovery')
+        raise ValueError(
+            f'A compatibility check is already installed at {destination}.\n'
+            'If a test is pending, complete --report or recovery first. If no test is pending, '
+            'move the existing bundle aside and run setup again.')
     if destination == Path(DEFAULT_DIRECTORY):
         parents = [destination.parent]
         if destination == TEST_DIRECTORY / 'bundle':
@@ -297,7 +301,7 @@ def main():
     parser.add_argument('--manual-recovery', action='store_true')
     parser.add_argument('--reuse-staged', action='store_true', help='Developer start: reuse the original verified backup')
     parser.add_argument('--keep-staged', action='store_true', help='Developer report: leave the test slot staged')
-    parser.add_argument('--release', help='Exact release tag; defaults to the newest published kernel-test bundle')
+    parser.add_argument('--release', help='Exact published release tag; defaults to the newest stable kernel-test bundle')
     parser.add_argument('--archive', type=Path, help='Separately obtained ZIP; use - to read stdin')
     parser.add_argument('--sha256', help='Required SHA-256 for --archive')
     parser.add_argument('--repository', default=DEFAULT_REPOSITORY)
@@ -309,9 +313,6 @@ def main():
         parser.error('--reuse-staged requires --start')
     if args.keep_staged and args.action != '--report':
         parser.error('--keep-staged requires --report')
-    if (args.action is None and not (args.release or args.archive or args.sha256)
-            and args.directory.is_dir()):
-        args.action = '--info'
     if args.action:
         launch_existing(args, parser)
     try:

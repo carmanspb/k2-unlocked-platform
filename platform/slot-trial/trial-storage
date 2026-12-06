@@ -73,3 +73,11 @@ awk -v dev="$(cat /sys/class/block/mmcblk0p14/dev)" '
             for (i=7;i<NF;i++) if ($i=="-" && $(i+1)=="ext4") found++
     }
     END {exit !(count==1 && found==1)}' /proc/self/mountinfo
+
+# These roles were checked against the mounted root and qualified layout above.
+if [ -n "$origin" ]; then
+    running=$(sed -n 's/^PARTNAME=rootfs//p' "/sys/class/block/mmcblk0p$active/uevent")
+    if ! /usr/libexec/k2-unlocked/boot-selection confirm-developer-boot "$origin" "$running"; then
+        printf '%s\n' "Developer boot handler was not cleared. Follow the boot trial runbook." >&2
+    fi
+fi
