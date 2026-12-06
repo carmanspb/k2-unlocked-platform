@@ -3,7 +3,7 @@
 The maintenance update workflow verifies a staged installation or update
 before automatically promoting the firmware slot. Manual installation with
 `k2-install.py --boot-once` does not use this handoff or automatically promote
-a trial; the user chooses `--switch` after testing. See the [Platform Services overview](https://github.com/carmanspb/k2-unlocked-platform-services/blob/main/docs/services-overview.md)
+a trial. The user chooses the default with the [slot switcher](boot-lifecycle.md#manual-installation-and-slot-selection) after testing. See the [Platform Services overview](https://github.com/carmanspb/k2-unlocked-platform-services/blob/main/docs/services-overview.md)
 for the intended service lineup and startup dependencies.
 
 ## One-time confirmation

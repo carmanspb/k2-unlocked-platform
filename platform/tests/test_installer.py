@@ -4,6 +4,7 @@
 """Exercise developer staging decisions without opening printer devices."""
 import os
 from pathlib import Path
+from itertools import product
 import runpy
 import subprocess
 import sys
@@ -142,22 +143,59 @@ class Installer(unittest.TestCase):
                 with (patch.dict(namespace, STATE=root / 'trial', UDISK=root,
                                  ready=Mock(return_value=(values, layout)), inventory=Mock(return_value=(values, layout)),
                                  payloads=Mock(return_value=(candidates, {})), wifi_profile=Mock(return_value={}),
-                                 transaction=Mock(write_payload=history.write), stock_command=history.reboot),
+                                 transaction=Mock(write_payload=history.write), stock_command=history.reboot,
+                                 deploy_slot_switcher=history.deploy),
                       patch.object(namespace['os'], 'sync')):
                     install(root, None, boot, root / 'config', TEMPLATE, once=once)
-                self.assertEqual([call[0] for call in history.mock_calls], ['write', 'write', 'arm' if once else 'promote', 'reboot'])
+                self.assertEqual([call[0] for call in history.mock_calls], ['write', 'write', 'deploy', 'arm' if once else 'promote', 'reboot'])
 
-    def test_switch_from_either_running_slot_toggles_configured_default(self):
-        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
-            switch = runpy.run_path(str(TOOLS / 'k2-install.py'))['switch']
-        for normal in ('A', 'B'):
-            for running in ('A', 'B'):
-                values, layout = {}, {'normal_slot': normal, 'running_slot': running}
+    def test_switch_targets_explicit_slot_or_opposite_of_configured_default(self):
+        switch = runpy.run_path(str(TOOLS / 'k2-switch.py'))['switch']
+        for default, running, requested in product(('A', 'B'), ('A', 'B'), ('A', 'B', 'opposite')):
+            with self.subTest(default=default, running=running, requested=requested):
+                layout = {'normal_slot': default, 'running_slot': running}
+                inventory = Mock(return_value=({}, layout))
+                ready = Mock(return_value=({}, layout))
                 boot = {'promote': Mock()}
-                with patch.dict(switch.__globals__, ready=Mock(return_value=(values, layout)),
-                                inventory=Mock(return_value=(values, layout))):
-                    switch(boot, 'config', TEMPLATE)
-                self.assertEqual(boot['promote'].call_args.args, ('B' if normal == 'A' else 'A',))
+                command = Mock()
+                tools = {'baseline': Mock(), 'inventory': inventory, 'ready': ready,
+                         'require': BOOT['require'], 'stock_command': command}
+                switch(boot, 'config', TEMPLATE, requested, tools)
+                target = {'A': 'B', 'B': 'A'}[default] if requested == 'opposite' else requested
+                if target == default:
+                    boot['promote'].assert_not_called()
+                    ready.assert_not_called()
+                else:
+                    boot['promote'].assert_called_once_with(target, command=command, config='config')
+                command.assert_not_called()
+
+
+    def test_switch_refuses_a_changed_boot_state(self):
+        switch = runpy.run_path(str(TOOLS / 'k2-switch.py'))['switch']
+        layout = {'normal_slot': 'A', 'running_slot': 'A'}
+        tools = {'baseline': Mock(), 'inventory': Mock(side_effect=[({}, layout), ({'changed': 'yes'}, layout)]),
+                 'ready': Mock(return_value=({}, layout)), 'require': BOOT['require'], 'stock_command': Mock()}
+        boot = {'promote': Mock()}
+        with self.assertRaisesRegex(ValueError, 'Boot state changed'):
+            switch(boot, 'config', TEMPLATE, 'B', tools)
+        boot['promote'].assert_not_called()
+
+    def test_deploys_and_replaces_the_switcher_on_shared_storage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+                deploy = runpy.run_path(str(TOOLS / 'k2-install.py'))['deploy_slot_switcher']
+            udisk = Path(directory)
+            target = udisk / '.k2-unlocked/tools/k2-switch.py'
+            for source in ('# first switcher', '# replacement switcher'):
+                with patch.dict(deploy.__globals__, UDISK=udisk, BUNDLED_SWITCH_SOURCE=source):
+                    deploy()
+                self.assertEqual(target.read_text(), source)
+            target.unlink()
+            target.symlink_to(udisk / 'untouched')
+            with patch.dict(deploy.__globals__, UDISK=udisk, BUNDLED_SWITCH_SOURCE='# replacement'):
+                with self.assertRaisesRegex(ValueError, 'Unsafe existing slot switcher'):
+                    deploy()
+            self.assertTrue(target.is_symlink())
 
     def test_install_refuses_trial_running_without_promoting(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
