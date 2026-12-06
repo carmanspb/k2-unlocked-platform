@@ -114,23 +114,13 @@ until recovery and reporting are complete.
 
 To set up a specific published release, replace the last setup command with
 `python3 kernel-test.py --release RELEASE_TAG` and use the exact tag,
-including its `v` prefix. Use `--info` to inspect an installed check.
-
-### Test a draft release
-
-On a computer signed into GitHub with access to the draft, download
-`kernel-test.py`, `kernel-test.zip`, and `kernel-test.zip.sha256` from the
-draft's Assets list. Transfer the three files to the printer's private test
-directory from the setup step. In that directory, run the following command
-with the exact draft tag in place of `RELEASE_TAG`.
+including its `v` prefix and any prerelease suffix. For example:
 
 ```sh
-python3 kernel-test.py --release RELEASE_TAG --archive kernel-test.zip \
-  --sha256 "$(cut -d ' ' -f 1 kernel-test.zip.sha256)"
+python3 kernel-test.py --release v0.1.0-alpha.1
 ```
 
-Draft assets require GitHub access. With the local ZIP and checksum, the
-launcher can verify and unpack the draft without signing in from the printer.
+Use `--info` to inspect an installed check.
 
 If the bundle supplies setup tools only, stop here. Keep this directory
 until the report verifies restoration.
