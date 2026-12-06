@@ -2,8 +2,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Read and promote the paired selectors for the qualified K2 Plus boot route."""
 
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import json
+import os
 import os
 from pathlib import Path
 import runpy
@@ -21,6 +24,8 @@ NORMAL_ROUTE = "sunxi_flash read 43000000 ${boot_partition};bootm 43000000"
 STOCK_FASTBOOT = "fastboot"
 STOCK_RUN_KEYS = ("k2_compat_load", "k2_compat_boot")
 RTC_FLAG = Path("/sys/class/rtc/rtc0/device/flag")
+DEVELOPER_STATE = Path("/mnt/UDISK/.k2-unlocked-minimal-trial")
+DEVELOPER_LOCK = DEVELOPER_STATE.with_suffix(".lock")
 
 
 def require(condition, message):
@@ -175,6 +180,98 @@ def restore_one_shot(intent, qualified_template, *, command=run, config=CONFIG,
         commit(observed, {name: stock.get(name) for name in changes}, command, config, runtime)
 
 
+@contextmanager
+def developer_lock():
+    flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(DEVELOPER_LOCK, flags, 0o600), "rb") as lock:
+        info = os.fstat(lock.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and
+                stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1,
+                "Unsafe developer boot lock file")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def clear_developer_route(values, template, *, command=run, config=CONFIG, runtime="/run"):
+    """Clear only an exact, consumed developer route after stock has returned."""
+    normal = selected(values)
+    target = {"A": "B", "B": "A"}[normal]
+    stock = dict(values, boot_fastboot=STOCK_FASTBOOT)
+    for key in STOCK_RUN_KEYS:
+        stock.pop(key, None)
+    route = one_shot_route(stock, target, "developer", template, stock_run=True)
+    require(values == dict(stock, **route), "Unrecognized temporary boot handler; refusing to clear it")
+    require(environment(command, config) == values and RTC_FLAG.read_text().strip() == "0x0",
+            "Temporary boot request is still active or boot settings changed")
+    commit(values, {key: stock.get(key) for key in route}, command, config, runtime)
+    return stock
+
+
+def boot_device_identity(config):
+    """Bind a journal to the MMC device and environment configuration."""
+    configuration = Path(config).read_text()
+    device = Path(configuration.split()[0]).resolve()
+    disk = (Path("/sys/class/block") / device.name).resolve(strict=True).parent
+    cid = (disk / "device/cid").read_text().strip().lower()
+    require(len(cid) == 32 and all(char in "0123456789abcdef" for char in cid), "Missing MMC identity")
+    return environment_digest({"cid": cid, "configuration": configuration})
+
+
+def developer_intent(intent, before, template, config):
+    """Record the exact environment changes before arming a developer boot."""
+    require(intent["environment_sha256"] == environment_digest(before), "Developer boot baseline changed")
+    armed = one_shot_route(before, intent["slot"], "developer", template, stock_run=True)
+    return dict(intent, device_sha256=boot_device_identity(config), armed=armed,
+                restore={key: before.get(key) for key in armed})
+
+
+def restore_developer_intent(intent, default, *, command=run, config=CONFIG, runtime="/run"):
+    """Restore the recorded changes for this device after RTC consumption."""
+    require(isinstance(intent, dict) and intent.get("mode") == "developer" and
+            intent.get("stock_run") is True and intent.get("slot") in ("A", "B") and
+            intent["slot"] != default, "No matching developer boot intent")
+    require(intent.get("device_sha256") == boot_device_identity(config),
+            "Developer boot intent belongs to another device or environment configuration")
+    armed, restore = intent.get("armed"), intent.get("restore")
+    keys = {"boot_fastboot", *STOCK_RUN_KEYS}
+    require(isinstance(armed, dict) and isinstance(restore, dict) and armed.keys() == restore.keys() == keys
+            and all(isinstance(value, str) for value in armed.values())
+            and restore == {"boot_fastboot": STOCK_FASTBOOT, **dict.fromkeys(STOCK_RUN_KEYS)},
+            "Invalid developer boot journal changes")
+    require(RTC_FLAG.read_text().strip() == "0x0", "One-time RTC request is still active")
+    observed = environment(command, config)
+    require(selected(observed) == default, "Default boot slot changed")
+    original = dict(observed)
+    for key, value in restore.items():
+        if value is None:
+            original.pop(key, None)
+        else:
+            original[key] = value
+    require(environment_digest(original) == intent.get("environment_sha256"),
+            "Unrelated boot environment changed since the request")
+    require(observed in (original, dict(original, **armed)), "Unrecognized temporary boot route")
+    if observed != original:
+        require(environment(command, config) == observed and RTC_FLAG.read_text().strip() == "0x0",
+                "Boot state changed before cleanup")
+        commit(observed, restore, command, config, runtime)
+    return original
+
+
+def clear_saved_developer_boot(default, running, *, command=run, config=CONFIG, runtime="/run"):
+    """Use the installer journal from either the qualified stock or trial path."""
+    sys.dont_write_bytecode = True
+    from pair_transaction import load, state_directory
+
+    with developer_lock():
+        try:
+            intent = load(state_directory(DEVELOPER_STATE), "boot-intent.json")
+        except FileNotFoundError as error:
+            raise ValueError("No saved developer boot intent; keep the boot environment for investigation") from error
+        require(isinstance(intent, dict) and running in (default, intent.get("slot")),
+                "Running slot does not match the developer boot intent")
+        return restore_developer_intent(intent, default, command=command, config=config, runtime=runtime)
+
+
 def verify_devices(config=CONFIG):
     expected = "".join(f"/dev/mmcblk0p{minor} 0x0 0x20000\n" for _, minor, _ in ENVIRONMENTS)
     config = Path(config)
@@ -197,6 +294,16 @@ def verify_devices(config=CONFIG):
 def main():
     args = sys.argv[1:]
     require(os.geteuid() == 0, "Boot selection requires root")
+    if len(args) == 3 and args[0] == "confirm-developer-boot":
+        default, running = args[1:]
+        require(default in ("A", "B") and running in ("A", "B") and default != running,
+                "Storage startup did not confirm a developer trial")
+        markers = [arg for arg in Path("/proc/cmdline").read_text().split() if arg.startswith("k2_dev_origin=")]
+        require(markers == [f"k2_dev_origin={default}"], "Running trial does not match the developer boot marker")
+        verify_devices()
+        clear_saved_developer_boot(default, running)
+        print(f"Cleared consumed developer boot handler; default slot is {default}.", flush=True)
+        return
     require(args == ["default"] or (len(args) == 2 and args[0] == "promote"), "Invalid boot selection action")
     verify_devices()
     if args == ["default"]:

@@ -98,7 +98,7 @@ report verifies restoration.
 ## Set up the check
 
 Paste this block into a root SSH session on stock Creality. It downloads the launcher and verifies and
-unpacks the latest published check, including the test images.
+unpacks the latest stable published check, including the test images.
 
 ```sh
 umask 077 &&
@@ -109,11 +109,16 @@ umask 077 &&
 ```
 
 > [!TIP]
-> To select an exact published version, append `--release RELEASE_TAG` to
-> the last line. Use the full tag, including any alpha or beta suffix.
+> To select an exact published version, add `--release RELEASE_TAG` to the
+> last line. Use the full tag, including any alpha or beta suffix. If no
+> stable release is available, you can choose a published prerelease this way.
 
 Wait for `Installed kernel-test` message. If setup fails or says the bundle supplies
 setup tools only, stop here.
+
+> [!WARNING]
+> If setup finds an existing bundle, finish any pending report or recovery
+> first. If no test is pending, move `bundle/` aside and run setup again.
 
 ## Start the check
 
