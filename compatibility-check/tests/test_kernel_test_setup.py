@@ -100,8 +100,13 @@ class KernelTestSetup(unittest.TestCase):
         result = subprocess.run(command + ['--info'], cwd=self.directory, check=True,
                                 capture_output=True, text=True)
         self.assertIn('Bundle: v-test', result.stdout)
-        rerun = subprocess.run(command, cwd=self.directory, check=True, capture_output=True, text=True)
-        self.assertEqual(rerun.stdout, result.stdout)
+        manifest_before = (bundle / 'release.json').read_bytes()
+        rerun = subprocess.run(command, cwd=self.directory, capture_output=True, text=True)
+        self.assertEqual(rerun.returncode, 1)
+        self.assertEqual(rerun.stdout, '')
+        self.assertIn('A compatibility check is already installed', rerun.stderr)
+        self.assertIn('complete --report or recovery first', rerun.stderr)
+        self.assertEqual((bundle / 'release.json').read_bytes(), manifest_before)
         self.assertEqual({path.name for path in owner.iterdir()}, {'kernel-test.py', 'bundle'})
         self.assertFalse(list(bundle.rglob('*.pyc')))
 
@@ -358,26 +363,49 @@ class KernelTestSetup(unittest.TestCase):
             self.assertIn('Missing partitions: bootB', errors.getvalue())
             workflow.assert_not_called()
 
-    def test_latest_selects_published_test_bundle_including_prereleases(self):
+    def test_latest_selects_only_stable_published_test_bundles(self):
         assets = [{'name': name, 'state': 'uploaded'} for name in
                   ('kernel-test.py', 'kernel-test.zip', 'kernel-test.zip.sha256')]
         releases = [
-            dict(tag_name='v0.2.0', published_at='2026-03-01T00:00:00Z', draft=False, assets=[]),
+            dict(tag_name='v0.2.0', published_at='2026-03-01T00:00:00Z', draft=False,
+                 prerelease=False, assets=[]),
             dict(tag_name='v0.2.0-alpha.1', published_at='2026-02-01T00:00:00Z', draft=False,
                  prerelease=True, assets=assets),
-            dict(tag_name='v0.3.0', published_at='2026-04-01T00:00:00Z', draft=True, assets=assets),
-            dict(tag_name='v0.1.0', published_at='2026-01-01T00:00:00Z', draft=False, assets=assets),
+            dict(tag_name='v0.2.0-beta.1', published_at='2026-03-01T00:00:00Z', draft=False,
+                 prerelease=False, assets=assets),
+            dict(tag_name='v0.3.0', published_at='2026-04-01T00:00:00Z', draft=True,
+                 prerelease=False, assets=assets),
+            dict(tag_name='v0.1.0', published_at='2026-01-01T00:00:00Z', draft=False,
+                 prerelease=False, assets=assets),
         ]
         url = 'https://api.github.com/repos/example/kernel-project/releases?per_page=100'
         with mock.patch.object(self.installer.urllib.request, 'urlopen') as network:
             response = network.return_value.__enter__.return_value
             response.geturl.return_value = url
             response.read.return_value = json.dumps(releases).encode()
-            self.assertEqual(self.installer.latest_release('example/kernel-project'), 'v0.2.0-alpha.1')
+            self.assertEqual(self.installer.latest_release('example/kernel-project'), 'v0.1.0')
             self.assertEqual(network.call_args.args[0].full_url, url)
-            response.read.return_value = b'[]'
-            with self.assertRaisesRegex(ValueError, 'No published GitHub release'):
+            response.read.return_value = json.dumps(releases[:-1]).encode()
+            with self.assertRaisesRegex(ValueError, 'No stable published GitHub release'):
                 self.installer.latest_release('example/kernel-project')
+
+    def test_exact_prerelease_download_uses_the_requested_tag(self):
+        repository = 'example/kernel-project'
+        tag = 'v0.2.0-beta.1'
+        assets = self.directory / 'prerelease'
+        self.builder.build(tag, repository, assets)
+
+        def download(url, path, _limit):
+            shutil.copyfile(assets / url.rsplit('/', 1)[-1], path)
+
+        with (mock.patch.object(self.installer, 'latest_release') as latest,
+              mock.patch.object(self.installer, 'download', side_effect=download) as fetch):
+            manifest, _ = self.installer.install(tag, repository, self.directory / 'selected')
+        latest.assert_not_called()
+        self.assertEqual(manifest['release'], tag)
+        base = f'https://github.com/{repository}/releases/download/{tag}/'
+        self.assertEqual([call.args[0] for call in fetch.call_args_list],
+                         [base + 'kernel-test.zip.sha256', base + 'kernel-test.zip'])
 
     def test_automatic_install_refuses_setup_only_bundle(self):
         target = self.directory / 'automatic'
