@@ -107,14 +107,9 @@ static void probe_udisk(const char *device) {
     if (mount(device, "/persist", "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC,
               "noload")) fail("read-only UDISK mount");
     mounted = 1;
-    unsigned char sb[1024];
-    int fd = open(device, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0 || pread(fd, sb, sizeof(sb), 1024) != sizeof(sb)) fail("ext4 superblock");
-    close(fd);
     if (umount("/persist")) fail("unmount inspected UDISK");
     mounted = 0;
-    puts(sb[58] == 1 && sb[59] == 0 && !(sb[96] & 4)
-         ? "udisk=mounted-read-only" : "udisk=mounted-read-only-journal-recovery-required");
+    puts("udisk=mounted-read-only");
 }
 static void protect_non_log_partitions(const char *selected) {
     struct dirent *e; char path[512];

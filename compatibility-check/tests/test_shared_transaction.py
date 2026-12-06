@@ -36,12 +36,16 @@ class SharedTransaction(unittest.TestCase):
             shared.start(self.state, self.guard, {'bootA': {}, 'rootfsA': {}}, 'k2-plus', self.release, self.backend.arm)
         self.assertEqual(self.backend.mock_calls, [])
         self.backend.stage.side_effect = OSError('interrupted write')
+        progress = Mock()
         with self.assertRaisesRegex(OSError, 'interrupted write'):
-            shared.start(self.state, self.guard, self.candidates, 'k2-plus', self.release, self.backend.arm)
+            shared.start(self.state, self.guard, self.candidates, 'k2-plus', self.release, self.backend.arm,
+                         progress=progress)
         self.backend.arm.assert_not_called()
+        self.assertFalse(any('Go to the printer now' in entry.args[0] for entry in progress.call_args_list))
 
     def test_verified_staging_precedes_arming(self):
         progress = Mock()
+        self.backend.stage.side_effect = lambda *_args, **kwargs: kwargs['progress']('Readback verified.')
         shared.start(self.state, self.guard, self.candidates, 'k2-plus', self.release, self.backend.arm,
                      progress=progress)
         self.assertEqual(self.backend.mock_calls, [
@@ -54,6 +58,11 @@ class SharedTransaction(unittest.TestCase):
         messages = [entry.args[0] for entry in progress.call_args_list]
         self.assertEqual([message[:5] for message in messages if message.startswith('[')], ['[2/4]', '[3/4]', '[4/4]'])
         self.assertIn('Recording the current slot checksums for backup verification…', messages)
+        readback = messages.index('Readback verified.')
+        guidance = next(index for index, message in enumerate(messages) if 'Go to the printer now' in message)
+        boot = next(index for index, message in enumerate(messages) if message.startswith('[4/4]'))
+        self.assertLess(readback, guidance)
+        self.assertLess(guidance, boot)
 
     def test_unresolved_boot_request_prevents_restore(self):
         path = self.state / 'shared-trial-request.json'
@@ -105,10 +114,11 @@ class SharedTransaction(unittest.TestCase):
             shared.assess(request, bytes(133 * 1024), stock_restored=True)
 
         journal_state = 'mounted-read-only-journal-recovery-required'
-        for mount, verdict in ((journal_state, 'passed'), ('read-only-mount-failed', 'inconclusive')):
+        for mount, verdict in (('mounted-read-only', 'passed'), (journal_state, 'passed'),
+                               ('read-only-mount-failed', 'inconclusive')):
             result = shared.assess(request, output + f'udisk={mount}\n'.encode(), stock_restored=True)
             self.assertEqual(result['status'], verdict)
-            self.assertEqual(result['udisk_mount'], mount)
+            self.assertNotIn('udisk_mount', result)
             self.assertEqual(result['checks']['udisk'], 'passed' if verdict == 'passed' else 'failed')
 
         earliest = b'checkpoint=ram-workspace\n'

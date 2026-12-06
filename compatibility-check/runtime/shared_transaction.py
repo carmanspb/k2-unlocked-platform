@@ -46,12 +46,6 @@ def start(state, guard, candidates, model, kernel_release, arm, *, progress=None
     if timings is not None:
         timings['backup_seconds'] = round(time.monotonic() - started, 2)
     announce(START_STAGES, 'stage', progress)
-    if progress:
-        guidance = ('Go to the printer now to watch it boot and check the new kernel. '
-                    'The printer will restart automatically after the final checks.')
-        if sys.stdout.isatty() and 'NO_COLOR' not in os.environ:
-            guidance = '\033[1;32m' + guidance + '\033[0m'
-        progress('\n\n' + guidance + '\n')
     started = time.monotonic()
     if reuse_staged:
         transaction.stage(state, guard, candidates, progress=progress, staged_baseline=original)
@@ -59,6 +53,12 @@ def start(state, guard, candidates, model, kernel_release, arm, *, progress=None
         transaction.stage(state, guard, candidates, progress=progress)
     if timings is not None:
         timings['staging_seconds'] = round(time.monotonic() - started, 2)
+    if progress:
+        guidance = ('Go to the printer now to watch it boot and check the new kernel. '
+                    'The printer will restart automatically after the final checks.')
+        if sys.stdout.isatty() and 'NO_COLOR' not in os.environ:
+            guidance = '\033[1;32m' + guidance + '\033[0m'
+        progress('\n\n' + guidance + '\n')
     announce(START_STAGES, 'boot', progress)
     # Staging has already verified the written files and checked the slots.
     # Journal the intended slot before changing the temporary boot route.
@@ -119,15 +119,13 @@ def classify_trial(log, lines, checks, fault, fields, udisk):
     return status, reason
 
 
-def add_trial_details(result, checks, lines, udisk, udisk_statuses):
+def add_trial_details(result, checks, lines):
     touch_counts = [int(match[1]) for line in lines
                     if (match := re.fullmatch(r'physical-touch-targets-result ([0-5])/5', line))]
     if len(touch_counts) == 1:
         result['touch_targets'] = touch_counts[0]
         if touch_counts[0] == 5:
             checks['touchscreen'] = 'passed'
-    if len(udisk) == 1 and udisk[0] in udisk_statuses:
-        result['udisk_mount'] = udisk[0]
     checkpoints = [line.partition('=')[2] for line in lines if line.startswith('checkpoint=')]
     last = next((name for name in reversed(checkpoints) if name in CHECKPOINTS), None)
     if last:
@@ -177,7 +175,7 @@ def assess(request, log, *, stock_restored):
         checks['device_tree'] = 'failed'
     status, reason = classify_trial(log, lines, checks, fault, fields, udisk)
     result = {'status': status, 'reason': reason, 'checks': checks}
-    add_trial_details(result, checks, lines, udisk, udisk_statuses)
+    add_trial_details(result, checks, lines)
     return result
 
 

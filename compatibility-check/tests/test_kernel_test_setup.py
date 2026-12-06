@@ -54,6 +54,32 @@ class KernelTestSetup(unittest.TestCase):
         latest.assert_not_called()
         self.assertFalse(target.exists())
 
+    def test_stock_cleanup_validates_layout_before_clearing_a_developer_handler(self):
+        with mock.patch.object(sys, 'path', [str(ROOT / 'shared'), *sys.path]):
+            workflow = load('shared_cleanup_workflow', 'shared_workflow.py')
+        stock = {'partitions': {'fixture': 'layout'}, 'root': '/dev/mmcblk0p6'}
+        values = {'boot_fastboot': 'run k2_compat_load k2_compat_boot'}
+        restored = {'boot_fastboot': 'fastboot'}
+        clear = mock.Mock(return_value=restored)
+        boot = {'clear_saved_developer_boot': clear}
+        with (mock.patch.object(workflow.storage, 'block_usage', return_value=({'mounted'}, {'held'})),
+              mock.patch.object(workflow.storage, 'qualify_layout') as qualify,
+              mock.patch.object(workflow.stock_workflow, 'idle') as idle):
+            qualify.side_effect = ValueError('Running root and persistent normal pair do not match')
+            with self.assertRaisesRegex(ValueError, 'Running root'):
+                workflow.clear_consumed_developer_route(boot, 'config', stock, 'A', values)
+            idle.assert_not_called()
+            clear.assert_not_called()
+
+            qualify.side_effect = None
+            self.assertEqual(workflow.clear_consumed_developer_route(
+                boot, 'config', stock, 'A', values), restored)
+            qualify.assert_called_with(stock['partitions'], stock['partitions'], 'A',
+                                       '/dev/mmcblk0p6', values, {'mounted'}, {'held'})
+            idle.assert_called_once_with()
+            clear.assert_called_once_with('A', 'A', command=workflow.stock_boot_command,
+                                          config='config', runtime='/tmp')
+
     def test_shared_start_checks_logging_parent_before_creating_state(self):
         package = self.unpack()
         engine = mock.Mock()
@@ -176,6 +202,36 @@ class KernelTestSetup(unittest.TestCase):
         self.assertIn('\x1b[38;5;208m– K2 Unlocked kernel started (Unverified)\x1b[0m', report)
         self.assertIn('Touchscreen input verified (Not run)', report)
         self.assertIn('Inactive slot restored and verified.', report)
+
+        self.assertNotIn('UDISK', report)
+
+        for outcome, status, reason, line in (
+                ('passed', 'passed', 'shared-kernel-startup-confirmed', 'PASS: Printer storage (UDISK)'),
+                ('failed', 'inconclusive', 'udisk-not-verified',
+                 'FAIL: Printer storage (UDISK) could not be accessed.')):
+            result = {'status': status, 'reason': reason, 'checks': {'udisk': outcome},
+                      'udisk_mount': 'mounted-read-only-journal-recovery-required'}
+            report = []
+            backend.show_report(result, restored=True, output=report.append)
+            self.assertEqual([item.strip() for item in report if 'storage' in item], [line])
+
+            legacy_log = (
+                b'K2 compatibility check booted\n'
+                b'udisk=mounted-read-only-journal-recovery-required\n'
+                b'evidence-write-failed=shared-checkpoint exit=1 reason=journal\n'
+                b'UDISK needs stock filesystem recovery: Structure needs cleaning\n'
+                b'[    1.0] EXT4-fs (mmcblk0p9): mounted filesystem without journal\n'
+            )
+            with mock.patch.object(backend.shared_transaction, 'read_evidence', return_value=legacy_log):
+                archive = backend.build_results_archive(self.directory, result, 'kernel-fixture', '0123456789ABCD')
+            with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+                saved = json.loads(bundle.read('result.json'))
+                self.assertEqual(saved['checks']['udisk'], outcome)
+                self.assertNotIn('udisk_mount', saved)
+                self.assertIn(line.encode(), bundle.read('summary.txt'))
+                for name in ('startup.log', 'early-startup.log', 'device-tree-checkpoint.log'):
+                    self.assertEqual(bundle.read(name), b'K2 compatibility check booted\n')
+
 
     def verify_qualified_bundle(self, kernel, trial, version):
         with self.assertRaisesRegex(ValueError, 'No supported stock boot profile'):
