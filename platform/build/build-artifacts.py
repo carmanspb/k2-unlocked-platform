@@ -206,7 +206,8 @@ def build_compatibility(stage):
                    '--userspace', location('diagnostic-userspace'), '--output', target]
     else:
         command = [sys.executable, scripts / 'release-package.py', '--kernel', kernel_directory(),
-                   '--trial-rootfs', location('compatibility-rootfs'), '--output', target]
+                   '--trial-rootfs', location('compatibility-rootfs'), '--output', target,
+                   '--release', f'v{release_version()}']
     subprocess.run(command, cwd=ROOT, check=True)
 
 
@@ -291,6 +292,8 @@ def release_assets(source, destination):
     validate_release_dependency(index, version)
     manifest_name = f'platform/artifacts/{version}/platform/manifest.json'
     manifest = read_json(source / manifest_name)
+    if manifest.get('platform_version') != version:
+        raise ValueError('Release Platform manifest version differs')
     if manifest['platform_services_sha256'] != index['platform_services']['sha256']:
         raise ValueError('Release Platform Services provenance differs')
     destination.mkdir()
@@ -379,7 +382,7 @@ def main():
     elif args.command == 'release-assets':
         release_assets(args.source, args.destination)
     elif args.version != release_version():
-        parser.exit(1, 'Release input must match platform/VERSION on main.\n')
+        parser.exit(1, 'Release input must match the effective Platform build version.\n')
 
 
 if __name__ == '__main__':
