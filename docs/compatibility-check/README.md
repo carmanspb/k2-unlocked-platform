@@ -38,9 +38,8 @@ If you skip the targets, touch input remains inconclusive. The recorded
 count cannot distinguish a skipped tap from an unregistered attempt, and
 the optional tap check does not change the kernel verdict.
 
-The trial also checks whether UDISK mounts read-only with journal replay
-disabled. A successful mount passes. The report notes an unclean ext4
-filesystem separately.
+The trial checks whether UDISK mounts read-only with journal replay
+disabled. The report shows whether the storage check passed or failed.
 
 ## How the check reduces risk
 

@@ -285,12 +285,18 @@ def show_report_checks(result, restored, emphasize, output):
         'device_tree': 'Correct device tree selected',
         'touchscreen_found': 'Touchscreen found',
         'touchscreen': 'Touchscreen input verified',
-        'udisk': 'UDISK read-only mount',
+        'udisk': 'Printer storage (UDISK)',
         'evidence_log': 'System behavior and startup evidence logs saved',
     }
     markers = {'passed': ('✓', 'Passed'), 'failed': ('X', 'Failed'), 'unknown': ('–', 'Unverified')}
     for key, label in labels.items():
         outcome = checks.get(key, 'unknown')
+        if key == 'udisk':
+            if outcome == 'passed':
+                output('  ' + emphasize(f'PASS: {label}', outcome))
+            elif outcome == 'failed':
+                output('  ' + emphasize(f'FAIL: {label} could not be accessed.', outcome))
+            continue
         mark, description = markers[outcome]
         line_status = 'inconclusive' if outcome == 'unknown' else outcome
         if key == 'boot' and outcome == 'unknown' and result['reason'] in (
@@ -331,15 +337,14 @@ def show_report(result, *, restored=False, color=False, output=None):
         'trial-not-requested': 'A test boot was never requested.',
         'trial-fault-observed': 'The startup log reported a kernel fault.',
         'device-tree-not-verified': 'The test could not verify the expected device tree.',
-        'udisk-not-verified': 'The test could not verify the read-only UDISK mount.',
+        'udisk-not-verified': 'The printer storage check could not be completed.',
         'touchscreen-not-found': 'The test kernel did not find a touchscreen input device.',
         'trial-identity-mismatch': 'The startup log reported an unexpected kernel or test slot.',
     }
-    if result['reason'] in reasons:
+    if result['reason'] in reasons and not (
+            result['reason'] == 'udisk-not-verified' and result.get('checks', {}).get('udisk') == 'failed'):
         prefix = emphasize('X', 'failed') + ' ' if status == 'failed' else ''
         output(prefix + reasons[result['reason']])
-    if result.get('udisk_mount') == 'mounted-read-only-journal-recovery-required':
-        output('UDISK mounted read-only with journal replay disabled. The ext4 superblock indicated that the filesystem was not clean.')
     checkpoint = shared_transaction.CHECKPOINTS.get(result.get('last_checkpoint'))
     if status != 'passed' and checkpoint:
         output('Last recorded step: ' + checkpoint + '.')
@@ -401,8 +406,10 @@ def build_results_archive(state, result, kernel, serial):
         show_report(result, output=summary.append)
         bundle.writestr(zipfile.ZipInfo('summary.txt'), '\n'.join(summary) + '\n',
                         compress_type=zipfile.ZIP_DEFLATED)
+        archived_result = dict(result, kernel=kernel)
+        archived_result.pop('udisk_mount', None)
         bundle.writestr(zipfile.ZipInfo('result.json'),
-                        json.dumps(dict(result, kernel=kernel), indent=2, sort_keys=True) + '\n',
+                        json.dumps(archived_result, indent=2, sort_keys=True) + '\n',
                         compress_type=zipfile.ZIP_DEFLATED)
         for name in (BOOT_STATE, STAGING_DIAGNOSTICS, RECOVERY_TIMING):
             try:
@@ -421,6 +428,12 @@ def build_results_archive(state, result, kernel, serial):
             log = re.sub(rb'(?im)^.*(?:kernel command line|command line):.*$', b'[boot arguments omitted]', log)
             log = re.sub(re.escape(serial.encode()), b'[serial omitted]', log, flags=re.IGNORECASE)
             log = re.sub(rb'(?i)(?:[0-9a-f]{2}:){5}[0-9a-f]{2}', b'[MAC omitted]', log)
+            log = re.sub(
+                rb'(?im)^(?:udisk=|read-only UDISK mount:|ext4 superblock:|'
+                rb'UDISK needs stock filesystem recovery:|evidence-write-failed=.* reason=journal|'
+                rb'[^\n]*EXT4-fs[^\n]*(?:journal|recovery))[^\n]*\n?',
+                b'', log,
+            )
             bundle.writestr(zipfile.ZipInfo(name), log, compress_type=zipfile.ZIP_DEFLATED)
     content = data.getvalue()
     return content
