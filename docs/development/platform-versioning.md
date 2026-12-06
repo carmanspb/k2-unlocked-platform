@@ -8,7 +8,8 @@ describes how those versions appear on the printer.
 
 Use `kernel/VERSION` for the K2 suffix in
 `LINUX_VERSION-k2unlocked-KERNEL_VERSION`. Use `platform/VERSION` for the
-Alpine userspace release. Firmware release versions belong to the main
+default Alpine userspace version. The release draft workflow uses the version
+you enter. Firmware release versions belong to the main
 K2 Unlocked project.
 
 The module archive belongs to the exact kernel release used by firmware assembly.
@@ -44,7 +45,7 @@ the exact PR head.
 | Push to `develop` | Host verification and incremental artifact build using the latest successful Platform Services `main` build. |
 | Promotion pull request to `main` | Host verification, same-repository `develop` source, and a successful artifact build for the exact PR head. |
 | Push to `main` | Host verification and incremental artifact build using the latest eligible published Platform Services release. |
-| Manual release preparation | Verify the outputs of a selected successful main build and create a formatted release draft; no rebuild or dependency resolution. |
+| Manual release preparation | Build or reuse artifacts for the requested Platform version, verify them, and create a formatted release draft. |
 
 The optional **Pre-Promotion Verification for Main** workflow runs on `develop` with the
 published Platform Services dependency selected for the Platform version. It checks both Developer Boot archives,
@@ -91,7 +92,8 @@ python3 platform/build/build-artifacts.py bundle work/ci/export
 ```
 
 Use `release` instead of `development` to select the latest eligible published
-Platform Services release for the version in `platform/VERSION`. The generated metadata identifies the exact run
+Platform Services release for the effective Platform version. The generated
+metadata identifies the exact run
 or release, asset, source revision, and package SHA-256. Explicit component
 builds that don't select metadata continue to use the checked-in package lock.
 The coordinator rejects incompatible or corrupt existing outputs. Move them
@@ -109,15 +111,14 @@ python3 platform/build/build-artifacts.py identity
 
 Source exports use the version file and the label `exported`.
 
-### Prepare a verified main build release
+### Prepare a release draft
 
-1. Confirm that **Main Platform Build** succeeded for the exact `main` revision
-   you want to release. Note its Actions run ID.
-2. Open **Prepare Platform Release Draft** in the Actions tab.
-3. Select `main`, enter the version from `platform/VERSION`, and enter the
-   verified run ID. Enter optional release highlights. The workflow selects
-   the previous published tag on the main history; you can specify a
-   different published ancestor tag for the notes.
+1. In the Actions tab, open **Prepare Platform Release Draft**.
+2. Select `main` and enter the version to release, such as `1.2.3`,
+   `1.2.3-alpha.1`, `1.2.3-beta.1`, or `1.2.3-rc.1`. Omit the `v` prefix.
+3. Enter optional release highlights. The workflow selects the previous
+   published tag on the main history. You can specify a different published
+   ancestor tag for the notes.
 4. Review the draft's tag, kernel, modules, kernel manifest and configuration,
    Platform archive and manifest, build index, and generated release notes. Follow the
    [shared release notes policy](https://github.com/carmanspb/k2-unlocked/blob/develop/docs/development/release-notes.md)
@@ -125,9 +126,12 @@ Source exports use the version file and the label `exported`.
    tag range, and remove irrelevant entries.
 5. The owner publishes the verified draft when ready.
 
-The workflow checks the run identity, released dependency provenance, and
-artifact checksums without rebuilding or resolving Platform Services again.
-A version with a prerelease suffix is marked as a prerelease. The
+The workflow selects the latest eligible Platform Services release for the
+entered version. A stable version uses stable Services. An alpha, beta, or RC
+version can also use a Services prerelease and produces a GitHub prerelease
+draft. The build reuses cached layers with matching inputs. Before creating
+the draft, the workflow verifies the revision, version, dependency provenance,
+and artifact checksums. The
 [release categories](../../.github/release.yml),
 [template](../../.github/release-notes-template.md), and renderer match the
 Platform Services release format. Developer Boot ZIPs stay in the develop and
