@@ -6,10 +6,10 @@ import re
 import subprocess
 
 
-def platform_version(root):
-    version = (root / 'platform/VERSION').read_text().strip()
+def platform_version(root, *, override=None):
+    version = override if override is not None else (root / 'platform/VERSION').read_text().strip()
     if not re.fullmatch(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-(?:alpha|beta|rc)\.[1-9][0-9]*)?', version):
-        raise ValueError('platform/VERSION must be a Platform version such as 0.1.0-alpha.1')
+        raise ValueError('Expected a Platform version such as 0.1.0-alpha.1')
     return version
 
 

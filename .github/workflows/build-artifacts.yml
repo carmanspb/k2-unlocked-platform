@@ -6,6 +6,10 @@ on:
         description: Platform Services dependency channel
         type: string
         default: development
+      release-version:
+        description: Optional Platform version for a release draft build
+        type: string
+        default: ''
       extended-validation:
         type: boolean
         default: false
@@ -23,14 +27,20 @@ jobs:
     env:
       K2_PLATFORM_SERVICES_METADATA: work/ci/platform-services/resolved.json
       K2_CANDIDATE_CHANNEL: ${{ inputs.services-channel }}
+      K2_PLATFORM_RELEASE_VERSION: ${{ inputs.release-version }}
       K2_FORCE_STAGE: ${{ inputs.rebuild-stage }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Validate requested release version
+        if: inputs.release-version != ''
+        run: python3 platform/build/build-artifacts.py validate-release "$K2_PLATFORM_RELEASE_VERSION"
       - name: Verify Platform
         uses: ./.github/actions/platform-tests
+        env:
+          K2_PLATFORM_RELEASE_VERSION: ''
         timeout-minutes: 10
       - name: Resolve Platform Services once
         env:
