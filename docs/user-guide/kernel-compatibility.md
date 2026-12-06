@@ -90,8 +90,9 @@ report verifies restoration.
 
 ## Set up the check
 
-Run this in your stock Creality SSH session to download and set up the
-compatibility check.
+Paste the whole block into your stock Creality SSH session. The first Python
+command saves the launcher as `kernel-test.py`. The final command runs it
+to download and unpack the test files.
 
 ```sh
 umask 077
@@ -101,11 +102,15 @@ python3 -c "from urllib.request import urlretrieve; urlretrieve('https://raw.git
 python3 kernel-test.py
 ```
 
-The launcher finds the latest published release with the complete compatibility
-check, verifies the ZIP checksum, and unpacks the scripts and test images into
-`bundle/` under the test folder. Keep both directories private and
-root-owned. Keep any older installation in place until its recovery
-and reporting are complete.
+On first setup, `python3 kernel-test.py` downloads `kernel-test.zip` and its
+checksum from the latest published release that contains the check. The ZIP
+contains the test kernel image, test root filesystem, and scripts. The
+launcher verifies it and unpacks those files into `bundle/`. Wait for
+**Installed kernel-test** before starting the check. Setup leaves the printer
+running stock Creality.
+
+Keep both directories private and root-owned. Keep an existing installation
+until recovery and reporting are complete.
 
 To set up a specific published release, replace the last setup command with
 `python3 kernel-test.py --release RELEASE_TAG` and use the exact tag,
@@ -132,8 +137,9 @@ until the report verifies restoration.
 
 ## Start the check
 
-1. While stock Creality is running, run `python3 kernel-test.py --start` from the test
-   directory. If preflight blocks the trial, keep the message and stop.
+1. From the test directory, run `python3 kernel-test.py --start`. This uses the
+   images already unpacked in `bundle/`. If preflight blocks the trial, keep
+   the message and stop.
 2. Read the warning and note the recovery wait. To authorize the trial, type
    `I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE`.
 3. Let the printer run the checks. Your SSH session closes during reboot.
