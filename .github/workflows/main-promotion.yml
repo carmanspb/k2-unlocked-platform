@@ -1,46 +1,22 @@
 name: Main PR Checks
 on:
-  pull_request_target:
+  pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, edited, ready_for_review]
-permissions:
-  statuses: write
-  pull-requests: write
+permissions: {}
 jobs:
   source:
-    name: Check promotion source
+    name: platform/main-promotion-source
     runs-on: ubuntu-26.04
     timeout-minutes: 3
     steps:
-      # Use the base workflow and event payload. Never check out the PR.
-      - name: Record the source check on the PR head
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Check the promotion source
         run: |
           set -euo pipefail
-          sha=$(jq -r '.pull_request.head.sha' "$GITHUB_EVENT_PATH")
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-          if jq -e --arg repo "$GITHUB_REPOSITORY" '
+          if ! jq -e --arg repo "$GITHUB_REPOSITORY" '
             .pull_request.head.ref == "develop" and
             .pull_request.head.repo.full_name == $repo
           ' "$GITHUB_EVENT_PATH" >/dev/null; then
-            state=success
-            description="Promotes the repository's develop branch."
-          else
-            state=failure
-            description="Open a promotion PR from this repository's develop branch."
+            echo "Open a promotion PR from this repository's develop branch."
+            exit 1
           fi
-          if [[ "$state" == success ]]; then
-            number=$(jq -r '.pull_request.number' "$GITHUB_EVENT_PATH")
-            [[ "$number" =~ ^[0-9]+$ ]]
-            if ! gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/labels" \
-              -f 'labels[]=skip-changelog' --silent; then
-              state=failure
-              description="Could not classify the promotion PR."
-            fi
-          fi
-          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$sha" \
-            -f state="$state" \
-            -f context=platform/main-promotion-source \
-            -f description="$description" --silent
-          [[ "$state" == success ]]

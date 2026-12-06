@@ -142,7 +142,8 @@ After the workflow changes merge into `develop`, confirm a successful
 commit. The owner can then apply the
 [main promotion ruleset](../../.github/rulesets/main-promotion-checks.json)
 while preserving the other branch protections. The ruleset restricts promotion to merge commits. Do not enable the required
-check before a workflow can report it. Mark the initial promotion PR with `skip-changelog`; subsequent promotions
-receive the label automatically from the source-check workflow. The optional
+check before a workflow can report it. **Main PR Checks** reports
+`platform/main-promotion-source` as a regular, read-only pull request check.
+Apply `skip-changelog` when opening a promotion PR. The optional
 pre-promotion and release draft workflows become manually dispatchable after
 they reach the default branch.
