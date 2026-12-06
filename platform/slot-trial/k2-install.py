@@ -354,11 +354,6 @@ def boot_session():
 
 
 def execute(args):
-    if not args.clear_boot_once:
-        command = baseline.Stock().read('/proc/cmdline').split()
-        require(not Path('/etc/k2-unlocked').is_dir() and
-                not any(arg.startswith('k2_dev_origin=') for arg in command),
-                'Reboot into stock Creality firmware before installing K2 Unlocked')
     with boot_session() as (boot, config, template):
         if args.clear_boot_once:
             clear_boot_once(boot, config, template)

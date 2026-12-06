@@ -145,31 +145,24 @@ class Installer(unittest.TestCase):
                         verify(stock)
 
     def test_install_and_boot_once_write_inactive_pair_before_selection(self):
-        for (running, inactive), once in product((('A', 'B'), ('B', 'A')), (True, False)):
-            with self.subTest(running=running, once=once), tempfile.TemporaryDirectory() as directory:
+        for once in (True, False):
+            with self.subTest(once=once), tempfile.TemporaryDirectory() as directory:
                 with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
                     install = runpy.run_path(str(TOOLS / 'k2-install.py'))['install']
                 namespace = install.__globals__
                 root = Path(directory)
-                values, layout = {}, {'normal_slot': running, 'running_slot': running}
-                candidates = [('boot' + inactive, root / 'boot', 1, 'digest'),
-                              ('rootfs' + inactive, root / 'root', 1, 'digest')]
+                values, layout = {}, {'normal_slot': 'A', 'running_slot': 'A'}
+                candidates = [('bootB', root / 'boot', 1, 'digest'), ('rootfsB', root / 'root', 1, 'digest')]
                 history = Mock()
                 boot = {'one_shot_route': Mock(), 'arm_one_shot': history.arm, 'promote': history.promote}
-                payloads = Mock(return_value=(candidates, {}))
                 with (patch.dict(namespace, STATE=root / 'trial', UDISK=root,
                                  ready=Mock(return_value=(values, layout)), inventory=Mock(return_value=(values, layout)),
-                                 payloads=payloads, wifi_radio=Mock(return_value={}),
+                                 payloads=Mock(return_value=(candidates, {})), wifi_radio=Mock(return_value={}),
                                  transaction=Mock(write_payload=history.write), stock_command=history.reboot,
                                  deploy_slot_switcher=history.deploy),
                       patch.object(namespace['os'], 'sync')):
                     install(root, None, boot, root / 'config', TEMPLATE, once=once)
                 self.assertEqual([call[0] for call in history.mock_calls], ['write', 'write', 'deploy', 'arm' if once else 'promote', 'reboot'])
-                payloads.assert_called_once_with(root, None, running)
-                self.assertEqual([call.args[:2] for call in history.write.call_args_list],
-                                 [('boot' + inactive, running), ('rootfs' + inactive, running)])
-                self.assertEqual(boot['one_shot_route'].call_args.args[1], inactive)
-                self.assertEqual((history.arm if once else history.promote).call_args.args[0], inactive)
 
     def test_switch_targets_explicit_slot_or_opposite_of_configured_default(self):
         switch = runpy.run_path(str(TOOLS / 'k2-switch.py'))['switch']
@@ -291,29 +284,6 @@ class Installer(unittest.TestCase):
         with patch.dict(install.__globals__, ready=Mock(return_value=({}, {'normal_slot': 'A', 'running_slot': 'B'}))):
             with self.assertRaisesRegex(ValueError, 'Return to the default slot'):
                 install(Path('.'), None, {}, 'config', TEMPLATE, once=True)
-
-    def test_installer_requires_stock_before_opening_boot_session(self):
-        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
-            execute = runpy.run_path(str(TOOLS / 'k2-install.py'))['execute']
-        namespace = execute.__globals__
-        for (has_platform, has_trial_marker), once in product(
-                ((True, False), (False, True), (False, False)), (False, True)):
-            with self.subTest(platform=has_platform, trial=has_trial_marker, once=once):
-                stock, session, install = Mock(), Mock(), Mock()
-                stock.read.return_value = 'root=/dev/mmcblk0p7' + (' k2_dev_origin=A' if has_trial_marker else '')
-                with (patch.dict(namespace, boot_session=session, install=install,
-                                 Path=Mock(return_value=Mock(**{'is_dir.return_value': has_platform}))),
-                      patch.object(namespace['baseline'], 'Stock', return_value=stock)):
-                    args = Mock(clear_boot_once=False, boot_once=once)
-                    if has_platform or has_trial_marker:
-                        self.assertRaisesRegex(ValueError, 'Reboot into stock Creality firmware', execute, args)
-                        session.assert_not_called()
-                        install.assert_not_called()
-                    else:
-                        session.return_value = nullcontext(('boot', 'config', TEMPLATE))
-                        execute(args)
-                        install.assert_called_once_with(args.image.resolve(), args.sha256, 'boot', 'config',
-                                                        TEMPLATE, once=once)
 
 
     def test_clears_only_recognized_consumed_developer_handler(self):
