@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE / 'support'))
 from rootfs_layers import artifact_root, digest, read_rootfs, release_version
-from platform_services import BOOT_ENV_CONFIG, DEVELOPER_BOOT_TEMPLATE, firmware_only_paths
+from platform_services import BOOT_ENV_CONFIG, firmware_only_paths
 from service_package import DATA_LAYOUT, DEVELOPER_SERVICES, service_digest, service_files
 from slot_rootfs import build_slot_rootfs
 from installer_bundle import README_TEXT, installer_source, export_licenses
@@ -56,7 +56,6 @@ def developer_files(package, startup_report=False):
         'etc/init.d/dropbear': ((DEVELOPER / 'dropbear').read_bytes(), 0o755),
         'etc/k2-unlocked/minimal-linux': (b'minimal-linux\n', 0o644),
         'etc/k2-unlocked/fw_env.config': (BOOT_ENV_CONFIG, 0o644),
-        'etc/k2-unlocked/developer-boot-template': (DEVELOPER_BOOT_TEMPLATE.read_bytes(), 0o644),
         'usr/libexec/k2-unlocked/boot-selection': (BOOT_TOOL.read_bytes(), 0o755),
         'usr/libexec/k2-unlocked/pair_storage.py': ((ROOT / 'shared/pair_storage.py').read_bytes(), 0o644),
         'usr/libexec/k2-unlocked/pair_transaction.py': ((ROOT / 'shared/pair_transaction.py').read_bytes(), 0o644),

@@ -1,6 +1,7 @@
 """Validate the paired boot selectors before applying a redundant transaction."""
 
 from contextlib import nullcontext
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -23,31 +24,71 @@ class BootSelection(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.runtime = temporary.name
 
-    def test_startup_confirms_only_a_matching_journaled_developer_boot(self):
-        confirm = backend["confirm_developer_boot"]
+    def test_startup_uses_slots_validated_by_storage(self):
+        main = backend["main"]
         cmdline = Mock()
-        cmdline.read_text.return_value = "root=/dev/mmcblk0p7 k2_dev_origin=A"
-        restore = Mock()
-        journal = SimpleNamespace(load=Mock(return_value={"mode": "developer", "slot": "B", "stock_run": True}),
-                                  state_directory=lambda state: state)
-        template = Mock()
-        template.read_text.return_value = "qualified"
-        with (patch.dict(sys.modules, pair_transaction=journal),
-              patch.dict(confirm.__globals__, Path=lambda _path: cmdline, verify_devices=Mock(),
-                         developer_lock=nullcontext, environment=lambda: self.values,
-                         restore_one_shot=restore, DEVELOPER_TEMPLATE=template),
-              patch.object(sys, "dont_write_bytecode", sys.dont_write_bytecode)):
-            confirm()
-            restore.assert_called_once_with(journal.load.return_value, "qualified")
-            restore.reset_mock()
-            cmdline.read_text.return_value = "root=/dev/mmcblk0p6 k2_dev_origin=A"
+        cmdline.read_text.return_value = "root=/dev/any-qualified-root k2_dev_origin=B"
+        clear = Mock()
+        with (patch.object(os, "geteuid", return_value=0),
+              patch.object(sys, "argv", ["boot-selection", "confirm-developer-boot", "B", "A"]),
+              patch.dict(main.__globals__, Path=lambda _path: cmdline, verify_devices=Mock(),
+                         clear_saved_developer_boot=clear)):
+            main()
+            clear.assert_called_once_with("B", "A")
+            clear.reset_mock()
+            cmdline.read_text.return_value = "root=/dev/any-qualified-root k2_dev_origin=A"
             with self.assertRaisesRegex(ValueError, "Running trial does not match"):
-                confirm()
-            cmdline.read_text.return_value = "root=/dev/mmcblk0p7 k2_dev_origin=A"
-            journal.load.return_value["mode"] = "compatibility-k2-plus"
-            with self.assertRaisesRegex(ValueError, "No matching developer boot intent"):
-                confirm()
-            restore.assert_not_called()
+                main()
+            clear.assert_not_called()
+
+    def test_stock_and_trial_share_the_same_saved_intent_cleanup(self):
+        clear = backend["clear_saved_developer_boot"]
+        intent = {"mode": "developer", "slot": "B"}
+        restore = Mock()
+        journal = SimpleNamespace(load=Mock(return_value=intent), state_directory=lambda state: state)
+        with (patch.dict(sys.modules, pair_transaction=journal),
+              patch.dict(clear.__globals__, developer_lock=nullcontext, restore_developer_intent=restore),
+              patch.object(sys, "dont_write_bytecode", sys.dont_write_bytecode)):
+            for running in ("A", "B"):
+                clear("A", running)
+            self.assertEqual(restore.call_count, 2)
+            self.assertTrue(all(call.args == (intent, "A") for call in restore.call_args_list))
+            with self.assertRaisesRegex(ValueError, "Running slot does not match"):
+                clear("A", "C")
+
+    def test_cleanup_restores_only_recorded_changes_on_the_original_device(self):
+        restore = backend["restore_developer_intent"]
+        journal = backend["developer_intent"]
+        template = (ROOT / "compatibility-check/runtime/stock-boot-template").read_text().strip()
+        self.values.update(boot_fastboot="fastboot", setargs_nand=template)
+        original = self.values.copy()
+        identity = Mock(return_value="printer-one")
+        flag = Mock()
+        flag.read_text.return_value = "0x0"
+        options = dict(command=self.command, config="/fixture/config", runtime=self.runtime)
+        with patch.dict(restore.__globals__, boot_device_identity=identity, RTC_FLAG=flag):
+            intent = journal(dict(mode="developer", slot="B", stock_run=True,
+                                  environment_sha256=backend["environment_digest"](original)),
+                             original, template, options["config"])
+            self.values.update(intent["armed"])
+            identity.return_value = "printer-two"
+            with self.assertRaisesRegex(ValueError, "belongs to another device"):
+                restore(intent, "A", **options)
+            identity.return_value = "printer-one"
+            self.values["protected"] = "unexpected"
+            with self.assertRaisesRegex(ValueError, "Unrelated boot environment changed"):
+                restore(intent, "A", **options)
+            self.values["protected"] = original["protected"]
+            flag.read_text.return_value = "0x5f"
+            with self.assertRaisesRegex(ValueError, "still active"):
+                restore(intent, "A", **options)
+            self.assertFalse(self.writes)
+            flag.read_text.return_value = "0x0"
+            self.assertEqual(restore(intent, "A", **options), original)
+            self.assertEqual(self.values, original)
+            self.assertEqual(len(self.writes), 1)
+            restore(intent, "A", **options)
+            self.assertEqual(len(self.writes), 1)
 
     def test_interrupted_arming_can_restore_only_the_owned_handler(self):
         template = "setenv bootargs root=${nand_root} ro"

@@ -3,9 +3,9 @@
 Use this runbook on an authorized K2 Plus test printer to verify two paths.
 A successful K2 Unlocked trial clears its temporary boot handler at startup.
 If stock Creality returns with a consumed developer handler still present,
-the compatibility check can clear the recognized handler during setup for
-the trial. Both paths keep the default slot and the files already on each
-slot.
+the compatibility check can restore the boot changes recorded by the installer.
+Both paths use the same journal. It binds the saved settings to the printer
+storage and preserves the default slot and both slot images.
 
 Finish any print, set heater targets to zero, and let the printer cool.
 Have physical access to the power switch and the model-specific recovery
@@ -29,7 +29,7 @@ On K2 Unlocked, set `config=/etc/k2-unlocked/fw_env.config` instead.
 
 | Output | How to read it |
 | --- | --- |
-| `root=/dev/mmcblk0p6` or `root=/dev/mmcblk0p7` | The running root is A or B, respectively. |
+| `root=...` | The running root filesystem device. Compare it with the qualified layout for your printer. On the reference K2 Plus layout, `mmcblk0p6` is A and `mmcblk0p7` is B. |
 | `boot_partition=bootA` and `root_partition=rootfsA` | A is the default. The corresponding B values mean B is the default. Stop if the two selectors disagree. |
 | `k2_dev_origin=A` | The current K2 Unlocked trial started from default A. The boot command saved in `k2_compat_boot` also includes this marker when the developer handler is still installed. |
 | `k2_compatibility=1` | The current boot is a compatibility check. Its report owns that trial's cleanup. |
@@ -63,11 +63,22 @@ On K2 Unlocked, set `config=/etc/k2-unlocked/fw_env.config` instead.
 
 ## Verify cleanup when stock returns first
 
-Use a controlled printer with a known leftover developer handler, such as
-one left by an earlier Developer Boot build. Confirm that stock is running
-in its configured default slot, the RTC flag is `0x0`, and the saved
-handler's boot arguments contain `k2_dev_origin=`. Keep the original
-developer state and any compatibility backups.
+Use a controlled printer with a leftover developer handler and a journal
+written by the updated installer. Confirm that stock is running in its
+configured default slot, the RTC flag is `0x0`, and the saved handler's boot
+arguments contain `k2_dev_origin=`. Keep the original developer state and
+any compatibility backups.
+
+On the printer, check that the installer recorded the boot changes:
+
+```sh
+python3 -c 'import json; p="/mnt/UDISK/.k2-unlocked-minimal-trial/boot-intent.json"; d=json.load(open(p)); print("target:", d.get("slot")); print("mode:", d.get("mode")); print("device-bound journal:", all(k in d for k in ("device_sha256", "armed", "restore")))'
+```
+
+Expect the inactive slot, `mode: developer`, and `device-bound journal: True`.
+If the journal is missing or from an older installer, stop and keep the
+boot settings for investigation. Automatic cleanup requires the new
+journal.
 
 Use a compatibility bundle containing this change. In its test directory,
 run:
