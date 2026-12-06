@@ -46,6 +46,12 @@ def start(state, guard, candidates, model, kernel_release, arm, *, progress=None
     if timings is not None:
         timings['backup_seconds'] = round(time.monotonic() - started, 2)
     announce(START_STAGES, 'stage', progress)
+    if progress:
+        guidance = ('Go to the printer now to watch it boot and check the new kernel. '
+                    'The printer will restart automatically after the final checks.')
+        if sys.stdout.isatty() and 'NO_COLOR' not in os.environ:
+            guidance = '\033[1;32m' + guidance + '\033[0m'
+        progress('\n\n' + guidance + '\n')
     started = time.monotonic()
     if reuse_staged:
         transaction.stage(state, guard, candidates, progress=progress, staged_baseline=original)
@@ -53,12 +59,6 @@ def start(state, guard, candidates, model, kernel_release, arm, *, progress=None
         transaction.stage(state, guard, candidates, progress=progress)
     if timings is not None:
         timings['staging_seconds'] = round(time.monotonic() - started, 2)
-    if progress:
-        guidance = ('Go to the printer now to watch it boot and check the new kernel. '
-                    'The printer will restart automatically after the final checks.')
-        if sys.stdout.isatty() and 'NO_COLOR' not in os.environ:
-            guidance = '\033[1;32m' + guidance + '\033[0m'
-        progress('\n\n' + guidance + '\n')
     announce(START_STAGES, 'boot', progress)
     # Staging has already verified the written files and checked the slots.
     # Journal the intended slot before changing the temporary boot route.
