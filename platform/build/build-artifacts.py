@@ -25,6 +25,7 @@ SERVICES_PACKAGE = WORK / 'platform-services/k2-platform-services-linux-armv7.ta
 LINUX_LAYOUT = 'platform/build/support/linux_layout.py'
 PROFILES = {'alpine': 'k2-alpine', 'linux-base': 'k2-linux-base', 'platform': 'k2-base-system'}
 STAGES = ('kernel', *PROFILES, 'developer-boot', 'diagnostic-userspace', 'compatibility-rootfs', 'compatibility-bundle')
+COMPATIBILITY_ASSETS = ('kernel-test.py', 'kernel-test.zip', 'kernel-test.zip.sha256')
 PARENTS = {'linux-base': ('alpine',), 'platform': ('linux-base',), 'developer-boot': ('platform', 'kernel'),
            'compatibility-rootfs': ('kernel', 'diagnostic-userspace'),
            'compatibility-bundle': ('kernel', 'compatibility-rootfs')}
@@ -150,7 +151,7 @@ def outputs(stage):
             raise ValueError('Compatibility rootfs checksum differs')
         return [folder / 'manifest.json', folder / 'rootfs.squashfs']
     if stage == 'compatibility-bundle':
-        return [folder / name for name in ('kernel-test.py', 'kernel-test.zip', 'kernel-test.zip.sha256')]
+        return [folder / name for name in COMPATIBILITY_ASSETS]
     kernel = kernel_directory()
     manifest_path = kernel / 'manifest.json'
     manifest = read_json(manifest_path)
@@ -296,21 +297,22 @@ def release_assets(source, destination):
         raise ValueError('Release Platform manifest version differs')
     if manifest['platform_services_sha256'] != index['platform_services']['sha256']:
         raise ValueError('Release Platform Services provenance differs')
-    destination.mkdir()
     for stage in STAGES:
         for name, sha256 in index['artifacts'][stage]['files'].items():
             path = source / name
             if not path.resolve().is_relative_to(source.resolve()) or digest(path) != sha256:
                 raise ValueError(f'{stage} release artifact checksum differs')
-    kernel = index['artifacts']['kernel']['files']
-    names = (*kernel, f'platform/artifacts/{version}/platform/rootfs.tar',
-             f'platform/artifacts/{version}/platform/manifest.json')
-    for name in names:
-        path = Path(name)
-        prefix = 'kernel-' if path.name == 'manifest.json' and name in kernel else ''
-        shutil.copyfile(source / path, destination / (prefix + path.name))
-    shutil.copyfile(source / 'build-index.json', destination / 'build-index.json')
-
+    platform_archive = f'platform/artifacts/{version}/platform/rootfs.tar'
+    bundle = f'platform/artifacts/{version}/compatibility-bundle'
+    for stage, names in (('platform', (platform_archive, manifest_name)),
+                         ('compatibility-bundle', tuple(f'{bundle}/{name}' for name in COMPATIBILITY_ASSETS))):
+        if not set(names) <= index['artifacts'][stage]['files'].keys():
+            raise ValueError(f'{stage} release files missing from the build index')
+    verify_compatibility_bundle(source / bundle)
+    destination.mkdir()
+    shutil.copyfile(source / platform_archive, destination / 'rootfs.tar')
+    for name in COMPATIBILITY_ASSETS:
+        shutil.copyfile(source / bundle / name, destination / name)
 
 
 def verify_developer_boot(path, squashfs):
@@ -325,10 +327,7 @@ def verify_developer_boot(path, squashfs):
                 raise ValueError(f'Developer Boot {name} checksum differs')
 
 
-def verify_extended():
-    for path in outputs('developer-boot'):
-        verify_developer_boot(path, '-squashfs-' in path.name)
-    bundle = location('compatibility-bundle')
+def verify_compatibility_bundle(bundle):
     checksum = (bundle / 'kernel-test.zip.sha256').read_text().split()[0]
     if checksum != digest(bundle / 'kernel-test.zip'):
         raise ValueError('Compatibility bundle checksum differs')
@@ -337,7 +336,18 @@ def verify_extended():
         installer = [sys.executable, bundle / 'kernel-test.py', '--directory', target]
         subprocess.run([*installer, '--archive', bundle / 'kernel-test.zip', '--sha256', checksum,
                         '--release', f'v{release_version()}'], cwd=ROOT, check=True)
+        manifest = read_json(target / 'release.json')
+        if (manifest.get('workflow_qualified') is not True or
+                manifest.get('trial_kind') != 'shared-kernel-rootfs' or manifest.get('bundle_layout') != 1):
+            raise ValueError('Compatibility release requires a complete boot-check bundle')
         subprocess.run([*installer, '--info'], cwd=ROOT, check=True)
+
+
+def verify_extended():
+    for path in outputs('developer-boot'):
+        verify_developer_boot(path, '-squashfs-' in path.name)
+    verify_compatibility_bundle(location('compatibility-bundle'))
+    with tempfile.TemporaryDirectory(prefix='platform-check-') as directory:
         busybox = Path(directory) / 'busybox'
         shutil.copyfile(location('diagnostic-userspace') / 'busybox', busybox)
         busybox.chmod(0o700)
