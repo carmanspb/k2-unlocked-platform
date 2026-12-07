@@ -31,6 +31,36 @@ def load(name, filename):
 
 
 class KernelTestSetup(unittest.TestCase):
+    def test_stock_only_guard_rejects_k2_unlocked_markers(self):
+        stock = SimpleNamespace(read=mock.Mock(return_value=b'root=/dev/mmcblk0p6'))
+        with mock.patch.object(self.runner.Path, 'is_dir', return_value=True):
+            with self.assertRaisesRegex(ValueError, 'Reboot into stock Creality'):
+                self.runner.require_stock_firmware(stock)
+        stock.read.return_value = b'root=/dev/mmcblk0p6 k2_dev_origin=stock'
+        with mock.patch.object(self.runner.Path, 'is_dir', return_value=False):
+            with self.assertRaisesRegex(ValueError, 'Reboot into stock Creality'):
+                self.runner.require_stock_firmware(stock)
+        stock.read.return_value = b'root=/dev/mmcblk0p6'
+        with mock.patch.object(self.runner.Path, 'is_dir', return_value=False):
+            self.runner.require_stock_firmware(stock)
+
+    def test_report_refuses_k2_unlocked_before_loading_workflow(self):
+        with mock.patch.object(self.runner, 'require_stock_firmware', side_effect=ValueError('stock only')), \
+                mock.patch.object(self.runner, 'workflow') as workflow:
+            with self.assertRaisesRegex(ValueError, 'stock only'):
+                self.runner.run_locked({}, SimpleNamespace(report=True, start=False, reuse_staged=False))
+        workflow.assert_not_called()
+
+    def test_setup_shows_start_and_report_commands(self):
+        with mock.patch.object(sys, 'argv', ['kernel-test.py']), \
+                mock.patch.object(self.installer, 'install', return_value=(
+                    {'release': 'v-test', 'workflow_qualified': True,
+                     'trial_kind': 'shared-kernel-rootfs'}, self.directory)), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.installer.main()
+        self.assertIn('python3 kernel-test.py --start', output.getvalue())
+        self.assertIn('python3 kernel-test.py --report', output.getvalue())
+
     def test_report_announces_bundle_verification_before_reading_files(self):
         output = io.StringIO()
 
@@ -383,7 +413,9 @@ class KernelTestSetup(unittest.TestCase):
             with self.subTest(code=code, compatible=compatible, command=command):
                 stock = mock.Mock()
                 stock.command.return_value = ('[sst] model = ' if code == 'F008' else 'model = ') + code
-                stock.read.side_effect = [compatible + b'\0', 'root=/dev/mmcblk0p6 ' + command]
+                stock.read.side_effect = lambda path, **kwargs: (
+                    compatible + b'\0' if path == '/proc/device-tree/compatible'
+                    else 'root=/dev/mmcblk0p6 ' + command)
                 if expected:
                     self.assertEqual(self.runner.shared_preflight(manifest, stock), expected)
                 else:
@@ -647,10 +679,43 @@ class KernelTestSetup(unittest.TestCase):
         engine = SimpleNamespace(check_logging_parent=mock.Mock(), discard_unstarted=mock.Mock(),
                                  preflight=mock.Mock(return_value=baseline), start=mock.Mock())
         manifest = {'release': 'v-test', 'recovery_url': 'https://example.invalid/recovery'}
-        with mock.patch('builtins.input', return_value='yes'), contextlib.redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
-            self.runner.start(manifest, engine)
+        with mock.patch('builtins.input', return_value='yes'), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.runner.start(manifest, engine), 0)
         engine.start.assert_not_called()
         self.assertFalse((package / 'state/consent.json').exists())
+
+    def test_acknowledgment_requires_exact_line(self):
+        package = self.unpack()
+        self.runner.PACKAGE = package
+        baseline = {'safe_to_trial': True, 'model': 'Synthetic K2', 'serial_number': '<DEVICE_SERIAL>',
+                    'mac_address': '02:00:00:00:00:01', 'kernel_build': 'synthetic-build'}
+        engine = SimpleNamespace(check_logging_parent=mock.Mock(), discard_unstarted=mock.Mock(),
+                                 preflight=mock.Mock(return_value=baseline), start=mock.Mock())
+        manifest = {'release': 'v-test', 'recovery_url': 'https://example.invalid/recovery'}
+        phrase = 'I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE'
+        with mock.patch('builtins.input', return_value=' ' + phrase), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.runner.start(manifest, engine), 0)
+        engine.start.assert_not_called()
+        self.assertFalse((package / 'state/consent.json').exists())
+
+    def test_trial_summary_identifies_slots_and_image_sizes(self):
+        package = self.unpack()
+        self.runner.PACKAGE = package
+        (package / 'test.img').write_bytes(b'x' * 1024 * 1024)
+        (package / 'rootfs.squashfs').write_bytes(b'y' * 2 * 1024 * 1024)
+        manifest = {'kernel': {'filename': 'test.img'}, 'trial_rootfs': 'rootfs.squashfs'}
+        for normal, target in (('A', 'B'), ('B', 'A')):
+            engine = SimpleNamespace(check_logging_parent=mock.Mock(), discard_unstarted=mock.Mock(),
+                                     preflight=mock.Mock(return_value={'safe_to_trial': True,
+                                                                       'normal_slot': normal}))
+            output = io.StringIO()
+            with mock.patch.object(self.runner, 'show_warning', return_value=('', 600)), \
+                    mock.patch('builtins.input', return_value=''), contextlib.redirect_stdout(output):
+                self.assertEqual(self.runner.start(manifest, engine), 0)
+            self.assertIn(f'Current/default slot: {normal}. Test slot: {target}.', output.getvalue())
+            self.assertIn('test.img (1.0 MiB)', output.getvalue())
+            self.assertIn('rootfs.squashfs (2.0 MiB)', output.getvalue())
+            (package / 'state').rmdir()
 
     def test_interrupt_at_shared_acknowledgment_allows_retry(self):
         package = self.unpack()
