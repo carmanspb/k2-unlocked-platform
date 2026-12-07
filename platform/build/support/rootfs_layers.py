@@ -27,6 +27,10 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def write_json(path, record):
+    path.write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
+
+
 def read_rootfs(directory, profile, version):
     manifest = json.loads((directory / 'manifest.json').read_text())
     archive = directory / 'rootfs.tar'
@@ -51,5 +55,5 @@ def publish_rootfs(archive, manifest, output, version):
         shutil.copyfile(archive, exported)
         record = dict(manifest, platform_version=version,
                       artifacts={'rootfs.tar': {'sha256': digest(exported), 'bytes': exported.stat().st_size}})
-        (staged / 'manifest.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
+        write_json(staged / 'manifest.json', record)
         staged.rename(output)

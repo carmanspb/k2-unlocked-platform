@@ -17,8 +17,10 @@ import tarfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'platform/build/support'))
-from rootfs_layers import artifact_root, digest, read_rootfs, release_version
+from rootfs_layers import artifact_root, digest, read_rootfs, release_version, write_json
 from resolve_services import resolve
+import base_archives
+from build_identity import checked_version
 
 WORK = ROOT / 'work/ci'
 KERNEL = ROOT / 'kernel/artifacts'
@@ -74,10 +76,6 @@ def read_json(path):
     return json.loads(path.read_text())
 
 
-def write_json(path, record):
-    path.write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
-
-
 def kernel_directory():
     manifests = list(KERNEL.glob('*/manifest.json'))
     if len(manifests) != 1:
@@ -106,14 +104,21 @@ def host_identity():
             'architecture': host_platform.machine()}
 
 
+def parent_inputs(parent):
+    record = read_json(receipt(parent))
+    if parent in base_archives.STAGES:
+        return base_archives.manifest_inputs(location(parent), record)
+    return record['files']
+
+
 def fingerprint(stage):
     # Bump a stage's recipe revision if its coordinator invocation changes.
     files = [name for name in git('ls-files', '--cached', '--others', '--exclude-standard', '--', 'platform/build/host-tools.sh',
                                *SOURCES[stage]).splitlines() if not name.endswith('.md')]
     record = {'stage': stage, 'recipe': RECIPES[stage], 'runner': host_identity(),
               'sources': {name: digest(ROOT / name) for name in files},
-              'parents': {parent: read_json(receipt(parent))['files'] for parent in PARENTS.get(stage, ())}}
-    if stage in PROFILES:
+              'parents': {parent: parent_inputs(parent) for parent in PARENTS.get(stage, ())}}
+    if stage == 'platform':
         record['platform_version'] = release_version()
     return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
 
@@ -191,9 +196,16 @@ def reuse_candidate(stage, key):
     index = CANDIDATE / 'build-index.json'
     if not index.is_file():
         return False
-    record = read_json(index)['artifacts'].get(stage)
+    candidate = read_json(index)
+    record = candidate['artifacts'].get(stage)
     if record is None or record['input_sha256'] != key:
         return False
+    if stage in base_archives.STAGES:
+        previous = checked_version(candidate['platform_version'])
+        source = CANDIDATE / 'platform/artifacts' / previous / stage
+        if not source.resolve().is_relative_to(CANDIDATE.resolve()):
+            raise ValueError('Unexpected base archive candidate path')
+        return base_archives.restore(source, location(stage), stage, PROFILES[stage], record, key, release_version())
     for name, expected in record['files'].items():
         source, target = CANDIDATE / name, ROOT / name
         if (not source.resolve().is_relative_to(CANDIDATE) or
@@ -207,12 +219,28 @@ def reuse_candidate(stage, key):
     return True
 
 
+def cache_location(stage, key):
+    return WORK / 'base-archives' / stage / key if stage in base_archives.STAGES else location(stage)
+
+
+def reuse_base_cache(stage, key):
+    if stage not in base_archives.STAGES:
+        return False
+    source = cache_location(stage, key)
+    if not source.is_dir():
+        return False
+    metadata = read_json(source / 'ci-provenance.json')
+    if metadata.get('input_sha256') != key:
+        raise ValueError(f'{stage} shared cache input fingerprint differs')
+    return base_archives.restore(source, location(stage), stage, PROFILES[stage], metadata, key, release_version())
+
+
 def ensure(stage, force=False):
     key = fingerprint(stage)
     record = receipt(stage)
     if force and location(stage).exists():
         raise ValueError(f'Move existing {stage} outputs aside before forcing a rebuild')
-    cached = not force and (record.exists() or reuse_candidate(stage, key))
+    cached = not force and (record.exists() or reuse_base_cache(stage, key) or reuse_candidate(stage, key))
     if not cached:
         build(stage)
     checksums = {path.relative_to(ROOT).as_posix(): digest(path) for path in outputs(stage)}
@@ -222,6 +250,8 @@ def ensure(stage, force=False):
             raise ValueError(f'{stage} cache failed provenance verification')
     else:
         write_json(record, {'input_sha256': key, 'files': checksums, 'source_revision': git('rev-parse', 'HEAD')})
+    if stage in base_archives.STAGES:
+        base_archives.remember(location(stage), cache_location(stage, key))
     print(f'{stage}: {"verified cached artifact" if cached else "built and verified"}')
 
 
@@ -372,8 +402,9 @@ def main():
     assets.add_argument('destination', type=Path)
     args = parser.parse_args()
     if args.command == 'cache':
-        print(f'key=platform-{args.stage}-{fingerprint(args.stage)}')
-        print(f'path={location(args.stage).relative_to(ROOT)}')
+        key = fingerprint(args.stage)
+        print(f'key=platform-{args.stage}-{key}')
+        print(f'path={cache_location(args.stage, key).relative_to(ROOT)}')
     elif args.command == 'ensure':
         ensure(args.stage, args.force)
     elif args.command == 'verify-extended':

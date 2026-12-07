@@ -77,15 +77,15 @@ class CandidateReuse(unittest.TestCase):
 
 
 class StageFingerprints(unittest.TestCase):
-    def test_release_version_override_changes_rootfs_key_but_not_kernel_key(self):
-        with patch.multiple(ci, git=lambda *_: '', host_identity=lambda: {'distribution': 'test'}):
+    def test_release_version_override_only_changes_final_rootfs_key(self):
+        with patch.multiple(ci, git=lambda *_: '', host_identity=lambda: {}, parent_inputs=lambda _: {}):
             with patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION='2.0.0-beta.1'):
-                kernel = ci.fingerprint('kernel')
-                alpine = ci.fingerprint('alpine')
+                keys = {stage: ci.fingerprint(stage) for stage in ('kernel', *ci.PROFILES)}
                 self.assertEqual(ci.artifact_root().name, '2.0.0-beta.1')
             with patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION='2.0.0'):
-                self.assertEqual(kernel, ci.fingerprint('kernel'))
-                self.assertNotEqual(alpine, ci.fingerprint('alpine'))
+                for stage in ('kernel', 'alpine', 'linux-base'):
+                    self.assertEqual(keys[stage], ci.fingerprint(stage))
+                self.assertNotEqual(keys['platform'], ci.fingerprint('platform'))
 
     def test_platform_version_does_not_invalidate_compatibility_or_change_cache_location(self):
         with patch.multiple(ci, git=lambda *_: '', read_json=lambda _: {'files': {}}):
@@ -127,9 +127,9 @@ class StageFingerprints(unittest.TestCase):
     def test_parent_output_change_invalidates_child(self):
         with patch.multiple(ci, git=lambda *_: '', release_version=lambda: '1.0.0',
                             host_identity=lambda: {'distribution': 'test'}):
-            with patch.object(ci, 'read_json', return_value={'files': {'rootfs': 'first'}}):
+            with patch.object(ci, 'parent_inputs', return_value={'rootfs': 'first'}):
                 first = ci.fingerprint('linux-base')
-            with patch.object(ci, 'read_json', return_value={'files': {'rootfs': 'second'}}):
+            with patch.object(ci, 'parent_inputs', return_value={'rootfs': 'second'}):
                 self.assertNotEqual(first, ci.fingerprint('linux-base'))
 
 
@@ -211,3 +211,81 @@ class ReleaseAssets(unittest.TestCase):
             record = json.loads((destination / 'distribution-assets.json').read_text())
             self.assertEqual(record['source_revision'], 'revision')
             self.assertEqual(record['files']['kernel-bundle.tar'], ci.digest(destination / 'kernel-bundle.tar'))
+
+
+class BaseArchiveReuse(unittest.TestCase):
+    def produce(self, stage):
+        folder = ci.location(stage)
+        folder.mkdir(parents=True)
+        archive = folder / 'rootfs.tar'
+        version = ci.release_version()
+        data = f'ID=alpine\nLAYER={stage}\n'
+        if stage == 'platform':
+            data += f'K2_PLATFORM_VERSION="{version}"\n'
+        write_rootfs_fixture(archive, data.encode())
+        manifest = {'schema': 1, 'profile': ci.PROFILES[stage], 'platform_version': version,
+                    'artifacts': {'rootfs.tar': {'bytes': archive.stat().st_size, 'sha256': ci.digest(archive)}},
+                    'contains_credentials': False, 'contains_printer_identity': False}
+        parents = ci.PARENTS.get(stage, ())
+        if parents:
+            manifest['parent_rootfs_sha256'] = ci.digest(ci.location(parents[0]) / 'rootfs.tar')
+        ci.write_json(folder / 'manifest.json', manifest)
+
+    def environment(self, root):
+        return patch.multiple(ci, ROOT=root, WORK=root / 'work', CANDIDATE=root / 'candidate',
+                              git=lambda *args: 'verified-source' if args[0] == 'rev-parse' else '',
+                              artifact_root=lambda: root / 'platform/artifacts' / ci.release_version())
+
+    def prepare_version(self, version):
+        with patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION=version):
+            for stage in ci.PROFILES:
+                ci.ensure(stage)
+            ci.verify_platform_version(ci.location('platform') / 'rootfs.tar', version)
+
+    def test_beta_to_stable_builds_only_the_versioned_final_platform(self):
+        with tempfile.TemporaryDirectory() as directory, self.environment(Path(directory)):
+            with patch.object(ci, 'build', side_effect=self.produce) as build:
+                self.prepare_version('1.2.3-beta.1')
+                self.prepare_version('1.2.3')
+                self.assertEqual([call.args[0] for call in build.call_args_list],
+                                 ['alpine', 'linux-base', 'platform', 'platform'])
+            artifacts = Path(directory) / 'platform/artifacts'
+            for stage in ('alpine', 'linux-base'):
+                before, after = (artifacts / version / stage for version in ('1.2.3-beta.1', '1.2.3'))
+                self.assertEqual(ci.digest(before / 'rootfs.tar'), ci.digest(after / 'rootfs.tar'))
+                self.assertTrue((before / 'rootfs.tar').samefile(after / 'rootfs.tar'))
+                self.assertEqual(ci.read_json(after / 'manifest.json')['platform_version'], '1.2.3')
+                proof = ci.read_json(after / 'ci-provenance.json')
+                self.assertEqual(proof['source_revision'], 'verified-source')
+                self.assertEqual(proof['built_for_version'], '1.2.3-beta.1')
+
+    def test_workflow_candidate_reuses_previous_version_and_rejects_changed_bytes(self):
+        with tempfile.TemporaryDirectory() as directory, self.environment(Path(directory)):
+            with patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION='1.2.3-alpha.1'):
+                with patch.object(ci, 'build', side_effect=self.produce):
+                    ci.ensure('alpine')
+                record = ci.read_json(ci.receipt('alpine'))
+                for name in record['files']:
+                    target = ci.CANDIDATE / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes((ci.ROOT / name).read_bytes())
+                ci.write_json(ci.CANDIDATE / 'build-index.json',
+                              {'platform_version': '1.2.3-alpha.1', 'artifacts': {'alpine': record}})
+            with patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION='1.2.3-beta.1'):
+                self.assertTrue(ci.reuse_candidate('alpine', ci.fingerprint('alpine')))
+                self.assertEqual(ci.read_json(ci.receipt('alpine'))['source_revision'], 'verified-source')
+            with patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION='1.2.3-beta.2'):
+                archive, = ci.CANDIDATE.rglob('rootfs.tar')
+                archive.write_bytes(b'damaged')
+                with self.assertRaisesRegex(ValueError, 'verified'):
+                    ci.reuse_candidate('alpine', ci.fingerprint('alpine'))
+                self.assertFalse(ci.location('alpine').exists())
+
+    def test_versioned_local_archive_is_ineligible(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / 'rootfs.tar'
+            write_rootfs_fixture(archive, b'ID=alpine\nK2_PLATFORM_VERSION="1.2.3"\n')
+            with self.assertRaisesRegex(ValueError, 'version stamp'):
+                ci.base_archives.check_unversioned(archive, {})
+            with self.assertRaisesRegex(ValueError, 'Explicitly versioned'):
+                ci.base_archives.check_unversioned(archive, {'build_mode': 'release'})
