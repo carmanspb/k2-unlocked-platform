@@ -40,18 +40,23 @@ credentials, private evidence, and recovery backups outside release assets.
 ## GitHub Actions builds
 
 All workflows use Ubuntu 26.04 x64. **Develop PR Checks** runs the host tests,
-branch coverage report, and Python maintainability check for pull requests,
+branch coverage report, and Python maintainability check for code changes,
 including promotion PRs to `main`. **Main PR Checks** checks the promotion
 source. The promotion ruleset also requires a successful develop build for
 the exact PR head.
 
 | Event | Required work |
 | --- | --- |
-| Pull request to `develop` | Host verification. |
-| Push to `develop` | Host verification and incremental artifact build for the reusable Platform and Compatibility Check artifacts. |
+| Pull request to `develop` | Check changed paths. Run host verification for build or code changes. |
+| Push to `develop` | Verify and build changed inputs. A documentation-only push inherits the preceding develop build result. |
 | Promotion pull request to `main` | Host verification, same-repository `develop` source, and a successful artifact build for the exact PR head. |
-| Push to `main` | Host verification and incremental artifact build for the reusable Platform and Compatibility Check artifacts. |
+| Push to `main` | Verify and incrementally build changed inputs. Skip documentation-only builds. |
 | Manual release preparation | Build or reuse artifacts for the requested Platform version, verify them, and create a formatted release draft. |
+
+Documentation-only changes retain the required **Verification** check on
+pull requests. On `develop`, the workflow waits if the preceding build is
+still running. A failed preceding build prevents promotion. A manual
+**Develop Build & Verification** run always builds and verifies the selected head.
 
 Before promoting `develop` to `main`, check that it contains the latest
 `main` commit. If it does not, open a separate pull request that merges

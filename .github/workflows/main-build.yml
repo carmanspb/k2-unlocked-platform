@@ -7,6 +7,19 @@ permissions:
   contents: read
   actions: read
 jobs:
+  changes:
+    runs-on: ubuntu-26.04
+    outputs:
+      build: ${{ steps.changes.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check changed build inputs
+        id: changes
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@83ecd4987a5c492b2606656000d9a45916a56f08
   build:
-    if: github.ref == 'refs/heads/main'
+    needs: changes
+    if: github.ref == 'refs/heads/main' && needs.changes.outputs.build == 'true'
     uses: ./.github/workflows/build-artifacts.yml
