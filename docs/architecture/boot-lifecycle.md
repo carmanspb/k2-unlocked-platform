@@ -9,7 +9,8 @@ firmware. It does not automatically promote a successful trial.
 
 | Command | Writes firmware | Persistent selection | Reboot |
 | --- | --- | --- | --- |
-| No arguments, `-h`, or `--help` | No | Unchanged | No |
+| No arguments | After eligibility and acknowledgment, writes the inactive pair for the selected mode | Trial: unchanged; permanent: new pair | Yes, after installation |
+| `-h` or `--help` | No | Unchanged | No |
 | `--boot-once` | Inactive kernel/rootfs pair | Unchanged | One boot into the new pair |
 | `--clear-boot-once` | No | Unchanged | No. Clears a verified, consumed developer handler. |
 | `--install` | Inactive kernel/rootfs pair | New pair selected after verified writes | Yes |
@@ -49,7 +50,7 @@ For example, with A as the running and default slot:
    slot after the request is consumed.
 4. If you do nothing, the next normal reboot follows the default A.
 
-The process works in either direction on the qualified K2 Plus layout. A normal reboot doesn't restore the
+The process works in either direction when the printer passes the K2 Plus or K2 Pro model and storage checks. A normal reboot doesn't restore the
 inactive slot's previous contents. The installer verifies package hashes,
 partition geometry, printer readiness, completed writes and boot-selection
 readback, but doesn't compare an already installed writable filesystem

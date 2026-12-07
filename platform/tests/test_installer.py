@@ -3,7 +3,10 @@
 # Source: https://github.com/carmanspb/k2-unlocked-platform
 """Exercise developer staging decisions without opening printer devices."""
 import os
-from contextlib import nullcontext
+import argparse
+import io
+import json
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from itertools import product
 import runpy
@@ -143,15 +146,26 @@ class Installer(unittest.TestCase):
                     mount.stat.return_value.st_dev = os.makedev(major, minor + 1)
                     with self.assertRaisesRegex(ValueError, 'must be mounted'):
                         verify(stock)
+        values = {'start': '2300000', 'size': '58000000', 'uevent': 'PARTNAME=UDISK', 'dev': '179:14'}
+        stock = Mock(read=Mock(side_effect=lambda path: values[Path(path).name]))
+        mount = Mock()
+        mount.is_symlink.return_value = False
+        mount.is_mount.return_value = True
+        mount.stat.return_value.st_dev = os.makedev(179, 14)
+        with patch.dict(verify.__globals__, UDISK=mount):
+            with self.assertRaisesRegex(ValueError, 'geometry differs'):
+                verify(stock, values, 'k2-plus')
+            verify(stock, values, 'k2-pro')
 
     def test_install_and_boot_once_write_inactive_pair_before_selection(self):
-        for (running, inactive), once in product((('A', 'B'), ('B', 'A')), (True, False)):
-            with self.subTest(running=running, once=once), tempfile.TemporaryDirectory() as directory:
+        for (running, inactive), once, model in product((('A', 'B'), ('B', 'A')),
+                                                       (True, False), ('k2-plus', 'k2-pro')):
+            with self.subTest(running=running, once=once, model=model), tempfile.TemporaryDirectory() as directory:
                 with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
                     install = runpy.run_path(str(TOOLS / 'k2-install.py'))['install']
                 namespace = install.__globals__
                 root = Path(directory)
-                values, layout = {}, {'normal_slot': running, 'running_slot': running}
+                values, layout = {}, {'normal_slot': running, 'running_slot': running, 'model': model}
                 candidates = [('boot' + inactive, root / 'boot', 1, 'digest'),
                               ('rootfs' + inactive, root / 'root', 1, 'digest')]
                 history = Mock()
@@ -162,8 +176,16 @@ class Installer(unittest.TestCase):
                                  transaction=Mock(write_payload=history.write), stock_command=history.reboot,
                                  deploy_slot_switcher=history.deploy),
                       patch.object(namespace['os'], 'sync')):
-                    install(root, None, boot, root / 'config', TEMPLATE, once=once)
-                    namespace['payloads'].assert_called_once_with(root, None, running)
+                    with redirect_stdout(io.StringIO()) as output:
+                        install(root, None, boot, root / 'config', TEMPLATE, once=once)
+                    namespace['payloads'].assert_called_once_with(root, None, running, model)
+                self.assertIn('Installation completed successfully.', output.getvalue())
+                if once:
+                    self.assertIn(f'Rebooting into slot {inactive} for a one-time trial.', output.getvalue())
+                    self.assertIn(f'Slot {running} remains the default boot slot.', output.getvalue())
+                else:
+                    self.assertIn(f'Slot {inactive} is now the default boot slot.', output.getvalue())
+                    self.assertIn('Rebooting into K2 Unlocked.', output.getvalue())
                 self.assertEqual([call[0] for call in history.mock_calls], ['write', 'write', 'deploy', 'arm' if once else 'promote', 'reboot'])
                 self.assertEqual([call.args[:2] for call in history.write.call_args_list],
                                  [('boot' + inactive, running), ('rootfs' + inactive, running)])
@@ -293,26 +315,125 @@ class Installer(unittest.TestCase):
 
     def test_installer_requires_stock_before_opening_boot_session(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
-            execute = runpy.run_path(str(TOOLS / 'k2-install.py'))['execute']
-        namespace = execute.__globals__
-        for (has_platform, has_trial_marker), once in product(
-                ((True, False), (False, True), (False, False)), (False, True)):
-            with self.subTest(platform=has_platform, trial=has_trial_marker, once=once):
-                stock, session, install = Mock(), Mock(), Mock()
+            eligibility = runpy.run_path(str(TOOLS / 'k2-install.py'))['eligibility']
+        namespace = eligibility.__globals__
+        for has_platform, has_trial_marker in ((True, False), (False, True), (False, False)):
+            with self.subTest(platform=has_platform, trial=has_trial_marker):
+                stock, session = Mock(), Mock()
                 stock.read.return_value = 'root=/dev/mmcblk0p7' + (' k2_dev_origin=A' if has_trial_marker else '')
-                with (patch.dict(namespace, boot_session=session, install=install,
+                with (patch.dict(namespace, boot_session=session,
                                  Path=Mock(return_value=Mock(**{'is_dir.return_value': has_platform}))),
                       patch.object(namespace['baseline'], 'Stock', return_value=stock)):
-                    args = Mock(clear_boot_once=False, boot_once=once)
                     if has_platform or has_trial_marker:
-                        self.assertRaisesRegex(ValueError, 'Reboot into stock Creality firmware', execute, args)
+                        self.assertRaisesRegex(ValueError, 'Reboot into stock Creality firmware', eligibility)
                         session.assert_not_called()
-                        install.assert_not_called()
                     else:
                         session.return_value = nullcontext(('boot', 'config', TEMPLATE))
-                        execute(args)
-                        install.assert_called_once_with(args.image.resolve(), args.sha256, 'boot', 'config',
-                                                        TEMPLATE, once=once)
+                        for version in ('1.1.8.0', 'V1.1.8.0', '1.1.9.0', '2.0.0'):
+                            with patch.dict(namespace, inventory=Mock(return_value=({'version': version}, {'model': 'k2-plus'}))):
+                                eligibility()
+
+    def test_installer_rejects_unknown_or_unsupported_stock_version(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            eligibility = runpy.run_path(str(TOOLS / 'k2-install.py'))['eligibility']
+        namespace = eligibility.__globals__
+        for version in (None, '', 'unknown', '1.1.7.0', 'V1.1.7.9', '1.1.8.0-extra'):
+            with self.subTest(version=version), patch.dict(namespace,
+                    boot_session=lambda: nullcontext(('boot', 'config', TEMPLATE)),
+                    inventory=Mock(return_value=({'version': version}, {}))):
+                with patch.object(namespace['baseline'], 'Stock', return_value=Mock(read=Mock(return_value='root=/dev/mmcblk0p6'))):
+                    with self.assertRaisesRegex(ValueError, 'version'):
+                        eligibility()
+
+    def test_model_detection_checks_factory_tree_and_panel(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            detect = runpy.run_path(str(TOOLS / 'k2-install.py'))['detect_model']
+        panel = 'lcm_id=st7701_9bit_mipi_tjc_480_800'
+        for factory, compatible, arguments, expected in (
+                ('model = F008', b'creality,k2plus\0', [], 'k2-plus'),
+                ('[sst] model = F012', b'creality,k2pro\0', [panel], 'k2-pro'),
+                ('model = F012', b'allwinner,t113_i\0', [panel], 'k2-pro')):
+            with self.subTest(factory=factory, compatible=compatible):
+                stock = Mock(command=Mock(return_value=factory), read=Mock(return_value=compatible))
+                self.assertEqual(detect(stock, arguments), expected)
+        for factory, compatible, arguments in (
+                ('model = F012', b'creality,k2plus\0', [panel]),
+                ('model = F012', b'creality,k2pro\0', []),
+                ('model = F008', b'creality,k2plus\0', [panel]),
+                ('model = F013', b'creality,k2pro\0', [panel])):
+            with self.subTest(rejected=factory, compatible=compatible, arguments=arguments):
+                stock = Mock(command=Mock(return_value=factory), read=Mock(return_value=compatible))
+                with self.assertRaises(ValueError):
+                    detect(stock, arguments)
+
+    def test_package_must_name_detected_model(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            payloads = runpy.run_path(str(TOOLS / 'k2-install.py'))['payloads']
+        manifest = {'schema': 1, 'profile': 'firmware', 'models': ['k2-plus'],
+                    'files': {'boot.img': 'a' * 64, 'rootfs.ext4': 'b' * 64}}
+        with patch.dict(payloads.__globals__, read_private=Mock(return_value=json.dumps(manifest).encode())):
+            with self.assertRaisesRegex(ValueError, 'does not support this printer'):
+                payloads(Path('.'), None, 'A', 'k2-pro')
+
+    def test_interactive_modes_and_acknowledgment_gate_install(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            execute = runpy.run_path(str(TOOLS / 'k2-install.py'))['execute']
+        namespace = execute.__globals__
+        for answer, accepted, expected in (('1', True, True), ('2', True, False), ('3', True, None),
+                                            ('1', False, None)):
+            with self.subTest(answer=answer, accepted=accepted):
+                installed = Mock()
+                args = argparse.Namespace(clear_boot_once=False, boot_once=False, install=False,
+                                          image=Path('.'), sha256=None)
+                with (patch.dict(namespace, eligibility=Mock(), warning=Mock(return_value=accepted),
+                                 boot_session=lambda: nullcontext(('boot', 'config', TEMPLATE)), install=installed),
+                      patch('builtins.input', return_value=answer)):
+                    execute(args)
+                if expected is None:
+                    installed.assert_not_called()
+                else:
+                    self.assertEqual(installed.call_args.kwargs['once'], expected)
+
+    def test_warning_requires_exact_phrase(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            warning = runpy.run_path(str(TOOLS / 'k2-install.py'))['warning']
+        phrase = warning.__globals__['ACKNOWLEDGMENT']
+        for answer, accepted in ((phrase, True), (phrase.lower(), False), (phrase + ' ', False), ('', False)):
+            with self.subTest(answer=answer), patch('builtins.input', return_value=answer):
+                self.assertEqual(warning('k2-plus'), accepted)
+        with patch('builtins.input', return_value=''), redirect_stdout(io.StringIO()) as output:
+            warning('k2-pro')
+        self.assertIn('if-the-original-firmware-still-will-not-start', output.getvalue())
+        self.assertNotIn('/k2-plus/firmware-flashing', output.getvalue())
+
+    def test_command_line_modes_share_acknowledgment_gate(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            execute = runpy.run_path(str(TOOLS / 'k2-install.py'))['execute']
+        namespace = execute.__globals__
+        for once, accepted in product((True, False), (True, False)):
+            with self.subTest(once=once, accepted=accepted):
+                args = argparse.Namespace(clear_boot_once=False, boot_once=once, install=not once,
+                                          image=Path('.'), sha256=None)
+                installed = Mock()
+                with patch.dict(namespace, eligibility=Mock(), warning=Mock(return_value=accepted),
+                                menu=Mock(side_effect=AssertionError('unexpected menu')),
+                                boot_session=lambda: nullcontext(('boot', 'config', TEMPLATE)), install=installed):
+                    execute(args)
+                self.assertEqual(installed.call_count, int(accepted))
+                if accepted:
+                    self.assertEqual(installed.call_args.kwargs['once'], once)
+
+    def test_progress_reports_percent_and_human_readable_size(self):
+        with patch.object(sys, 'path', [str(ROOT / 'shared'), *sys.path]):
+            import pair_storage
+        with patch.object(sys.stdout, 'isatty', return_value=False):
+            messages = []
+            meter = pair_storage.byte_progress('Readback', messages.append)
+            meter(0, 1024 * 1024)
+            meter(512 * 1024, 1024 * 1024)
+            meter(1024 * 1024, 1024 * 1024)
+        self.assertTrue(any('Readback: 50% (0.5/1.0 MiB)' in message for message in messages))
+        self.assertTrue(any('Readback: 100% (1.0/1.0 MiB)' in message for message in messages))
 
 
     def test_clears_only_recognized_consumed_developer_handler(self):
@@ -361,7 +482,7 @@ class Installer(unittest.TestCase):
     def test_failed_inactive_write_never_selects_or_reboots(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             install = runpy.run_path(str(TOOLS / 'k2-install.py'))['install']
-        values, layout = {}, {'normal_slot': 'A', 'running_slot': 'A'}
+        values, layout = {}, {'normal_slot': 'A', 'running_slot': 'A', 'model': 'k2-plus'}
         boot = {'one_shot_route': Mock(), 'arm_one_shot': Mock(), 'promote': Mock()}
         for once in (True, False):
             command = Mock()
@@ -391,6 +512,7 @@ class Installer(unittest.TestCase):
         values = {'boot_partition': 'bootA', 'root_partition': 'rootfsA'}
         stock = Mock()
         stock.read.side_effect = ['root=/dev/mmcblk0p7', b'creality,k2plus\0']
+        stock.command.return_value = 'model = F008'
         flag = Mock()
         flag.read_text.return_value = '0x0'
         boot = {'verify_devices': Mock(), 'environment': Mock(return_value=values),
