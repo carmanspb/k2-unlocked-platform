@@ -8,6 +8,10 @@ on:
         type: choice
         options: [alpha, beta, stable]
         required: true
+      force-rebuild:
+        description: Rebuild all layers without restoring cached or released artifacts
+        type: boolean
+        default: false
       initial-version:
         description: Initial major.minor.patch during migration before a stable baseline exists
         type: string
@@ -69,7 +73,7 @@ jobs:
           channel: ${{ inputs.channel }}
           base-version: ${{ steps.semantic.outputs.version }}
           previous-version: ${{ steps.semantic.outputs.previous-version }}
-          initial-version: ${{ inputs.initial-version }}
+          initial-version: ${{ steps.semantic.outputs.previous-version == '' && (inputs.initial-version || vars.K2_INITIAL_VERSION) || '' }}
           platform: 'true'
           manual-platform-version: ${{ inputs.approved-major-version }}
       - name: Verify planned release version
@@ -87,6 +91,7 @@ jobs:
     uses: ./.github/workflows/build-artifacts.yml
     with:
       prepare-release-assets: true
+      force-rebuild: ${{ inputs.force-rebuild }}
       source-sha: ${{ needs.version.outputs.source-sha }}
       approved-major-version: ${{ inputs.approved-major-version }}
       release-version: ${{ needs.version.outputs.version }}
