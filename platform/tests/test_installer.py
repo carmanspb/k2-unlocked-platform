@@ -317,21 +317,27 @@ class Installer(unittest.TestCase):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             eligibility = runpy.run_path(str(TOOLS / 'k2-install.py'))['eligibility']
         namespace = eligibility.__globals__
-        for has_platform, has_trial_marker in ((True, False), (False, True), (False, False)):
+        for has_platform, has_trial_marker in ((True, False), (False, True)):
             with self.subTest(platform=has_platform, trial=has_trial_marker):
                 stock, session = Mock(), Mock()
                 stock.read.return_value = 'root=/dev/mmcblk0p7' + (' k2_dev_origin=A' if has_trial_marker else '')
                 with (patch.dict(namespace, boot_session=session,
                                  Path=Mock(return_value=Mock(**{'is_dir.return_value': has_platform}))),
                       patch.object(namespace['baseline'], 'Stock', return_value=stock)):
-                    if has_platform or has_trial_marker:
-                        self.assertRaisesRegex(ValueError, 'Reboot into stock Creality firmware', eligibility)
-                        session.assert_not_called()
-                    else:
-                        session.return_value = nullcontext(('boot', 'config', TEMPLATE))
-                        for version in ('1.1.8.0', 'V1.1.8.0', '1.1.9.0', '2.0.0'):
-                            with patch.dict(namespace, inventory=Mock(return_value=({'version': version}, {'model': 'k2-plus'}))):
-                                eligibility()
+                    self.assertRaisesRegex(ValueError, 'Reboot into stock Creality firmware', eligibility)
+                    session.assert_not_called()
+
+    def test_installer_accepts_supported_stock_versions(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            eligibility = runpy.run_path(str(TOOLS / 'k2-install.py'))['eligibility']
+        namespace = eligibility.__globals__
+        stock = Mock(read=Mock(return_value='root=/dev/mmcblk0p7'))
+        for version in ('1.1.8.0', 'V1.1.8.0', '1.1.9.0', '2.0.0'):
+            with self.subTest(version=version), patch.dict(namespace,
+                    boot_session=lambda: nullcontext(('boot', 'config', TEMPLATE)),
+                    inventory=Mock(return_value=({'version': version}, {'model': 'k2-plus'}))):
+                with patch.object(namespace['baseline'], 'Stock', return_value=stock):
+                    self.assertEqual(eligibility(), 'k2-plus')
 
     def test_installer_rejects_unknown_or_unsupported_stock_version(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
