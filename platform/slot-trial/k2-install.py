@@ -215,22 +215,40 @@ def verify_udisk(stock, expected=None, model='k2-plus'):
 
 
 def detect_model(stock, command):
-    factory = stock.command(['/usr/bin/keybox', '-r', 'model'])
-    records = re.findall(r'(?m)^(?:\[sst\] )?model = (F008|F012)$', factory)
-    require(len(records) == 1, 'Factory model is missing, ambiguous, or unsupported')
-    model = {'F008': 'k2-plus', 'F012': 'k2-pro'}[records[0]]
     compatible = stock.read('/proc/device-tree/compatible', binary=True).split(b'\0')
-    require(not (b'creality,k2plus' in compatible and b'creality,k2pro' in compatible),
-            'Stock device tree identifies conflicting printer models')
-    require((b'creality,k2plus' not in compatible or model == 'k2-plus') and
-            (b'creality,k2pro' not in compatible or model == 'k2-pro'),
-            'Factory model disagrees with the stock device tree')
+    tree_models = {model for identity, model in ((b'creality,k2plus', 'k2-plus'),
+                                                  (b'creality,k2pro', 'k2-pro'))
+                   if identity in compatible}
+    require(len(tree_models) <= 1, 'Device tree identifies conflicting printer models')
+    unlocked = Path('/etc/k2-unlocked').is_dir() or any(
+        arg in ('k2_dev_origin=A', 'k2_dev_origin=B') for arg in command)
+    if unlocked:
+        require(len(tree_models) == 1, 'Unlocked device tree lacks a qualified printer model')
+        model = next(iter(tree_models))
+    else:
+        factory = stock.command(['/usr/bin/keybox', '-r', 'model'])
+        records = re.findall(r'(?m)^(?:\[sst\] )?model = (F008|F012)$', factory)
+        require(len(records) == 1, 'Factory model is missing, ambiguous, or unsupported')
+        model = {'F008': 'k2-plus', 'F012': 'k2-pro'}[records[0]]
+        require(not tree_models or model in tree_models,
+                'Factory model disagrees with the stock device tree')
     panels = [arg for arg in command if arg.startswith('lcm_id=')]
     require(panels in ([], ['lcm_id=st7701_9bit_mipi_tjc_480_800']),
             'Unsupported or ambiguous stock panel selector')
     require((model == 'k2-pro') == bool(panels),
             'Factory model disagrees with the stock panel selector')
     return model
+
+
+def qualified_partitions(stock, model):
+    partitions, errors = baseline.partition_inventory(stock)
+    require(not errors, 'Cannot read stock partition metadata')
+    labels = storage.validate_partition_map(partitions)
+    require(all(partitions[labels[name]]['start'] == offset for name, offset in SLOT_OFFSETS.items()),
+            'Unsupported slot offsets')
+    require(labels.get('UDISK') == 'mmcblk0p14', 'Missing reference UDISK partition')
+    verify_udisk(stock, partitions[labels['UDISK']], model)
+    return partitions, labels
 
 
 def inventory(stock, boot, config, *, for_write=False):
@@ -241,13 +259,7 @@ def inventory(stock, boot, config, *, for_write=False):
     roots = [arg[5:] for arg in command if arg.startswith('root=')]
     require(len(roots) == 1, 'Running root does not identify one slot')
     model = detect_model(stock, command)
-    partitions, errors = baseline.partition_inventory(stock)
-    require(not errors, 'Cannot read stock partition metadata')
-    labels = storage.validate_partition_map(partitions)
-    require(all(partitions[labels[name]]['start'] == offset for name, offset in SLOT_OFFSETS.items()),
-            'Unsupported slot offsets')
-    require(labels.get('UDISK') == 'mmcblk0p14', 'Missing reference UDISK partition')
-    verify_udisk(stock, partitions[labels['UDISK']], model)
+    partitions, labels = qualified_partitions(stock, model)
     mounted, held = storage.block_usage(stock)
     running = {'/dev/mmcblk0p6': 'A', '/dev/mmcblk0p7': 'B'}.get(roots[0])
     require(running is not None, 'Running root does not match a qualified slot')
@@ -455,7 +467,9 @@ def boot_session():
         config = files / 'fw_env.config'
         config.write_text('/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n')
         boot, template = boot_tools(files)
-        verify_udisk(baseline.Stock())
+        stock = baseline.Stock()
+        model = detect_model(stock, stock.read('/proc/cmdline').split())
+        qualified_partitions(stock, model)
         with boot['developer_lock']():
             yield boot, config, template
 
