@@ -50,11 +50,11 @@ the exact PR head.
 | Pull request to `develop` | Check changed paths. Run host verification for build or code changes. |
 | Push to `develop` | Verify and build changed inputs. A documentation-only push inherits the preceding develop build result. |
 | Promotion pull request to `main` | Host verification, same-repository `develop` source, and a successful artifact build for the exact PR head. |
-| Push to `main` | Verify and incrementally build changed inputs. Skip documentation-only builds. |
+| Push to `main` | Host verification and incremental artifact build for the reusable Platform and Compatibility Check artifacts. |
 | Manual release preparation | Build or reuse artifacts for the requested Platform version, verify them, and create a formatted release draft. |
 
 Documentation-only changes retain the required **Verification** check on
-pull requests. On `develop`, the workflow waits if the preceding build is
+pull requests and skip the artifact build on `main`. On `develop`, the workflow waits if the preceding build is
 still running. A failed preceding build prevents promotion. A manual
 **Develop Build & Verification** run always builds and verifies the selected head.
 
