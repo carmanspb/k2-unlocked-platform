@@ -14,8 +14,10 @@ base with an optional candidate suffix such as `-beta.2`. To change the
 major version, the owner must select the exact new major, such as `2.0.0`.
 Ordinary CI keeps the previous stable version until a major is selected.
 
-During migration, supply the initial version when preparing a release before
-a stable baseline exists. Ordinary builds can use the most recent reachable
+During migration, set the repository variable `K2_INITIAL_VERSION` to the
+owner-selected numeric version. You can override it with `initial-version`
+for one preparation run. The default applies only before a stable baseline
+exists. Ordinary builds can use the most recent reachable
 Platform tag during this period. Firmware release versions belong to the
 main K2 Unlocked project.
 
@@ -149,8 +151,11 @@ they reach the default branch.
 ### Prepare unpublished assets for assembly
 
 Run **Prepare Platform release assets** on `develop` for alpha or beta, or
-`main` for stable. Choose the channel. Supply the numeric initial version
-during migration or the owner-selected version when advancing the major.
+`main` for stable. Choose the channel. Configure the initial migration
+version or select the owner-approved version when advancing the major.
+For troubleshooting, enable `force-rebuild` to rebuild all layers without
+restoring download, wheelhouse, layer, or released-artifact caches. The
+default reuses verified artifacts when their inputs match.
 The shared release actions calculate the version and candidate sequence.
 The short version-selection job needs push access to list unpublished drafts,
 including drafts without tags. It reads existing versions. The separate
