@@ -155,64 +155,6 @@ def write_release_fixture(path, version):
         path.write_text(json.dumps({'platform_version': version}))
 
 
-class ReleaseAssets(unittest.TestCase):
-    def test_release_rejects_missing_platform_version_in_rootfs(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'rootfs.tar'
-            data = b'ID=alpine\nVERSION_ID=3.24.4\n'
-            write_rootfs_fixture(path, data)
-            with self.assertRaisesRegex(ValueError, 'rootfs version'):
-                ci.verify_platform_version(path, '0.1.0-alpha.2')
-
-    def test_release_exports_distribution_and_compatibility_downloads(self):
-        version = '0.1.0-alpha.1'
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / 'source'
-            source.mkdir()
-            destination = Path(directory) / 'release'
-            index = {'schema': 3, 'source_revision': 'revision', 'platform_version': version, 'artifacts': {}}
-            for stage in ci.STAGES:
-                base = f'platform/artifacts/{version}/{stage}'
-                names = ['rootfs.tar', 'manifest.json'] if stage == 'platform' else ['fixture']
-                if stage == 'kernel':
-                    base, names = 'kernel/artifacts/shared', ['shared.img', 'modules.tar', 'kernel.config', 'manifest.json']
-                elif stage == 'compatibility-bundle':
-                    base = 'compatibility-check/artifacts/compatibility-bundle'
-                    names = ci.COMPATIBILITY_ASSETS
-                files = {}
-                for name in names:
-                    path = source / base / name
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    write_release_fixture(path, version)
-                    files[path.relative_to(source).as_posix()] = ci.digest(path)
-                index['artifacts'][stage] = {'files': files}
-            kernel = source / 'kernel/artifacts/shared'
-            kernel_manifest = kernel / 'manifest.json'
-            kernel_manifest.write_text(json.dumps({
-                'model': 'shared', 'boot_image': 'shared.img',
-                'files': {name: ci.digest(kernel / name)
-                          for name in ('shared.img', 'modules.tar', 'kernel.config')},
-            }))
-            index['artifacts']['kernel']['files'][kernel_manifest.relative_to(source).as_posix()] = ci.digest(kernel_manifest)
-            (source / 'build-index.json').write_text(json.dumps(index))
-            with (patch.multiple(ci, release_version=lambda: version, git=lambda *_: 'revision'),
-                  patch.object(ci, 'verify_compatibility_bundle') as verify_bundle,
-                  patch.object(ci, 'archive_distribution_tools',
-                               side_effect=lambda path, revision: path.write_bytes(revision.encode()))):
-                ci.release_assets(source, destination)
-                verify_bundle.assert_called_once_with(source / 'compatibility-check/artifacts/compatibility-bundle')
-                del index['artifacts']['compatibility-bundle']['files']['compatibility-check/artifacts/compatibility-bundle/kernel-test.py']
-                (source / 'build-index.json').write_text(json.dumps(index))
-                with self.assertRaisesRegex(ValueError, 'release files missing from the build index'):
-                    ci.release_assets(source, Path(directory) / 'incomplete')
-            self.assertEqual({path.name for path in destination.iterdir()},
-                             {'rootfs.tar', 'kernel-test.py', 'kernel-test.zip', 'kernel-test.zip.sha256',
-                              'kernel-bundle.tar', 'platform-tools.tar', 'distribution-assets.json'})
-            record = json.loads((destination / 'distribution-assets.json').read_text())
-            self.assertEqual(record['source_revision'], 'revision')
-            self.assertEqual(record['files']['kernel-bundle.tar'], ci.digest(destination / 'kernel-bundle.tar'))
-
-
 class BaseArchiveReuse(unittest.TestCase):
     def produce(self, stage):
         folder = ci.location(stage)
@@ -289,3 +231,61 @@ class BaseArchiveReuse(unittest.TestCase):
                 ci.base_archives.check_unversioned(archive, {})
             with self.assertRaisesRegex(ValueError, 'Explicitly versioned'):
                 ci.base_archives.check_unversioned(archive, {'build_mode': 'release'})
+
+
+class ReleaseAssets(unittest.TestCase):
+    def test_release_rejects_missing_platform_version_in_rootfs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'rootfs.tar'
+            data = b'ID=alpine\nVERSION_ID=3.24.4\n'
+            write_rootfs_fixture(path, data)
+            with self.assertRaisesRegex(ValueError, 'rootfs version'):
+                ci.verify_platform_version(path, '0.1.0-alpha.2')
+
+    def test_release_exports_distribution_and_compatibility_downloads(self):
+        version = '0.1.0-alpha.1'
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'source'
+            source.mkdir()
+            destination = Path(directory) / 'release'
+            index = {'schema': 3, 'source_revision': 'revision', 'platform_version': version, 'artifacts': {}}
+            for stage in ci.STAGES:
+                base = f'platform/artifacts/{version}/{stage}'
+                names = ['rootfs.tar', 'manifest.json'] if stage == 'platform' else ['fixture']
+                if stage == 'kernel':
+                    base, names = 'kernel/artifacts/shared', ['shared.img', 'modules.tar', 'kernel.config', 'manifest.json']
+                elif stage == 'compatibility-bundle':
+                    base = 'compatibility-check/artifacts/compatibility-bundle'
+                    names = ci.COMPATIBILITY_ASSETS
+                files = {}
+                for name in names:
+                    path = source / base / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    write_release_fixture(path, version)
+                    files[path.relative_to(source).as_posix()] = ci.digest(path)
+                index['artifacts'][stage] = {'files': files}
+            kernel = source / 'kernel/artifacts/shared'
+            kernel_manifest = kernel / 'manifest.json'
+            kernel_manifest.write_text(json.dumps({
+                'model': 'shared', 'boot_image': 'shared.img',
+                'files': {name: ci.digest(kernel / name)
+                          for name in ('shared.img', 'modules.tar', 'kernel.config')},
+            }))
+            index['artifacts']['kernel']['files'][kernel_manifest.relative_to(source).as_posix()] = ci.digest(kernel_manifest)
+            (source / 'build-index.json').write_text(json.dumps(index))
+            with (patch.multiple(ci, release_version=lambda: version, git=lambda *_: 'revision'),
+                  patch.object(ci, 'verify_compatibility_bundle') as verify_bundle,
+                  patch.object(ci, 'archive_distribution_tools',
+                               side_effect=lambda path, revision: path.write_bytes(revision.encode()))):
+                ci.release_assets(source, destination)
+                verify_bundle.assert_called_once_with(source / 'compatibility-check/artifacts/compatibility-bundle')
+                del index['artifacts']['compatibility-bundle']['files']['compatibility-check/artifacts/compatibility-bundle/kernel-test.py']
+                (source / 'build-index.json').write_text(json.dumps(index))
+                with self.assertRaisesRegex(ValueError, 'release files missing from the build index'):
+                    ci.release_assets(source, Path(directory) / 'incomplete')
+            self.assertEqual({path.name for path in destination.iterdir()},
+                             {'rootfs.tar', 'kernel-test.py', 'kernel-test.zip', 'kernel-test.zip.sha256',
+                              'kernel-bundle.tar', 'platform-tools.tar', 'distribution-assets.json'})
+            record = json.loads((destination / 'distribution-assets.json').read_text())
+            self.assertEqual(record['source_revision'], 'revision')
+            self.assertEqual(record['files']['kernel-bundle.tar'], ci.digest(destination / 'kernel-bundle.tar'))

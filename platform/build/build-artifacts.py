@@ -17,10 +17,10 @@ import tarfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'platform/build/support'))
-from rootfs_layers import artifact_root, digest, read_rootfs, release_version, write_json
-from resolve_services import resolve
 import base_archives
 from build_identity import checked_version
+from rootfs_layers import artifact_root, digest, read_rootfs, release_version, write_json
+from resolve_services import resolve
 
 WORK = ROOT / 'work/ci'
 KERNEL = ROOT / 'kernel/artifacts'
