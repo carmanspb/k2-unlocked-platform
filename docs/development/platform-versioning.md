@@ -51,7 +51,7 @@ the exact PR head.
 | Push to `develop` | Host verification and incremental artifact build for the reusable Platform and Compatibility Check artifacts. |
 | Promotion pull request to `main` | Host verification, same-repository `develop` source, and a successful artifact build for the exact PR head. |
 | Push to `main` | Host verification and incremental artifact build for the reusable Platform and Compatibility Check artifacts. |
-| Manual release preparation | Build or reuse artifacts for the requested Platform version, verify them, and create a formatted release draft. |
+| Manual release preparation | Prepare verified candidate assets, then publish after the matching distribution assembly and promotion. |
 
 Before promoting `develop` to `main`, check that it contains the latest
 `main` commit. If it does not, open a separate pull request that merges
@@ -95,26 +95,30 @@ For a local build at a specific version or a source export, set
 A Git checkout defaults to the nearest reachable Platform tag. A source export
 records the build label `exported`.
 
-### Prepare a release draft
+### Publish the assembled Platform
 
-1. In the Actions tab, open **Prepare Platform Release Draft**.
-2. Select `main` and enter the version to release, such as `1.2.3`,
-   `1.2.3-alpha.1`, `1.2.3-beta.1`, or `1.2.3-rc.1`. Omit the `v` prefix.
-3. Enter optional release highlights. The workflow selects the previous
-   published tag on the main history. You can specify a different published
-   ancestor tag for the notes.
-4. Review the draft's tag, Platform archive, three compatibility check files,
-   and generated release notes. Follow the
-   [shared release notes policy](https://github.com/carmanspb/k2-unlocked/blob/develop/docs/development/release-notes.md)
-   to add highlights and required migration instructions, check the previous
-   tag range, and remove irrelevant entries.
-5. The owner publishes the verified draft when ready.
+After the dependency approval and distribution assembly, the coordinator calls
+**Publish assembled Platform release** with the approved Platform artifact descriptor
+and the successful distribution assembly run ID. For alpha and beta the
+assembly commit must be present on distribution `develop`. Stable releases
+also require that commit to have reached distribution `main`.
 
-The workflow reuses layers with matching inputs and verifies the source
-revision, version, and artifact checksums before creating the draft. An alpha,
-beta, or RC version produces a GitHub prerelease draft.
+The publisher checks the exact prepared ZIP against the assembly's recorded
+candidate selection and compares the rootfs, kernel, and tools with the
+verified assembly inputs. It attaches the prepared assets and shared
+categorized release notes. Alpha and beta remain drafts. A stable release
+becomes public after the uploaded assets match their checksums.
 
-The draft contains the following deliverables:
+For a standalone retry, run **Publish assembled Platform release** on the
+Platform branch used for that channel. Supply the same preparation descriptor
+and distribution assembly run ID. The workflow can resume missing uploads for
+the same verified candidate. Configure `K2_RELEASE_APP_ID` as a repository
+variable and `K2_RELEASE_APP_PRIVATE_KEY` as a secret during initial setup.
+Standalone verification needs read access to Actions artifacts in Platform and
+distribution. The publication token needs Platform contents write and pull
+request read access for release notes.
+
+The release includes these files.
 
 - **Platform archive** — `rootfs.tar` contains the unpacked filesystem tree
   for the firmware assembler.
