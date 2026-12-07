@@ -46,6 +46,12 @@ the exact PR head.
 | Push to `main` | Host verification and incremental artifact build for the reusable Platform and Compatibility Check artifacts. |
 | Manual release preparation | Build or reuse artifacts for the requested Platform version, verify them, and create a formatted release draft. |
 
+Before promoting `develop` to `main`, check that it contains the latest
+`main` commit. If it does not, open a separate pull request that merges
+`main` into `develop`. Merge that pull request using a merge commit, not
+squash or rebase, to preserve the shared history. Wait for verification
+on the updated `develop` head before merging the promotion.
+
 The optional **Pre-Promotion Verification for Main** workflow installs
 the compatibility bundle in a temporary directory and runs an ARM BusyBox
 arithmetic check under QEMU. You can select **Rebuild stage** to rebuild one
