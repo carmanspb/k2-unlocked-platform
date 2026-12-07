@@ -47,6 +47,11 @@ SWITCHING_URL = ('https://github.com/carmanspb/k2-unlocked-platform/blob/main/'
 require = storage.require
 
 
+def check_passed(message):
+    check = '\033[1;32m✓\033[0m' if sys.stdout.isatty() else '✓'
+    print(f'  {check} {message}', flush=True)
+
+
 def menu():
     print(f'''                     K2 UNLOCKED INSTALLER
 
@@ -333,11 +338,14 @@ def install(directory, digest, boot, config, template, *, once):
             'Storage or boot state changed before installing')
     target = storage.pair(normal)[0][-1]
     boot['one_shot_route'](values, target, 'developer', template, stock_run=True)
+    check_passed('Inactive installation slot is available')
+    print('Checking firmware images and checksums...', flush=True)
     candidates, _manifest = payloads(directory, digest, normal, layout['model'])
+    check_passed('Firmware images verified')
     staged_radio = stock_wifi.staged_radio(UDISK)
-    installed_radio = staged_radio.with_name('radio')
     seeds = {}
-    if not any(os.path.lexists(path) for path in (staged_radio, installed_radio)):
+    if not any(os.path.lexists(path) for path in (staged_radio, staged_radio.with_name('radio'))):
+        print('Preparing Wi-Fi firmware and settings...', flush=True)
         seeds = wifi_radio(stock)
     print(f'Installing into slot {target}; running and default slot {normal}.', flush=True)
     for name, source, size, expected in candidates:
@@ -460,7 +468,7 @@ def boot_tools(files):
 
 
 @contextmanager
-def boot_session():
+def boot_session(report=None):
     require(os.geteuid() == 0, 'Run as root')
     with tempfile.TemporaryDirectory(prefix='k2-install-') as work:
         files = Path(work)
@@ -469,19 +477,28 @@ def boot_session():
         boot, template = boot_tools(files)
         stock = baseline.Stock()
         model = detect_model(stock, stock.read('/proc/cmdline').split())
+        if report:
+            report(f'Printer model: {model}')
         qualified_partitions(stock, model)
+        if report:
+            report('Partition layout and UDISK mount')
         with boot['developer_lock']():
             yield boot, config, template
 
 
 def eligibility():
+    print('Checking installation prerequisites...', flush=True)
+    require(os.geteuid() == 0, 'Run as root')
+    check_passed('Root access')
     stock = baseline.Stock()
     command = stock.read('/proc/cmdline').split()
     require(not Path('/etc/k2-unlocked').is_dir() and
             not any(arg.startswith('k2_dev_origin=') for arg in command),
             'Reboot into stock Creality firmware before installing K2 Unlocked')
-    with boot_session() as (boot, config, _template):
+    check_passed('Running stock Creality firmware')
+    with boot_session(report=check_passed) as (boot, config, _template):
         values, layout = inventory(stock, boot, config)
+    check_passed(f'Boot environment and running slot {layout["running_slot"]}')
     version = values.get('version')
     require(isinstance(version, str) and re.fullmatch(r'V?[0-9]+(?:\.[0-9]+){2,3}', version),
             'Cannot determine the stock Creality firmware version')
@@ -489,6 +506,8 @@ def eligibility():
     normalized = parts + (0,) if len(parts) == 3 else parts
     require(normalized >= MINIMUM_STOCK_VERSION,
             f'Unsupported stock Creality firmware version: {version}')
+    check_passed(f'Supported stock firmware version: {version}')
+    print('Prerequisite checks passed.\n', flush=True)
     return layout['model']
 
 
@@ -503,6 +522,7 @@ def execute(args):
         if not warning(model):
             print('Installation canceled.')
             return
+        print('\nPreparing the installation...', flush=True)
     with boot_session() as (boot, config, template):
         if args.clear_boot_once:
             clear_boot_once(boot, config, template)
