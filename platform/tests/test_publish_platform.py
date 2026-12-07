@@ -13,7 +13,8 @@ from unittest.mock import patch
 SCRIPT = Path(__file__).resolve().parents[2] / '.github/scripts/publish-platform.py'
 SPEC = importlib.util.spec_from_file_location('platform_publisher', SCRIPT)
 publisher = importlib.util.module_from_spec(SPEC)
-with patch.dict(sys.modules, candidate_sources=ModuleType('candidate_sources')):
+with patch.dict(sys.modules, candidate_sources=ModuleType('candidate_sources'),
+                assembly_gate=ModuleType('assembly_gate')):
     SPEC.loader.exec_module(publisher)
 
 
@@ -82,3 +83,20 @@ class PlatformPublication(unittest.TestCase):
                 self.assertEqual(command[command.index('--source') + 1], source['source_commit'])
                 self.assertIn('notes-tools', str(command[1]))
                 tag.assert_called_once_with('v1.2.3', source['source_commit'])
+
+    def test_preparation_uses_shared_signed_feed_and_promotion_gate(self):
+        source = {'branch': 'main', 'source_commit': 'a' * 40, 'workflow': publisher.PREPARE, 'artifact_id': 17}
+        manifest = {'files': {name: str(index) * 64 for index, name in enumerate(publisher.ROLES.values())}}
+        selection = {'schema_version': 1, 'channel': 'stable', 'platform': {'version': '1.2.3', 'source': source}}
+        assembly = {'schema': 2, 'artifacts': {role: {'repository': publisher.PLATFORM, 'branch': 'main',
+                    'revision': source['source_commit'], 'filename': name, 'sha256': manifest['files'][name]}
+                    for role, name in publisher.ROLES.items()}}
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder) / 'publication'
+            with (patch.object(publisher, 'WORK', work),
+                  patch.object(publisher.candidates, 'download_candidate', return_value=Path('candidate.zip'), create=True),
+                  patch.object(publisher.candidates, 'github_json', return_value={'name': 'platform-release-assets'}, create=True),
+                  patch.object(publisher, 'unpack_platform', return_value=('1.2.3', manifest, {'payload': 'hash'})),
+                  patch.object(publisher.gate, 'verify_assembly', return_value=(selection, assembly, {}), create=True) as gate):
+                self.assertEqual(publisher.prepare(source, '123'), ('1.2.3', {'payload': 'hash'}))
+                gate.assert_called_once_with('123', work / 'assembly')

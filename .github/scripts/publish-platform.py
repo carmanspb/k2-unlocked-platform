@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'shared'), str(ROOT / 'feed-tools/scripts')]
 from build_identity import checked_version
 import candidate_sources as candidates
+import assembly_gate as gate
 
 PLATFORM = 'carmanspb/k2-unlocked-platform'
 DISTRIBUTION = 'carmanspb/k2-unlocked'
@@ -24,20 +25,6 @@ ROLES = {'platform': 'rootfs.tar', 'kernel': 'kernel-bundle.tar', 'platform-tool
 COMPAT = ('kernel-test.py', 'kernel-test.zip', 'kernel-test.zip.sha256')
 MANIFEST = 'distribution-assets.json'
 WORK = ROOT / 'work/publication'
-
-
-def assembly_source(run_id):
-    if not re.fullmatch('[1-9][0-9]*', run_id):
-        raise ValueError('Expected a numeric distribution assembly run ID')
-    run = candidates.github_json(DISTRIBUTION, f'actions/runs/{run_id}')
-    matches = candidates.github_json(DISTRIBUTION, f'actions/runs/{run_id}/artifacts?name=firmware-candidate')
-    assets = [item for item in matches['artifacts'] if item['name'] == 'firmware-candidate']
-    if len(assets) != 1:
-        raise ValueError('Expected exactly one firmware-candidate artifact')
-    asset, = assets
-    return {'repository': DISTRIBUTION, 'workflow': ASSEMBLE, 'run_id': int(run_id), 'artifact_id': asset['id'],
-            'sha256': asset['digest'].removeprefix('sha256:'), 'source_commit': run['head_sha'],
-            'branch': run['head_branch']}
 
 
 def check_selection(selection, source, version):
@@ -98,19 +85,9 @@ def prepare(source, run_id):
     if artifact['name'] != 'platform-release-assets':
         raise ValueError('Incorrect Platform artifact name')
     version, manifest, checksums = unpack_platform(path, source, WORK / 'assets')
-    firmware = assembly_source(run_id)
-    if source['branch'] == 'develop' and firmware['branch'] != 'develop':
-        raise ValueError('Alpha and beta require distribution assembly on develop')
-    archive = candidates.download_candidate(firmware, {'repository': DISTRIBUTION}, WORK / 'firmware.zip')
-    with zipfile.ZipFile(archive) as bundle:
-        files = candidates.members(bundle)
-        assembly = candidates.read_json(bundle, files, 'assembly-inputs.json')
-        selection = candidates.read_json(bundle, files, 'candidate-selection.json')
+    selection, assembly, _ = gate.verify_assembly(run_id, WORK / 'assembly')
     check_selection(selection, source, version)
     check_assembly(assembly, source, manifest)
-    target = candidates.github_json(DISTRIBUTION, f"branches/{source['branch']}")['commit']['sha']
-    if not candidates.source_contains(DISTRIBUTION, firmware['source_commit'], target):
-        raise ValueError(f'Distribution assembly commit has not reached {source["branch"]}')
     return version, checksums
 
 
