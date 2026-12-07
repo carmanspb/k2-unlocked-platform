@@ -103,7 +103,9 @@ After the dependency approval and distribution assembly, the coordinator calls
 **Publish assembled Platform release** with the approved Platform artifact descriptor
 and the successful distribution assembly run ID. For alpha and beta the
 assembly commit must be present on distribution `develop`. Stable releases
-also require that commit to have reached distribution `main`.
+require the approved same-repository develop-to-main promotion. The shared
+assembly gate permits only documentation changes after assembly and verifies
+the exact signed feed bundle and selected Platform root filesystem.
 
 The publisher checks the exact prepared ZIP against the assembly's recorded
 candidate selection and compares the rootfs, kernel, and tools with the
@@ -116,8 +118,8 @@ Platform branch used for that channel. Supply the same preparation descriptor
 and distribution assembly run ID. The workflow can resume missing uploads for
 the same verified candidate. Configure `K2_RELEASE_APP_ID` as a repository
 variable and `K2_RELEASE_APP_PRIVATE_KEY` as a secret during initial setup.
-Standalone verification needs read access to Actions artifacts in Platform and
-distribution. The publication token needs Platform contents write and pull
+Standalone verification needs contents, Actions artifact, and promotion PR
+read access in Platform, distribution, and Package Feed. The publication token needs Platform contents write and pull
 request read access for release notes.
 
 The release includes these files.
@@ -170,6 +172,9 @@ preparation so the coordinator can refresh its plan.
 The successful run attaches `platform-release-assets` for 14 days. It contains
 the same verified root filesystem, kernel, assembly tools, Compatibility Check,
 and distribution manifest used for Platform release packaging. The run summary
-records the artifact ID, ZIP checksum, source commit, and branch. The release
+records the artifact ID, ZIP checksum, canonical source commit, workflow
+commit, and branch. Stable preparation builds the byte-identical promoted
+develop source while the workflow executes on main. The canonical stable tag
+uses that source, preserving the develop version baseline without an extra tag. The release
 coordinator can download that artifact for dependency review and firmware
 assembly before publishing a release.
