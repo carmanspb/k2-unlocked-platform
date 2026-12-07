@@ -377,16 +377,16 @@ def main():
     if args.command == 'cache':
         print(f'key=platform-{args.stage}-{fingerprint(args.stage)}')
         print(f'path={location(args.stage).relative_to(ROOT)}')
+    elif args.command == 'ensure':
+        ensure(args.stage, args.force)
+    elif args.command == 'verify-extended':
+        verify_extended()
     elif args.command == 'restore-release':
         stage = args.stage
         if stage in released_layers.LAYERS and not receipt(stage).exists():
             key = fingerprint(stage)
             if not reuse_candidate(stage, key):
                 released_layers.recover(ROOT, stage, key)
-    elif args.command == 'ensure':
-        ensure(args.stage, args.force)
-    elif args.command == 'verify-extended':
-        verify_extended()
     elif args.command == 'all':
         for stage in STAGES:
             ensure(stage)
