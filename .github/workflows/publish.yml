@@ -27,6 +27,7 @@ jobs:
     uses: ./.github/workflows/build-artifacts.yml
     with:
       release-version: ${{ inputs.version }}
+      approved-major-version: ${{ inputs.version }}
   release:
     needs: build
     env:

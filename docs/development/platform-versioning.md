@@ -1,16 +1,23 @@
 # Choose versions and prepare a release
 
-Maintainers choose the version for each artifact and verify the build inputs
-before release. The [build identity reference](../architecture/build-versioning.md)
+CI calculates the Platform version. Maintainers select major releases and
+update the kernel version when its identity changes. The [build identity reference](../architecture/build-versioning.md)
 describes how those versions appear on the printer.
 
-## Version files
+## Platform and kernel versions
 
 Use `kernel/VERSION` for the K2 suffix in
-`LINUX_VERSION-k2unlocked-KERNEL_VERSION`. Use `platform/VERSION` for the
-default Alpine userspace version. The release draft workflow uses the version
-you enter. Firmware release versions belong to the main
-K2 Unlocked project.
+`LINUX_VERSION-k2unlocked-KERNEL_VERSION`. Platform CI calculates its next
+version from the stable ancestor tags and Conventional Commits using the
+shared Git Semantic Version action. The release workflow accepts the calculated
+base with an optional candidate suffix such as `-beta.2`. To change the
+major version, the owner must select the exact new major, such as `2.0.0`.
+Ordinary CI keeps the previous stable version until a major is selected.
+
+During migration, supply the initial version when preparing a release before
+a stable baseline exists. Ordinary builds can use the most recent reachable
+Platform tag during this period. Firmware release versions belong to the
+main K2 Unlocked project.
 
 The module archive belongs to the exact kernel release used by firmware assembly.
 
@@ -83,7 +90,10 @@ of each artifact. To print the checkout identity, run:
 python3 platform/build/build-artifacts.py identity
 ```
 
-Source exports use the version file and the label `exported`.
+For a local build at a specific version or a source export, set
+`K2_PLATFORM_RELEASE_VERSION` to the full version without the leading `v`.
+A Git checkout defaults to the nearest reachable Platform tag. A source export
+records the build label `exported`.
 
 ### Prepare a release draft
 

@@ -6,6 +6,10 @@ on:
         description: Optional Platform version for a release draft build
         type: string
         default: ''
+      approved-major-version:
+        description: Numeric major release selected by the owner, such as 2.0.0
+        type: string
+        default: ''
       extended-validation:
         type: boolean
         default: false
@@ -21,20 +25,32 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     env:
-      K2_PLATFORM_RELEASE_VERSION: ${{ inputs.release-version }}
       K2_FORCE_STAGE: ${{ inputs.rebuild-stage }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Validate requested release version
-        if: inputs.release-version != ''
-        run: python3 platform/build/build-artifacts.py validate-release "$K2_PLATFORM_RELEASE_VERSION"
+      - name: Find the stable baseline
+        id: baseline
+        run: |
+          tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' HEAD 2>/dev/null || true)
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+      - name: Calculate Platform semantic version
+        if: steps.baseline.outputs.version != ''
+        id: semantic
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@850df3bd394736edd04e69a7c940e8efabff6ca7
+      - name: Select Platform build version
+        env:
+          REQUESTED_VERSION: ${{ inputs.release-version }}
+          APPROVED_MAJOR: ${{ inputs.approved-major-version }}
+          STABLE_BASELINE: ${{ steps.baseline.outputs.version }}
+          CALCULATED_VERSION: ${{ steps.semantic.outputs.version }}
+        run: |
+          version=$(python3 .github/scripts/select-build-version.py)
+          echo "K2_PLATFORM_RELEASE_VERSION=$version" >> "$GITHUB_ENV"
       - name: Verify Platform
         uses: ./.github/actions/platform-tests
-        env:
-          K2_PLATFORM_RELEASE_VERSION: ''
         timeout-minutes: 10
       - name: Cache pinned downloads
         uses: actions/cache@v6.1.0

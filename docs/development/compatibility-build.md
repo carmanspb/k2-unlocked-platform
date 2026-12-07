@@ -99,10 +99,10 @@ inputs, and a live trial needs separate hardware verification.
 Use the exact versioned shared boot image selected for firmware assembly.
 Provide the matching check filesystem with `--trial-rootfs`. The
 [bundle builder](../../compatibility-check/build/release-package.py)
-checks its recorded kernel release and SHA-256. For a release build, omit
-`--release` to use `v` followed by `platform/VERSION`. Use `--release` when
-the publishing workflow supplies an exact tag. Publish the assets under the
-same tag recorded in `release.json`.
+checks its recorded kernel release and SHA-256. For a local bundle, omit
+`--release` to use the resolved Platform tag or pass an explicit identity.
+CI records the Compatibility Check input fingerprint in the bundle and can
+attach the same verified bytes to later Platform releases.
 
 The builder enables K2 Plus and K2 Pro by default. Use
 `--trial-model k2-plus` or `--trial-model k2-pro` to limit a local bundle

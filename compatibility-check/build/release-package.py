@@ -9,16 +9,20 @@ import json
 from pathlib import Path
 import re
 import stat
+import sys
 import zipfile
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT.parent / 'shared'))
+from build_identity import platform_version
+
 ARTIFACTS = ROOT / 'artifacts'
 FILES = ('kernel-test', 'kernel_test.py', 'WARNING.txt', 'progress_display.py')
 
 
 def platform_release():
-    return 'v' + (ROOT.parent / 'platform/VERSION').read_text().strip()
+    return 'v' + platform_version(ROOT.parent)
 
 
 def read_shared_kernel(directory):
@@ -138,7 +142,7 @@ def build(release, repository, output=None, *, kernel=None, trial_rootfs=None, t
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--release', help='Exact release tag (default: v followed by platform/VERSION)')
+    parser.add_argument('--release', help='Exact release tag (default: the resolved Platform release tag)')
     parser.add_argument('--repository', default='carmanspb/k2-unlocked-platform')
     parser.add_argument('--kernel', type=Path, required=True, help='Include the immutable shared kernel artifacts directory')
     parser.add_argument('--trial-rootfs', type=Path, required=True, help='Include the matching read-only trial rootfs')

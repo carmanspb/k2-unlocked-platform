@@ -4,7 +4,6 @@
 """Artifact paths and checksum contract shared by the Platform builders."""
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -16,7 +15,7 @@ from build_identity import platform_version
 
 
 def release_version():
-    return platform_version(ROOT, override=os.environ.get('K2_PLATFORM_RELEASE_VERSION') or None)
+    return platform_version(ROOT)
 
 
 def artifact_root(override=None):

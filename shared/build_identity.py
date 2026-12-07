@@ -2,15 +2,27 @@
 # Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
 # Source: https://github.com/carmanspb/k2-unlocked-platform
 """Read the Platform version and verify the source identity for versioned builds."""
+import os
 import re
 import subprocess
 
 
-def platform_version(root, *, override=None):
-    version = override if override is not None else (root / 'platform/VERSION').read_text().strip()
+def checked_version(version):
     if not re.fullmatch(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-(?:alpha|beta|rc)\.[1-9][0-9]*)?', version):
         raise ValueError('Expected a Platform version such as 0.1.0-alpha.1')
     return version
+
+
+def platform_version(root, *, override=None):
+    version = override if override is not None else os.environ.get('K2_PLATFORM_RELEASE_VERSION')
+    if version:
+        return checked_version(version)
+    if (root / '.git').exists():
+        tag = subprocess.run(['git', '-C', str(root), 'describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*'],
+                             capture_output=True, text=True, timeout=10)
+        if tag.returncode == 0:
+            return checked_version(tag.stdout.strip().removeprefix('v'))
+    raise ValueError('Set K2_PLATFORM_RELEASE_VERSION when no Platform release tag is available')
 
 
 def identity(root, mode):
@@ -27,9 +39,9 @@ def identity(root, mode):
     return {'platform_version': version, 'build_mode': mode, 'source_revision': revision}
 
 
-def kernel_release(linux, record, profile):
+def kernel_release(linux, version, profile):
     suffix = '-test' if profile == 'minimal-ssh' else ''
-    result = linux + '-k2unlocked-' + record['platform_version'] + suffix
+    result = linux + '-k2unlocked-' + version + suffix
     if len(result.encode('ascii')) > 64:
         raise ValueError('Kernel release exceeds Linux’s 64-byte limit')
     return result

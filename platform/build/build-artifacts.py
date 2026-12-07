@@ -41,7 +41,7 @@ SOURCES = {
                'kernel/dts', 'kernel/patches', 'kernel/validate', 'kernel/tests/audit-shared-boot.py',
                'compatibility-check/support/prepare-diagnostic.py', 'shared/baseline.py', 'shared/boot_image.py',
                'shared/build_cache.py', IDENTITY, 'platform/build/build-kernel.sh'),
-    'alpine': ('platform/VERSION', 'platform/rootfs/profiles/system/alpine.lock.json',
+    'alpine': ('platform/rootfs/profiles/system/alpine.lock.json',
                'platform/rootfs/profiles/system/python-inputs.lock.json',
                'platform/rootfs/profiles/system/python-build-apks.lock.json',
                'platform/build/build-alpine.py', 'platform/build/build-component-wheels.py',
