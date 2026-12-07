@@ -37,7 +37,7 @@ jobs:
     steps:
       - name: Verify canonical release source
         id: source
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@4d92fa04c6f5a7acde886c4ec119d93bfc1126a5
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@5a3809ff88acac84a0ba55b0755414ef0ac08841
         with:
           channel: ${{ inputs.channel }}
       - name: Verify preparation branch and selected source
