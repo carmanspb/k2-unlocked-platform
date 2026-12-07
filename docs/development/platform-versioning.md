@@ -152,8 +152,9 @@ Run **Prepare Platform release assets** on `develop` for alpha or beta, or
 `main` for stable. Choose the channel. Supply the numeric initial version
 during migration or the owner-selected version when advancing the major.
 The shared release actions calculate the version and candidate sequence.
-Platform publication creates a Git tag for every draft. Those tags reserve
-numbers for later preparations.
+The short version-selection job needs push access to list unpublished drafts,
+including drafts without tags. It reads existing versions. The separate
+build and verification job uses read-only repository permissions.
 The coordinator may pass its expected version and commit. A mismatch stops
 preparation so the coordinator can refresh its plan.
 
