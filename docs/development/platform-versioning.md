@@ -98,7 +98,7 @@ The workflow reuses layers with matching inputs and verifies the source
 revision, version, and artifact checksums before creating the draft. An alpha,
 beta, or RC version produces a GitHub prerelease draft.
 
-The draft contains two deliverables:
+The draft contains the following deliverables:
 
 - **Platform archive** — `rootfs.tar` contains the unpacked filesystem tree
   for the firmware assembler.
@@ -108,7 +108,12 @@ The draft contains two deliverables:
   The ZIP includes the check scripts, matching boot image, test rootfs,
   and stock boot template.
 
-Standalone kernel files and build provenance stay in the Actions artifacts.
+- **Firmware assembly inputs** — kernel-bundle.tar contains the shared kernel
+  manifest, boot image and modules; platform-tools.tar contains the matching
+  packer and installer sources. distribution-assets.json records their
+  SHA-256 digests, the Platform rootfs digest and the exact source revision.
+
+Detailed build provenance stays in the Actions artifacts.
 Build [Developer Boot](alpine-base.md#build-developer-boot) locally for hardware trials. Before publishing the compatibility check, complete the
 [model-specific qualification procedure](compatibility-build.md).
 

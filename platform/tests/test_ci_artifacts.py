@@ -132,7 +132,7 @@ class ExtendedVerification(unittest.TestCase):
 
 
 class ReleaseAssets(unittest.TestCase):
-    def test_release_exports_only_platform_archive_and_compatibility_downloads(self):
+    def test_release_exports_distribution_and_compatibility_downloads(self):
         version = '0.1.0-alpha.1'
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'source'
@@ -153,9 +153,19 @@ class ReleaseAssets(unittest.TestCase):
                     path.write_text(json.dumps({'platform_version': version}))
                     files[path.relative_to(source).as_posix()] = ci.digest(path)
                 index['artifacts'][stage] = {'files': files}
+            kernel = source / 'kernel/artifacts/shared'
+            kernel_manifest = kernel / 'manifest.json'
+            kernel_manifest.write_text(json.dumps({
+                'model': 'shared', 'boot_image': 'shared.img',
+                'files': {name: ci.digest(kernel / name)
+                          for name in ('shared.img', 'modules.tar', 'kernel.config')},
+            }))
+            index['artifacts']['kernel']['files'][kernel_manifest.relative_to(source).as_posix()] = ci.digest(kernel_manifest)
             (source / 'build-index.json').write_text(json.dumps(index))
             with (patch.multiple(ci, release_version=lambda: version, git=lambda *_: 'revision'),
-                  patch.object(ci, 'verify_compatibility_bundle') as verify_bundle):
+                  patch.object(ci, 'verify_compatibility_bundle') as verify_bundle,
+                  patch.object(ci, 'archive_distribution_tools',
+                               side_effect=lambda path, revision: path.write_bytes(revision.encode()))):
                 ci.release_assets(source, destination)
                 verify_bundle.assert_called_once_with(source / f'platform/artifacts/{version}/compatibility-bundle')
                 del index['artifacts']['compatibility-bundle']['files'][f'platform/artifacts/{version}/compatibility-bundle/kernel-test.py']
@@ -163,4 +173,8 @@ class ReleaseAssets(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'release files missing from the build index'):
                     ci.release_assets(source, Path(directory) / 'incomplete')
             self.assertEqual({path.name for path in destination.iterdir()},
-                             {'rootfs.tar', 'kernel-test.py', 'kernel-test.zip', 'kernel-test.zip.sha256'})
+                             {'rootfs.tar', 'kernel-test.py', 'kernel-test.zip', 'kernel-test.zip.sha256',
+                              'kernel-bundle.tar', 'platform-tools.tar', 'distribution-assets.json'})
+            record = json.loads((destination / 'distribution-assets.json').read_text())
+            self.assertEqual(record['source_revision'], 'revision')
+            self.assertEqual(record['files']['kernel-bundle.tar'], ci.digest(destination / 'kernel-bundle.tar'))
