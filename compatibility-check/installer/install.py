@@ -320,9 +320,11 @@ def main():
     except (OSError, ValueError, zipfile.BadZipFile) as error:
         parser.exit(1, 'Setup failed: ' + str(error) + '\nNo kernel was staged or boot settings changed.\n')
     print('Installed kernel-test ' + manifest['release'] + ' in ' + str(directory))
-    print('Run python3 kernel-test.py --info to review the check.')
     if manifest.get('workflow_qualified') is not True or manifest.get('trial_kind') != 'shared-kernel-rootfs':
         print('This bundle supplies setup tools only; it cannot start a kernel trial.')
+    else:
+        print('Run python3 kernel-test.py --start to begin the check.')
+        print('After the printer returns to stock Creality, run python3 kernel-test.py --report.')
 
 
 if __name__ == '__main__':

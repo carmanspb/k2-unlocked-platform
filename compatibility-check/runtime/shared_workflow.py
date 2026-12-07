@@ -137,7 +137,7 @@ def preflight(package, state):
     stock_workflow.trial_progress('Verifying the stock firmware and slot layout before asking for approval…')
     guard(package, state, model)
     kernel_test.shared_payloads(package, release, normal)
-    return dict(safe_to_trial=True, model=model, serial_number=stock['serial_number'],
+    return dict(safe_to_trial=True, normal_slot=normal, model=model, serial_number=stock['serial_number'],
                 mac_address=stock['network']['wlan0']['address'], kernel_build=release['kernel']['release'])
 
 
@@ -167,7 +167,7 @@ def reuse_preflight(package, state):
     kernel_test.shared_payloads(package, release, original['normal_slot'])
     stock = baseline.Stock()
     mac = stock.read('/sys/class/net/wlan0/address').strip()
-    return dict(safe_to_trial=True, model=model, serial_number=original['serial_number'],
+    return dict(safe_to_trial=True, normal_slot=original['normal_slot'], model=model, serial_number=original['serial_number'],
                 mac_address=mac, kernel_build=release['kernel']['release'])
 
 
