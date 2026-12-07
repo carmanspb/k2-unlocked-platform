@@ -53,6 +53,7 @@ def package_manifest():
 
 def shared_preflight(manifest, stock):
     """Check factory identity against the ARM selector's inputs before staging."""
+    require_stock_firmware(stock)
     kernel = manifest.get('kernel')
     if not isinstance(kernel, dict):
         raise ValueError('This package has no shared kernel')
@@ -83,6 +84,16 @@ def shared_preflight(manifest, stock):
     if (plus and model != 'k2-plus') or (pro and model != 'k2-pro') or selector != model:
         raise ValueError('Factory model disagrees with the stock device tree or kernel boot selector')
     return model
+
+
+def require_stock_firmware(stock=None):
+    if Path('/etc/k2-unlocked').is_dir():
+        raise ValueError('Reboot into stock Creality firmware before running the compatibility check')
+    command = stock.read('/proc/cmdline') if stock is not None else Path('/proc/cmdline').read_text()
+    if isinstance(command, bytes):
+        command = command.decode('utf-8', errors='replace')
+    if any(arg.startswith('k2_dev_origin=') for arg in command.split()):
+        raise ValueError('Reboot into stock Creality firmware before running the compatibility check')
 
 
 def shared_payloads(package, manifest, normal_slot):
@@ -207,10 +218,17 @@ def start(manifest, engine, *, reuse_staged=False):
     if baseline.get('safe_to_trial') is not True:
         print('BLOCKED: preflight did not establish eligibility for a trial.')
         return engine.report(PACKAGE, state)
+    if baseline.get('normal_slot') in ('A', 'B') and manifest.get('kernel'):
+        normal = baseline['normal_slot']
+        target = 'B' if normal == 'A' else 'A'
+        print(f'Current/default slot: {normal}. Test slot: {target}.')
+        for name in (manifest['kernel']['filename'], manifest['trial_rootfs']):
+            size = (PACKAGE / name).stat().st_size / (1024 * 1024)
+            print(f'Test image: {name} ({size:,.1f} MiB)')
     template, wait_seconds = show_warning(manifest, baseline)
     acknowledgment = 'I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE'
     try:
-        accepted = input('Acknowledgment: ').strip() == acknowledgment
+        accepted = input('Acknowledgment: ') == acknowledgment
     except (KeyboardInterrupt, EOFError):
         if not reuse_staged:
             engine.discard_unstarted(state)
@@ -219,7 +237,8 @@ def start(manifest, engine, *, reuse_staged=False):
     if not accepted:
         if not reuse_staged:
             engine.discard_unstarted(state)
-        raise ValueError('Risk acknowledgment was not accepted. No trial was authorized.')
+        print('Canceled before staging. No boot settings changed.', flush=True)
+        return 0
     receipt = make_receipt(manifest, baseline, template, wait_seconds, acknowledgment, engine)
     if reuse_staged:
         engine.prepare_reuse(PACKAGE, state)
@@ -237,6 +256,7 @@ def load_baseline():
 
 
 def stock_baseline(verify=False):
+    require_stock_firmware()
     module = load_baseline()
     directory = PACKAGE / 'baseline'
     if directory.is_symlink():
@@ -306,6 +326,7 @@ def check_bundle_preflight(manifest):
 
 
 def run_locked(manifest, args):
+    require_stock_firmware()
     engine = workflow(manifest)
     descriptor = os.open(PACKAGE / 'kernel-test.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     with os.fdopen(descriptor, 'w') as lock:

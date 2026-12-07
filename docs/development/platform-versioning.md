@@ -41,67 +41,42 @@ the exact PR head.
 | Event | Required work |
 | --- | --- |
 | Pull request to `develop` | Host verification. |
-| Push to `develop` | Host verification and incremental artifact build using the latest successful Platform Services `main` build. |
+| Push to `develop` | Host verification and incremental artifact build for the reusable Platform and Compatibility Check artifacts. |
 | Promotion pull request to `main` | Host verification, same-repository `develop` source, and a successful artifact build for the exact PR head. |
-| Push to `main` | Host verification and incremental artifact build using the latest eligible published Platform Services release. |
+| Push to `main` | Host verification and incremental artifact build for the reusable Platform and Compatibility Check artifacts. |
 | Manual release preparation | Build or reuse artifacts for the requested Platform version, verify them, and create a formatted release draft. |
 
-The optional **Pre-Promotion Verification for Main** workflow runs on `develop` with the
-published Platform Services dependency selected for the Platform version. It checks both Developer Boot archives,
-installs the compatibility bundle into a temporary directory, and runs an ARM
-BusyBox arithmetic check under QEMU. It is not a required PR check. Run it
-from the Actions tab before promoting if you want these additional checks.
-To ignore cached outputs for one component, select a stage in **Rebuild stage**.
-Other stages still reuse matching artifacts.
+Before promoting `develop` to `main`, check that it contains the latest
+`main` commit. If it does not, open a separate pull request that merges
+`main` into `develop`. Merge that pull request using a merge commit, not
+squash or rebase, to preserve the shared history. Wait for verification
+on the updated `develop` head before merging the promotion.
 
-Platform release builds use published Platform Services packages:
-
-| Platform version | Eligible Services releases |
-| --- | --- |
-| Alpha, beta, or release candidate | Published prerelease and stable releases. |
-| Stable | Published stable releases only. |
-
-The resolver selects the most recently published eligible release once,
-verifies its ARMv7 asset digest, and records the release tag, revision,
-release and asset IDs, and package SHA-256. Drafts are never eligible.
-If no eligible release exists, the build fails; it does not fall back to a
-development artifact.
+The optional **Pre-Promotion Verification for Main** workflow installs
+the compatibility bundle in a temporary directory and runs an ARM BusyBox
+arithmetic check under QEMU. You can select **Rebuild stage** to rebuild one
+component and reuse matching outputs from the other stages.
 
 ### Reuse artifacts locally
 
 The [build coordinator](../../platform/build/build-artifacts.py) invokes
 the same component builders locally and in Actions. It tracks the relevant
-source files, host architecture and OS, stage recipe revisions, selected
-Platform Services package digest, and parent output checksums. A matching
-receipt permits reuse. Changing the Platform Services package invalidates
-Platform and dependent Developer Boot artifacts, not the shared kernel or
-Linux base.
-
-The coordinator expects to run from the repository root and uses the local
-build prerequisites in the [kernel](kernel-build.md) and
-[Alpine](alpine-base.md) guides. In a fresh build workspace, authenticate
-GitHub CLI for read-only dependency access, resolve the dependency, and
-build all stages:
+source files, host architecture and OS, stage recipe revisions, and parent
+output checksums. Run it from the repository root with the prerequisites in
+the [kernel](kernel-build.md) and [Alpine](alpine-base.md) guides.
 
 ```sh
-python3 platform/build/build-artifacts.py resolve-services development
-export K2_PLATFORM_SERVICES_METADATA=work/ci/platform-services/resolved.json
 python3 platform/build/build-artifacts.py all
 python3 platform/build/build-artifacts.py bundle work/ci/export
 ```
 
-Use `release` instead of `development` to select the latest eligible published
-Platform Services release for the effective Platform version. The generated
-metadata identifies the exact run
-or release, asset, source revision, and package SHA-256. Explicit component
-builds that don't select metadata continue to use the checked-in package lock.
 The coordinator rejects incompatible or corrupt existing outputs. Move them
 aside before rebuilding a stage.
 
 Each Actions build attaches its build index, shared kernel, Alpine and Linux
-base, Platform archive, both Developer Boot variants, diagnostic userspace,
+base, Platform archive, diagnostic userspace,
 compatibility rootfs, and compatibility bundle for 14 days. The index records
-the exact checkout, selected dependency, and original revision and checksums
+the exact checkout and the original revision and checksums
 of each artifact. To print the checkout identity, run:
 
 ```sh
@@ -125,17 +100,11 @@ Source exports use the version file and the label `exported`.
    tag range, and remove irrelevant entries.
 5. The owner publishes the verified draft when ready.
 
-The workflow selects the latest eligible Platform Services release for the
-entered version. A stable version uses stable Services. An alpha, beta, or RC
-version can also use a Services prerelease and produces a GitHub prerelease
-draft. The build reuses cached layers with matching inputs. Before creating
-the draft, the workflow verifies the revision, version, dependency provenance,
-and artifact checksums. The
-[release categories](../../.github/release.yml),
-[template](../../.github/release-notes-template.md), and renderer match the
-Platform Services release format.
+The workflow reuses layers with matching inputs and verifies the source
+revision, version, and artifact checksums before creating the draft. An alpha,
+beta, or RC version produces a GitHub prerelease draft.
 
-The draft contains two deliverables:
+The draft contains the following deliverables:
 
 - **Platform archive** — `rootfs.tar` contains the unpacked filesystem tree
   for the firmware assembler.
@@ -145,8 +114,13 @@ The draft contains two deliverables:
   The ZIP includes the check scripts, matching boot image, test rootfs,
   and stock boot template.
 
-Standalone kernel files, Developer Boot ZIPs, and build provenance stay in
-the Actions artifacts. Before publishing the compatibility check, complete the
+- **Firmware assembly inputs** — kernel-bundle.tar contains the shared kernel
+  manifest, boot image and modules; platform-tools.tar contains the matching
+  packer and installer sources. distribution-assets.json records their
+  SHA-256 digests, the Platform rootfs digest and the exact source revision.
+
+Detailed build provenance stays in the Actions artifacts.
+Build [Developer Boot](alpine-base.md#build-developer-boot) locally for hardware trials. Before publishing the compatibility check, complete the
 [model-specific qualification procedure](compatibility-build.md).
 
 ### Roll out the promotion check

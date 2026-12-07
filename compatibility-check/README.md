@@ -1,6 +1,7 @@
 # K2 kernel compatibility check tools
 
-This directory contains the stock installer, host tools, and printer runtime.
+This directory contains the Compatibility Check bundle setup script for
+printers running stock Creality firmware, host tools, and the diagnostic runtime.
 For supported use, see the
 [K2 kernel compatibility check reference](../docs/compatibility-check/README.md) and the
 [printer owner's guide](../docs/user-guide/kernel-compatibility.md).

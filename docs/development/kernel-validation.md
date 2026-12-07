@@ -31,12 +31,12 @@ results separately from physical tests.
 
 ## Model-specific qualification
 
-The shared image targets K2 Plus and K2 Pro. The current compatibility
-bundle enables trial profiles for both models. The manual A/B installer currently
-qualifies only the reference K2 Plus layout. K2 Pro physical qualification is
-pending. Record model and stock boot inputs for each
-board and verify the route for the exact candidate
-pair. For release qualification, observe the candidate boot, consumption
+The shared image targets K2 Plus and K2 Pro. The compatibility bundle enables
+trial profiles for both models. The manual A/B installer checks the factory
+model, stock panel selector, package model, and reference slot geometry for
+both models. K2 Pro physical qualification is pending. Record model and stock
+boot inputs for each board and verify the route for the exact candidate pair.
+For release qualification, observe the candidate boot, consumption
 of the temporary request, and return to the original firmware for each
 model the release supports.
 
@@ -86,8 +86,8 @@ compatibility check, reporting restores the backed-up inactive payloads.
 For a separately authorized Developer Boot or assembled-firmware trial,
 the newly installed inactive pair remains in place. Confirm the temporary
 request was consumed and the configured default did not change. If the
-owner accepts the trial, use `--switch` to make the other slot the default;
-the next installer operation clears a recognized consumed handler.
+owner accepts the trial, use [the slot switcher](../architecture/boot-lifecycle.md#manual-installation-and-slot-selection)
+with `--slot A` or `--slot B` to select the tested slot.
 
 The restoration evidence below applies to the Compatibility Check.
 
@@ -95,7 +95,7 @@ The restoration evidence below applies to the Compatibility Check.
 | --- | --- |
 | Return | The temporary request is consumed. Stock firmware starts and the expected services return. |
 | Restoration | Verify the original default boot selection and protected payloads. If the trial backed up inactive payloads for restoration, verify their restoration before deleting the backup. |
-| Report | Logs are bounded. No startup evidence yields **Failed**. Partial evidence can yield **Inconclusive**. A successful read-only UDISK mount passes, and any ext4 journal note is reported separately. Optional touchscreen taps do not affect the verdict. The report records a manual power cycle separately. |
+| Report | Logs are bounded. No startup evidence yields **Failed**. Partial evidence can yield **Inconclusive**. A successful read-only UDISK mount passes. Optional touchscreen taps do not affect the verdict. The report records a manual power cycle separately. |
 
 ## Record the result
 

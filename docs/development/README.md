@@ -9,7 +9,6 @@ For a first checkout, follow [Start developing Platform](getting-started.md).
 - [Firmware boot lifecycle and recovery](../architecture/boot-lifecycle.md)
 - [Platform storage integration](../architecture/platform-storage.md)
 - [Firmware assembly contract](../architecture/firmware-assembly.md)
-- [Boot confirmation](../architecture/boot-confirmation.md)
 
 ## Build and release
 
@@ -22,6 +21,7 @@ For a first checkout, follow [Start developing Platform](getting-started.md).
 
 - [Plan and assess hardware validation](kernel-validation.md)
 - [Validate boot-image layout](boot-layout-validation.md)
+- [Diagnose a leftover one-time boot request](developer-boot-recovery.md)
 - [Run the host regression suite](../../tests/README.md)
 
 ## Integrate the base system

@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
 # Source: https://github.com/carmanspb/k2-unlocked-platform
-"""Install K2 firmware into the inactive A/B slot or switch the default slot."""
+"""Install K2 firmware into the inactive A/B slot."""
 import argparse
-import fcntl
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -29,13 +29,95 @@ import pair_storage as storage
 import pair_transaction as transaction
 from stock_helpers import idle
 import stock_wifi
-from stock_wifi import network_config, STOCK_CONFIG
+from stock_wifi import STOCK_CONFIG
 
 UDISK = Path('/mnt/UDISK')
 STATE = UDISK / '.k2-unlocked-minimal-trial'
 SLOT_OFFSETS = {'bootA': '94208', 'bootB': '126976', 'rootfsA': '159744', 'rootfsB': '774144'}
 RADIO_FILES = ('brcmfmac43456-sdio.bin', 'brcmfmac43456-sdio.txt')
+ACKNOWLEDGMENT = 'I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE'
+MINIMUM_STOCK_VERSION = (1, 1, 8, 0)
+RECOVERY_URL = 'https://github.com/carmanspb/k2-unlocked-platform/blob/main/docs/user-guide/kernel-compatibility.md#recovery'
+FLASHING_URL = 'https://wiki.creality.com/en/k2-flagship-series/k2-plus/firmware-flashing'
+PRO_RECOVERY_URL = (RECOVERY_URL.removesuffix('#recovery') +
+                    '#if-the-original-firmware-still-will-not-start')
+COMPATIBILITY_URL = 'https://github.com/carmanspb/k2-unlocked-platform/blob/main/docs/user-guide/kernel-compatibility.md'
+SWITCHING_URL = ('https://github.com/carmanspb/k2-unlocked-platform/blob/main/'
+                 'docs/architecture/boot-lifecycle.md#manual-installation-and-slot-selection')
 require = storage.require
+
+
+def menu():
+    print(f'''                     K2 UNLOCKED INSTALLER
+
+Select an installation mode:
+
+  1. One-time trial
+     Boot K2 Unlocked once without changing your default system.
+     A subsequent normal reboot returns to your default system.
+
+     If you like K2 Unlocked, follow this guide to make it
+     your default system:
+     {SWITCHING_URL}
+
+  2. Permanent installation
+     Install K2 Unlocked and set it as your default system.
+
+  3. Exit
+''')
+    while True:
+        answer = input('Select an option [1-3]: ').strip()
+        if answer in ('1', '2'):
+            return answer == '1'
+        if answer == '3':
+            return None
+        print('Select 1, 2, or 3.')
+
+
+def warning(model):
+    def highlight(message):
+        return f'\033[1;31m{message}\033[0m' if sys.stdout.isatty() else message
+
+    print(f'''{highlight('WARNING')}
+
+{highlight('Install and use K2 Unlocked at your own risk.')}
+
+Recovery guidelines: {RECOVERY_URL}
+USB firmware flashing: {FLASHING_URL if model == 'k2-plus' else PRO_RECOVERY_URL}
+
+No warranty or obligation to repair
+
+The firmware, installation tools and instructions are provided
+"as is", without warranty, to the extent permitted by applicable
+law. You accept the risks of installing and using this firmware,
+including damage to the printer, loss of data and recovery costs.
+
+To the extent permitted by applicable law, the project's authors,
+contributors and distributors are not liable for losses or damage
+arising from its use and have no obligation to provide support,
+recovery, repairs, replacement hardware or compensation, unless
+separately agreed in writing or required by law. Reporting a
+problem does not create such an obligation.
+
+Before continuing:
+
+  - Complete the compatibility check:
+    {COMPATIBILITY_URL}
+
+  - Ensure the printer is idle and all heaters are turned off.
+  - Do not disconnect power during installation.
+
+The installer will overwrite the inactive firmware slot.
+The currently running firmware slot will be preserved.
+
+Installation and verification may take several minutes.
+The printer will automatically reboot after installation.
+
+To start the installation, enter the line below exactly as shown:
+
+{ACKNOWLEDGMENT}
+''')
+    return input('Acknowledgment: ') == ACKNOWLEDGMENT
 
 
 def read_private(path, limit):
@@ -94,22 +176,14 @@ def radio_files(stock, iw, seeds, mac):
         seeds[RADIO_FILES[1]] = b'\n'.join(lines) + b'\n'
 
 
-def wifi_profile(stock):
-    iw = shutil.which('iw', path='/usr/sbin:/usr/bin:/sbin:/bin')
+def wifi_radio(stock):
     if not Path('/sys/class/net/wlan0').exists():
         return {}
-    require(iw is not None, 'Cannot inspect the active Wi-Fi connection')
-    link = subprocess.run([iw, 'dev', 'wlan0', 'link'], check=True,
-                          capture_output=True, timeout=5).stdout
-    if link.strip() == b'Not connected.':
-        return {}
-    ssids = re.findall(rb'^\s*SSID: ([^\r\n]+)', link, re.M)
-    require(link.startswith(b'Connected to ') and len(ssids) == 1 and 1 <= len(ssids[0]) <= 32,
-            'Cannot identify the active Wi-Fi profile')
+    iw = shutil.which('iw', path='/usr/sbin:/usr/bin:/sbin:/bin')
+    require(iw is not None, 'Cannot inspect the Wi-Fi radio')
     profile = next((path for path in (Path('/run/k2-unlocked/wpa_supplicant.conf'), STOCK_CONFIG)
                     if path.is_file()), None)
-    require(profile is not None, 'The connected network has no reusable local Wi-Fi profile')
-    config = read_private(profile, 65536)
+    config = read_private(profile, 65536) if profile else b''
     countries = re.findall(rb'^\s*country=([A-Z]{2}|00)\s*$', config, re.M)
     if not countries:
         radio = subprocess.run([iw, 'reg', 'get'], check=True, capture_output=True, timeout=5).stdout
@@ -118,19 +192,19 @@ def wifi_profile(stock):
     mac = stock.read('/sys/class/net/wlan0/address', 32)
     require(re.fullmatch(r'(?:[0-9a-f]{2}:){5}[0-9a-f]{2}', mac), 'Invalid active Wi-Fi interface')
     seeds = {
-        'wpa_supplicant.conf': network_config(config, ssids[0], countries[0]),
         'expected_mac': mac.encode() + b'\n',
         'country': countries[0] + b'\n',
-        'interfaces': stock_wifi.INTERFACES,
     }
     radio_files(stock, iw, seeds, mac)
     return seeds
 
 
-def verify_udisk(stock):
+def verify_udisk(stock, expected=None, model='k2-plus'):
     partition = '/sys/class/block/mmcblk0p14'
-    require(stock.read(partition + '/start') == '2209792' and
-            stock.read(partition + '/size') == '58861535' and
+    reference = {'start': '2209792', 'size': '58861535'}
+    geometry = expected if model == 'k2-pro' else reference
+    require(stock.read(partition + '/start') == geometry['start'] and
+            stock.read(partition + '/size') == geometry['size'] and
             'PARTNAME=UDISK' in stock.read(partition + '/uevent').splitlines(),
             'UDISK partition label or geometry differs')
     device = stock.read(partition + '/dev')
@@ -140,6 +214,43 @@ def verify_udisk(stock):
             'UDISK must be mounted from the reference partition')
 
 
+def detect_model(stock, command):
+    compatible = stock.read('/proc/device-tree/compatible', binary=True).split(b'\0')
+    tree_models = {model for identity, model in ((b'creality,k2plus', 'k2-plus'),
+                                                  (b'creality,k2pro', 'k2-pro'))
+                   if identity in compatible}
+    require(len(tree_models) <= 1, 'Device tree identifies conflicting printer models')
+    unlocked = Path('/etc/k2-unlocked').is_dir() or any(
+        arg in ('k2_dev_origin=A', 'k2_dev_origin=B') for arg in command)
+    if unlocked:
+        require(len(tree_models) == 1, 'Unlocked device tree lacks a qualified printer model')
+        model = next(iter(tree_models))
+    else:
+        factory = stock.command(['/usr/bin/keybox', '-r', 'model'])
+        records = re.findall(r'(?m)^(?:\[sst\] )?model = (F008|F012)$', factory)
+        require(len(records) == 1, 'Factory model is missing, ambiguous, or unsupported')
+        model = {'F008': 'k2-plus', 'F012': 'k2-pro'}[records[0]]
+        require(not tree_models or model in tree_models,
+                'Factory model disagrees with the stock device tree')
+    panels = [arg for arg in command if arg.startswith('lcm_id=')]
+    require(panels in ([], ['lcm_id=st7701_9bit_mipi_tjc_480_800']),
+            'Unsupported or ambiguous stock panel selector')
+    require((model == 'k2-pro') == bool(panels),
+            'Factory model disagrees with the stock panel selector')
+    return model
+
+
+def qualified_partitions(stock, model):
+    partitions, errors = baseline.partition_inventory(stock)
+    require(not errors, 'Cannot read stock partition metadata')
+    labels = storage.validate_partition_map(partitions)
+    require(all(partitions[labels[name]]['start'] == offset for name, offset in SLOT_OFFSETS.items()),
+            'Unsupported slot offsets')
+    require(labels.get('UDISK') == 'mmcblk0p14', 'Missing reference UDISK partition')
+    verify_udisk(stock, partitions[labels['UDISK']], model)
+    return partitions, labels
+
+
 def inventory(stock, boot, config, *, for_write=False):
     boot['verify_devices'](config)
     values = boot['environment'](command=stock_command, config=config)
@@ -147,19 +258,8 @@ def inventory(stock, boot, config, *, for_write=False):
     command = stock.read('/proc/cmdline').split()
     roots = [arg[5:] for arg in command if arg.startswith('root=')]
     require(len(roots) == 1, 'Running root does not identify one slot')
-    compatible = stock.read('/proc/device-tree/compatible', binary=True).split(b'\0')
-    model = b'creality,k2plus' in compatible
-    if not model and Path('/usr/bin/keybox').is_file():
-        model = bool(re.fullmatch(r'(?:\[sst\] )?model = F008', stock.command(['/usr/bin/keybox', '-r', 'model'])))
-    require(model and b'creality,k2pro' not in compatible and not any(
-        arg.startswith('lcm_id=st7701') for arg in command), 'This developer route requires the reference K2 Plus layout')
-    partitions, errors = baseline.partition_inventory(stock)
-    require(not errors, 'Cannot read stock partition metadata')
-    labels = storage.validate_partition_map(partitions)
-    require(all(partitions[labels[name]]['start'] == offset for name, offset in SLOT_OFFSETS.items()),
-            'Unsupported slot offsets')
-    require(labels.get('UDISK') == 'mmcblk0p14', 'Missing reference UDISK partition')
-    verify_udisk(stock)
+    model = detect_model(stock, command)
+    partitions, labels = qualified_partitions(stock, model)
     mounted, held = storage.block_usage(stock)
     running = {'/dev/mmcblk0p6': 'A', '/dev/mmcblk0p7': 'B'}.get(roots[0])
     require(running is not None, 'Running root does not match a qualified slot')
@@ -176,19 +276,20 @@ def inventory(stock, boot, config, *, for_write=False):
         canonical = json.dumps(partitions, sort_keys=True, separators=(',', ':')).encode()
         layout = {'inactive_payloads': list(storage.pair(running)),
                   'layout_sha256': hashlib.sha256(canonical).hexdigest()}
-    layout.update(normal_slot=normal, running_slot=running)
+    layout.update(normal_slot=normal, running_slot=running, model=model)
     require(boot['RTC_FLAG'].read_text().strip() == '0x0', 'A one-time boot request is already active')
     return values, layout
 
 
-def payloads(directory, digest, normal):
+def payloads(directory, digest, normal, model):
     data = read_private(directory / 'manifest.json', 16384)
     require(digest is None or hashlib.sha256(data).hexdigest() == digest, 'Firmware manifest checksum differs')
     manifest = json.loads(data)
     require(manifest.get('schema') == 1 and manifest.get('profile') in ('minimal-linux', 'system', 'firmware') and
             set(manifest.get('files', {})) == {'boot.img', 'rootfs.ext4'}, 'Unsupported firmware manifest')
-    models = manifest.get('models', ['k2-plus'])
-    require(isinstance(models, list) and 'k2-plus' in models, 'Firmware package does not support this printer')
+    models = manifest.get('models')
+    require(isinstance(models, list) and model in models,
+            'Firmware package does not support this printer')
     candidates = []
     for slot_file, filename in zip(storage.pair(normal), ('boot.img', 'rootfs.ext4')):
         size = storage.PAYLOADS[slot_file][1]
@@ -208,18 +309,6 @@ def payloads(directory, digest, normal):
     return candidates, manifest
 
 
-def clear_recognized_route(values, normal, boot, config, template):
-    stock = dict(values, boot_fastboot=boot['STOCK_FASTBOOT'])
-    for key in boot['STOCK_RUN_KEYS']:
-        stock.pop(key, None)
-    target = storage.pair(normal)[0][-1]
-    route = boot['one_shot_route'](stock, target, 'developer', template, stock_run=True)
-    require(values == dict(stock, **route), 'Unrecognized temporary boot handler; refusing to clear it')
-    require(boot['environment'](command=stock_command, config=config) == values and
-            boot['RTC_FLAG'].read_text().strip() == '0x0', 'Boot state changed before clearing the handler')
-    boot['commit'](values, {key: stock.get(key) for key in route}, stock_command, config, '/run')
-
-
 def ready(stock, boot, config, template):
     values, layout = inventory(stock, boot, config)
     if not Path('/etc/k2-unlocked/minimal-linux').is_file():
@@ -228,7 +317,8 @@ def ready(stock, boot, config, template):
         cleanup(boot, config, template)
         values, layout = inventory(stock, boot, config)
     if values.get('boot_fastboot') != boot['STOCK_FASTBOOT'] or any(key in values for key in boot['STOCK_RUN_KEYS']):
-        clear_recognized_route(values, layout['normal_slot'], boot, config, template)
+        boot['clear_developer_route'](values, template, command=stock_command,
+                                      config=config, runtime=tempfile.gettempdir())
         values, layout = inventory(stock, boot, config)
     return values, layout
 
@@ -243,48 +333,104 @@ def install(directory, digest, boot, config, template, *, once):
             'Storage or boot state changed before installing')
     target = storage.pair(normal)[0][-1]
     boot['one_shot_route'](values, target, 'developer', template, stock_run=True)
-    candidates, _manifest = payloads(directory, digest, normal)
-    seeds = wifi_profile(stock)
-    if seeds:
-        require(not os.path.lexists(stock_wifi.staged_profile(UDISK)), 'A Wi-Fi profile is already staged')
+    candidates, _manifest = payloads(directory, digest, normal, layout['model'])
+    staged_radio = stock_wifi.staged_radio(UDISK)
+    installed_radio = staged_radio.with_name('radio')
+    seeds = {}
+    if not any(os.path.lexists(path) for path in (staged_radio, installed_radio)):
+        seeds = wifi_radio(stock)
     print(f'Installing into slot {target}; running and default slot {normal}.', flush=True)
     for name, source, size, expected in candidates:
+        print(f'Firmware image: {source.name} ({size / (1024 * 1024):,.1f} MiB) -> {name}', flush=True)
         require(inventory(stock, boot, config, for_write=True) == (values, layout), 'Storage or boot state changed while installing')
         transaction.write_payload(name, normal, source, size, expected,
                                   progress=lambda message: print(message, flush=True))
     require(inventory(stock, boot, config, for_write=True) == (values, layout), 'Boot state changed before selection')
-    if once or seeds:
+    deploy_slot_switcher()
+    if seeds:
+        stock_wifi.publish_wifi_bundle(UDISK, staged_radio, seeds)
+    if once:
         STATE.mkdir(mode=0o700)
-        if seeds:
-            transaction.save(STATE, 'wifi-profile.json', stock_wifi.fingerprints(seeds))
-            stock_wifi.publish_staged_profile(UDISK, seeds)
         storage.sync_directory(STATE)
         storage.sync_directory(UDISK)
     if once:
         boot['arm_one_shot'](target, 'developer', template,
-                             lambda intent: transaction.save(STATE, 'boot-intent.json', intent),
+                             lambda intent: transaction.save(STATE, 'boot-intent.json',
+                                 boot['developer_intent'](intent, values, template, config)),
                              command=stock_command, config=config, runtime=str(STATE),
                              expected_environment=values, stock_run=True)
     else:
         boot['promote'](target, command=stock_command, config=config)
     os.sync()
+    print('Installation completed successfully.', flush=True)
+    if once:
+        print(f'Rebooting into slot {target} for a one-time trial.\n'
+              f'Slot {normal} remains the default boot slot.', flush=True)
+    else:
+        print(f'Slot {target} is now the default boot slot.\n'
+              'Rebooting into K2 Unlocked.', flush=True)
     stock_command(['reboot'])
 
 
-def switch(boot, config, template):
-    values, layout = ready(baseline.Stock(), boot, config, template)
-    target = storage.pair(layout['normal_slot'])[0][-1]
-    require(inventory(baseline.Stock(), boot, config) == (values, layout), 'Boot state changed before switching')
-    boot['promote'](target, command=stock_command, config=config)
-    print(f'Default boot slot: {target}. Reboot when ready.', flush=True)
+def deploy_slot_switcher():
+    if 'BUNDLED_SWITCH_SOURCE' in globals():
+        source = BUNDLED_SWITCH_SOURCE
+    else:
+        builder = runpy.run_path(str(HERE.parents[1] / 'platform/build/support/installer_bundle.py'))
+        source = builder['switch_source']()
+    base = UDISK / '.k2-unlocked'
+    directory = base / 'tools'
+    stock_wifi.ensure_staging_parent(base, 0o711)
+    for path in (base, directory):
+        path.mkdir(mode=0o755, exist_ok=True)
+        info = path.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o022,
+                f'Unsafe slot switcher directory: {path}')
+    destination = directory / 'k2-switch.py'
+    if os.path.lexists(destination):
+        info = destination.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1 and
+                not info.st_mode & 0o022, 'Unsafe existing slot switcher')
+    with tempfile.TemporaryDirectory(prefix='.slot-switch-', dir=directory) as temporary:
+        staged = Path(temporary) / destination.name
+        with staged.open('x', encoding='utf-8') as stream:
+            os.fchmod(stream.fileno(), 0o644)
+            stream.write(source)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(staged, destination)
+    storage.sync_directory(directory)
+    storage.sync_directory(base)
+    storage.sync_directory(UDISK)
+    print(f'Slot switcher installed at {destination}.', flush=True)
+
+
+def restore_boot_intent(boot, config, template, normal):
+    intent = transaction.load(transaction.state_directory(STATE), 'boot-intent.json')
+    require(isinstance(intent, dict) and intent.get('mode') == 'developer' and
+            intent.get('slot') == storage.pair(normal)[0][-1], 'No matching developer boot intent')
+    if 'device_sha256' in intent:
+        boot['restore_developer_intent'](intent, normal, command=stock_command,
+                                         config=config, runtime=str(STATE))
+    else:
+        boot['restore_one_shot'](intent, template, command=stock_command, config=config, runtime=str(STATE))
+
+
+def clear_boot_once(boot, config, template):
+    values, layout = inventory(baseline.Stock(), boot, config, for_write=True)
+    if not Path('/etc/k2-unlocked/minimal-linux').is_file():
+        idle()
+    normal = layout['normal_slot']
+    if values.get('boot_fastboot') != boot['STOCK_FASTBOOT'] or any(key in values for key in boot['STOCK_RUN_KEYS']):
+        restore_boot_intent(boot, config, template, normal)
+    print(f'One-time developer boot handler is clear. Default slot: {normal}.', flush=True)
 
 
 def cleanup(boot, config, template):
-    inventory(baseline.Stock(), boot, config)
+    _, layout = inventory(baseline.Stock(), boot, config)
     transaction.state_directory(STATE)
     if (STATE / 'boot-intent.json').exists():
-        intent = transaction.load(STATE, 'boot-intent.json')
-        boot['restore_one_shot'](intent, template, command=stock_command, config=config, runtime=str(STATE))
+        restore_boot_intent(boot, config, template, layout['normal_slot'])
     wifi = STATE / 'wifi'
     if wifi.exists() or wifi.is_symlink():
         transaction.state_directory(wifi)
@@ -313,42 +459,73 @@ def boot_tools(files):
             (root / 'compatibility-check/runtime/stock-boot-template').read_text().strip())
 
 
-def execute(args):
+@contextmanager
+def boot_session():
     require(os.geteuid() == 0, 'Run as root')
     with tempfile.TemporaryDirectory(prefix='k2-install-') as work:
         files = Path(work)
         config = files / 'fw_env.config'
         config.write_text('/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n')
         boot, template = boot_tools(files)
-        verify_udisk(baseline.Stock())
-        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
-        with os.fdopen(os.open(UDISK / '.k2-unlocked-minimal-trial.lock', flags, 0o600), 'rb') as lock:
-            info = os.fstat(lock.fileno())
-            require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and
-                    stat.S_IMODE(info.st_mode) == 0o600, 'Unsafe installer lock file')
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            if args.switch:
-                switch(boot, config, template)
-            else:
-                install(args.image.resolve(), args.sha256, boot, config, template, once=args.boot_once)
+        stock = baseline.Stock()
+        model = detect_model(stock, stock.read('/proc/cmdline').split())
+        qualified_partitions(stock, model)
+        with boot['developer_lock']():
+            yield boot, config, template
+
+
+def eligibility():
+    stock = baseline.Stock()
+    command = stock.read('/proc/cmdline').split()
+    require(not Path('/etc/k2-unlocked').is_dir() and
+            not any(arg.startswith('k2_dev_origin=') for arg in command),
+            'Reboot into stock Creality firmware before installing K2 Unlocked')
+    with boot_session() as (boot, config, _template):
+        values, layout = inventory(stock, boot, config)
+    version = values.get('version')
+    require(isinstance(version, str) and re.fullmatch(r'V?[0-9]+(?:\.[0-9]+){2,3}', version),
+            'Cannot determine the stock Creality firmware version')
+    parts = tuple(map(int, version.removeprefix('V').split('.')))
+    normalized = parts + (0,) if len(parts) == 3 else parts
+    require(normalized >= MINIMUM_STOCK_VERSION,
+            f'Unsupported stock Creality firmware version: {version}')
+    return layout['model']
+
+
+def execute(args):
+    if not args.clear_boot_once:
+        model = eligibility()
+        if not (args.boot_once or args.install):
+            choice = menu()
+            if choice is None:
+                return
+            args.boot_once = choice
+        if not warning(model):
+            print('Installation canceled.')
+            return
+    with boot_session() as (boot, config, template):
+        if args.clear_boot_once:
+            clear_boot_once(boot, config, template)
+        else:
+            install(args.image.resolve(), args.sha256, boot, config, template, once=args.boot_once)
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Install K2 firmware into the inactive A/B slot or switch the default slot.')
+    parser = argparse.ArgumentParser(description='Install K2 firmware into the inactive A/B slot.')
     action = parser.add_mutually_exclusive_group()
     action.add_argument('--boot-once', action='store_true', help='Install into the inactive slot; reboot once without changing the default')
-    action.add_argument('--switch', action='store_true', help='Switch the configured default slot; do not install or reboot')
+    action.add_argument('--clear-boot-once', action='store_true',
+                        help='Clear a consumed developer boot handler without installing, switching, or rebooting')
     action.add_argument('--install', action='store_true', help='Install into the inactive slot, make it default, and reboot')
     parser.add_argument('image', type=Path, nargs='?', default=HERE, help='Firmware package directory (defaults to the script directory)')
     parser.add_argument('--sha256', help='Optional reviewed SHA-256 of manifest.json')
     args = parser.parse_args()
-    if not (args.boot_once or args.switch or args.install):
-        parser.print_help()
-        return
     if args.sha256 is not None and not re.fullmatch('[0-9a-f]{64}', args.sha256):
         parser.error('Supply a valid manifest SHA-256')
     try:
         execute(args)
+    except (EOFError, KeyboardInterrupt):
+        print('\nInstallation canceled.')
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, struct.error) as error:
         parser.exit(1, f'Installation stopped: {error}\n')
 

@@ -173,9 +173,10 @@ def sync_directory(path):
 def byte_progress(label, output):
     """Show transfer progress. Callers announce checksum success separately."""
     last_percent = -1
+    last_reported = -1
 
     def update(done, total):
-        nonlocal last_percent
+        nonlocal last_percent, last_reported
         percent = done * 100 // total
         if percent == last_percent:
             return
@@ -183,12 +184,15 @@ def byte_progress(label, output):
         blocks = percent // 5
         if sys.stdout.isatty():
             try:
-                print(f'\r      {label} [{"#" * blocks}{"-" * (20 - blocks)}] {percent:3d}%',
+                print(f'\r      {label} [{"#" * blocks}{"-" * (20 - blocks)}] {percent:3d}% '
+                      f'({done / (1024 * 1024):,.1f}/{total / (1024 * 1024):,.1f} MiB)',
                       end='\n' if done == total else '', flush=True)
             except OSError:
                 pass
-        elif done == total:
-            output(f'      {label}: {total} bytes processed')
+        elif percent // 10 > last_reported or done == total:
+            last_reported = percent // 10
+            output(f'      {label}: {percent}% '
+                   f'({done / (1024 * 1024):,.1f}/{total / (1024 * 1024):,.1f} MiB)')
     return update
 
 

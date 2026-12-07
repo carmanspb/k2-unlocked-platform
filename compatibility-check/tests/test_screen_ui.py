@@ -37,7 +37,7 @@ class ScreenUI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory) / 'logger.stderr'
             for status, message, expected in (
-                (1, 'UDISK needs stock filesystem recovery: Structure needs cleaning', 'journal'),
+                (1, 'UDISK needs stock filesystem recovery: Structure needs cleaning', 'unknown'),
                 (1, 'logging UDISK mount: Input/output error', 'writable'),
                 (1, 'protect non-log partition: Device or resource busy', 'protection'),
                 (124, '', 'timeout'),

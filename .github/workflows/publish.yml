@@ -26,7 +26,6 @@ jobs:
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/build-artifacts.yml
     with:
-      services-channel: release
       release-version: ${{ inputs.version }}
   release:
     needs: build
@@ -36,6 +35,7 @@ jobs:
     permissions:
       contents: write
       actions: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -60,38 +60,14 @@ jobs:
             gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
               -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" --silent
           fi
-      - name: Generate and format release notes
+      - name: Render shared release notes
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-notes@main
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v${{ inputs.version }}
-          RELEASE_HIGHLIGHTS: ${{ inputs.highlights }}
-          PREVIOUS_TAG: ${{ inputs.previous-tag }}
-        run: |
-          set -euo pipefail
-          flags=()
-          if [[ -z "$PREVIOUS_TAG" ]]; then
-            candidates=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-              jq -sr --arg current "$RELEASE_TAG" '[.[][] | select(.draft == false and .published_at != null and .tag_name != $current)] |
-                sort_by(.published_at) | reverse | .[].tag_name')
-            while IFS= read -r candidate; do
-              [[ -n "$candidate" ]] || continue
-              if git merge-base --is-ancestor "refs/tags/$candidate^{commit}" "$GITHUB_SHA"; then
-                PREVIOUS_TAG="$candidate"
-                break
-              fi
-            done <<< "$candidates"
-          fi
-          if [[ -n "$PREVIOUS_TAG" ]]; then
-            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$PREVIOUS_TAG" | jq -e '.draft == false and .published_at != null'
-            git merge-base --is-ancestor "refs/tags/$PREVIOUS_TAG^{commit}" "$GITHUB_SHA"
-            flags+=(-f previous_tag_name="$PREVIOUS_TAG")
-          fi
-          gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
-            -f tag_name="$RELEASE_TAG" -f target_commitish="$GITHUB_SHA" \
-            -f configuration_file_path=.github/release.yml "${flags[@]}" --jq '.body' > generated-notes.md
-          python3 .github/scripts/render-release-notes.py \
-            .github/release-notes-template.md generated-notes.md \
-            --highlights="$RELEASE_HIGHLIGHTS" > release-notes.md
+        with:
+          version: v${{ inputs.version }}
+          starting-tag: ${{ inputs.previous-tag }}
+          highlights: ${{ inputs.highlights }}
       - name: Create GitHub release draft
         env:
           GH_TOKEN: ${{ github.token }}

@@ -13,12 +13,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import zipfile
+import tarfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'platform/build/support'))
 from rootfs_layers import artifact_root, digest, read_rootfs, release_version
-from service_package import LOCK, service_digest
 from resolve_services import resolve
 
 WORK = ROOT / 'work/ci'
@@ -27,9 +26,9 @@ CANDIDATE = WORK / 'candidate'
 SERVICES_PACKAGE = WORK / 'platform-services/k2-platform-services-linux-armv7.tar.gz'
 LINUX_LAYOUT = 'platform/build/support/linux_layout.py'
 PROFILES = {'alpine': 'k2-alpine', 'linux-base': 'k2-linux-base', 'platform': 'k2-base-system'}
-STAGES = ('kernel', *PROFILES, 'developer-boot', 'diagnostic-userspace', 'compatibility-rootfs', 'compatibility-bundle')
+STAGES = ('kernel', *PROFILES, 'diagnostic-userspace', 'compatibility-rootfs', 'compatibility-bundle')
 COMPATIBILITY_ASSETS = ('kernel-test.py', 'kernel-test.zip', 'kernel-test.zip.sha256')
-PARENTS = {'linux-base': ('alpine',), 'platform': ('linux-base',), 'developer-boot': ('platform', 'kernel'),
+PARENTS = {'linux-base': ('alpine',), 'platform': ('linux-base',),
            'compatibility-rootfs': ('kernel', 'diagnostic-userspace'),
            'compatibility-bundle': ('kernel', 'compatibility-rootfs')}
 TREE = 'platform/build/support/rootfs_tree.py'
@@ -50,16 +49,11 @@ SOURCES = {
                'shared/build_cache.py', 'platform/build/build-alpine.sh'),
     'linux-base': ('platform/build/build-linux-base.py', DERIVE, TREE, LINUX_LAYOUT, LAYERS),
     'platform': ('platform/build/build-platform.py', 'platform/build/support/platform_services.py',
+                 'platform/build/support/installer_bundle.py', 'platform/slot-trial',
+                 'compatibility-check/runtime/stock-boot-template', 'shared/baseline.py', 'shared/stock_helpers.py',
                  'platform/update',
                  'platform/rootfs/profiles/system/native',
-                 'platform/build/support/service_package.py', LOCK.relative_to(ROOT).as_posix(),
                  'platform/build/build-platform.sh', DERIVE, TREE, LINUX_LAYOUT, LAYERS, *PAIR),
-    'developer-boot': ('platform/build/build-developer-boot.py', 'platform/build/support/installer_bundle.py', 'platform/build/build-platform.sh', 'platform/slot-trial',
-                       'platform/build/support/slot_rootfs.py', 'platform/build/support/slot-overlay-init.c',
-                       'platform/build/support/platform_services.py', 'platform/build/support/service_package.py',
-                       'platform/update/boot-selection', 'compatibility-check/build/release-package.py',
-                       'compatibility-check/runtime/stock-boot-template', 'shared/baseline.py',
-                       'shared/stock_helpers.py', LAYERS, *PAIR),
     'diagnostic-userspace': ('platform/build/build-diagnostics.sh', 'compatibility-check/build/build-diagnostic-userspace.py',
                              'compatibility-check/runtime/diagnostic', 'compatibility-check/support', 'shared'),
     'compatibility-rootfs': ('compatibility-check/build/build-shared-trial-rootfs.py',
@@ -119,8 +113,6 @@ def fingerprint(stage):
               'parents': {parent: read_json(receipt(parent))['files'] for parent in PARENTS.get(stage, ())}}
     if stage != 'kernel':
         record['platform_version'] = release_version()
-    if stage == 'platform':
-        record['services_sha256'] = service_digest(SERVICES_PACKAGE)
     return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
 
 
@@ -128,8 +120,6 @@ def outputs(stage):
     folder = location(stage)
     if stage in PROFILES:
         _, manifest = read_rootfs(folder, PROFILES[stage], release_version())
-        if stage == 'platform' and manifest.get('platform_services_sha256') != service_digest(SERVICES_PACKAGE):
-            raise ValueError('Platform Services package differs from the selected dependency')
         parents = PARENTS.get(stage, ())
         if parents:
             parent = location(parents[0]) / 'rootfs.tar'
@@ -137,9 +127,6 @@ def outputs(stage):
             if manifest.get('parent_rootfs_sha256') != expected:
                 raise ValueError(f'{stage} parent rootfs differs')
         return [folder / 'rootfs.tar', folder / 'manifest.json']
-    if stage == 'developer-boot':
-        return [folder / f'k2-linux-base-trial{variant}-{release_version()}.zip'
-                for variant in ('', '-squashfs')]
     if stage == 'diagnostic-userspace':
         manifest = read_json(folder / 'manifest.json')
         if manifest.get('contains_printer_identity') is not False:
@@ -174,29 +161,12 @@ def build(stage):
     scripts = ROOT / 'platform/build'
     if stage == 'linux-base':
         command = [sys.executable, 'platform/build/build-linux-base.py']
-    elif stage == 'developer-boot':
-        subprocess.run(['bash', '-c', 'source platform/build/host-tools.sh; ensure_packages e2fsprogs libarchive13t64'],
-                       cwd=ROOT, check=True)
-        command = [sys.executable, 'platform/build/build-developer-boot.py', '--kernel', kernel_directory(),
-                   '--services-package', SERVICES_PACKAGE]
     elif stage.startswith('compatibility-') or stage == 'diagnostic-userspace':
         build_compatibility(stage)
         return
-    elif stage == 'platform':
-        command = ['bash', scripts / 'build-platform.sh', SERVICES_PACKAGE]
     else:
         command = ['bash', scripts / f'build-{stage}.sh']
-    if stage in ('platform', 'developer-boot'):
-        service_digest(SERVICES_PACKAGE)
     subprocess.run(command, cwd=ROOT, check=True)
-    if stage == 'developer-boot':
-        build_squashfs(command)
-
-
-def build_squashfs(command):
-    subprocess.run(['bash', 'platform/build/build-platform.sh', '--toolchain-only'], cwd=ROOT, check=True)
-    compiler = WORK / 'armv7-eabihf--musl--stable-2024.05-1/bin/arm-buildroot-linux-musleabihf-gcc'
-    subprocess.run([*command, '--squashfs', '--cc', compiler], cwd=ROOT, check=True)
 
 
 def build_compatibility(stage):
@@ -270,22 +240,38 @@ def bundle(destination):
             target = destination / name
             target.parent.mkdir(parents=True, exist_ok=True)
             os.link(path, target)
-    services = read_json(Path(os.environ.get('K2_PLATFORM_SERVICES_METADATA', LOCK)))
-    if services['sha256'] != service_digest(SERVICES_PACKAGE):
-        raise ValueError('Platform Services provenance differs')
     write_json(destination / 'build-index.json',
-               {'schema': 2, 'platform_services': services, **build_identity(), 'platform_version': release_version(), 'artifacts': records})
+               {'schema': 3, **build_identity(), 'platform_version': release_version(), 'artifacts': records})
 
 
-def validate_release_dependency(index, version):
-    dependency = index.get('platform_services', {})
-    if (index.get('schema') != 2 or dependency.get('channel') != 'release' or
-            not dependency.get('published_at') or type(dependency.get('prerelease')) is not bool):
-        raise ValueError('Release requires a published Platform Services dependency')
-    if dependency['prerelease'] and '-' not in version:
-        raise ValueError('Stable Platform releases require stable Platform Services')
-    if dependency.get('asset_digest') != 'sha256:' + dependency.get('sha256', ''):
-        raise ValueError('Platform Services release asset checksum differs from package provenance')
+def archive_distribution_tools(destination, revision):
+    subprocess.run([
+        'git', 'archive', '--format=tar', '--output', str(destination.absolute()), revision,
+        'platform/build/build-slot-rootfs.py', 'platform/build/support',
+        'platform/slot-trial', 'platform/update/boot-selection',
+        'compatibility-check/runtime/stock-boot-template', 'shared',
+    ], cwd=ROOT, check=True)
+
+
+def archive_distribution_kernel(source, destination, records):
+    paths = [Path(name) for name in records]
+    if len({path.parent for path in paths}) != 1:
+        raise ValueError('Expected one shared kernel artifact directory')
+    names = {path.name for path in paths}
+    manifest_path = next((path for path in paths if path.name == 'manifest.json'), None)
+    if manifest_path is None:
+        raise ValueError('Shared kernel manifest missing from build index')
+    manifest = read_json(source / manifest_path)
+    if (manifest.get('model') != 'shared'
+            or manifest.get('boot_image') not in names
+            or names != {manifest['boot_image'], 'modules.tar', 'kernel.config', 'manifest.json'}
+            or set(manifest['files']) != names - {'manifest.json'}
+            or any(digest(source / manifest_path.parent / name) != sha
+                   for name, sha in manifest['files'].items())):
+        raise ValueError('Shared kernel release artifacts do not match their manifest')
+    with tarfile.open(destination, 'w') as archive:
+        for path in sorted(paths):
+            archive.add(source / path, arcname=path.name, recursive=False)
 
 
 def release_assets(source, destination):
@@ -293,13 +279,12 @@ def release_assets(source, destination):
     version = release_version()
     if index['source_revision'] != git('rev-parse', 'HEAD') or index['platform_version'] != version:
         raise ValueError('Artifact run and release checkout do not match')
-    validate_release_dependency(index, version)
+    if index.get('schema') != 3:
+        raise ValueError('Unexpected Platform build index schema')
     manifest_name = f'platform/artifacts/{version}/platform/manifest.json'
     manifest = read_json(source / manifest_name)
     if manifest.get('platform_version') != version:
         raise ValueError('Release Platform manifest version differs')
-    if manifest['platform_services_sha256'] != index['platform_services']['sha256']:
-        raise ValueError('Release Platform Services provenance differs')
     for stage in STAGES:
         for name, sha256 in index['artifacts'][stage]['files'].items():
             path = source / name
@@ -316,18 +301,14 @@ def release_assets(source, destination):
     shutil.copyfile(source / platform_archive, destination / 'rootfs.tar')
     for name in COMPATIBILITY_ASSETS:
         shutil.copyfile(source / bundle / name, destination / name)
-
-
-def verify_developer_boot(path, squashfs):
-    with zipfile.ZipFile(path) as archive:
-        manifest = json.loads(archive.read('manifest.json'))
-        if (manifest.get('layout') == 'squashfs-overlay') != squashfs:
-            raise ValueError('Unexpected Developer Boot filesystem layout')
-        for name in ('boot.img', 'rootfs.ext4'):
-            with archive.open(name) as stream:
-                actual = hashlib.file_digest(stream, 'sha256').hexdigest()
-            if actual != manifest['files'][name]:
-                raise ValueError(f'Developer Boot {name} checksum differs')
+    archive_distribution_kernel(source, destination / 'kernel-bundle.tar',
+                                index['artifacts']['kernel']['files'])
+    archive_distribution_tools(destination / 'platform-tools.tar', index['source_revision'])
+    write_json(destination / 'distribution-assets.json', {
+        'schema': 1, 'platform_version': version, 'source_revision': index['source_revision'],
+        'files': {name: digest(destination / name) for name in
+                  ('rootfs.tar', 'kernel-bundle.tar', 'platform-tools.tar')},
+    })
 
 
 def verify_compatibility_bundle(bundle):
@@ -347,8 +328,6 @@ def verify_compatibility_bundle(bundle):
 
 
 def verify_extended():
-    for path in outputs('developer-boot'):
-        verify_developer_boot(path, '-squashfs-' in path.name)
     verify_compatibility_bundle(location('compatibility-bundle'))
     with tempfile.TemporaryDirectory(prefix='platform-check-') as directory:
         busybox = Path(directory) / 'busybox'

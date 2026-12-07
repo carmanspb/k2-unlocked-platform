@@ -56,7 +56,7 @@ the backups.
 | Startup evidence | Which CPU cores are online, how much RAM the kernel sees, and what the bounded startup log recorded. |
 | Touchscreen found | Whether the test kernel detects a direct multitouch input device. |
 | Touchscreen input verified | Tap each of the five targets as it appears. If you try a target and the screen fails to register the tap, the touch input check failed. If you skip the targets, touch input remains inconclusive. The report records the number of targets that registered. |
-| UDISK | Whether the kernel can mount UDISK read-only with journal replay disabled. A successful mount passes. An unclean filesystem is reported separately. |
+| Printer storage (UDISK) | Whether the test kernel can access the printer’s shared storage. |
 | Return and restoration | Whether stock Creality starts again and the inactive slot matches its backup. |
 
 A pass applies to kernel kernel, printer, and the checks the release ran.It gives no result for printing, motion, or heating.
@@ -98,7 +98,7 @@ report verifies restoration.
 ## Set up the check
 
 Paste this block into a root SSH session on stock Creality. It downloads the launcher and verifies and
-unpacks the latest published check, including the test images.
+unpacks the latest stable published check, including the test images.
 
 ```sh
 umask 077 &&
@@ -109,11 +109,16 @@ umask 077 &&
 ```
 
 > [!TIP]
-> To select an exact published version, append `--release RELEASE_TAG` to
-> the last line. Use the full tag, including any alpha or beta suffix.
+> To select an exact published version, add `--release RELEASE_TAG` to the
+> last line. Use the full tag, including any alpha or beta suffix. If no
+> stable release is available, you can choose a published prerelease this way.
 
 Wait for `Installed kernel-test` message. If setup fails or says the bundle supplies
 setup tools only, stop here.
+
+> [!WARNING]
+> If setup finds an existing bundle, finish any pending report or recovery
+> first. If no test is pending, move `bundle/` aside and run setup again.
 
 ## Start the check
 

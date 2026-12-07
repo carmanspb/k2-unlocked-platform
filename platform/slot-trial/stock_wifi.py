@@ -137,12 +137,31 @@ def staged_profile(udisk):
 
 
 def publish_staged_profile(udisk, seeds):
-    target = staged_profile(udisk)
+    publish_wifi_bundle(udisk, staged_profile(udisk), seeds)
+
+
+def staged_radio(udisk):
+    return staged_profile(udisk).with_name('radio.staged')
+
+
+def ensure_staging_parent(path, mode):
+    try:
+        path.mkdir(mode=mode)
+    except FileExistsError:
+        staging_parent(path)
+        return
+    staging_parent(path)
+    path.chmod(mode)
+
+
+def publish_wifi_bundle(udisk, target, seeds):
     for path in reversed(target.parents):
         if path == udisk or not path.is_relative_to(udisk):
             continue
-        path.mkdir(mode=0o700 if path == target.parent else 0o755, exist_ok=True)
-        staging_parent(path)
+        mode = 0o700 if path == target.parent else 0o755
+        if path == udisk / '.k2-unlocked':
+            mode = 0o711
+        ensure_staging_parent(path, mode)
     storage.require(not os.path.lexists(target), 'A Developer Boot Wi-Fi profile is already staged')
     pending = Path(tempfile.mkdtemp(prefix='.staged-', dir=target.parent))
     try:

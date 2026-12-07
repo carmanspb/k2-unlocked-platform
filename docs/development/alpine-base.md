@@ -93,33 +93,12 @@ the camera codec, nginx, and `taskset` in ARM emulation.
 
 ## Build the Platform archive
 
-Install GitHub CLI (`gh`), `jq`, and `unzip` before using the commands in
-this section. Sign in to GitHub CLI to download the workflow artifact.
+Derive Linux base from the verified Alpine archive, then build Platform.
 
-1. Download the ARMv7 package from the run recorded in the
-   [Platform Services lock](../../platform/rootfs/profiles/system/platform-services.lock.json).
-   From the repository root, use an authenticated GitHub CLI and `jq`.
-
-   ```sh
-   lock=platform/rootfs/profiles/system/platform-services.lock.json
-   gh run download "$(jq -er .run_id "$lock")" \
-     --repo carmanspb/k2-unlocked-platform-services \
-     --name k2-platform-services-linux-armv7 --dir work/platform-services
-   SERVICES_PACKAGE=work/platform-services/k2-platform-services-linux-armv7.tar.gz
-   printf '%s  %s\n' "$(jq -er .sha256 "$lock")" "$SERVICES_PACKAGE" | sha256sum -c -
-   ```
-
-   If the workflow artifact is unavailable, use a saved copy that matches
-   the locked digest. If no matching copy is available, update the lock to
-   a reviewed successful build before continuing.
-
-2. Derive Linux base from the verified Alpine archive, then build Platform.
-
-   ```sh
-   python3 platform/build/build-linux-base.py
-   python3 platform/build/build-platform.py \
-     --services-package "$SERVICES_PACKAGE" --cc "$ARM_MUSL_CC"
-   ```
+```sh
+python3 platform/build/build-linux-base.py
+python3 platform/build/build-platform.py --cc "$ARM_MUSL_CC"
+```
 
 Each stage writes `rootfs.tar` and `manifest.json` under
 `platform/artifacts/<platform-version>/`. The builders accept
@@ -129,15 +108,31 @@ Each stage writes `rootfs.tar` and `manifest.json` under
 | --- | --- |
 | `alpine/` | Locked Alpine packages and prebuilt Python environments |
 | `linux-base/` | Alpine with packaged OpenRC boot and networking services |
-| `platform/` | Linux base with the K2 splash and boot integration for firmware assembly |
+| `platform/` | Linux base with board configuration and boot utilities for firmware assembly |
 
 ## Build Developer Boot
 
-Build the Developer Boot ZIP from the Platform archive, the same services
-package, and a shared kernel. The builder adds the Developer Boot services
-before it creates the slot image. Set `KERNEL_ARTIFACT_DIR` to the shared
-kernel artifact directory containing `manifest.json`. If you need to build
-the kernel first, see the [shared kernel build guide](kernel-build.md).
+Build Developer Boot locally when you need a printer trial. The builder
+takes a Platform archive, a verified ARMv7 Platform Services package, and
+the shared kernel artifact directory. It selects the splash and developer
+services before creating the slot image. Platform CI builds the reusable
+inputs.
+
+Set `KERNEL_ARTIFACT_DIR` to the kernel artifact directory containing
+`manifest.json`. See the [kernel build guide](kernel-build.md) to build it.
+
+Download the ARMv7 package using GitHub CLI and verify it against the
+[Platform Services lock](../../platform/rootfs/profiles/system/platform-services.lock.json).
+A saved copy with the same checksum also works.
+
+```sh
+lock=platform/rootfs/profiles/system/platform-services.lock.json
+gh run download "$(jq -er .run_id "$lock")" \
+  --repo carmanspb/k2-unlocked-platform-services \
+  --name k2-platform-services-linux-armv7 --dir work/platform-services
+SERVICES_PACKAGE=work/platform-services/k2-platform-services-linux-armv7.tar.gz
+printf '%s  %s\n' "$(jq -er .sha256 "$lock")" "$SERVICES_PACKAGE" | sha256sum -c -
+```
 
 The default ext4 build uses `mke2fs` and `e2fsck`.
 
@@ -182,9 +177,9 @@ python3 k2-install.py --boot-once
 The installer requires the payload files to be owned by the invoking root user
 and have mode `0600`. It verifies their manifest hashes, replaces only the
 inactive slot, and requests one boot into that slot without changing the configured default.
-After reviewing the trial, run `python3 k2-install.py --switch` to change
-the default slot. The switch doesn't rewrite either slot or reboot.
-The next installer operation automatically clears a recognized consumed one-time handler.
+After reviewing the trial, use the [standalone slot switcher](../architecture/boot-lifecycle.md#manual-installation-and-slot-selection)
+to choose the default slot. The switcher leaves both slot images in place
+and does not reboot.
 Use `--install` to write the inactive slot, make it the default, and reboot
 without a trial. If the running slot differs from the default, switch to it and reboot,
 or return to the default before installing another image.
@@ -224,15 +219,12 @@ the report outside the printer's support group.
 
 ### Verify the services package digest
 
-Set `ARTIFACT_DIR` to the versioned build output directory and
-`DEVELOPER_BOOT_ZIP` to the ZIP you built. Compare both manifest fields
-against the package lock. Each `jq` command prints `true` on a match.
+Set `DEVELOPER_BOOT_ZIP` to the ZIP you built. Compare its manifest digest
+with the package lock. The command prints `true` on a match.
 
 ```sh
 lock=platform/rootfs/profiles/system/platform-services.lock.json
 expected=$(jq -er .sha256 "$lock")
-jq -e --arg digest "$expected" '.platform_services_sha256 == $digest' \
-  "$ARTIFACT_DIR/platform/manifest.json"
 unzip -p "$DEVELOPER_BOOT_ZIP" manifest.json |
   jq -e --arg digest "$expected" '.platform_services_sha256 == $digest'
 ```
@@ -251,8 +243,7 @@ python3 platform/build/build-slot-rootfs.py \
 The packer writes the slot image and prints its layout and image sizes as
 JSON. The Platform archive remains the input to firmware assembly. See the
 [firmware assembly contract](../architecture/firmware-assembly.md#squashfs-root-slot)
-for how assembly uses the slot image. Release CI
-builds both the ext4 and SquashFS Developer Boot formats. For a printer trial, follow
+for how assembly uses the slot image. For a printer trial, follow
 [hardware validation](kernel-validation.md#developer-base-image-boot).
 
 ### UDISK mount
@@ -269,7 +260,7 @@ data must verify the mount before writing to it.
 | --- | --- | --- |
 | Alpine APK lock or Python dependencies | Alpine. Rebuild the wheelhouse when Python inputs or the wheel build environment change. | Linux base, Platform, then Developer Boot |
 | Common boot configuration or base networking | Linux base using the existing Alpine archive | Platform, then Developer Boot |
-| Platform Services package pin | Platform using the existing Linux base archive | Developer Boot using the new Platform archive and the same services package |
+| Developer Boot services package pin | Developer Boot using the existing Platform archive | Local Developer Boot image |
 
 Builders require fresh destination directories. Move aside the affected
 output and its downstream outputs before rebuilding. For a separate build,

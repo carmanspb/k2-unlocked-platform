@@ -19,24 +19,24 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE / 'support'))
 from rootfs_layers import artifact_root, digest, read_rootfs, release_version
-from platform_services import firmware_only_paths
-from service_package import DATA_LAYOUT, DEVELOPER_SERVICES, service_digest, service_files
+from platform_services import BOOT_ENV_CONFIG, firmware_only_paths
+from service_package import DATA_LAYOUT, DEVELOPER_SERVICES, SPLASH, SPLASH_ASSET, service_digest, service_files
 from slot_rootfs import build_slot_rootfs
-from installer_bundle import README_TEXT, installer_source, export_licenses
+from installer_bundle import README_TEXT, installer_source, switch_source, export_licenses
 DEVELOPER = ROOT / 'platform/slot-trial'
 BOOT_TOOL = ROOT / 'platform/update/boot-selection'
 TEMPLATE = ROOT / 'compatibility-check/runtime/stock-boot-template'
 
 
 def developer_files(package, startup_report=False):
-    files = service_files(package, DEVELOPER_SERVICES)
+    files = service_files(package, (*DEVELOPER_SERVICES, SPLASH))
     services = (*DEVELOPER_SERVICES, 'k2-trial-storage', 'dropbear')
     # Mount and protect the slots before any service can write persistent state.
     config = {
         'k2-bootsplash': 'splash_mode=developer\ndeveloper_jobs=k2-network,k2-dev-wifi,dropbear\n',
         'k2-data-layout': 'rc_need=k2-trial-storage\nlayout_applications=""\nweb_selection=false\n',
         'k2-network': 'rc_need=k2-trial-storage\nssh_enabled=true\n',
-        'networking': 'rc_need=k2-dev-wifi\ncfgfile=/run/k2-unlocked/interfaces\n',
+        'networking': 'rc_need=k2-network\nrc_want=k2-dev-wifi\ncfgfile=/run/k2-unlocked/interfaces\n',
     }
     for name, settings in config.items():
         path = f'etc/conf.d/{name}'
@@ -57,11 +57,16 @@ def developer_files(package, startup_report=False):
         DATA_LAYOUT: ((json.dumps(inspection, indent=2) + '\n').encode(), 0o644),
         'etc/init.d/dropbear': ((DEVELOPER / 'dropbear').read_bytes(), 0o755),
         'etc/k2-unlocked/minimal-linux': (b'minimal-linux\n', 0o644),
+        'etc/k2-unlocked/fw_env.config': (BOOT_ENV_CONFIG, 0o644),
+        'usr/libexec/k2-unlocked/boot-selection': (BOOT_TOOL.read_bytes(), 0o755),
+        'usr/libexec/k2-unlocked/pair_storage.py': ((ROOT / 'shared/pair_storage.py').read_bytes(), 0o644),
+        'usr/libexec/k2-unlocked/pair_transaction.py': ((ROOT / 'shared/pair_transaction.py').read_bytes(), 0o644),
         'etc/k2-unlocked/network/interfaces': (b'auto lo\niface lo inet loopback\nauto eth0\niface eth0 inet dhcp\n', 0o644),
     })
     files['etc/init.d/k2-trial-storage'] = ((DEVELOPER / 'k2-trial-storage').read_bytes(), 0o755)
     files['usr/libexec/k2-unlocked/trial-storage'] = ((DEVELOPER / 'trial-storage').read_bytes(), 0o755)
     links = {f'etc/runlevels/default/{name}': f'/etc/init.d/{name}' for name in services}
+    links[f'etc/runlevels/boot/{SPLASH}'] = f'/etc/init.d/{SPLASH}'
     if startup_report:
         files['etc/init.d/k2-trial-report'] = ((DEVELOPER / 'k2-trial-report').read_bytes(), 0o755)
         files['usr/libexec/k2-unlocked/trial-report'] = ((DEVELOPER / 'trial-report').read_bytes(), 0o755)
@@ -71,7 +76,10 @@ def developer_files(package, startup_report=False):
 
 def copy_base_archive(base, target, names, files, startup_report):
     with tarfile.open(base) as archive:
-        excluded = firmware_only_paths() | {'etc/conf.d/k2-bootsplash', 'etc/init.d/dropbear'}
+        excluded = firmware_only_paths() | {
+            f'etc/conf.d/{SPLASH}', f'etc/init.d/{SPLASH}', f'etc/runlevels/boot/{SPLASH}',
+            f'usr/sbin/{SPLASH}', SPLASH_ASSET, 'etc/init.d/dropbear',
+        }
         for item in archive:
             if startup_report and item.name == 'etc/rc.conf':
                 config = archive.extractfile(item).read()
@@ -151,6 +159,7 @@ def build_trial_archive(directory, output, rootfs, modules, services_package, st
                     files={name: digest(staged / name) for name in ('boot.img', 'rootfs.ext4')})
     (staged / 'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
     (staged / 'k2-install.py').write_text(installer_source())
+    (staged / 'k2-switch.py').write_text(switch_source())
     (staged / 'README.md').write_text(README_TEXT)
     export_licenses(tar, staged / 'licenses')
     for path in staged.iterdir():
@@ -175,10 +184,8 @@ def build(kernel, services_package, artifacts_root=None, overlay_compiler=None, 
     output = artifacts / 'developer-boot' / f'k2-linux-base-trial{variant}-{version}.zip'
     if output.exists() or output.is_symlink():
         raise ValueError('Developer boot ZIP already exists. Move it aside before rebuilding.')
-    rootfs, platform = read_rootfs(artifacts / 'platform', 'k2-base-system', version)
+    rootfs, _ = read_rootfs(artifacts / 'platform', 'k2-base-system', version)
     services_sha256 = service_digest(services_package)
-    if platform.get('platform_services_sha256') != services_sha256:
-        raise ValueError('Developer Boot and Platform must use the same Platform Services package')
     kernel_manifest = json.loads((kernel / 'manifest.json').read_text())
     release_builder = runpy.run_path(str(ROOT / 'compatibility-check/build/release-package.py'))
     _, boot, _, release = release_builder['read_shared_kernel'](kernel)

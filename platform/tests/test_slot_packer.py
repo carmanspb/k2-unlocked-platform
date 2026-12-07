@@ -12,7 +12,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'platform/build/support'))
-from installer_bundle import installer_source, export_licenses
+from installer_bundle import installer_source, switch_source, export_licenses
 from slot_rootfs import build_slot_rootfs, MIB, verify_capacity, writable_capacity
 
 
@@ -21,11 +21,26 @@ class SlotPacker(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             script = Path(directory) / 'k2-install.py'
             script.write_text(installer_source())
-            for args in ([], ['--help'], ['-h']):
+            for args in (['--help'], ['-h']):
                 result = subprocess.run([sys.executable, script, *args], check=True, capture_output=True, text=True)
                 self.assertIn('inactive A/B slot', result.stdout)
-                for option in ('--boot-once', '--switch', '--install'):
+                for option in ('--boot-once', '--install'):
                     self.assertIn(option, result.stdout)
+                self.assertNotIn('--switch', result.stdout)
+            result = subprocess.run([sys.executable, script], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Installation stopped:', result.stderr)
+
+    def test_standalone_switcher_help_without_package_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / 'k2-switch.py'
+            script.write_text(switch_source())
+            result = subprocess.run([sys.executable, script], check=True, capture_output=True, text=True)
+            self.assertIn('--slot {A,B}', result.stdout)
+            self.assertIn('--opposite', result.stdout)
+            for options in (['--slot', 'C'], ['--slot', 'A', '--opposite']):
+                result = subprocess.run([sys.executable, script, *options], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
 
     @unittest.skipUnless(all(shutil.which(tool) for tool in ('sqfstar', 'mke2fs', 'e2fsck', 'debugfs')), 'filesystem tools')
     def test_dynamic_overlay_and_license_export(self):
@@ -34,8 +49,11 @@ class SlotPacker(unittest.TestCase):
             source = root / 'LICENSE'
             source.write_text('fixture license')
             tar = root / 'root.tar'
+            identity = root / 'build.json'
+            identity.write_text('{"platform_version": "0.1.0"}')
             with tarfile.open(tar, 'w') as archive:
                 archive.add(source, arcname='usr/share/licenses/fixture/LICENSE')
+                archive.add(identity, arcname='etc/k2-unlocked/build.json')
             compiler = root / 'compiler'
             compiler.write_text('#!/bin/sh\nif [ "$1" = -dumpmachine ]; then echo arm-linux-musleabihf; exit; fi\n'
                                 'while [ "$1" != -o ]; do shift; done\nprintf init > "$2"\nchmod 755 "$2"\n')
@@ -45,6 +63,9 @@ class SlotPacker(unittest.TestCase):
             self.assertGreater(manifest['writable_image_bytes'], 128 * MIB)
             self.assertEqual(image.stat().st_size, 300 * MIB)
             verify_capacity(image, manifest['writable_image_bytes'])
+            record = subprocess.check_output(['debugfs', '-R', 'cat /k2-build.json', image],
+                                             stderr=subprocess.DEVNULL, text=True)
+            self.assertEqual(record, identity.read_text())
             licenses = root / 'licenses'
             export_licenses(tar, licenses)
             self.assertEqual((licenses / 'fixture/LICENSE').read_text(), 'fixture license')
