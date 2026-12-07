@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tarfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'platform/build/support'))
@@ -243,6 +244,36 @@ def bundle(destination):
                {'schema': 3, **build_identity(), 'platform_version': release_version(), 'artifacts': records})
 
 
+def archive_distribution_tools(destination, revision):
+    subprocess.run([
+        'git', 'archive', '--format=tar', '--output', str(destination.absolute()), revision,
+        'platform/build/build-slot-rootfs.py', 'platform/build/support',
+        'platform/slot-trial', 'platform/update/boot-selection',
+        'compatibility-check/runtime/stock-boot-template', 'shared',
+    ], cwd=ROOT, check=True)
+
+
+def archive_distribution_kernel(source, destination, records):
+    paths = [Path(name) for name in records]
+    if len({path.parent for path in paths}) != 1:
+        raise ValueError('Expected one shared kernel artifact directory')
+    names = {path.name for path in paths}
+    manifest_path = next((path for path in paths if path.name == 'manifest.json'), None)
+    if manifest_path is None:
+        raise ValueError('Shared kernel manifest missing from build index')
+    manifest = read_json(source / manifest_path)
+    if (manifest.get('model') != 'shared'
+            or manifest.get('boot_image') not in names
+            or names != {manifest['boot_image'], 'modules.tar', 'kernel.config', 'manifest.json'}
+            or set(manifest['files']) != names - {'manifest.json'}
+            or any(digest(source / manifest_path.parent / name) != sha
+                   for name, sha in manifest['files'].items())):
+        raise ValueError('Shared kernel release artifacts do not match their manifest')
+    with tarfile.open(destination, 'w') as archive:
+        for path in sorted(paths):
+            archive.add(source / path, arcname=path.name, recursive=False)
+
+
 def release_assets(source, destination):
     index = read_json(source / 'build-index.json')
     version = release_version()
@@ -270,6 +301,14 @@ def release_assets(source, destination):
     shutil.copyfile(source / platform_archive, destination / 'rootfs.tar')
     for name in COMPATIBILITY_ASSETS:
         shutil.copyfile(source / bundle / name, destination / name)
+    archive_distribution_kernel(source, destination / 'kernel-bundle.tar',
+                                index['artifacts']['kernel']['files'])
+    archive_distribution_tools(destination / 'platform-tools.tar', index['source_revision'])
+    write_json(destination / 'distribution-assets.json', {
+        'schema': 1, 'platform_version': version, 'source_revision': index['source_revision'],
+        'files': {name: digest(destination / name) for name in
+                  ('rootfs.tar', 'kernel-bundle.tar', 'platform-tools.tar')},
+    })
 
 
 def verify_compatibility_bundle(bundle):
