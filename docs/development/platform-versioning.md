@@ -46,11 +46,13 @@ the exact PR head.
 | Push to `main` | Host verification and incremental artifact build for the reusable Platform and Compatibility Check artifacts. |
 | Manual release preparation | Build or reuse artifacts for the requested Platform version, verify them, and create a formatted release draft. |
 
-Before promoting `develop` to `main`, check that it contains the latest
-`main` commit. If it does not, open a separate pull request that merges
-`main` into `develop`. Merge that pull request using a merge commit, not
-squash or rebase, to preserve the shared history. Wait for verification
-on the updated `develop` head before merging the promotion.
+Promote the verified `develop` head to `main` with a same-repository merge
+PR. The shared branch policy checks the source branch. The required
+`platform/main-promotion-source` check verifies that the synthetic promotion
+merge has exactly the expected parents and the same complete tree as develop.
+Routine promotions preserve source history without a reverse history merge.
+If main contains a real source change absent from develop, reconcile that
+change and validate develop before promoting again.
 
 The optional **Pre-Promotion Verification for Main** workflow installs
 the compatibility bundle in a temporary directory and runs an ARM BusyBox
@@ -129,8 +131,13 @@ After the workflow changes merge into `develop`, confirm a successful
 **Develop Build & Verification** records `platform/develop-build-verified` on the exact
 commit. The owner can then apply the
 [main promotion ruleset](../../.github/rulesets/main-promotion-checks.json)
-while preserving the other branch protections. The ruleset restricts promotion to merge commits. Do not enable the required
-check before a workflow can report it. **Main PR Checks** reports
+while preserving the other branch protections. The ruleset restricts promotion to merge commits and disables strict
+up-to-date status checks. Exact develop verification and promotion tree
+identity remain required, so an earlier main merge does not force an
+unnecessary history-sync PR. Do not enable the required
+check before a workflow can report it on the protected heads. The owner
+reviews and applies this template; editing the template does not change live
+repository protection. **Main PR Checks** reports
 `platform/main-promotion-source` as a regular, read-only pull request check.
 Apply `skip-changelog` when opening a promotion PR. The optional
 pre-promotion and release draft workflows become manually dispatchable after

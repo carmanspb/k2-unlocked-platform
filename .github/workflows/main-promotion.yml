@@ -3,20 +3,26 @@ on:
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, edited, ready_for_review]
-permissions: {}
+permissions:
+  contents: read
 jobs:
+  branch-policy:
+    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/release-branch-checks.yml@0a1eb36897ee627e9a58e5099eea87f470fbd9c6
   source:
     name: platform/main-promotion-source
+    needs: branch-policy
+    if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 3
     steps:
-      - name: Check the promotion source
-        run: |
-          set -euo pipefail
-          if ! jq -e --arg repo "$GITHUB_REPOSITORY" '
-            .pull_request.head.ref == "develop" and
-            .pull_request.head.repo.full_name == $repo
-          ' "$GITHUB_EVENT_PATH" >/dev/null; then
-            echo "Open a promotion PR from this repository's develop branch."
-            exit 1
-          fi
+      - name: Verify shared branch policy result
+        env:
+          POLICY_RESULT: ${{ needs.branch-policy.result }}
+        run: test "$POLICY_RESULT" = success
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the promotion preserves the develop source tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/check-promotion-tree.py
