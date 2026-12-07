@@ -20,10 +20,10 @@ TEMPLATE = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text(
 
 
 class Installer(unittest.TestCase):
-    def test_stock_wifi_uses_the_reference_radio_firmware_and_calibration(self):
+    def test_stock_wifi_stages_radio_without_an_active_connection(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
-            wifi_profile = runpy.run_path(str(TOOLS / 'k2-install.py'))['wifi_profile']
-        namespace = wifi_profile.__globals__
+            wifi_radio = runpy.run_path(str(TOOLS / 'k2-install.py'))['wifi_radio']
+        namespace = wifi_radio.__globals__
         firmware = Path('/lib/firmware/fw_bcm43456c5_ag.bin')
         calibration = Path('/lib/firmware/nvram_ap6256.txt')
         inputs = {namespace['STOCK_CONFIG']: b'country=US\n',
@@ -33,17 +33,16 @@ class Installer(unittest.TestCase):
         with (patch.object(Path, 'exists', return_value=True),
               patch.object(Path, 'is_file', autospec=True, side_effect=inputs.__contains__),
               patch.object(namespace['shutil'], 'which', return_value='/usr/sbin/iw'),
-              patch.object(namespace['subprocess'], 'run',
-                           return_value=Mock(stdout=b'Connected to fixture\n\tSSID: fixture\n')),
+              patch.object(namespace['subprocess'], 'run', side_effect=AssertionError('SSID query')),
               patch.dict(namespace, read_private=lambda path, limit: inputs[path],
-                         network_config=Mock(return_value=b'network'),
                          stock_command=Mock(return_value='US (US/34) fixture\n'))):
-            seeds = wifi_profile(stock)
+            seeds = wifi_radio(stock)
         self.assertEqual(seeds['brcmfmac43456-sdio.bin'], b'firmware')
         self.assertEqual(seeds['country'], b'US\n')
         self.assertIn(b'country\0', seeds['radio-country.get'])
         self.assertIn(b'US\0\0', seeds['radio-country.expected'])
-        self.assertIn(b'iface wlan0 inet dhcp', seeds['interfaces'])
+        self.assertNotIn('interfaces', seeds)
+        self.assertNotIn('wpa_supplicant.conf', seeds)
         self.assertIn(b'boardrev=1\nmacaddr=02:00:00:00:00:01\nccode=US\nregrev=34\n',
                       seeds['brcmfmac43456-sdio.txt'])
 
@@ -65,10 +64,28 @@ class Installer(unittest.TestCase):
             wifi.clean_staged_profile(udisk, record)
             self.assertFalse(profile.exists())
 
+    def test_hardware_only_staging_has_private_wifi_permissions(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            install = runpy.run_path(str(TOOLS / 'k2-install.py'))['install']
+        wifi = install.__globals__['stock_wifi']
+        with tempfile.TemporaryDirectory() as directory:
+            udisk = Path(directory)
+            staged = wifi.staged_radio(udisk)
+            previous_umask = os.umask(0o077)
+            try:
+                wifi.publish_wifi_bundle(udisk, staged, {'country': b'US\n'})
+            finally:
+                os.umask(previous_umask)
+            self.assertEqual(staged, udisk / '.k2-unlocked/system/platform/wifi/radio.staged')
+            self.assertEqual((udisk / '.k2-unlocked').stat().st_mode & 0o777, 0o711)
+            self.assertEqual(staged.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(staged.parent.stat().st_mode & 0o777, 0o700)
+            self.assertEqual((staged / 'country').stat().st_mode & 0o777, 0o600)
+
     def test_alpine_wifi_reads_broadcom_country_without_stock_wl(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
-            wifi_profile = runpy.run_path(str(TOOLS / 'k2-install.py'))['wifi_profile']
-        namespace = wifi_profile.__globals__
+            wifi_radio = runpy.run_path(str(TOOLS / 'k2-install.py'))['wifi_radio']
+        namespace = wifi_radio.__globals__
         stock_wifi = namespace['stock_wifi']
         country_files = stock_wifi.radio_country_files(b'US', b'US', 34)
         firmware = Path('/lib/firmware/brcm')
@@ -78,8 +95,6 @@ class Installer(unittest.TestCase):
         stock.read.side_effect = ['02:00:00:00:00:01', '']
 
         def run(args, **_kwargs):
-            if args[-1] == 'link':
-                return Mock(stdout=b'Connected to fixture\n\tSSID: fixture\n')
             self.assertEqual(args[3:7], ['vendor', 'recvbin', '0x001018', '0x1'])
             self.assertEqual(Path(args[-1]).read_bytes(), country_files['radio-country.get'])
             return Mock(stdout=country_files['radio-country.expected'])
@@ -90,9 +105,8 @@ class Installer(unittest.TestCase):
                            side_effect=lambda name, **_: '/usr/sbin/iw' if name == 'iw' else None),
               patch.object(namespace['subprocess'], 'run', side_effect=run),
               patch.dict(namespace, read_private=lambda path, limit: inputs[path],
-                         network_config=Mock(return_value=b'network'),
                          stock_command=Mock(side_effect=AssertionError('stock-only command')))):
-            seeds = wifi_profile(stock)
+            seeds = wifi_radio(stock)
         self.assertEqual(seeds['radio-country.expected'], country_files['radio-country.expected'])
         self.assertEqual(seeds['brcmfmac43456-sdio.bin'], b'firmware')
 
@@ -144,7 +158,7 @@ class Installer(unittest.TestCase):
                 boot = {'one_shot_route': Mock(), 'arm_one_shot': history.arm, 'promote': history.promote}
                 with (patch.dict(namespace, STATE=root / 'trial', UDISK=root,
                                  ready=Mock(return_value=(values, layout)), inventory=Mock(return_value=(values, layout)),
-                                 payloads=Mock(return_value=(candidates, {})), wifi_profile=Mock(return_value={}),
+                                 payloads=Mock(return_value=(candidates, {})), wifi_radio=Mock(return_value={}),
                                  transaction=Mock(write_payload=history.write), stock_command=history.reboot,
                                  deploy_slot_switcher=history.deploy),
                       patch.object(namespace['os'], 'sync')):
@@ -354,7 +368,7 @@ class Installer(unittest.TestCase):
             with patch.dict(install.__globals__, ready=Mock(return_value=(values, layout)),
                             inventory=Mock(return_value=(values, layout)),
                             payloads=Mock(return_value=([('bootB', Path('boot'), 1, 'digest')], {})),
-                            wifi_profile=Mock(return_value={}), stock_command=command,
+                            wifi_radio=Mock(return_value={}), stock_command=command,
                             transaction=Mock(write_payload=Mock(side_effect=OSError('write failed')))):
                 with self.assertRaisesRegex(OSError, 'write failed'):
                     install(Path('.'), None, boot, 'config', TEMPLATE, once=once)

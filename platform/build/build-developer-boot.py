@@ -36,7 +36,7 @@ def developer_files(package, startup_report=False):
         'k2-bootsplash': 'splash_mode=developer\ndeveloper_jobs=k2-network,k2-dev-wifi,dropbear\n',
         'k2-data-layout': 'rc_need=k2-trial-storage\nlayout_applications=""\nweb_selection=false\n',
         'k2-network': 'rc_need=k2-trial-storage\nssh_enabled=true\n',
-        'networking': 'rc_need=k2-dev-wifi\ncfgfile=/run/k2-unlocked/interfaces\n',
+        'networking': 'rc_need=k2-network\nrc_want=k2-dev-wifi\ncfgfile=/run/k2-unlocked/interfaces\n',
     }
     for name, settings in config.items():
         path = f'etc/conf.d/{name}'

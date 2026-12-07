@@ -29,7 +29,7 @@ import pair_storage as storage
 import pair_transaction as transaction
 from stock_helpers import idle
 import stock_wifi
-from stock_wifi import network_config, STOCK_CONFIG
+from stock_wifi import STOCK_CONFIG
 
 UDISK = Path('/mnt/UDISK')
 STATE = UDISK / '.k2-unlocked-minimal-trial'
@@ -94,22 +94,14 @@ def radio_files(stock, iw, seeds, mac):
         seeds[RADIO_FILES[1]] = b'\n'.join(lines) + b'\n'
 
 
-def wifi_profile(stock):
-    iw = shutil.which('iw', path='/usr/sbin:/usr/bin:/sbin:/bin')
+def wifi_radio(stock):
     if not Path('/sys/class/net/wlan0').exists():
         return {}
-    require(iw is not None, 'Cannot inspect the active Wi-Fi connection')
-    link = subprocess.run([iw, 'dev', 'wlan0', 'link'], check=True,
-                          capture_output=True, timeout=5).stdout
-    if link.strip() == b'Not connected.':
-        return {}
-    ssids = re.findall(rb'^\s*SSID: ([^\r\n]+)', link, re.M)
-    require(link.startswith(b'Connected to ') and len(ssids) == 1 and 1 <= len(ssids[0]) <= 32,
-            'Cannot identify the active Wi-Fi profile')
+    iw = shutil.which('iw', path='/usr/sbin:/usr/bin:/sbin:/bin')
+    require(iw is not None, 'Cannot inspect the Wi-Fi radio')
     profile = next((path for path in (Path('/run/k2-unlocked/wpa_supplicant.conf'), STOCK_CONFIG)
                     if path.is_file()), None)
-    require(profile is not None, 'The connected network has no reusable local Wi-Fi profile')
-    config = read_private(profile, 65536)
+    config = read_private(profile, 65536) if profile else b''
     countries = re.findall(rb'^\s*country=([A-Z]{2}|00)\s*$', config, re.M)
     if not countries:
         radio = subprocess.run([iw, 'reg', 'get'], check=True, capture_output=True, timeout=5).stdout
@@ -118,10 +110,8 @@ def wifi_profile(stock):
     mac = stock.read('/sys/class/net/wlan0/address', 32)
     require(re.fullmatch(r'(?:[0-9a-f]{2}:){5}[0-9a-f]{2}', mac), 'Invalid active Wi-Fi interface')
     seeds = {
-        'wpa_supplicant.conf': network_config(config, ssids[0], countries[0]),
         'expected_mac': mac.encode() + b'\n',
         'country': countries[0] + b'\n',
-        'interfaces': stock_wifi.INTERFACES,
     }
     radio_files(stock, iw, seeds, mac)
     return seeds
@@ -233,9 +223,11 @@ def install(directory, digest, boot, config, template, *, once):
     target = storage.pair(normal)[0][-1]
     boot['one_shot_route'](values, target, 'developer', template, stock_run=True)
     candidates, _manifest = payloads(directory, digest, normal)
-    seeds = wifi_profile(stock)
-    if seeds:
-        require(not os.path.lexists(stock_wifi.staged_profile(UDISK)), 'A Wi-Fi profile is already staged')
+    staged_radio = stock_wifi.staged_radio(UDISK)
+    installed_radio = staged_radio.with_name('radio')
+    seeds = {}
+    if not any(os.path.lexists(path) for path in (staged_radio, installed_radio)):
+        seeds = wifi_radio(stock)
     print(f'Installing into slot {target}; running and default slot {normal}.', flush=True)
     for name, source, size, expected in candidates:
         require(inventory(stock, boot, config, for_write=True) == (values, layout), 'Storage or boot state changed while installing')
@@ -243,11 +235,10 @@ def install(directory, digest, boot, config, template, *, once):
                                   progress=lambda message: print(message, flush=True))
     require(inventory(stock, boot, config, for_write=True) == (values, layout), 'Boot state changed before selection')
     deploy_slot_switcher()
-    if once or seeds:
+    if seeds:
+        stock_wifi.publish_wifi_bundle(UDISK, staged_radio, seeds)
+    if once:
         STATE.mkdir(mode=0o700)
-        if seeds:
-            transaction.save(STATE, 'wifi-profile.json', stock_wifi.fingerprints(seeds))
-            stock_wifi.publish_staged_profile(UDISK, seeds)
         storage.sync_directory(STATE)
         storage.sync_directory(UDISK)
     if once:
@@ -270,6 +261,7 @@ def deploy_slot_switcher():
         source = builder['switch_source']()
     base = UDISK / '.k2-unlocked'
     directory = base / 'tools'
+    stock_wifi.ensure_staging_parent(base, 0o711)
     for path in (base, directory):
         path.mkdir(mode=0o755, exist_ok=True)
         info = path.lstat()
