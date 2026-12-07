@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'platform/build/support'))
 from rootfs_layers import artifact_root, digest, read_rootfs, release_version
 from resolve_services import resolve
+import released_layers
 
 WORK = ROOT / 'work/ci'
 KERNEL = ROOT / 'kernel/artifacts'
@@ -319,7 +320,9 @@ def release_assets(source, destination):
     archive_distribution_kernel(source, destination / 'kernel-bundle.tar',
                                 index['artifacts']['kernel']['files'])
     archive_distribution_tools(destination / 'platform-tools.tar', index['source_revision'])
+    released = released_layers.export_layers(source, destination, index['artifacts'])
     write_json(destination / 'distribution-assets.json', {
+        **released,
         'schema': 1, 'platform_version': version, 'source_revision': index['source_revision'],
         'compatibility_check': index['artifacts']['compatibility-bundle'],
         'files': {name: digest(destination / name) for name in
@@ -356,7 +359,7 @@ def verify_extended():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    for name in ('cache', 'ensure'):
+    for name in ('cache', 'ensure', 'restore-release'):
         command = commands.add_parser(name)
         command.add_argument('stage', choices=STAGES)
         if name == 'ensure':
@@ -374,6 +377,12 @@ def main():
     if args.command == 'cache':
         print(f'key=platform-{args.stage}-{fingerprint(args.stage)}')
         print(f'path={location(args.stage).relative_to(ROOT)}')
+    elif args.command == 'restore-release':
+        stage = args.stage
+        if stage in released_layers.LAYERS and not receipt(stage).exists():
+            key = fingerprint(stage)
+            if not reuse_candidate(stage, key):
+                released_layers.recover(ROOT, stage, key)
     elif args.command == 'ensure':
         ensure(args.stage, args.force)
     elif args.command == 'verify-extended':

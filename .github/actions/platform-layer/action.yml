@@ -26,6 +26,13 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: bash platform/build/fetch-candidate.sh
+    - name: Recover matching released layer
+      if: inputs.layer != env.K2_FORCE_STAGE && steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        LAYER: ${{ inputs.layer }}
+      run: python3 platform/build/build-artifacts.py restore-release "$LAYER"
     - name: Verify or build layer
       shell: bash
       env:

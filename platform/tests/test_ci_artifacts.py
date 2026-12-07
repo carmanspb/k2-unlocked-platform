@@ -176,6 +176,8 @@ class ReleaseAssets(unittest.TestCase):
                 names = ['rootfs.tar', 'manifest.json'] if stage == 'platform' else ['fixture']
                 if stage == 'kernel':
                     base, names = 'kernel/artifacts/shared', ['shared.img', 'modules.tar', 'kernel.config', 'manifest.json']
+                elif stage in ('diagnostic-userspace', 'compatibility-rootfs'):
+                    base, names = 'compatibility-check/artifacts/' + stage, ['manifest.json']
                 elif stage == 'compatibility-bundle':
                     base = 'compatibility-check/artifacts/compatibility-bundle'
                     names = ci.COMPATIBILITY_ASSETS
@@ -207,7 +209,78 @@ class ReleaseAssets(unittest.TestCase):
                     ci.release_assets(source, Path(directory) / 'incomplete')
             self.assertEqual({path.name for path in destination.iterdir()},
                              {'rootfs.tar', 'kernel-test.py', 'kernel-test.zip', 'kernel-test.zip.sha256',
-                              'kernel-bundle.tar', 'platform-tools.tar', 'distribution-assets.json'})
+                              'kernel-bundle.tar', 'platform-tools.tar', 'distribution-assets.json', 'diagnostic-userspace.tar.gz'})
             record = json.loads((destination / 'distribution-assets.json').read_text())
             self.assertEqual(record['source_revision'], 'revision')
             self.assertEqual(record['files']['kernel-bundle.tar'], ci.digest(destination / 'kernel-bundle.tar'))
+
+
+class ReleasedLayerReuse(unittest.TestCase):
+    def write_stage(self, stage, original, released):
+        import zipfile
+        layers = ci.released_layers
+        folder = ('kernel/artifacts/shared' if stage == 'kernel'
+                  else 'compatibility-check/artifacts/' + stage)
+        output = original / folder
+        output.mkdir(parents=True)
+        names = {'kernel': ('shared.img', 'kernel.config', 'modules.tar', 'manifest.json'),
+                 'diagnostic-userspace': ('busybox', 'manifest.json'),
+                 'compatibility-rootfs': ('rootfs.squashfs', 'manifest.json'),
+                 'compatibility-bundle': layers.BUNDLE}[stage]
+        for name in names:
+            (output / name).write_text(name + '\n')
+        if stage == 'compatibility-bundle':
+            with zipfile.ZipFile(output / 'kernel-test.zip', 'w') as bundle:
+                bundle.write(output.parent / 'compatibility-rootfs/rootfs.squashfs', 'rootfs.squashfs')
+            for name in names:
+                (released / name).write_bytes((output / name).read_bytes())
+        if stage == 'kernel':
+            with tarfile.open(released / 'kernel-bundle.tar', 'w') as archive:
+                for name in names:
+                    archive.add(output / name, arcname=name)
+        return {'source_revision': 'original-commit', 'input_sha256': 'matching-key',
+                'files': {f'{folder}/{name}': ci.digest(output / name) for name in names}}
+
+    def test_cold_build_recovers_original_outputs_and_receipts(self):
+        layers = ci.released_layers
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original, released, fresh = (root / name for name in ('original', 'release', 'fresh'))
+            released.mkdir()
+            records = {}
+            for stage in layers.LAYERS:
+                records[stage] = self.write_stage(stage, original, released)
+            metadata = layers.export_layers(original, released, records)
+            for stage in layers.LAYERS:
+                with self.subTest(stage=stage):
+                    layers.restore(fresh, stage, metadata, lambda name: released / name)
+                    base, _ = layers.stage_directory(fresh, stage, records[stage]['files'])
+                    self.assertEqual(ci.read_json(base / 'ci-provenance.json'), records[stage])
+                    for name, expected in records[stage]['files'].items():
+                        self.assertEqual(ci.digest(fresh / name), expected)
+
+    def test_failed_verification_leaves_no_partial_stage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            record = {'files': {'compatibility-check/artifacts/compatibility-bundle/' + name: 'bad'
+                                for name in ci.COMPATIBILITY_ASSETS}}
+            asset = root / 'asset'
+            asset.write_text('wrong data')
+            with self.assertRaisesRegex(ValueError, 'original build receipt'):
+                ci.released_layers.restore(root, 'compatibility-bundle',
+                                           {'layers': {'compatibility-bundle': record}}, lambda _: asset)
+            self.assertFalse((root / 'compatibility-check/artifacts/compatibility-bundle').exists())
+
+    def test_mismatched_fingerprint_skips_payload_download(self):
+        layers = ci.released_layers
+        release = {'assets': [{'name': layers.METADATA}, {'name': layers.DIAGNOSTICS}], 'tag_name': 'v1.0.0'}
+        with tempfile.TemporaryDirectory() as directory, patch.dict('os.environ', GH_TOKEN='test', GITHUB_REPOSITORY='a/b'):
+            root = Path(directory)
+            manifest = root / layers.METADATA
+            ci.write_json(manifest, {'source_revision': 'release', 'platform_version': '1.0.0',
+                                    'layers': {'kernel': {'input_sha256': 'older-inputs'}}})
+            with (patch.object(layers, 'inventory', return_value=[release]),
+                  patch.object(layers, 'ancestor_revision', return_value='release'),
+                  patch.object(layers, 'download', return_value=manifest) as download):
+                self.assertFalse(layers.recover(root, 'kernel', 'new-inputs'))
+                self.assertEqual(download.call_count, 1)

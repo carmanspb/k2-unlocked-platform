@@ -85,6 +85,21 @@ python3 platform/build/build-artifacts.py identity
 
 Source exports use the version file and the label `exported`.
 
+### Recover released layers on a fresh runner
+
+When the Actions cache and previous workflow artifact have no matching layer,
+the build checks ancestor Platform releases. For the kernel, diagnostic
+userspace, trial rootfs, and complete Compatibility Check, it compares the
+current input fingerprint with the original build receipt. It verifies the
+download against GitHub's SHA-256 digest, checks every restored file against
+the receipt, and preserves the original source revision.
+
+Each release includes `diagnostic-userspace.tar.gz` and the layer receipts in
+`distribution-assets.json`. The build retrieves the trial rootfs from the
+existing `kernel-test.zip`. Releases created before these receipts are
+available cannot supply a verified layer. If no release matches, CI builds
+the affected stage.
+
 ### Prepare a release draft
 
 1. In the Actions tab, open **Prepare Platform Release Draft**.
