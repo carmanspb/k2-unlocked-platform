@@ -125,8 +125,8 @@ class StageFingerprints(unittest.TestCase):
                 self.assertEqual(kernel, ci.fingerprint('kernel'))
 
     def test_parent_output_change_invalidates_child(self):
-        with patch.multiple(ci, git=lambda *_: '', release_version=lambda: '1.0.0',
-                            host_identity=lambda: {'distribution': 'test'}):
+        with (patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION='1.0.0'),
+              patch.multiple(ci, git=lambda *_: '', host_identity=lambda: {'distribution': 'test'})):
             with patch.object(ci, 'parent_inputs', return_value={'rootfs': 'first'}):
                 first = ci.fingerprint('linux-base')
             with patch.object(ci, 'parent_inputs', return_value={'rootfs': 'second'}):
