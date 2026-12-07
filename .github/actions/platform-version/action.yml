@@ -1,0 +1,22 @@
+name: Calculate Platform version
+description: Resolve the stable ancestor and compute the semantic version for this checkout
+outputs:
+  previous-version:
+    description: Stable baseline without the v prefix, empty before migration
+    value: ${{ steps.baseline.outputs.version }}
+  version:
+    description: Calculated semantic base version, empty before migration
+    value: ${{ steps.semantic.outputs.version }}
+runs:
+  using: composite
+  steps:
+    - name: Find the stable baseline
+      id: baseline
+      shell: bash
+      run: |
+        tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' HEAD 2>/dev/null || true)
+        echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+    - name: Calculate semantic version
+      if: steps.baseline.outputs.version != ''
+      id: semantic
+      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@850df3bd394736edd04e69a7c940e8efabff6ca7

@@ -145,3 +145,21 @@ check before a workflow can report it. **Main PR Checks** reports
 Apply `skip-changelog` when opening a promotion PR. The optional
 pre-promotion and release draft workflows become manually dispatchable after
 they reach the default branch.
+
+### Prepare unpublished assets for assembly
+
+Run **Prepare Platform release assets** on `develop` for alpha or beta, or
+`main` for stable. Choose the channel. Supply the numeric initial version
+during migration or the owner-selected version when advancing the major.
+The shared release actions calculate the version and candidate sequence.
+Platform publication creates a Git tag for every draft. Those tags reserve
+numbers for later preparations.
+The coordinator may pass its expected version and commit. A mismatch stops
+preparation so the coordinator can refresh its plan.
+
+The successful run attaches `platform-release-assets` for 14 days. It contains
+the same verified root filesystem, kernel, assembly tools, Compatibility Check,
+and distribution manifest used for Platform release packaging. The run summary
+records the artifact ID, ZIP checksum, source commit, and branch. The release
+coordinator can download that artifact for dependency review and firmware
+assembly before publishing a release.

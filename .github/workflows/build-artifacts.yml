@@ -6,6 +6,10 @@ on:
         description: Optional Platform version for a release draft build
         type: string
         default: ''
+      prepare-release-assets:
+        description: Upload the verified flat distribution assets for assembly
+        type: boolean
+        default: false
       approved-major-version:
         description: Numeric major release selected by the owner, such as 2.0.0
         type: string
@@ -31,20 +35,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Find the stable baseline
-        id: baseline
-        run: |
-          tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' HEAD 2>/dev/null || true)
-          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
-      - name: Calculate Platform semantic version
-        if: steps.baseline.outputs.version != ''
+      - name: Calculate Platform version
         id: semantic
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@850df3bd394736edd04e69a7c940e8efabff6ca7
+        uses: ./.github/actions/platform-version
       - name: Select Platform build version
         env:
           REQUESTED_VERSION: ${{ inputs.release-version }}
           APPROVED_MAJOR: ${{ inputs.approved-major-version }}
-          STABLE_BASELINE: ${{ steps.baseline.outputs.version }}
+          STABLE_BASELINE: ${{ steps.semantic.outputs.previous-version }}
           CALCULATED_VERSION: ${{ steps.semantic.outputs.version }}
         run: |
           version=$(python3 .github/scripts/select-build-version.py)
@@ -106,6 +104,7 @@ jobs:
       - name: Collect the build and its source identity
         run: python3 platform/build/build-artifacts.py bundle work/ci/export
       - name: Attach artifacts to the workflow run
+        if: ${{ !inputs.prepare-release-assets }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: platform-artifacts
@@ -113,3 +112,34 @@ jobs:
           if-no-files-found: error
           compression-level: 1
           retention-days: 14
+      - name: Prepare verified distribution files
+        if: inputs.prepare-release-assets
+        run: python3 platform/build/build-artifacts.py release-assets work/ci/export work/ci/release
+      - name: Upload unpublished Platform assets
+        if: inputs.prepare-release-assets
+        id: release
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: platform-release-assets
+          path: work/ci/release/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 14
+      - name: Record candidate provenance
+        if: inputs.prepare-release-assets
+        env:
+          ARTIFACT_ID: ${{ steps.release.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.release.outputs.artifact-digest }}
+        run: |
+          digest=${ARTIFACT_DIGEST#sha256:}
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          {
+            echo "Prepared Platform $K2_PLATFORM_RELEASE_VERSION"
+            echo '```json'
+            jq -n --arg repository "$GITHUB_REPOSITORY" --arg source_commit "$GITHUB_SHA" \
+              --arg branch "$GITHUB_REF_NAME" --arg workflow '.github/workflows/prepare-release.yml' \
+              --argjson run_id "$GITHUB_RUN_ID" --argjson artifact_id "$ARTIFACT_ID" \
+              --arg sha256 "$digest" \
+              '{repository:$repository,source_commit:$source_commit,branch:$branch,workflow:$workflow,run_id:$run_id,artifact_id:$artifact_id,sha256:$sha256}'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

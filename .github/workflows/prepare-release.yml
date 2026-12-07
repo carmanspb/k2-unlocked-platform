@@ -1,0 +1,80 @@
+name: Prepare Platform release assets
+run-name: Prepare ${{ inputs.channel }} Platform assets at ${{ github.sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Release channel
+        type: choice
+        options: [alpha, beta, stable]
+        required: true
+      initial-version:
+        description: Initial major.minor.patch during migration before a stable baseline exists
+        type: string
+      approved-major-version:
+        description: Exact new major version selected by the owner, such as 2.0.0
+        type: string
+      version:
+        description: Optional expected full version from coordinated release planning
+        type: string
+      source-sha:
+        description: Optional expected source commit from coordinated release planning
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  version:
+    name: Select release version
+    runs-on: ubuntu-26.04
+    outputs:
+      version: ${{ steps.channel.outputs.version }}
+    steps:
+      - name: Verify preparation branch and selected source
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          EXPECTED_SHA: ${{ inputs.source-sha }}
+        run: |
+          case "$CHANNEL:$GITHUB_REF" in
+            alpha:refs/heads/develop|beta:refs/heads/develop|stable:refs/heads/main) ;;
+            *) echo "Choose develop for alpha or beta, or main for stable." >&2; exit 1 ;;
+          esac
+          if [[ -n "$EXPECTED_SHA" && "$EXPECTED_SHA" != "$GITHUB_SHA" ]]; then
+            echo "The selected branch changed since release planning." >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Calculate Platform version
+        id: semantic
+        uses: ./.github/actions/platform-version
+      - name: Select channel and sequence
+        id: channel
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-channel@08a487d54dcf631e314d7220348af696584fe420
+        with:
+          channel: ${{ inputs.channel }}
+          base-version: ${{ steps.semantic.outputs.version }}
+          previous-version: ${{ steps.semantic.outputs.previous-version }}
+          initial-version: ${{ inputs.initial-version }}
+          platform: 'true'
+          manual-platform-version: ${{ inputs.approved-major-version }}
+      - name: Verify planned release version
+        if: inputs.version != ''
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+          VERSION: ${{ steps.channel.outputs.version }}
+        run: |
+          if [[ "$EXPECTED_VERSION" != "$VERSION" ]]; then
+            echo "The channel version has changed since release planning." >&2
+            exit 1
+          fi
+  prepare:
+    needs: version
+    uses: ./.github/workflows/build-artifacts.yml
+    with:
+      prepare-release-assets: true
+      approved-major-version: ${{ inputs.approved-major-version }}
+      release-version: ${{ needs.version.outputs.version }}
+      extended-validation: true
