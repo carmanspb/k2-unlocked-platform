@@ -17,4 +17,4 @@ tar -xJf "$archive" -C work/ci
 if [[ "${1:-}" == --toolchain-only ]]; then
   exit 0
 fi
-python3 platform/build/build-platform.py --services-package "$1" --cc "work/ci/$toolchain/bin/arm-buildroot-linux-musleabihf-gcc"
+python3 platform/build/build-platform.py --cc "work/ci/$toolchain/bin/arm-buildroot-linux-musleabihf-gcc"

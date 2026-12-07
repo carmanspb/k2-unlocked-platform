@@ -2,10 +2,6 @@ name: Build Platform artifacts
 on:
   workflow_call:
     inputs:
-      services-channel:
-        description: Platform Services dependency channel
-        type: string
-        default: development
       release-version:
         description: Optional Platform version for a release draft build
         type: string
@@ -25,8 +21,6 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     env:
-      K2_PLATFORM_SERVICES_METADATA: work/ci/platform-services/resolved.json
-      K2_CANDIDATE_CHANNEL: ${{ inputs.services-channel }}
       K2_PLATFORM_RELEASE_VERSION: ${{ inputs.release-version }}
       K2_FORCE_STAGE: ${{ inputs.rebuild-stage }}
     steps:
@@ -42,11 +36,6 @@ jobs:
         env:
           K2_PLATFORM_RELEASE_VERSION: ''
         timeout-minutes: 10
-      - name: Resolve Platform Services once
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SERVICES_CHANNEL: ${{ inputs.services-channel }}
-        run: python3 platform/build/build-artifacts.py resolve-services "$SERVICES_CHANNEL"
       - name: Cache pinned downloads
         uses: actions/cache@v6.1.0
         with:
@@ -80,10 +69,6 @@ jobs:
         uses: ./.github/actions/platform-layer
         with:
           layer: platform
-      - name: Developer boot
-        uses: ./.github/actions/platform-layer
-        with:
-          layer: developer-boot
       - name: Diagnostic userspace
         uses: ./.github/actions/platform-layer
         with:

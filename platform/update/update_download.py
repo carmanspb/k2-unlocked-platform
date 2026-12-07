@@ -1,19 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
 # Source: https://github.com/carmanspb/k2-unlocked-platform
-"""Download the shared installer and stage only its signed OTA files."""
+"""Extract the signed installer payloads from its archive."""
 
-import hashlib
 import os
-from pathlib import Path
 import re
 import stat
-import tempfile
-import time
-from urllib.request import Request, urlopen
 
 import pair_storage
-import pair_transaction
 
 PAYLOADS = {"boot.img", "rootfs.ext4", "maintenance.cpio", "update-manifest.json", "update-manifest.sig"}
 METADATA = {"sw-description", "sw-description.sig", "cpio_item_md5",
@@ -84,33 +78,3 @@ def unpack(stream, destination, total, progress):
                                lambda: progress(position * 100 // total))
         pair_storage.require(checksum == expected_crc and not any(read(-position % 4)),
                              "Installer checksum or padding differs")
-
-
-def stage_release(update, release, trust, verifier, progress, *, open_response=urlopen):
-    pending = pair_transaction.state_directory(Path(update) / "pending")
-    total = release["size"]
-    pair_storage.require(type(total) is int and 0 < total <= 1024 * 1024 * 1024, "Invalid installer size")
-    request = Request(release["url"], headers={"User-Agent": "K2-Unlocked-Updater"})
-    deadline = time.monotonic() + 1800
-
-    def report(percent):
-        pair_storage.require(time.monotonic() < deadline, "Installer download timed out")
-        progress(percent)
-
-    with tempfile.TemporaryDirectory(dir=pending, prefix=".download-") as temporary:
-        stage = Path(temporary)
-        with open_response(request, timeout=20) as response:
-            unpack(response, stage, total, report)
-        signed = verifier["bounded"](stage / "update-manifest.json", verifier["MAX_MANIFEST"])
-        manifest = verifier["verify"](stage, trust, expected_manifest=signed)
-        pair_storage.require(manifest["version"] == release["version"], "Installer version differs from release")
-        digest = hashlib.sha256(signed).hexdigest()
-        destination = pending / digest
-        pair_storage.sync_directory(stage)
-        if os.path.lexists(destination):
-            pair_transaction.state_directory(destination)
-            verifier["verify"](destination, trust, expected_manifest=signed)
-        else:
-            stage.rename(destination)
-            pair_storage.sync_directory(pending)
-        return digest

@@ -6,8 +6,8 @@ assembly is maintained in the main K2 Unlocked repository.
 | Directory | Responsibility |
 | --- | --- |
 | `kernel/` | Source patches, board device trees, kernel configuration, builder, and host tests. |
-| `platform/` | Layered rootfs builders, OpenRC services, update integration, shared A/B installer, slot packing, and Developer Boot packaging. |
-| `compatibility-check/` | Stock installer, check runtime, artifact tools, and tests. |
+| `platform/` | Layered rootfs builders, the K2 Unlocked A/B firmware installer and slot switcher, slot packing, and local Developer Boot packaging. |
+| `compatibility-check/` | Compatibility Check bundle setup for printers running stock Creality firmware, diagnostic runtime, artifact tools, and tests. |
 | `shared/` | Helpers used across build areas. |
 | `tests/` | One entry point for the component test suites. |
 | `docs/` | User guides, references, and development procedures. |

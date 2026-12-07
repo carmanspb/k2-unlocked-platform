@@ -23,8 +23,6 @@ jobs:
   candidate:
     needs: pending
     uses: ./.github/workflows/build-artifacts.yml
-    with:
-      services-channel: development
   result:
     if: always() && github.ref == 'refs/heads/develop'
     needs: [pending, candidate]

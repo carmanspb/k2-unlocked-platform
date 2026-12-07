@@ -6,7 +6,7 @@ on:
         description: Optional stage to rebuild instead of reusing existing artifacts
         type: choice
         default: none
-        options: [none, kernel, alpine, linux-base, platform, developer-boot, diagnostic-userspace, compatibility-rootfs, compatibility-bundle]
+        options: [none, kernel, alpine, linux-base, platform, diagnostic-userspace, compatibility-rootfs, compatibility-bundle]
 permissions:
   contents: read
   actions: read
@@ -15,6 +15,5 @@ jobs:
     if: github.ref == 'refs/heads/develop'
     uses: ./.github/workflows/build-artifacts.yml
     with:
-      services-channel: release
       extended-validation: true
       rebuild-stage: ${{ inputs.rebuild-stage }}

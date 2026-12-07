@@ -55,22 +55,15 @@ partition geometry, printer readiness, completed writes and boot-selection
 readback, but doesn't compare an already installed writable filesystem
 against the original image when switching slots.
 
-The bootloader consumes the one-time RTC request. After storage startup,
-K2 Unlocked verifies the saved developer boot intent and clears its temporary
-handler. If stock returns first, the compatibility preflight can clear an
-exact, consumed developer handler. The installer also checks for a leftover
-handler and cleans up its staged Wi-Fi profile on its next operation.
+The bootloader consumes the one-time RTC request. In standard firmware,
+`k2-boot-cleanup` checks persistent storage on startup and clears a verified
+consumed handler, including one left by an earlier boot. Developer Boot uses
+`k2-trial-storage` for cleanup during the local trial. If Creality starts
+first, the compatibility preflight can clear a matching consumed handler.
+The next installer operation also cleans up any leftover staging files.
 See [Diagnose a leftover one-time boot request](../development/developer-boot-recovery.md).
 
-## Separate update and compatibility workflows
-
-The signed maintenance updater uses its own handoff, configuration backup,
-boot trial and [automatic confirmation](boot-confirmation.md). During an
-update, maintenance verifies and selects a fallback before writing the
-installed K2 Unlocked pair. It requests a boot only after both writes pass
-readback. A successful confirmation selects the incoming firmware; a
-failed confirmation leaves the fallback selected. Those controls
-are separate from the manual installer and slot switcher.
+## Compatibility workflow
 
 The [Compatibility Check](../compatibility-check/README.md) is a separate
 diagnostic procedure. It backs up and restores the inactive payloads and
@@ -90,8 +83,6 @@ and the [hardware validation guide](../development/kernel-validation.md).
   requests, paired persistent selectors, and readback.
 - [Installer tests](../../platform/tests/test_installer.py): running/default
   slot distinctions, write ordering, and consumed-handler handling.
-- [Update preparer](../../platform/update/update_prepare.py): separate
-  maintenance update and configuration backup.
 - [Boot selection tests](../../platform/tests/test_boot_selection.py) and
   [maintenance storage tests](../../platform/tests/test_maintenance_storage.py):
   shared boot and update safeguards.

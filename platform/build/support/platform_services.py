@@ -11,7 +11,6 @@ from rootfs_layers import ROOT, digest
 from rootfs_tree import RUNTIME_PREFIX
 from linux_layout import enable_services
 from installer_bundle import MODULES, switch_source
-from service_package import LOCK, SPLASH, install_service_files, service_files
 
 BOOT_ENV_CONFIG = b'/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n'
 
@@ -23,29 +22,17 @@ SWITCH_SOURCES = (
     *(ROOT / name for name in MODULES),
 )
 
-UPDATE_BOOT_SOURCES = (
-    ROOT / 'platform/update/update_boot.py',
-    ROOT / 'platform/update/update_prepare.py',
-    ROOT / 'platform/update/update_report.py',
-    ROOT / 'platform/update/update_release.py',
-    ROOT / 'platform/update/update_socket.py',
-    ROOT / 'platform/update/update_download.py',
-    ROOT / 'platform/update/maintenance_storage.py',
+BOOT_SOURCES = (
     ROOT / 'shared/pair_storage.py',
     ROOT / 'shared/pair_transaction.py',
 )
-
-FIRMWARE_ONLY_SERVICES = ('k2-boot-confirm', 'k2-firmware-update')
-FIRMWARE_ONLY_HELPERS = ('boot-confirm', 'boot-selection', 'firmware-update',
-                         'trial_confirmation.py', 'moonraker_local.py', 'provision-settings')
+FIRMWARE_ONLY_HELPERS = ('boot-selection', 'provision-settings')
 
 
 def firmware_only_paths():
     return {
-        *(f'etc/init.d/{name}' for name in FIRMWARE_ONLY_SERVICES),
-        *(f'etc/runlevels/default/{name}' for name in FIRMWARE_ONLY_SERVICES),
         *(f'usr/libexec/k2-unlocked/{name}' for name in (*FIRMWARE_ONLY_HELPERS, 'state-check')),
-        *(f'usr/libexec/k2-unlocked/{source.name}' for source in UPDATE_BOOT_SOURCES),
+        *(f'usr/libexec/k2-unlocked/{source.name}' for source in BOOT_SOURCES),
         'etc/k2-unlocked/fw_env.config',
         'etc/k2-unlocked/default-root.sha512',
     }
@@ -53,7 +40,7 @@ def firmware_only_paths():
 
 def source_inputs():
     return (
-        Path(__file__).resolve(), Path(__file__).with_name('service_package.py'), LOCK, *UPDATE_BOOT_SOURCES, *SWITCH_SOURCES,
+        Path(__file__).resolve(), *BOOT_SOURCES, *SWITCH_SOURCES,
         ROOT / 'platform/rootfs/profiles/system/native/state-check.c',
         *(ROOT / 'platform/update' / name for name in FIRMWARE_ONLY_HELPERS),
     )
@@ -96,7 +83,7 @@ def configure_login_banner(target):
     )
 
 
-def configure_platform(target, services_package):
+def configure_platform(target):
     password = target / 'etc/k2-unlocked/default-root.sha512'
     password.write_text('$6$K2DeveloperBase$Uu9Kqfu3Lg5gJO0PSBLelHQ3zPaq4yDPJ/QbBwHUY8I6Vpk/AZDt2rVqTuw6XwYnz/S90.SXqzsd2Wbh4Z24V1\n')
     password.chmod(0o600)
@@ -105,18 +92,12 @@ def configure_platform(target, services_package):
         '# Activate board firmware, calibration and identity before explicit module load.\n'
         'blacklist brcmfmac\n')
     (target / 'etc/k2-unlocked/no-authorized-keys').mkdir(mode=0o555, exist_ok=True)
-    # The reusable archive carries the splash and boot/update integration.
-    # Firmware assembly selects the application and runtime services later.
-    install_service_files(target, service_files(services_package, (SPLASH,)))
-    enable_services(target, {'boot': (SPLASH,), 'default': ('chronyd',)})
-    (target / 'etc/conf.d/k2-bootsplash').write_text('display_gid=27\n')
+    enable_services(target, {'default': ('chronyd',)})
     nginx_temp = target / 'etc/nginx/http.d/00-k2-scratch.conf'
     nginx_temp.write_text(''.join(
         f'{name}_temp_path /mnt/UDISK/.k2-unlocked/scratch/nginx/{name};\n'
         for name in ('client_body', 'fastcgi', 'proxy', 'scgi', 'uwsgi')
     ))
-    with (target / 'etc/conf.d/nginx').open('a') as nginx_openrc:
-        nginx_openrc.write('\nrc_need="k2-data-layout"\n')
     (target / 'etc/hostname').write_text('k2-unlocked\n')
     configure_login_banner(target)
     home = target / 'root'
@@ -160,7 +141,7 @@ def install_helpers(target, compiler):
     for name in FIRMWARE_ONLY_HELPERS:
         shutil.copyfile(ROOT / 'platform/update' / name, destination / name)
         (destination / name).chmod(0o644 if name.endswith('.py') else 0o755)
-    for source in UPDATE_BOOT_SOURCES:
+    for source in BOOT_SOURCES:
         shutil.copyfile(source, destination / source.name)
         (destination / source.name).chmod(0o644)
     switcher = target / 'usr/bin/k2-switch'
