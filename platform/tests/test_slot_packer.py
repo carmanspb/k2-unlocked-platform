@@ -21,12 +21,15 @@ class SlotPacker(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             script = Path(directory) / 'k2-install.py'
             script.write_text(installer_source())
-            for args in ([], ['--help'], ['-h']):
+            for args in (['--help'], ['-h']):
                 result = subprocess.run([sys.executable, script, *args], check=True, capture_output=True, text=True)
                 self.assertIn('inactive A/B slot', result.stdout)
                 for option in ('--boot-once', '--install'):
                     self.assertIn(option, result.stdout)
                 self.assertNotIn('--switch', result.stdout)
+            result = subprocess.run([sys.executable, script], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Installation stopped:', result.stderr)
 
     def test_standalone_switcher_help_without_package_files(self):
         with tempfile.TemporaryDirectory() as directory:

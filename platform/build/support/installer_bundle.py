@@ -9,7 +9,7 @@ import shutil
 ROOT = Path(__file__).resolve().parents[3]
 README_TEXT = (
     '# K2 Unlocked firmware\n\n'
-    'Run `python3 k2-install.py --help` for installation commands.\n'
+    'Run `python3 k2-install.py` to choose a trial or permanent installation.\n'
     'Run `python3 k2-switch.py` to view the installed systems and choose the default boot slot.\n'
     'The installer also places the switcher at `/mnt/UDISK/.k2-unlocked/tools/k2-switch.py`.\n'
 )

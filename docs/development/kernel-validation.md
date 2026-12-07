@@ -31,12 +31,12 @@ results separately from physical tests.
 
 ## Model-specific qualification
 
-The shared image targets K2 Plus and K2 Pro. The current compatibility
-bundle enables trial profiles for both models. The manual A/B installer currently
-qualifies only the reference K2 Plus layout. K2 Pro physical qualification is
-pending. Record model and stock boot inputs for each
-board and verify the route for the exact candidate
-pair. For release qualification, observe the candidate boot, consumption
+The shared image targets K2 Plus and K2 Pro. The compatibility bundle enables
+trial profiles for both models. The manual A/B installer checks the factory
+model, stock panel selector, package model, and reference slot geometry for
+both models. K2 Pro physical qualification is pending. Record model and stock
+boot inputs for each board and verify the route for the exact candidate pair.
+For release qualification, observe the candidate boot, consumption
 of the temporary request, and return to the original firmware for each
 model the release supports.
 
