@@ -10,6 +10,10 @@ on:
         description: Verified canonical source commit selected by release preparation
         type: string
         default: ''
+      force-rebuild:
+        description: Bypass all restored build and release artifacts for troubleshooting
+        type: boolean
+        default: false
       prepare-release-assets:
         description: Upload the verified flat distribution assets for assembly
         type: boolean
@@ -34,6 +38,7 @@ jobs:
     timeout-minutes: 120
     env:
       K2_FORCE_STAGE: ${{ inputs.rebuild-stage }}
+      K2_FORCE_REBUILD: ${{ inputs.force-rebuild }}
     steps:
       - name: Validate selected source commit
         env:
@@ -60,6 +65,7 @@ jobs:
         uses: ./.github/actions/platform-tests
         timeout-minutes: 10
       - name: Cache pinned downloads
+        if: ${{ !inputs.force-rebuild }}
         uses: actions/cache@v6.1.0
         with:
           path: |
@@ -76,6 +82,7 @@ jobs:
         with:
           layer: kernel
       - name: Alpine wheelhouse
+        if: ${{ !inputs.force-rebuild }}
         uses: actions/cache@v6.1.0
         with:
           path: work/ci/downloads/wheelhouse

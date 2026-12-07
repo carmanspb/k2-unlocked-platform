@@ -140,6 +140,22 @@ class ExtendedVerification(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Move existing kernel outputs aside'):
                     ci.ensure('kernel', force=True)
 
+    def test_forced_layer_build_bypasses_candidate_reuse(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'fresh-layer'
+            with (patch.object(ci, 'fingerprint', return_value='key'),
+                  patch.object(ci, 'location', return_value=path),
+                  patch.object(ci, 'receipt', return_value=path / 'ci-provenance.json'),
+                  patch.object(ci, 'reuse_candidate') as reuse,
+                  patch.object(ci, 'build') as build,
+                  patch.object(ci, 'outputs', return_value=[]),
+                  patch.object(ci, 'write_json') as write,
+                  patch.object(ci, 'git', return_value='source')):
+                ci.ensure('kernel', force=True)
+                reuse.assert_not_called()
+                build.assert_called_once_with('kernel')
+                self.assertEqual(write.call_args.args[1]['source_revision'], 'source')
+
 
 def write_rootfs_fixture(path, data):
     with tarfile.open(path, 'w') as archive:
