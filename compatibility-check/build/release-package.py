@@ -86,7 +86,10 @@ def write_release_package(contents, manifest, output):
             bundle.writestr(entry, data)
     checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
     (output / 'kernel-test.zip.sha256').write_text(checksum + '  kernel-test.zip\n')
-    (output / 'kernel-test.py').write_bytes((ROOT / 'installer/install.py').read_bytes())
+    installer = (ROOT / 'installer/install.py').read_text()
+    if manifest['release'].startswith('compat-'):
+        installer = installer.replace("BUNDLED_SHA256 = None", f"BUNDLED_SHA256 = '{checksum}'")
+    (output / 'kernel-test.py').write_text(installer)
     return manifest
 
 

@@ -87,6 +87,14 @@ class StageFingerprints(unittest.TestCase):
                 self.assertEqual(kernel, ci.fingerprint('kernel'))
                 self.assertNotEqual(alpine, ci.fingerprint('alpine'))
 
+    def test_platform_version_does_not_invalidate_compatibility_or_change_cache_location(self):
+        with patch.multiple(ci, git=lambda *_: '', read_json=lambda _: {'files': {}}):
+            for stage in ('diagnostic-userspace', 'compatibility-rootfs', 'compatibility-bundle'):
+                with patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION='1.0.0'):
+                    key, path = ci.fingerprint(stage), ci.location(stage)
+                with patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION='2.0.0'):
+                    self.assertEqual((ci.fingerprint(stage), ci.location(stage)), (key, path))
+
     def test_release_version_override_accepts_supported_versions(self):
         for version in ('2.1.0', '2.1.0-alpha.1', '2.1.0-beta.2', '2.1.0-rc.3'):
             with self.subTest(version=version), patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION=version):
@@ -169,6 +177,7 @@ class ReleaseAssets(unittest.TestCase):
                 if stage == 'kernel':
                     base, names = 'kernel/artifacts/shared', ['shared.img', 'modules.tar', 'kernel.config', 'manifest.json']
                 elif stage == 'compatibility-bundle':
+                    base = 'compatibility-check/artifacts/compatibility-bundle'
                     names = ci.COMPATIBILITY_ASSETS
                 files = {}
                 for name in names:
@@ -191,8 +200,8 @@ class ReleaseAssets(unittest.TestCase):
                   patch.object(ci, 'archive_distribution_tools',
                                side_effect=lambda path, revision: path.write_bytes(revision.encode()))):
                 ci.release_assets(source, destination)
-                verify_bundle.assert_called_once_with(source / f'platform/artifacts/{version}/compatibility-bundle')
-                del index['artifacts']['compatibility-bundle']['files'][f'platform/artifacts/{version}/compatibility-bundle/kernel-test.py']
+                verify_bundle.assert_called_once_with(source / 'compatibility-check/artifacts/compatibility-bundle')
+                del index['artifacts']['compatibility-bundle']['files']['compatibility-check/artifacts/compatibility-bundle/kernel-test.py']
                 (source / 'build-index.json').write_text(json.dumps(index))
                 with self.assertRaisesRegex(ValueError, 'release files missing from the build index'):
                     ci.release_assets(source, Path(directory) / 'incomplete')
