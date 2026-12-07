@@ -6,6 +6,10 @@ on:
         description: Optional Platform version for a release draft build
         type: string
         default: ''
+      source-sha:
+        description: Verified canonical source commit selected by release preparation
+        type: string
+        default: ''
       prepare-release-assets:
         description: Upload the verified flat distribution assets for assembly
         type: boolean
@@ -31,8 +35,13 @@ jobs:
     env:
       K2_FORCE_STAGE: ${{ inputs.rebuild-stage }}
     steps:
+      - name: Validate selected source commit
+        env:
+          SOURCE_SHA: ${{ inputs.source-sha }}
+        run: '[[ -z "$SOURCE_SHA" || "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]'
       - uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ inputs.source-sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Calculate Platform version
@@ -136,10 +145,11 @@ jobs:
           {
             echo "Prepared Platform $K2_PLATFORM_RELEASE_VERSION"
             echo '```json'
-            jq -n --arg repository "$GITHUB_REPOSITORY" --arg source_commit "$GITHUB_SHA" \
+            jq -n --arg repository "$GITHUB_REPOSITORY" --arg source_commit "$(git rev-parse HEAD)" \
+              --arg workflow_commit "$GITHUB_SHA" \
               --arg branch "$GITHUB_REF_NAME" --arg workflow '.github/workflows/prepare-release.yml' \
               --argjson run_id "$GITHUB_RUN_ID" --argjson artifact_id "$ARTIFACT_ID" \
               --arg sha256 "$digest" \
-              '{repository:$repository,source_commit:$source_commit,branch:$branch,workflow:$workflow,run_id:$run_id,artifact_id:$artifact_id,sha256:$sha256}'
+              '{repository:$repository,source_commit:$source_commit,workflow_commit:$workflow_commit,branch:$branch,workflow:$workflow,run_id:$run_id,artifact_id:$artifact_id,sha256:$sha256}'
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
