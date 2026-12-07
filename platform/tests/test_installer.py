@@ -372,6 +372,61 @@ class Installer(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     detect(stock, arguments)
 
+    def test_unlocked_model_detection_uses_qualified_device_tree(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            detect = runpy.run_path(str(TOOLS / 'k2-install.py'))['detect_model']
+        panel = 'lcm_id=st7701_9bit_mipi_tjc_480_800'
+        for tree, args, expected in (
+                (b'creality,k2plus\0', ['k2_dev_origin=A'], 'k2-plus'),
+                (b'creality,k2pro\0', ['k2_dev_origin=B', panel], 'k2-pro')):
+            stock = Mock(read=Mock(return_value=tree))
+            self.assertEqual(detect(stock, args), expected)
+            stock.command.assert_not_called()
+        for tree, args in ((b'allwinner,t113_i\0', ['k2_dev_origin=A']),
+                           (b'creality,k2plus\0creality,k2pro\0', ['k2_dev_origin=B']),
+                           (b'creality,k2plus\0', ['k2_dev_origin=A', panel])):
+            stock = Mock(read=Mock(return_value=tree))
+            with self.assertRaises(ValueError):
+                detect(stock, args)
+            stock.command.assert_not_called()
+
+    def test_boot_session_validates_model_specific_udisk_before_lock(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            session = runpy.run_path(str(TOOLS / 'k2-install.py'))['boot_session']
+        namespace = session.__wrapped__.__globals__
+        storage = namespace['storage']
+        partitions = {}
+        for label, (minor, size) in storage.PAYLOADS.items():
+            partitions[f'mmcblk0p{minor}'] = {'partition': str(minor), 'start': namespace['SLOT_OFFSETS'][label],
+                                             'size': str(size // 512), 'dev': f'179:{minor}', 'label': label}
+        udisk = {'partition': '14', 'start': '2300000', 'size': '58000000',
+                 'dev': '179:14', 'label': 'UDISK', 'uevent': 'PARTNAME=UDISK'}
+        partitions['mmcblk0p14'] = udisk
+        stock = Mock()
+        stock.read.side_effect = lambda path, **kwargs: {
+            '/proc/cmdline': 'root=/dev/mmcblk0p7 lcm_id=st7701_9bit_mipi_tjc_480_800',
+            '/proc/device-tree/compatible': b'creality,k2pro\0',
+        }.get(path, udisk.get(Path(path).name))
+        stock.command.return_value = 'model = F012'
+        mount = Mock()
+        mount.is_symlink.return_value = False
+        mount.is_mount.return_value = True
+        mount.stat.return_value.st_dev = os.makedev(179, 14)
+        lock = Mock(return_value=nullcontext())
+        with (patch.object(namespace['os'], 'geteuid', return_value=0),
+              patch.object(namespace['baseline'], 'Stock', return_value=stock),
+              patch.object(namespace['baseline'], 'partition_inventory', return_value=(partitions, [])),
+              patch.dict(namespace, UDISK=mount, boot_tools=Mock(return_value=(
+                  {'developer_lock': lock}, TEMPLATE)))):
+            with session():
+                pass
+            lock.assert_called_once()
+            mount.stat.return_value.st_dev = os.makedev(179, 15)
+            with self.assertRaisesRegex(ValueError, 'must be mounted'):
+                with session():
+                    self.fail('Invalid mount reached the session')
+            lock.assert_called_once()
+
     def test_package_must_name_detected_model(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             payloads = runpy.run_path(str(TOOLS / 'k2-install.py'))['payloads']
