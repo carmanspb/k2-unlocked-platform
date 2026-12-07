@@ -3,6 +3,8 @@
 # Source: https://github.com/carmanspb/k2-unlocked-platform
 """Exercise candidate reuse and verification without building on the runner."""
 import importlib.util
+import io
+import tarfile
 import json
 from pathlib import Path
 import subprocess
@@ -131,7 +133,29 @@ class ExtendedVerification(unittest.TestCase):
                     ci.ensure('kernel', force=True)
 
 
+def write_rootfs_fixture(path, data):
+    with tarfile.open(path, 'w') as archive:
+        entry = tarfile.TarInfo('usr/lib/os-release')
+        entry.size = len(data)
+        archive.addfile(entry, io.BytesIO(data))
+
+
+def write_release_fixture(path, version):
+    if path.name == 'rootfs.tar':
+        write_rootfs_fixture(path, f'ID=alpine\nK2_PLATFORM_VERSION="{version}"\n'.encode())
+    else:
+        path.write_text(json.dumps({'platform_version': version}))
+
+
 class ReleaseAssets(unittest.TestCase):
+    def test_release_rejects_missing_platform_version_in_rootfs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'rootfs.tar'
+            data = b'ID=alpine\nVERSION_ID=3.24.4\n'
+            write_rootfs_fixture(path, data)
+            with self.assertRaisesRegex(ValueError, 'rootfs version'):
+                ci.verify_platform_version(path, '0.1.0-alpha.2')
+
     def test_release_exports_distribution_and_compatibility_downloads(self):
         version = '0.1.0-alpha.1'
         with tempfile.TemporaryDirectory() as directory:
@@ -150,7 +174,7 @@ class ReleaseAssets(unittest.TestCase):
                 for name in names:
                     path = source / base / name
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_text(json.dumps({'platform_version': version}))
+                    write_release_fixture(path, version)
                     files[path.relative_to(source).as_posix()] = ci.digest(path)
                 index['artifacts'][stage] = {'files': files}
             kernel = source / 'kernel/artifacts/shared'

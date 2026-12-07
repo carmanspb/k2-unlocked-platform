@@ -9,10 +9,16 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'support'))
 from derive_rootfs import build_layer
 from platform_services import configure_platform, install_helpers, source_inputs
+from rootfs_layers import release_version
 
 
 def configure(target, args):
     configure_platform(target)
+    release = target / 'usr/lib/os-release'
+    lines = [line for line in release.read_text().splitlines()
+             if not line.startswith('K2_PLATFORM_VERSION=')]
+    lines.append(f'K2_PLATFORM_VERSION="{release_version()}"')
+    release.write_text('\n'.join(lines) + '\n')
     compiler = install_helpers(target, args.cc)
     return {'build_profile': 'system', 'compiler': compiler,
             'scope': 'K2 Unlocked Platform for firmware assembly.'}
