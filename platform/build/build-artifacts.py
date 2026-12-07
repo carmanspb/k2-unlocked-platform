@@ -274,6 +274,18 @@ def archive_distribution_kernel(source, destination, records):
             archive.add(source / path, arcname=path.name, recursive=False)
 
 
+def verify_platform_version(archive, version):
+    with tarfile.open(archive) as rootfs:
+        member = rootfs.getmember('usr/lib/os-release')
+        if not member.isfile():
+            raise ValueError('Platform os-release is not a regular file')
+        with rootfs.extractfile(member) as stream:
+            versions = [line for line in stream.read().decode().splitlines()
+                        if line.startswith('K2_PLATFORM_VERSION=')]
+    if versions != [f'K2_PLATFORM_VERSION="{version}"']:
+        raise ValueError('Platform rootfs version does not match release')
+
+
 def release_assets(source, destination):
     index = read_json(source / 'build-index.json')
     version = release_version()
@@ -296,6 +308,7 @@ def release_assets(source, destination):
                          ('compatibility-bundle', tuple(f'{bundle}/{name}' for name in COMPATIBILITY_ASSETS))):
         if not set(names) <= index['artifacts'][stage]['files'].keys():
             raise ValueError(f'{stage} release files missing from the build index')
+    verify_platform_version(source / platform_archive, version)
     verify_compatibility_bundle(source / bundle)
     destination.mkdir()
     shutil.copyfile(source / platform_archive, destination / 'rootfs.tar')

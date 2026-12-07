@@ -170,8 +170,13 @@ class AlpineBuild(unittest.TestCase):
         return default_site, platform
 
     def configure_platform_fixture(self, target, default_site, platform):
-        with patch.dict(platform['configure'].__globals__, install_helpers=lambda *_: {}):
+        release = target / 'usr/lib/os-release'
+        release.parent.mkdir(parents=True, exist_ok=True)
+        release.write_text('ID=alpine\nVERSION_ID=3.24.4\nK2_PLATFORM_VERSION="old"\n')
+        with patch.dict(platform['configure'].__globals__, install_helpers=lambda *_: {},
+                        release_version=lambda: '0.1.0-alpha.2'):
             manifest = platform['configure'](target, argparse.Namespace(cc='unused'))
+        self.assertEqual(release.read_text(), 'ID=alpine\nVERSION_ID=3.24.4\nK2_PLATFORM_VERSION="0.1.0-alpha.2"\n')
         self.assertNotIn('platform_services_sha256', manifest)
         self.assertEqual(list((target / 'etc/init.d').glob('k2-*')), [])
         for level in ('boot', 'default'):
