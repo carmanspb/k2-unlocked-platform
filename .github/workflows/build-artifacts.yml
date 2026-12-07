@@ -39,7 +39,7 @@ jobs:
       - name: Calculate Platform semantic version
         if: steps.baseline.outputs.version != ''
         id: semantic
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@850df3bd394736edd04e69a7c940e8efabff6ca7
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@860b57ae1c4bbf30eb0defc176700d618bc1855d
       - name: Select Platform build version
         env:
           REQUESTED_VERSION: ${{ inputs.release-version }}
