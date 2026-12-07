@@ -161,7 +161,7 @@ def publish(version, source, checksums):
         raise ValueError('Existing release differs from the approved Platform candidate')
     if not record:
         notes = WORK / 'notes.md'
-        command = [sys.executable, ROOT / 'feed-tools/.github/actions/release-notes/render.py',
+        command = [sys.executable, ROOT / 'notes-tools/.github/actions/release-notes/render.py',
                    '--repository', PLATFORM, '--source', source['source_commit'], '--version', tag,
                    '--starting-tag', os.environ.get('STARTING_TAG', ''), '--highlights', os.environ.get('HIGHLIGHTS', '')]
         notes.write_text(subprocess.check_output(command, cwd=ROOT, text=True) + '\n' + marker + '\n')

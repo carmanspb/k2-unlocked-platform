@@ -51,7 +51,7 @@ class PlatformPublication(unittest.TestCase):
             mutate.assert_not_called()
 
     def test_only_stable_is_published_after_verified_uploads(self):
-        source = {'source_commit': '0' * 40, 'sha256': '1' * 64}
+        source = {'source_commit': '0' * 40, 'workflow_commit': '2' * 40, 'sha256': '1' * 64}
         for version in ('1.2.3-alpha.2', '1.2.3-beta.1', '1.2.3'):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as folder:
                 prerelease = '-' in version
@@ -59,10 +59,26 @@ class PlatformPublication(unittest.TestCase):
                           'body': '<!-- k2-platform-artifact sha256:' + source['sha256'] + ' -->'}
                 with (patch.object(publisher, 'WORK', Path(folder)),
                       patch.object(publisher, 'release_record', return_value=record),
-                      patch.object(publisher, 'ensure_tag'), patch.object(publisher, 'upload_missing') as upload,
+                      patch.object(publisher, 'ensure_tag') as tag, patch.object(publisher, 'upload_missing') as upload,
                       patch.object(publisher.subprocess, 'run') as run):
                     publisher.publish(version, source, {})
+                    tag.assert_called_once_with('v' + version, source['source_commit'])
                     upload.assert_called_once()
                     self.assertEqual(run.call_count, 0 if prerelease else 1)
                     if not prerelease:
                         self.assertIn('--draft=false', run.call_args.args[0])
+
+    def test_notes_and_tag_use_exact_source_instead_of_workflow_commit(self):
+        source = {'source_commit': '0' * 40, 'workflow_commit': '2' * 40, 'sha256': '1' * 64}
+        with tempfile.TemporaryDirectory() as folder:
+            with (patch.object(publisher, 'WORK', Path(folder)),
+                  patch.object(publisher, 'release_record', side_effect=[None, {'draft': True}]),
+                  patch.object(publisher, 'ensure_tag') as tag,
+                  patch.object(publisher, 'upload_missing'),
+                  patch.object(publisher.subprocess, 'check_output', return_value='Notes') as notes,
+                  patch.object(publisher.subprocess, 'run')):
+                publisher.publish('1.2.3', source, {})
+                command = notes.call_args.args[0]
+                self.assertEqual(command[command.index('--source') + 1], source['source_commit'])
+                self.assertIn('notes-tools', str(command[1]))
+                tag.assert_called_once_with('v1.2.3', source['source_commit'])

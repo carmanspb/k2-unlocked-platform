@@ -70,6 +70,7 @@ jobs:
           repositories: k2-unlocked,k2-unlocked-platform,k2-unlocked-package-feed
           permission-actions: read
           permission-contents: read
+          permission-pull-requests: read
       - name: Check out the publisher and Platform history
         uses: actions/checkout@v7.0.1
         with:
@@ -78,13 +79,21 @@ jobs:
           token: ${{ secrets.release-token || steps.read.outputs.token }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Check out shared artifact verification and notes tools
+      - name: Check out shared artifact verification tools
         uses: actions/checkout@v7.0.1
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: f0ee36983b71ac97cc29111d7c07b14dd27de555
+          ref: eae7e853f97a1a9c30b85566b442ca0a05849680
           token: ${{ secrets.release-token || steps.read.outputs.token }}
           path: feed-tools
+          persist-credentials: false
+      - name: Check out categorized release notes tools
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: carmanspb/k2-unlocked-package-feed
+          ref: 7b96bb976d7ed94a1681c455edb783b50dc4fd5e
+          token: ${{ secrets.release-token || steps.read.outputs.token }}
+          path: notes-tools
           persist-credentials: false
       - name: Verify candidate and promoted assembly
         env:
