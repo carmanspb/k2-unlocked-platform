@@ -8,6 +8,7 @@ Unlocked repository assembles and releases the installable firmware.
 | --- | --- | --- |
 | Shared boot image and matching module archive | Platform kernel build | Supplies the kernel, embedded board device trees, and loadable drivers installed under `/lib/modules/KERNEL_RELEASE/`. |
 | Platform rootfs archive and manifest from `platform/artifacts/<platform-version>/platform/` | Platform build | Supplies ARMv7 musl userland, locked dependencies, prebuilt Python environments, accounts, and base services. |
+| ARMv7 Platform Services package | Platform Services | Supplies executable startup services and their OpenRC definitions. Assembly selects the splash, boot cleanup, and runtime services. |
 | Applications and model defaults | Component and configuration repositories | Supplies application binaries and assets, printer presets, and application configuration. |
 | Firmware ZIP and release metadata | K2 Unlocked firmware assembly | Selects application services and configuration, combines the inputs, and records the boot and root filesystem payload identities. |
 

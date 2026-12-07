@@ -47,12 +47,3 @@ def service_files(package, services):
     if missing := required.keys() - files.keys():
         raise ValueError('Platform Services package is missing: ' + ', '.join(sorted(missing)))
     return files
-
-
-def install_service_files(target, files):
-    for name, (contents, mode) in files.items():
-        path = target / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open('xb') as stream:
-            stream.write(contents)
-        path.chmod(mode)

@@ -170,16 +170,12 @@ class AlpineBuild(unittest.TestCase):
         return default_site, platform
 
     def configure_platform_fixture(self, target, default_site, platform):
-        files = {
-            'usr/sbin/k2-bootsplash': (b'ARM splash executable', 0o755),
-            'etc/init.d/k2-bootsplash': (b'OpenRC splash definition', 0o755),
-            'usr/share/k2-unlocked/boot-splash.gif': (b'GIF89a', 0o644),
-        }
-        with (patch.dict(platform['configure'].__globals__, install_helpers=lambda *_: {},
-                         service_digest=lambda _: 'test digest'),
-              patch('platform_services.service_files', return_value=files) as service_files):
-            platform['configure'](target, argparse.Namespace(cc='unused', services_package=Path('unused')))
-        service_files.assert_called_once_with(Path('unused'), ('k2-bootsplash',))
+        with patch.dict(platform['configure'].__globals__, install_helpers=lambda *_: {}):
+            manifest = platform['configure'](target, argparse.Namespace(cc='unused'))
+        self.assertNotIn('platform_services_sha256', manifest)
+        self.assertEqual(list((target / 'etc/init.d').glob('k2-*')), [])
+        for level in ('boot', 'default'):
+            self.assertEqual(list((target / 'etc/runlevels' / level).glob('k2-*')), [])
         for name in ('k2-minimal-storage', 'k2-minimal-ssh'):
             self.assertFalse(os.path.lexists(target / 'etc/runlevels/default' / name))
         self.assertFalse((target / 'etc/conf.d/networking').exists())
@@ -189,7 +185,6 @@ class AlpineBuild(unittest.TestCase):
             f'{name}_temp_path /mnt/UDISK/.k2-unlocked/scratch/nginx/{name};'
             for name in ('client_body', 'fastcgi', 'proxy', 'scgi', 'uwsgi')
         ])
-        self.assertIn('rc_need="k2-data-layout"', (target / 'etc/conf.d/nginx').read_text())
 
     def verify_service_accounts_and_banner(self, target):
         self.assertIn('chrony:x:100:101:NTP:/dev/null:/sbin/nologin', (target / 'etc/passwd').read_text())
@@ -237,10 +232,8 @@ class AlpineBuild(unittest.TestCase):
             self.assertFalse((target / 'etc/init.d' / service).exists())
         self.assertEqual((target / 'etc/k2-unlocked/default-root.sha512').stat().st_mode & 0o777, 0o600)
         self.assertFalse(any((target / 'etc/k2-unlocked/defaults').iterdir()))
-        self.assertTrue((target / 'etc/runlevels/boot/k2-bootsplash').is_symlink())
-        self.assertFalse((target / 'etc/runlevels/default/k2-boot-splash-finish').is_symlink())
-        self.assertEqual((target / 'usr/sbin/k2-bootsplash').stat().st_mode & 0o777, 0o755)
-        self.assertTrue((target / 'usr/share/k2-unlocked/boot-splash.gif').read_bytes().startswith(b'GIF89a'))
+        self.assertFalse((target / 'usr/sbin/k2-bootsplash').exists())
+        self.assertFalse((target / 'usr/share/k2-unlocked/boot-splash.gif').exists())
         self.assertTrue((target / 'etc/runlevels/sysinit/mdev').is_symlink())
         self.assertEqual((target / 'etc/k2-unlocked/image-profile').read_text(), 'system\n')
         for folder in ('usr/lib/k2-unlocked/klipper', 'usr/lib/k2-unlocked/moonraker',

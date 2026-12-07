@@ -8,8 +8,8 @@ from Alpine Linux 3.24.4.
 
 | Area | What the base includes |
 | --- | --- |
-| System startup | OpenRC, BusyBox, apk, the K2 boot splash, and boot/update integration. |
-| Storage and logging | Filesystem and mount tools, RAM-backed temporary files and bounded system logs, and boot/update helpers. |
+| System startup | OpenRC, BusyBox, apk, and Alpine startup services. |
+| Storage and logging | Filesystem and mount tools, RAM-backed temporary files and bounded system logs, and boot-selection utilities. |
 | Networking and time | Ethernet and Wi-Fi configuration, DHCP tooling, `wpa_supplicant`, wireless regulatory data, and Chrony time synchronization. |
 | SSH and permissions | The Dropbear package and separate non-login accounts for Klipper, Moonraker, touchscreen, camera, and Creality Bridge. |
 | Device and admin tools | `mdev`, USB enumeration, module tools, process and network diagnostics, and `/usr/bin/taskset` for CPU affinity. |
@@ -25,18 +25,25 @@ and modules, application files, and printer configuration defaults.
 | --- | --- | --- |
 | Alpine | Locked Alpine APKs and ARM wheelhouse | `alpine/` with runtime packages and Python environments |
 | Linux base | Alpine archive | `linux-base/` with OpenRC boot, basic networking, and Dropbear |
-| Platform | Linux base archive and pinned ARMv7 services package | `platform/` with the K2 splash and boot/update integration |
-| Developer Boot | Platform archive, the same ARMv7 services package, and matching kernel | `developer-boot/` with standalone A/B-installer ZIPs (ext4 and SquashFS variants) |
+| Platform | Linux base archive | `platform/` with board configuration and boot utilities |
 
-The first three layers write a `rootfs.tar` and `manifest.json`. These are
-build inputs, not firmware-installation packages. Developer Boot and assembled
-firmware share the [firmware ZIP contract and installer](../architecture/firmware-assembly.md#installer-handoff);
-only the root filesystem profile and contents differ. Firmware assembly
-uses the archive from `platform/`. Developer Boot inherits the splash and
-adds the services selected for its profile. Its network service prepares
-credentials before OpenRC starts Dropbear. See the
-[Platform Services overview](https://github.com/carmanspb/k2-unlocked-platform-services/blob/main/docs/services-overview.md)
-for service selection and dependencies.
+Each layer writes a `rootfs.tar` and `manifest.json`. The K2 Unlocked
+firmware assembler uses the archive from `platform/` and selects the
+services needed for standard firmware.
+
+## Local Developer Boot
+
+[Build Developer Boot locally](../development/alpine-base.md#build-developer-boot)
+when you need a printer trial. The local builder takes the Platform archive,
+a matching kernel, and an ARMv7 Platform Services package. It adds the
+developer services and writes an installable A/B trial ZIP in ext4 or SquashFS
+format. Platform CI builds the reusable inputs. Developers build the trial
+image on demand.
+
+Developer Boot and standard firmware share the
+[firmware ZIP contract and installer](../architecture/firmware-assembly.md#installer-handoff).
+See the [Platform Services overview](https://github.com/carmanspb/k2-unlocked-platform-services/blob/main/docs/services-overview.md)
+for service behavior and dependencies.
 
 ## Firmware assembly input
 
@@ -45,8 +52,8 @@ The [Alpine build guide](../development/alpine-base.md) produces these files in
 
 | File | Contents and use |
 | --- | --- |
-| `rootfs.tar` | Base filesystem archive for firmware assembly. It contains the installed runtime packages, Python environments, accounts, and the K2 splash. Firmware assembly adds the kernel modules and application files before creating an installable image. |
-| `manifest.json` | Archive SHA-256 and size, Alpine version and architecture, package inventory, Python runtime and dependency records, and input digests, including `platform_services_sha256`. Versioned builds also record the Platform version and source revision. |
+| `rootfs.tar` | Base filesystem archive for firmware assembly. It contains the installed runtime packages, Python environments, and accounts. Firmware assembly adds the K2 services, kernel modules, and application files before creating an installable image. |
+| `manifest.json` | Archive SHA-256 and size, Alpine version and architecture, package inventory, Python runtime and dependency records, and input digests. Versioned builds also record the Platform version and source revision. |
 
 Keep the archive and its manifest together. Before assembly, compare the
 archive checksum with the `sha256` field in
