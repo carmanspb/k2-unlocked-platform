@@ -18,4 +18,4 @@ The [repository layout](architecture/repository-layout.md) explains where
 sources and build artifacts live.
 
 For Creality startup, one-time boot requests, and handler cleanup, see
-[Boot lifecycle and K2 Unlocked boot management](architecture/boot-lifecycle.md).
+[Creality K2 Boot lifecycle and K2 Unlocked boot management](architecture/boot-lifecycle.md).

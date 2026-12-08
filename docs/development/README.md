@@ -6,7 +6,7 @@ For a first checkout, follow [Start developing Platform](getting-started.md).
 
 ## Architecture references
 
-- [Boot lifecycle and K2 Unlocked boot management](../architecture/boot-lifecycle.md)
+- [Creality K2 Boot lifecycle and K2 Unlocked boot management](../architecture/boot-lifecycle.md)
 - [Platform storage integration](../architecture/platform-storage.md)
 - [Firmware assembly contract](../architecture/firmware-assembly.md)
 

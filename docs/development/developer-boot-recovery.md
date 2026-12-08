@@ -8,7 +8,7 @@ the request before choosing a recovery command.
 
 ## Direct-root boot arguments
 
-See [Boot lifecycle and K2 Unlocked boot management](../architecture/boot-lifecycle.md)
+See [Creality K2 Boot lifecycle and K2 Unlocked boot management](../architecture/boot-lifecycle.md)
 for Creality startup, the one-time request, saved versus in-memory settings,
 and cleanup ownership. This guide covers how to inspect and recover a request.
 

@@ -1,4 +1,4 @@
-# Boot lifecycle and K2 Unlocked boot management
+# Creality K2 Boot lifecycle and K2 Unlocked boot management
 
 Use this reference to understand how Creality starts Linux, how K2 Unlocked
 requests a one-time boot, and how cleanup restores the normal boot route.
