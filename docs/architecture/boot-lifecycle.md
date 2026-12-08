@@ -129,7 +129,12 @@ startup service are separate implementations; updating one does not update the o
 | Developer Boot: `k2-trial-storage` | Validates the mounted root and storage roles, protects the original pair, invokes `confirm-developer-boot`, and creates the temporary startup report; journal/staging cleanup is separate |
 | Installer: `--clear-boot-once` | Restores a recognized consumed developer request using its saved journal, without installing, switching, or rebooting |
 | Installer/switcher preflight | Reconciles saved developer state or an exact recognized leftover route before proceeding; unknown state is rejected |
-| Compatibility Check: `--report` | Reconciles its diagnostic request, restores and verifies backed-up inactive payloads, and produces the compatibility result |
+| Compatibility Check: `--report` | Reconciles its diagnostic request, restores and verifies inactive payloads, saves the results ZIP, and removes the completed bundle and recovery files |
+
+Compatibility-check file cleanup runs only after restoration and durable report
+saving. It does not remove the shared parent folder or firmware installation
+files. See [Cleanup after reporting](../development/compatibility-build.md#cleanup-after-reporting)
+for retained results, interruption recovery, and cleanup exceptions.
 
 For a device-bound developer journal, cleanup verifies the device identity,
 expected mode/target, unchanged saved default, clear RTC flag, original environment

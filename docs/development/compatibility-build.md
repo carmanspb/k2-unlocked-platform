@@ -151,7 +151,8 @@ no flags, the launcher selects the most recently published stable GitHub
 release that includes all three assets. Use `--release TAG` to choose an
 exact published release, including an alpha or beta. Setup stops when a
 bundle is already installed. Use `--info` to inspect that bundle and
-`--report` to finish a pending test before moving it aside.
+`--report` to finish a pending test. Completed checks remove their bundle
+automatically; older releases may still require moving a completed bundle aside.
 
 | Launcher flag | Behavior |
 | --- | --- |
@@ -159,7 +160,7 @@ bundle is already installed. Use `--info` to inspect that bundle and
 | `--info` | Show what the installed bundle checks and what it changes. |
 | `--preflight` | Verify bundle files and read the factory model, panel selector, and running root slot. Both A and B must have their expected kernel and root filesystem partitions. Full readiness, layout, and default-slot checks run under `--start`. |
 | `--start` | Check the running firmware and request acknowledgment. Then back up the inactive slot, stage and verify the test files, and request one test boot. The original slot remains the default. |
-| `--report` | Run after returning to stock. Collect trial evidence, finish boot cleanup, restore and verify the inactive slot, and write the report. |
+| `--report` | Run after returning to stock. Collect evidence, restore and verify the inactive slot, save the results ZIP, and remove the completed bundle. After cleanup, show the saved report without the bundle. |
 | `--manual-recovery` | Use with `--report` to record that a manual power cycle was required. |
 | `--keep-staged` | Developer use with `--report`. Collect results and clear the temporary boot route while keeping the test files in the inactive slot and retaining its original verified backup. Requires the shared kernel compatibility workflow. |
 | `--reuse-staged` | Developer use with `--start`. Verify a completed staged trial and reuse its original backup when staging the next trial. Requires the shared kernel compatibility workflow. |
@@ -192,3 +193,31 @@ and also exposes these maintainer actions.
 | --- | --- |
 | `--baseline` | Capture a read-only inventory from the running stock firmware. |
 | `--verify-baseline` | Capture a second stock inventory and compare it with the saved baseline. |
+
+
+## Cleanup after reporting
+
+The report saves the tested kernel release in the terminal output, ZIP filename,
+`summary.txt`, and `result.json`. After verified restoration, it saves the ZIP,
+removes the recovery backups and transaction state, then removes the bundle.
+A ZIP is kept for each completed verdict, including a pass. The launcher and
+results remain available for repeated `--report` calls; no test is rerun.
+The bundle is no longer available for `--start`, so another check requires setup.
+
+A private `.cleanup.json` receipt records the saved report checksum and bundle
+file checksums before bundle deletion. The launcher can finish an interrupted
+deletion without importing the partially removed bundle. Cleanup checks the
+saved restoration result, rejects changed files, symlinks, and unknown entries,
+and never recursively deletes the shared test folder. An incomplete recovery
+or `--keep-staged` retains the bundle and backups.
+
+The launcher serializes setup and reporting with a lock on the test directory.
+New download workspaces contain an ownership marker; a later launcher invocation
+removes abandoned marked workspaces while holding that lock. Unmarked staging
+folders from older releases are retained because their ownership is unverified.
+Older flat bundles also remain outside automatic bundle deletion.
+
+The owner can remove the launcher and saved results using the
+[final cleanup command](../user-guide/kernel-compatibility.md#remove-the-test-folder)
+after a passed check and confirmed restoration. That command removes only the
+`kernel-test` folder; the shared parent and firmware installation files remain.
