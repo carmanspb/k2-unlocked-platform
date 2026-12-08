@@ -9,6 +9,7 @@ import io
 import json
 import os
 import runpy
+import subprocess
 from pathlib import Path
 import tarfile
 import tempfile
@@ -34,6 +35,8 @@ class AlpineBuild(unittest.TestCase):
                          'py3-numpy', 'py3-scipy', 'py3-typing-extensions', 'py3-pillow',
                          'py3-tornado', 'py3-yaml', 'py3-zeroconf', 'ffmpeg', 'wireless-tools', 'util-linux-misc'} <= names)
         self.assertIn('util-linux-misc', lock['requested'])
+        self.assertIn('kexec-tools', lock['requested'])
+        self.assertTrue({'kexec-tools', 'musl', 'xz-libs', 'zlib', 'zstd-libs'} <= names)
         self.assertFalse({'sudo', 'busybox-suid', 'klipper', 'moonraker', 'systemd'} & names)
 
     def test_python_runtime_must_match_locked_version_architecture_and_normal_gil(self):
@@ -46,6 +49,27 @@ class AlpineBuild(unittest.TestCase):
                        {'pointer_bytes': 8}, {'gil_disabled': 1}, {'zip_sqlite_threads_tls_checked': False}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 build.check_python_runtime(dict(info, **change), lock)
+
+    def test_runtime_rejects_unusable_kexec_before_media_probes(self):
+        commands = []
+
+        def run(argv, **kwargs):
+            commands.append(argv)
+            if argv == ['/usr/sbin/kexec', '--version']:
+                raise subprocess.CalledProcessError(127, argv)
+
+        def guest(proot, qemu, target, cache, argv):
+            return argv
+
+        with patch.object(build, 'guest_command', side_effect=guest), \
+                patch.object(build, 'check_python_runtime'), \
+                patch.object(build.subprocess, 'check_output', return_value='{}') as output, \
+                patch.object(build.subprocess, 'run', side_effect=run):
+            with self.assertRaises(subprocess.CalledProcessError):
+                build.verify_runtime(argparse.Namespace(wheelhouse=None), {}, None, None,
+                                     None, None, None, {})
+            self.assertIn(['/usr/sbin/kexec', '--version'], commands)
+            self.assertEqual(output.call_count, 1)
 
     def test_lock_rejects_missing_dependencies_wrong_arch_duplicates_and_paths(self):
         lock = build.read_lock(build.LOCK)
