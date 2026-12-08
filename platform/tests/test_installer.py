@@ -118,11 +118,12 @@ class Installer(unittest.TestCase):
             with self.subTest(origin=origin):
                 stock = dict(bootcmd=BOOT['BOOT_COMMAND'], boot_normal=BOOT['NORMAL_ROUTE'],
                              boot_partition='boot' + origin, root_partition='rootfs' + origin,
-                             boot_fastboot=BOOT['STOCK_FASTBOOT'], setargs_nand=TEMPLATE)
+                             boot_fastboot=BOOT['STOCK_FASTBOOT'], setargs_nand=TEMPLATE, setargs_mmc=BOOT['MMC_BOOT_TEMPLATE'])
                 route = BOOT['one_shot_route'](stock, target, 'developer', TEMPLATE, stock_run=True)
                 self.assertIn('boot' + target, route['k2_compat_load'])
-                self.assertIn(f'nand_root /dev/mmcblk0p{root}', route['k2_compat_boot'])
-                self.assertIn('setenv rootfstype ext4', route['k2_compat_boot'])
+                self.assertIn(f'mmc_root /dev/mmcblk0p{root}', route['k2_compat_load'])
+                self.assertIn('run setargs_mmc', route['k2_compat_load'])
+                self.assertIn('run boot_normal', route['k2_compat_boot'])
                 self.assertIn(f'k2_dev_origin={origin}', route['k2_compat_boot'])
                 self.assertEqual(BOOT['selected'](dict(stock, **route)), origin)
                 with self.assertRaisesRegex(ValueError, 'inactive slot'):
@@ -517,7 +518,7 @@ class Installer(unittest.TestCase):
         clear = BOOT['clear_developer_route']
         stock = dict(bootcmd=BOOT['BOOT_COMMAND'], boot_normal=BOOT['NORMAL_ROUTE'],
                      boot_partition='bootA', root_partition='rootfsA',
-                     boot_fastboot=BOOT['STOCK_FASTBOOT'], setargs_nand=TEMPLATE)
+                     boot_fastboot=BOOT['STOCK_FASTBOOT'], setargs_nand=TEMPLATE, setargs_mmc=BOOT['MMC_BOOT_TEMPLATE'])
         route = BOOT['one_shot_route'](stock, 'B', 'developer', TEMPLATE, stock_run=True)
         values = dict(stock, **route)
         flag = Mock()

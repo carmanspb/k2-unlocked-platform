@@ -87,3 +87,22 @@ and the [hardware validation guide](../development/kernel-validation.md).
 - [Boot selection tests](../../platform/tests/test_boot_selection.py) and
   [maintenance storage tests](../../platform/tests/test_maintenance_storage.py):
   shared boot and update safeguards.
+
+## Normal startup and boot-once rehearsal
+
+Creality prepares the eMMC root device from the selected root partition and
+uses its MMC argument template during normal startup. The shared K2 boot image
+appends `init=/sbin/init`; filesystem detection remains with Linux. Installed
+K2 startup does not require an initramfs. Diagnostic and maintenance images
+retain initramfs support.
+
+The developer one-time handler selects the candidate pair and its MMC root
+only in memory, then runs the same qualified MMC template and normal boot
+command. It preserves the saved default selectors and uses the consumed RTC
+request for return on the next boot. Slot letters identify partition pairs,
+not firmware identity.
+
+Read the [startup report](../development/developer-boot-recovery.md#direct-root-boot-arguments)
+to compare received arguments and handler cleanup. The rehearsal does not repeat
+all earlier bootloader initialization; qualify permanent boot separately on
+hardware. An inherited missing-`rdinit` warning is nonfatal for direct-root boot.

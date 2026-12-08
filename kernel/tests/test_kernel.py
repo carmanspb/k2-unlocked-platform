@@ -66,6 +66,26 @@ unsigned int command_count(int pro) {
         status = self.library.ticks(rate, period, duty, values)
         return status, list(values)
 
+    def test_shared_image_appends_its_normal_init_entry(self):
+        build = load_script('build-kernel')
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            obj, artifacts = base / 'build', base / 'artifacts'
+            (obj / 'arch/arm/boot').mkdir(parents=True)
+            artifacts.mkdir()
+            (obj / '.config').write_text('fixture')
+            (obj / 'arch/arm/boot/zImage').write_bytes(b'kernel')
+            dtb = base / 'tree.dtb'
+            dtb.write_bytes(b'tree')
+            pack = mock.Mock(return_value=b'image')
+            packer = dict(append_linux_tree=lambda *_: b'combined',
+                          pad_bootloader_tree=lambda data: data, android_boot_image=pack)
+            options = SimpleNamespace(shared=True, profile='fixture', minimal=False)
+            with mock.patch.object(build.runpy, 'run_path', return_value=packer):
+                build.package_kernel(options, obj, artifacts, dtb, 'fixture', None)
+            self.assertEqual(pack.call_args.args[-1], 'console=ttyS0,115200 rootwait init=/sbin/init')
+            self.assertEqual((artifacts / 'fixture.img').read_bytes(), b'image')
+
     def test_speed_cell_reads_first_word_of_full_chipid(self):
         value = ctypes.c_uint32()
         data = (ctypes.c_ubyte * 17)(0, 0x60, 0, 0, *([0xab] * 13))
