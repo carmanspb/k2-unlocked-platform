@@ -94,13 +94,13 @@ class PlatformPublication(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             work = Path(folder) / 'publication'
             with (patch.object(publisher, 'WORK', work),
-                  patch.dict('os.environ', PROMOTION_SHA='b' * 40, ASSEMBLY_ARTIFACT_ID='99'),
+                  patch.dict('os.environ', PROMOTION_SHA='b' * 40, ASSEMBLY_ARTIFACT_ID='99', ASSEMBLY_RUN_ATTEMPT='1'),
                   patch.object(publisher.candidates, 'download_candidate', return_value=Path('candidate.zip'), create=True),
                   patch.object(publisher.candidates, 'github_json', return_value={'name': 'platform-release-assets'}, create=True),
                   patch.object(publisher, 'unpack_platform', return_value=('1.2.3', manifest, {'payload': 'hash'})),
                   patch.object(publisher.gate, 'verify_assembly', return_value=(selection, assembly, {}), create=True) as gate):
                 self.assertEqual(publisher.prepare(source, '123'), ('1.2.3', {'payload': 'hash'}, True))
-                gate.assert_called_once_with('123', work / 'assembly', 'b' * 40, '99')
+                gate.assert_called_once_with('123', work / 'assembly', 'b' * 40, '99', '1')
 
     def test_unchanged_platform_creates_no_tag_or_release(self):
         with (patch.object(publisher, 'ensure_tag') as tag,

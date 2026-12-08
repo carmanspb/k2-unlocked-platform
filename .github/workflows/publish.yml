@@ -6,6 +6,10 @@ on:
         description: Persisted approved stable promotion snapshot
         type: string
         default: ''
+      assembly-run-attempt:
+        description: Persisted successful assembly workflow attempt
+        type: string
+        default: ''
       assembly-artifact-id:
         description: Persisted exact distribution firmware candidate artifact ID
         type: string
@@ -97,7 +101,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: d523d2deda1dc71d0165c4d3d33fee623e44c24f
+          ref: d9719c8bd14ef7de082d4fe04b8220e59689b5b0
           token: ${{ secrets.release-token || steps.read.outputs.token }}
           path: feed-tools
           persist-credentials: false
@@ -115,6 +119,7 @@ jobs:
           PLATFORM_CANDIDATE: ${{ inputs.platform-candidate }}
           ASSEMBLY_RUN_ID: ${{ inputs.assembly-run-id }}
           PROMOTION_SHA: ${{ inputs.promotion-sha }}
+          ASSEMBLY_RUN_ATTEMPT: ${{ inputs.assembly-run-attempt }}
           ASSEMBLY_ARTIFACT_ID: ${{ inputs.assembly-artifact-id }}
         run: python3 -B .github/scripts/publish-platform.py verify
       - name: Get standalone Platform publication token
