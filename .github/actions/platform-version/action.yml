@@ -19,4 +19,4 @@ runs:
     - name: Calculate semantic version
       if: steps.baseline.outputs.version != ''
       id: semantic
-      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@860b57ae1c4bbf30eb0defc176700d618bc1855d
+      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@a6bb74f37430844bc6ce68c44ad7ac7ad3430f6a

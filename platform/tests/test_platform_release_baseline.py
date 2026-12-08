@@ -120,3 +120,62 @@ class PlatformReleaseBaseline(unittest.TestCase):
         self.record['assets'].pop()
         with self.assertRaisesRegex(ValueError, 'ambiguous|incomplete'):
             self.select()
+
+    def major_plan(self, previous='1.2.3'):
+        with (patch.object(baseline, 'ROOT', self.root),
+              patch.object(baseline, 'releases', return_value=[self.record]),
+              patch.object(baseline, 'download', side_effect=self.download)):
+            return baseline.approved_plan(previous, self.git('rev-parse', 'HEAD'), self.root / 'plan')
+
+    def approve_major(self):
+        self.git('tag', 'v2.0.0-alpha.1', self.original)
+        self.record['tag_name'] = 'v2.0.0-alpha.1'
+        self.manifest['platform_version'] = '2.0.0-alpha.1'
+        self.refresh()
+
+    def test_approved_major_survives_docs_and_preserves_exact_existing_candidate(self):
+        self.approve_major()
+        self.change('docs/release.md', 'updated docs')
+        planned = self.major_plan()
+        self.assertEqual(planned, '2.0.0')
+        with (patch.object(baseline, 'ROOT', self.root),
+              patch.object(baseline, 'releases', return_value=[self.record]),
+              patch.object(baseline, 'download', side_effect=self.download)):
+            self.assertEqual(baseline.select(planned, 'alpha', self.git('rev-parse', 'HEAD'), self.root / 'reused'),
+                             '2.0.0-alpha.1')
+        manifest = json.loads((self.root / 'reused/distribution-assets.json').read_text())
+        self.assertFalse(manifest['release_required'])
+        self.assertEqual((self.root / 'reused/rootfs.tar').read_bytes(), self.payloads['rootfs.tar'])
+
+    def test_initial_major_plan_is_recovered_before_any_stable_tag(self):
+        self.approve_major()
+        self.assertEqual(self.major_plan(previous=''), '2.0.0')
+
+    def test_runtime_change_keeps_approved_major_but_requires_new_candidate_bytes(self):
+        self.approve_major()
+        self.change('shared/build-input.py', 'real input change')
+        self.assertEqual(self.major_plan(), '2.0.0')
+        with (patch.object(baseline, 'ROOT', self.root),
+              patch.object(baseline, 'releases', return_value=[self.record]),
+              patch.object(baseline, 'download', side_effect=self.download)):
+            self.assertEqual(baseline.select('2.0.0', 'alpha', self.git('rev-parse', 'HEAD'), self.root / 'reused'), '')
+
+    def test_stable_major_baseline_retires_the_candidate_plan(self):
+        self.approve_major()
+        self.assertEqual(self.major_plan(previous='2.0.0'), '')
+
+    def test_major_plan_requires_exact_tag_source_and_manifest_asset_hashes(self):
+        self.approve_major()
+        self.record['assets'][0]['digest'] = 'sha256:' + '0' * 64
+        with self.assertRaisesRegex(ValueError, 'full manifest'):
+            self.major_plan()
+        self.refresh()
+        self.change('README.md', 'later docs')
+        self.manifest['source_revision'] = self.git('rev-parse', 'HEAD')
+        self.refresh()
+        with self.assertRaisesRegex(ValueError, 'canonical release tag'):
+            self.major_plan()
+
+    def test_legacy_release_without_full_manifest_does_not_approve_a_major(self):
+        self.record['assets'] = []
+        self.assertEqual(self.major_plan(previous=''), '')

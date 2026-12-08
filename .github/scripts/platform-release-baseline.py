@@ -46,13 +46,25 @@ def download(asset, destination):
         raise ValueError('Prior Platform release asset checksum mismatch')
 
 
-def unchanged(previous, current):
+def canonical_ancestor(previous, current):
     result = subprocess.run(['git', 'merge-base', '--is-ancestor', previous, current], cwd=ROOT)
     if result.returncode == 1:
         import candidate_sources
-        previous = candidate_sources.stable_source(REPOSITORY, previous)
+        try:
+            previous = candidate_sources.stable_source(REPOSITORY, previous)
+        except ValueError:
+            return None
         result = subprocess.run(['git', 'merge-base', '--is-ancestor', previous, current], cwd=ROOT)
+    if result.returncode == 1:
+        return None
     result.check_returncode()
+    return previous
+
+
+def unchanged(previous, current):
+    previous = canonical_ancestor(previous, current)
+    if previous is None:
+        raise ValueError('Prior Platform source is not an ancestor of the selected release')
     compared = subprocess.run(['git', 'diff', '--quiet', previous, current, '--', *PATHS], cwd=ROOT)
     if compared.returncode not in (0, 1):
         compared.check_returncode()
@@ -124,15 +136,53 @@ def select(base, channel, current, destination):
     return record['tag_name'].removeprefix('v') if restore(record, current, destination) else ''
 
 
+def approved_plan(previous, current, destination):
+    previous_major = int(previous.split('.')[0]) if previous else -1
+    pattern = re.compile(r'v((0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2})(?:-(?:alpha|beta)\.[1-9][0-9]*)?')
+    choices = [(match[1], record) for record in releases() if (match := pattern.fullmatch(record['tag_name']))
+               and int(match[1].split('.')[0]) > previous_major]
+    destination.mkdir(parents=True, exist_ok=True)
+    for base, record in sorted(choices, key=lambda row: tuple(map(int, row[0].split('.'))), reverse=True):
+        assets = {asset['name']: asset for asset in record['assets']}
+        if 'distribution-assets.json' not in assets:
+            continue
+        if len(assets) != len(record['assets']):
+            raise ValueError('Approved Platform plan requires one full distribution manifest')
+        with tempfile.TemporaryDirectory(dir=destination) as directory:
+            manifest_path = Path(directory) / 'distribution-assets.json'
+            download(assets['distribution-assets.json'], manifest_path)
+            manifest = json.loads(manifest_path.read_text())
+            expected = validate_manifest(manifest, record['tag_name'])
+            inventory = PAYLOADS | set(COMPAT) | {'distribution-assets.json'}
+            if 'layers' in manifest:
+                inventory.add('diagnostic-userspace.tar.gz')
+            if (set(assets) != inventory
+                    or any(not DIGEST.fullmatch((asset.get('digest') or '').removeprefix('sha256:'))
+                           for asset in assets.values())
+                    or any(assets[name].get('digest') != 'sha256:' + value
+                                              for name, value in expected.items())):
+                raise ValueError('Approved Platform plan assets differ from its full manifest')
+            if canonical_ancestor(manifest['source_revision'], current) is not None:
+                return base
+    return ''
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--base-version', required=True)
+    parser.add_argument('--mode', choices=('reuse', 'plan'), default='reuse')
+    parser.add_argument('--previous-version', default='')
+    parser.add_argument('--base-version', default='')
     parser.add_argument('--channel', choices=('alpha', 'beta', 'stable'), required=True)
     parser.add_argument('--source-sha', required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if not SHA.fullmatch(args.source_sha):
         raise ValueError('Expected the canonical source SHA')
+    if args.mode == 'plan':
+        planned = approved_plan(args.previous_version, args.source_sha, args.output)
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            output.write('planned-version=' + planned + '\n')
+        return
     version = select(args.base_version, args.channel, args.source_sha, args.output)
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         output.write('version=' + version + '\n')
