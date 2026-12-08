@@ -328,14 +328,18 @@ def ready(stock, boot, config, template):
     return values, layout
 
 
+def verify_install_origin(layout, boot, *, once):
+    require(layout['running_slot'] == layout['normal_slot'],
+            'Return to the default slot or switch to the running trial before installing')
+    if once:
+        require(boot['RTC_FLAG'].read_text().strip() == '0x0', 'Legacy RTC arming interface is not clear')
+
+
 def install(directory, digest, boot, config, template, *, once):
     stock = baseline.Stock()
     values, layout = ready(stock, boot, config, template)
     normal = layout['normal_slot']
-    require(layout['running_slot'] == normal,
-            'Return to the default slot or switch to the running trial before installing')
-    if once:
-        require(boot['RTC_FLAG'].read_text().strip() == '0x0', 'Legacy RTC arming interface is not clear')
+    verify_install_origin(layout, boot, once=once)
     require(inventory(stock, boot, config, for_write=True) == (values, layout),
             'Storage or boot state changed before installing')
     target = storage.pair(normal)[0][-1]

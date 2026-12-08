@@ -6,6 +6,40 @@ handler. Use the printer's own partition labels and boot settings to
 identify the running slot, the default slot, and the workflow that created
 the request before choosing a recovery command.
 
+## Direct-root boot arguments
+
+The developer boot-once handler selects the candidate kernel and root filesystem
+in memory, sets its matching `mmc_root`, and runs the qualified stock
+`setargs_mmc` template and `boot_normal` command. It does not save the candidate
+selectors. The saved default pair remains the return target after the one-time
+request is consumed.
+
+The MMC template leaves filesystem detection to Linux. The shared K2 boot image
+appends `init=/sbin/init` after the inherited `init=/init`; Linux uses the last
+`init=` value. The handler does not override init, filesystem type, or `rdinit`.
+A missing initramfs entry can produce a nonfatal `rdinit` warning before Linux
+mounts the installed root. Keep initramfs support for diagnostic and maintenance
+images.
+
+After developer boot confirmation runs, read the temporary startup report:
+
+```sh
+cat /run/k2-boot-once.json
+```
+
+The report checks the received root device, effective init, filesystem
+autodetection, and origin marker. It also records the kernel release, running and
+default slots, and whether handler cleanup succeeded.
+`trial_confirmation_passed` requires both matching arguments and successful cleanup. It excludes the full command line,
+serial numbers, and network identifiers. Copy the report before rebooting;
+`/run` is temporary. A passing report checks startup consistency, not every stage
+of a permanent boot or hardware recovery.
+
+Recovery recognizes exact older developer handlers as well as the MMC handler.
+The cleared RTC request, original environment digest, and recognized-route checks
+still apply. Compatibility and maintenance paths keep their separate startup
+arguments.
+
 ## Developer command reference
 
 Use the K2 installer from the package directory. Use the compatibility
@@ -34,6 +68,11 @@ PYRTC
 The helper reads the legacy flag if present. If absent, it reads the qualified
 K2 Plus or K2 Pro RTC NVMEM flag without modifying the register bank. If the
 flag cannot be validated, stop rather than attempting recovery.
+
+The fallback reads RTC state only. It does not arm a trial or clear RTC registers.
+Handler cleanup restores the verified boot environment entries after the request
+reads clear. Creating a new `--boot-once` request still requires the legacy flag
+interface; the installer checks it before writing either inactive payload.
 
 On either system, read the saved U-Boot settings:
 
@@ -101,11 +140,11 @@ fw_printenv -c "$config" k2_compat_load k2_compat_boot
   same slot letter. If they disagree, stop.
 - **Armed state**. Read the RTC flag together with the saved handler.
   The handler can remain after a reboot consumes the flag.
-- **Target slot**. If `boot_fastboot` runs the two helpers, read the last
-  argument of `k2_compat_load`. For example, `sunxi_flash read 43000000 bootB`
-  points to B. Check that `setenv nand_root` in `k2_compat_boot` points to
-  the same slot's root device using the partition labels above. If the two
-  targets disagree, stop and record the output.
+- **Target slot**. If `boot_fastboot` runs the two helpers, inspect both.
+  For the MMC developer handler, read `boot_partition`, `root_partition`,
+  and `mmc_root` in `k2_compat_load`. Older handlers load the image there
+  and set `nand_root` in `k2_compat_boot`. Match the kernel and root targets
+  using the partition labels above. If they disagree, stop and record the output.
 - **Handler owner**. `k2_dev_origin=` identifies a developer trial and gives
   the slot it started from. It does not name the target. For example,
   `k2_dev_origin=A` and a load of `bootB` mean a trial from A into B.
