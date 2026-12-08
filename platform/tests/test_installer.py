@@ -170,7 +170,8 @@ class Installer(unittest.TestCase):
                 candidates = [('boot' + inactive, root / 'boot', 1, 'digest'),
                               ('rootfs' + inactive, root / 'root', 1, 'digest')]
                 history = Mock()
-                boot = {'one_shot_route': Mock(), 'arm_one_shot': history.arm, 'promote': history.promote}
+                boot = {'one_shot_route': Mock(), 'arm_one_shot': history.arm, 'promote': history.promote,
+                        'RTC_FLAG': Mock(read_text=Mock(return_value='0x0'))}
                 with (patch.dict(namespace, STATE=root / 'trial', UDISK=root,
                                  ready=Mock(return_value=(values, layout)), inventory=Mock(return_value=(values, layout)),
                                  payloads=Mock(return_value=(candidates, {})), wifi_radio=Mock(return_value={}),
@@ -557,11 +558,23 @@ class Installer(unittest.TestCase):
                 clear(BOOT, 'fixture-config', TEMPLATE)
             restore.assert_not_called()
 
+    def test_trial_install_requires_legacy_flag_before_writing(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            install = runpy.run_path(str(TOOLS / 'k2-install.py'))['install']
+        values, layout = {}, {'normal_slot': 'A', 'running_slot': 'A', 'model': 'k2-plus'}
+        boot = {'RTC_FLAG': Mock(read_text=Mock(side_effect=FileNotFoundError('legacy flag missing')))}
+        write = Mock()
+        with patch.dict(install.__globals__, ready=Mock(return_value=(values, layout)),
+                        transaction=Mock(write_payload=write)), self.assertRaisesRegex(FileNotFoundError, 'legacy flag missing'):
+            install(Path('.'), None, boot, 'config', TEMPLATE, once=True)
+        write.assert_not_called()
+
     def test_failed_inactive_write_never_selects_or_reboots(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             install = runpy.run_path(str(TOOLS / 'k2-install.py'))['install']
         values, layout = {}, {'normal_slot': 'A', 'running_slot': 'A', 'model': 'k2-plus'}
-        boot = {'one_shot_route': Mock(), 'arm_one_shot': Mock(), 'promote': Mock()}
+        boot = {'one_shot_route': Mock(), 'arm_one_shot': Mock(), 'promote': Mock(),
+                'RTC_FLAG': Mock(read_text=Mock(return_value='0x0'))}
         for once in (True, False):
             command = Mock()
             with patch.dict(install.__globals__, ready=Mock(return_value=(values, layout)),
@@ -591,16 +604,16 @@ class Installer(unittest.TestCase):
         stock = Mock()
         stock.read.side_effect = ['root=/dev/mmcblk0p7', b'creality,k2plus\0']
         stock.command.return_value = 'model = F008'
-        flag = Mock()
-        flag.read_text.return_value = '0x0'
+        flag = Mock(return_value='0x0')
         boot = {'verify_devices': Mock(), 'environment': Mock(return_value=values),
-                'selected': Mock(return_value='A'), 'RTC_FLAG': flag}
+                'selected': Mock(return_value='A'), 'read_rtc_flag': flag}
         with (patch.object(namespace['baseline'], 'partition_inventory', return_value=(partitions, [])),
               patch.object(storage, 'block_usage', return_value=({'179:7', '179:6'}, set())),
               patch.dict(namespace, verify_udisk=Mock())):
             observed, layout = inventory(stock, boot, 'config')
         self.assertEqual(observed, values)
         self.assertEqual((layout['normal_slot'], layout['running_slot']), ('A', 'B'))
+        flag.assert_called_once_with()
         boot['selected'].return_value = 'B'
         boot['environment'].return_value = {'boot_partition': 'bootB', 'root_partition': 'rootfsB'}
         stock.read.side_effect = ['root=/dev/mmcblk0p7 k2_dev_origin=A', b'creality,k2plus\0']

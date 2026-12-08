@@ -45,13 +45,38 @@ arguments.
 Use the K2 installer from the package directory. Use the compatibility
 check directory for the stock environment configuration and the report.
 
-**Read the request.** On stock Creality, run this from the compatibility
-check directory. On K2 Unlocked, set `config=/etc/k2-unlocked/fw_env.config`
-instead.
+**Read the request.** On stock Creality, run these commands from the compatibility
+check directory:
 
 ```sh
 config=bundle/fw_env.config
 cat /sys/class/rtc/rtc0/device/flag
+```
+
+On K2 Unlocked firmware or Developer Boot using the shared standard kernel,
+use the installed read-only RTC helper instead:
+
+```sh
+config=/etc/k2-unlocked/fw_env.config
+python3 - <<'PYRTC'
+import runpy
+boot = runpy.run_path('/usr/libexec/k2-unlocked/boot-selection')
+print(boot['read_rtc_flag']())
+PYRTC
+```
+
+The helper reads the legacy flag if present. If absent, it reads the qualified
+K2 Plus or K2 Pro RTC NVMEM flag without modifying the register bank. If the
+flag cannot be validated, stop rather than attempting recovery.
+
+The fallback reads RTC state only. It does not arm a trial or clear RTC registers.
+Handler cleanup restores the verified boot environment entries after the request
+reads clear. Creating a new `--boot-once` request still requires the legacy flag
+interface; the installer checks it before writing either inactive payload.
+
+On either system, read the saved U-Boot settings:
+
+```sh
 fw_printenv -c "$config" boot_partition root_partition boot_fastboot
 fw_printenv -c "$config" k2_compat_load k2_compat_boot
 ```
@@ -96,14 +121,15 @@ If you're running K2 Unlocked, use this instead:
 config=/etc/k2-unlocked/fw_env.config
 ```
 
-Read the current state. If this printer does not expose the expected
-selectors, partition labels, or RTC flag, preserve the output and check
-the boot integration for that model before using any recovery command.
+Read the RTC flag using the command for your firmware in [Developer command
+reference](#developer-command-reference). Then read the running slot and saved
+settings. If the selectors, partition labels, or RTC flag cannot be validated,
+preserve the output and check the boot integration for that model before using
+any recovery command:
 
 ```sh
 tr ' ' '\n' </proc/cmdline | grep -E '^(root=|k2_dev_origin=|k2_compatibility=)'
 grep -H -E '^PARTNAME=rootfs[AB]$' /sys/class/block/*/uevent
-cat /sys/class/rtc/rtc0/device/flag
 fw_printenv -c "$config" boot_partition root_partition boot_fastboot
 fw_printenv -c "$config" k2_compat_load k2_compat_boot
 ```
