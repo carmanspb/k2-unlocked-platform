@@ -216,6 +216,12 @@ def verify_runtime(args, lock, output, target, cache, proot, qemu, env):
     subprocess.run(guest_command(proot, qemu, target, cache, [
         '/bin/sh', '-ec', 'test -x /usr/bin/taskset; exec /usr/bin/taskset --version']),
         env=env, check=True, timeout=30)
+    subprocess.run(guest_command(proot, qemu, target, cache, ['/sbin/mkfs.fat', '--help']),
+                   env=env, check=True, timeout=30)
+    usb_help = subprocess.check_output(guest_command(proot, qemu, target, cache, [
+        '/bin/sh', '-ec', 'mount --help; blkid --help']), env=env, text=True, timeout=30)
+    if '--no-canonicalize' not in usb_help or '--probe' not in usb_help:
+        raise ValueError('Packaged USB mount/probe tools lack the required options')
     ffmpeg = ['/usr/bin/ffmpeg', '-hide_banner']
     decoders = subprocess.check_output(guest_command(proot, qemu, target, cache, [*ffmpeg, '-decoders']),
                                        env=env, text=True, timeout=60)

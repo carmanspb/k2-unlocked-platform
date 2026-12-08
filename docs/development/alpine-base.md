@@ -326,3 +326,23 @@ environment paths, and OpenRC runlevel links.
 
 The Alpine checks run ARM userspace in emulation. A VM boot checks startup
 and runtime behavior with virtual devices.
+
+
+## USB storage and initial time zone
+
+The base includes the pinned `dosfstools` package (`mkfs.fat`), `blkid`, mount
+utilities, and `tzdata`. Image assembly creates `/mnt/exUDISK`, seeds
+`/etc/timezone` with `Etc/UTC`, and links `/etc/localtime` to the matching TZif
+file. Runtime time-zone changes use the installed slot's writable OverlayFS
+layer; this image-assembly seed is not reapplied at startup.
+
+K2 System owns automatic USB mounting in the assembled image. Device-node
+creation by mdev alone is not a mount policy. Select a Platform Services build
+with the USB startup/uevent mount lifecycle; the existing services artifact pin
+must be updated after that build is available. The base package changes alone
+do not establish a working USB flow. The selected touchscreen must also route
+USB and time-zone changes through the local K2 System API.
+
+Follow [Validate USB storage](usb-storage.md) for the on-printer checks. Host
+unit tests, ARM cross-compilation, and formatter execution on a disposable image
+file do not validate a physical USB controller or hotplug behavior.
