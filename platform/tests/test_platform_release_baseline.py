@@ -5,6 +5,8 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import sys
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -179,3 +181,16 @@ class PlatformReleaseBaseline(unittest.TestCase):
     def test_legacy_release_without_full_manifest_does_not_approve_a_major(self):
         self.record['assets'] = []
         self.assertEqual(self.major_plan(previous=''), '')
+
+    def test_unrelated_partially_uploaded_major_draft_cannot_block_older_source(self):
+        self.approve_major()
+        self.change('shared/future.py', 'future build input')
+        future = self.git('rev-parse', 'HEAD')
+        self.git('tag', '-f', 'v2.0.0-alpha.1', future)
+        self.manifest['source_revision'] = future
+        self.refresh()
+        self.record['assets'] = [asset for asset in self.record['assets'] if asset['name'] == 'distribution-assets.json']
+        self.git('checkout', '-q', '--detach', self.original)
+        resolver = SimpleNamespace(stable_source=lambda *args: (_ for _ in ()).throw(ValueError('Not a promotion')))
+        with patch.dict(sys.modules, candidate_sources=resolver):
+            self.assertEqual(self.major_plan(), '')

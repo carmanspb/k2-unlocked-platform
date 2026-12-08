@@ -153,6 +153,8 @@ def approved_plan(previous, current, destination):
             download(assets['distribution-assets.json'], manifest_path)
             manifest = json.loads(manifest_path.read_text())
             expected = validate_manifest(manifest, record['tag_name'])
+            if canonical_ancestor(manifest['source_revision'], current) is None:
+                continue
             inventory = PAYLOADS | set(COMPAT) | {'distribution-assets.json'}
             if 'layers' in manifest:
                 inventory.add('diagnostic-userspace.tar.gz')
@@ -162,8 +164,7 @@ def approved_plan(previous, current, destination):
                     or any(assets[name].get('digest') != 'sha256:' + value
                                               for name, value in expected.items())):
                 raise ValueError('Approved Platform plan assets differ from its full manifest')
-            if canonical_ancestor(manifest['source_revision'], current) is not None:
-                return base
+            return base
     return ''
 
 
