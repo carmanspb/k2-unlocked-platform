@@ -321,6 +321,7 @@ def release_assets(source, destination):
     archive_distribution_tools(destination / 'platform-tools.tar', index['source_revision'])
     write_json(destination / 'distribution-assets.json', {
         'schema': 1, 'platform_version': version, 'source_revision': index['source_revision'],
+        'release_required': os.environ.get('K2_PLATFORM_RELEASE_REQUIRED', 'true') == 'true',
         'compatibility_check': index['artifacts']['compatibility-bundle'],
         'files': {name: digest(destination / name) for name in
                   ('rootfs.tar', 'kernel-bundle.tar', 'platform-tools.tar')},

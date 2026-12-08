@@ -36,7 +36,8 @@ jobs:
       contents: write # GitHub requires push access to list untagged drafts.
       pull-requests: read
     outputs:
-      version: ${{ steps.channel.outputs.version }}
+      version: ${{ steps.baseline.outputs.version || steps.channel.outputs.version }}
+      release-required: ${{ steps.baseline.outputs.release-required }}
       source-sha: ${{ steps.source.outputs.source-sha }}
     steps:
       - name: Verify canonical release source
@@ -66,7 +67,33 @@ jobs:
       - name: Calculate Platform version
         id: semantic
         uses: ./.github/actions/platform-version
+      - name: Check out shared baseline source verification tools
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: carmanspb/k2-unlocked-package-feed
+          ref: dc2ae097ad25710d256ee2bdfae1ce74e06242e2
+          path: .release-tools
+          persist-credentials: false
+      - name: Retain a verified unchanged same-channel Platform baseline
+        id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ steps.source.outputs.source-sha }}
+          BASE_VERSION: ${{ inputs.approved-major-version || steps.semantic.outputs.version || inputs.initial-version || vars.K2_INITIAL_VERSION }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          python3 .github/scripts/platform-release-baseline.py --base-version "$BASE_VERSION" \
+            --channel "$CHANNEL" --source-sha "$SOURCE_SHA" --output work/reused-release-assets
+      - name: Preserve exact unchanged release assets for the read-only job
+        if: steps.baseline.outputs.release-required == 'false'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: platform-reused-release-assets
+          path: work/reused-release-assets
+          if-no-files-found: error
+          retention-days: 1
       - name: Select channel and sequence
+        if: steps.baseline.outputs.release-required != 'false'
         id: channel
         uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-channel@08a487d54dcf631e314d7220348af696584fe420
         with:
@@ -80,7 +107,7 @@ jobs:
         if: inputs.version != ''
         env:
           EXPECTED_VERSION: ${{ inputs.version }}
-          VERSION: ${{ steps.channel.outputs.version }}
+          VERSION: ${{ steps.baseline.outputs.version || steps.channel.outputs.version }}
         run: |
           if [[ "$EXPECTED_VERSION" != "$VERSION" ]]; then
             echo "The channel version has changed since release planning." >&2
@@ -88,11 +115,42 @@ jobs:
           fi
   prepare:
     needs: version
+    if: needs.version.outputs.release-required != 'false' || inputs.force-rebuild
     uses: ./.github/workflows/build-artifacts.yml
     with:
       prepare-release-assets: true
+      release-required: ${{ needs.version.outputs.release-required != 'false' }}
       force-rebuild: ${{ inputs.force-rebuild }}
       source-sha: ${{ needs.version.outputs.source-sha }}
       approved-major-version: ${{ inputs.approved-major-version }}
       release-version: ${{ needs.version.outputs.version }}
       extended-validation: true
+
+  reuse:
+    name: Attach unchanged verified Platform assets
+    needs: version
+    if: needs.version.outputs.release-required == 'false' && !inputs.force-rebuild
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.source-sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: platform-reused-release-assets
+          path: work/reused-release-assets
+      - name: Upload unchanged Platform candidate
+        id: release
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: platform-release-assets
+          path: work/reused-release-assets
+          if-no-files-found: error
+          retention-days: 14
+      - name: Record exact unchanged candidate identity
+        env:
+          ARTIFACT_ID: ${{ steps.release.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.release.outputs.artifact-digest }}
+          RELEASE_ASSETS: work/reused-release-assets
+        run: python3 .github/scripts/summarize-platform-candidate.py

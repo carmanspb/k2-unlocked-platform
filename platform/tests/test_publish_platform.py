@@ -98,5 +98,14 @@ class PlatformPublication(unittest.TestCase):
                   patch.object(publisher.candidates, 'github_json', return_value={'name': 'platform-release-assets'}, create=True),
                   patch.object(publisher, 'unpack_platform', return_value=('1.2.3', manifest, {'payload': 'hash'})),
                   patch.object(publisher.gate, 'verify_assembly', return_value=(selection, assembly, {}), create=True) as gate):
-                self.assertEqual(publisher.prepare(source, '123'), ('1.2.3', {'payload': 'hash'}))
+                self.assertEqual(publisher.prepare(source, '123'), ('1.2.3', {'payload': 'hash'}, True))
                 gate.assert_called_once_with('123', work / 'assembly')
+
+    def test_unchanged_platform_creates_no_tag_or_release(self):
+        with (patch.object(publisher, 'ensure_tag') as tag,
+              patch.object(publisher, 'release_record') as release,
+              patch.object(publisher.subprocess, 'run') as run):
+            publisher.publish('1.2.3', {}, {}, release_required=False)
+            tag.assert_not_called()
+            release.assert_not_called()
+            run.assert_not_called()

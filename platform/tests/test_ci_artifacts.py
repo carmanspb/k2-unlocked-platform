@@ -211,11 +211,13 @@ class ReleaseAssets(unittest.TestCase):
             }))
             index['artifacts']['kernel']['files'][kernel_manifest.relative_to(source).as_posix()] = ci.digest(kernel_manifest)
             (source / 'build-index.json').write_text(json.dumps(index))
-            with (patch.multiple(ci, release_version=lambda: version, git=lambda *_: 'revision'),
+            with (patch.dict('os.environ', K2_PLATFORM_RELEASE_REQUIRED='true'),
+                  patch.multiple(ci, release_version=lambda: version, git=lambda *_: 'revision'),
                   patch.object(ci, 'verify_compatibility_bundle') as verify_bundle,
                   patch.object(ci, 'archive_distribution_tools',
                                side_effect=lambda path, revision: path.write_bytes(revision.encode()))):
                 ci.release_assets(source, destination)
+                self.assertTrue(json.loads((destination / 'distribution-assets.json').read_text())['release_required'])
                 verify_bundle.assert_called_once_with(source / 'compatibility-check/artifacts/compatibility-bundle')
                 del index['artifacts']['compatibility-bundle']['files']['compatibility-check/artifacts/compatibility-bundle/kernel-test.py']
                 (source / 'build-index.json').write_text(json.dumps(index))

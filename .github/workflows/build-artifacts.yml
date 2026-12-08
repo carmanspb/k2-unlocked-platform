@@ -14,6 +14,10 @@ on:
         description: Bypass all restored build and release artifacts for troubleshooting
         type: boolean
         default: false
+      release-required:
+        description: Whether the selected inputs require publishing a new Platform release
+        type: boolean
+        default: true
       prepare-release-assets:
         description: Upload the verified flat distribution assets for assembly
         type: boolean
@@ -39,6 +43,7 @@ jobs:
     env:
       K2_FORCE_STAGE: ${{ inputs.rebuild-stage }}
       K2_FORCE_REBUILD: ${{ inputs.force-rebuild }}
+      K2_PLATFORM_RELEASE_REQUIRED: ${{ inputs.release-required }}
     steps:
       - name: Validate selected source commit
         env:
@@ -146,17 +151,5 @@ jobs:
         env:
           ARTIFACT_ID: ${{ steps.release.outputs.artifact-id }}
           ARTIFACT_DIGEST: ${{ steps.release.outputs.artifact-digest }}
-        run: |
-          digest=${ARTIFACT_DIGEST#sha256:}
-          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
-          {
-            echo "Prepared Platform $K2_PLATFORM_RELEASE_VERSION"
-            echo '```json'
-            jq -n --arg repository "$GITHUB_REPOSITORY" --arg source_commit "$(git rev-parse HEAD)" \
-              --arg workflow_commit "$GITHUB_SHA" \
-              --arg branch "$GITHUB_REF_NAME" --arg workflow '.github/workflows/prepare-release.yml' \
-              --argjson run_id "$GITHUB_RUN_ID" --argjson artifact_id "$ARTIFACT_ID" \
-              --arg sha256 "$digest" \
-              '{repository:$repository,source_commit:$source_commit,workflow_commit:$workflow_commit,branch:$branch,workflow:$workflow,run_id:$run_id,artifact_id:$artifact_id,sha256:$sha256}'
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          RELEASE_ASSETS: work/ci/release
+        run: python3 .github/scripts/summarize-platform-candidate.py

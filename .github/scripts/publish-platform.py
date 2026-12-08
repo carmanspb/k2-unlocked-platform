@@ -88,7 +88,10 @@ def prepare(source, run_id):
     selection, assembly, _ = gate.verify_assembly(run_id, WORK / 'assembly')
     check_selection(selection, source, version)
     check_assembly(assembly, source, manifest)
-    return version, checksums
+    required = manifest.get('release_required', True)
+    if type(required) is not bool:
+        raise ValueError('Platform release_required must be a boolean')
+    return version, checksums, required
 
 
 def release_record(tag):
@@ -128,7 +131,9 @@ def upload_missing(tag, record, checksums):
             raise ValueError('Uploaded release assets differ from the approved candidate')
 
 
-def publish(version, source, checksums):
+def publish(version, source, checksums, release_required=True):
+    if not release_required:
+        return
     tag = 'v' + version
     prerelease = '-' in version
     marker = f"<!-- k2-platform-artifact sha256:{source['sha256']} -->"
@@ -157,8 +162,8 @@ if __name__ == '__main__':
     receipt = WORK / 'approved.json'
     if sys.argv[1:] == ['verify']:
         source = json.loads(os.environ['PLATFORM_CANDIDATE'])
-        version, checksums = prepare(source, os.environ['ASSEMBLY_RUN_ID'])
-        receipt.write_text(json.dumps(dict(version=version, source=source, checksums=checksums)))
+        version, checksums, required = prepare(source, os.environ['ASSEMBLY_RUN_ID'])
+        receipt.write_text(json.dumps(dict(version=version, source=source, checksums=checksums, release_required=required)))
     elif sys.argv[1:] == ['publish']:
         publish(**json.loads(receipt.read_text()))
     else:

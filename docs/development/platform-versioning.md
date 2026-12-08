@@ -178,3 +178,24 @@ develop source while the workflow executes on main. The canonical stable tag
 uses that source, preserving the develop version baseline without an extra tag. The release
 coordinator can download that artifact for dependency review and firmware
 assembly before publishing a release.
+
+### Retain an unchanged Platform release
+
+Preparation checks the newest verified release or draft in the selected
+channel before allocating another version. If the complete build inputs are
+unchanged, it retains that version and copies the original root filesystem,
+kernel, tools, and Compatibility Check bytes. It verifies the prior tag,
+manifest source, complete asset inventory, and all checksums. Root Markdown,
+`docs/`, and `.agents/` changes do not require another release. Runtime
+Markdown, kernel, checker, tools, and recipe changes remain release inputs.
+
+The version-selection job performs privileged draft lookup and preserves the
+verified files as an internal artifact. A separate read-only job attaches the
+standard `platform-release-assets` ZIP. Its distribution manifest records
+`release_required=false`, the selected source, and the original release and
+payload provenance. Publication skips tags and releases for that decision.
+This also retains alpha or beta identities before the first stable tag.
+
+`force-rebuild` still rebuilds the selected version for troubleshooting. It
+does not turn unchanged inputs into another release. Fresh changed builds
+record `release_required=true` and follow the assembly approval gate.
