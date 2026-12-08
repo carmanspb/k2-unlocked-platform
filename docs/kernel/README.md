@@ -16,7 +16,7 @@ the shared builder writes these files to `kernel/artifacts/<kernel-release>/`.
 | `manifest.json` | Build identity and SHA-256 digests for verifying the boot image and matching modules. |
 
 `KERNEL_RELEASE` follows `LINUX_VERSION-k2unlocked-KERNEL_VERSION`, with
-the K2 version suffix taken from `kernel/VERSION`. For example, Linux
+the K2 version suffix selected by semantic versioning. For example, Linux
 `6.18.66` and K2 kernel version `1.0.1` produce
 `6.18.66-k2unlocked-1.0.1.img`.
 

@@ -227,6 +227,25 @@ class ProvisionSettings(unittest.TestCase):
         self.assertFalse((system / 'platform/private/root-password.sha512').exists())
         self.assertEqual(printer_config.read_text(), 'existing settings')
 
+    def test_manual_install_receipt_and_tools_allow_first_boot_initialization(self):
+        staged = self.udisk / 'manual-install-UDISK'
+        platform = staged / '.k2-unlocked/system/platform'
+        receipt = platform / 'installation/receipt.json'
+        receipt.parent.mkdir(parents=True, mode=0o700)
+        for path in (platform.parent.parent, platform.parent, platform):
+            path.chmod(0o700)
+        receipt.write_text('{"schema":1,"phase":"installed"}')
+        receipt.chmod(0o600)
+        tools = staged / '.k2-unlocked/tools'
+        tools.mkdir(mode=0o755)
+        for name in ('k2-switch.py', 'k2-cleanup.py'):
+            (tools / name).write_text('# fixture tool')
+            (tools / name).chmod(0o644)
+        provisioning.storage(staged, self.image, self.runtime)
+        self.assertTrue((platform.parent.parent / '.provisioning-new').is_file())
+        self.assertEqual((platform / 'private/root-password.sha512').read_text(), 'synthetic hash\n')
+        self.assertEqual(receipt.read_text(), '{"schema":1,"phase":"installed"}')
+
     def test_first_boot_and_restart_keep_settings_and_saved_platform_state(self):
         self.deploy()
         self.assertEqual((self.config / 'printer.cfg').read_text(), '[include macros.cfg]\n')

@@ -16,6 +16,7 @@ from rootfs_layers import digest, release_version
 REPOSITORY = 'carmanspb/k2-unlocked-platform-services'
 ARTIFACT = 'k2-platform-services-linux-armv7'
 PACKAGE = ARTIFACT + '.tar.gz'
+LOCK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/platform-services.lock.json'
 
 
 def api(endpoint):
@@ -34,15 +35,19 @@ def download(endpoint, destination, expected):
 
 
 def development(destination):
-    runs = api('actions/runs?branch=main&status=success&event=push&per_page=30')['workflow_runs']
-    for run in runs:
-        if run['path'] != '.github/workflows/ci.yml':
-            continue
-        artifacts = api(f"actions/runs/{run['id']}/artifacts")['artifacts']
-        matches = [item for item in artifacts if item['name'] == ARTIFACT and not item['expired']]
-        if len(matches) == 1:
-            return development_package(run, matches[0], destination)
-    raise ValueError('No successful main Platform Services package is available')
+    lock = json.loads(LOCK.read_text())
+    run = api(f"actions/runs/{lock['run_id']}")
+    if (run['head_sha'] != lock['revision'] or run['conclusion'] != 'success' or
+            run['path'] != '.github/workflows/ci.yml'):
+        raise ValueError('Locked Platform Services CI run does not match the selected revision')
+    artifacts = api(f"actions/runs/{run['id']}/artifacts")['artifacts']
+    matches = [item for item in artifacts if item['name'] == ARTIFACT and not item['expired']]
+    if len(matches) != 1:
+        raise ValueError('Locked Platform Services package is unavailable')
+    record = development_package(run, matches[0], destination)
+    if digest(destination) != lock['sha256']:
+        raise ValueError('Locked Platform Services package checksum differs')
+    return record
 
 
 def development_package(run, artifact, destination):

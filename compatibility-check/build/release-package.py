@@ -9,16 +9,20 @@ import json
 from pathlib import Path
 import re
 import stat
+import sys
 import zipfile
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT.parent / 'shared'))
+from build_identity import platform_version
+
 ARTIFACTS = ROOT / 'artifacts'
 FILES = ('kernel-test', 'kernel_test.py', 'WARNING.txt', 'progress_display.py')
 
 
 def platform_release():
-    return 'v' + (ROOT.parent / 'platform/VERSION').read_text().strip()
+    return 'v' + platform_version(ROOT.parent)
 
 
 def read_shared_kernel(directory):
@@ -68,6 +72,7 @@ def add_trial_rootfs(contents, manifest, trial_rootfs, digest, kernel_release):
         contents[helper] = (ROOT.parent / 'shared' / helper).read_bytes()
     for helper in ('shared_transaction.py', 'shared_workflow.py', 'root_slot_evidence.py'):
         contents[helper] = (ROOT / 'runtime' / helper).read_bytes()
+    contents['bundle_setup.py'] = (ROOT / 'installer/install.py').read_bytes()
     contents['boot-selection.py'] = (ROOT.parent / 'platform/update/boot-selection').read_bytes()
     contents['fw_env.config'] = b'/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n'
     manifest['files'] = {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
@@ -86,7 +91,10 @@ def write_release_package(contents, manifest, output):
             bundle.writestr(entry, data)
     checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
     (output / 'kernel-test.zip.sha256').write_text(checksum + '  kernel-test.zip\n')
-    (output / 'kernel-test.py').write_bytes((ROOT / 'installer/install.py').read_bytes())
+    installer = (ROOT / 'installer/install.py').read_text()
+    if manifest['release'].startswith('compat-'):
+        installer = installer.replace("BUNDLED_SHA256 = None", f"BUNDLED_SHA256 = '{checksum}'")
+    (output / 'kernel-test.py').write_text(installer)
     return manifest
 
 
@@ -135,7 +143,7 @@ def build(release, repository, output=None, *, kernel=None, trial_rootfs=None, t
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--release', help='Exact release tag (default: v followed by platform/VERSION)')
+    parser.add_argument('--release', help='Exact release tag (default: the resolved Platform release tag)')
     parser.add_argument('--repository', default='carmanspb/k2-unlocked-platform')
     parser.add_argument('--kernel', type=Path, required=True, help='Include the immutable shared kernel artifacts directory')
     parser.add_argument('--trial-rootfs', type=Path, required=True, help='Include the matching read-only trial rootfs')

@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('alpine_build', ROOT / 'platform/build/build-alpine.py')
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
-from linux_layout import configure_logging, configure_wifi_executor
+from linux_layout import configure_logging, configure_wifi_executor, configure_timezone, verify_timezone
 from rootfs_layers import publish_rootfs, read_rootfs
 from rootfs_tree import package_ownership
 
@@ -38,8 +38,17 @@ class AlpineBuild(unittest.TestCase):
                          'py3-tornado', 'py3-yaml', 'py3-zeroconf', 'ffmpeg', 'wireless-tools', 'util-linux-misc'} <= names)
         self.assertIn('util-linux-misc', lock['requested'])
         self.assertIn('kexec-tools', lock['requested'])
+        self.assertIn('dosfstools', lock['requested'])
         self.assertTrue({'kexec-tools', 'musl', 'xz-libs', 'zlib', 'zstd-libs'} <= names)
         self.assertFalse({'sudo', 'busybox-suid', 'klipper', 'moonraker', 'systemd'} & names)
+
+    def test_apk_runtime_probe_does_not_require_a_selected_system_timezone(self):
+        # The APK stage has tzdata, but /etc time-zone selection belongs to Linux base.
+        probe = build.PYTHON_PROBE.split('import numpy', 1)[0]
+        with patch('ctypes.CDLL'), \
+                patch('pathlib.Path.read_text', side_effect=FileNotFoundError), \
+                patch('pathlib.Path.read_bytes', side_effect=FileNotFoundError):
+            exec(probe, {})
 
     def test_python_runtime_must_match_locked_version_architecture_and_normal_gil(self):
         lock = build.read_lock(build.LOCK)
@@ -169,6 +178,9 @@ class AlpineBuild(unittest.TestCase):
                     'chronyd', 'killprocs', 'mount-ro', 'localmount')
         for name in services:
             (target / 'etc/init.d' / name).write_text('packaged service\n')
+        zone = target / 'usr/share/zoneinfo/Etc/UTC'
+        zone.parent.mkdir(parents=True, exist_ok=True)
+        zone.write_bytes(b'TZif' + bytes(40))
         executor = target / 'usr/libexec/ifupdown-ng/wifi'
         executor.parent.mkdir(parents=True)
         executor.write_text(
@@ -229,6 +241,26 @@ class AlpineBuild(unittest.TestCase):
             subprocess.run(['sh', '-ec', entrypoint, 'wifi', str(profile), str(other_file)], check=True)
             self.assertEqual(profile.stat().st_mode & 0o777, 0o600)
             self.assertEqual(other_file.stat().st_mode & 0o777, 0o644)
+
+    def test_fresh_timezone_seed_is_consistent_and_requires_packaged_tzdata(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            self.configure_base_fixture(target)
+            verify_timezone(target)
+            self.assertEqual((target / 'etc/timezone').read_text(), 'Etc/UTC\n')
+            self.assertEqual((target / 'etc/timezone').stat().st_mode & 0o777, 0o644)
+            self.assertEqual((target / 'etc/localtime').readlink(), Path('/usr/share/zoneinfo/Etc/UTC'))
+            (target / 'usr/share/zoneinfo/Etc/UTC').unlink()
+            with self.assertRaisesRegex(ValueError, 'UTC time-zone data'):
+                configure_timezone(target)
+
+    def test_linux_base_rejects_an_inconsistent_timezone_seed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            self.configure_base_fixture(target)
+            (target / 'etc/timezone').write_text('Wrong/Zone\n')
+            with self.assertRaisesRegex(ValueError, 'time-zone configuration'):
+                verify_timezone(target)
 
     def test_nginx_logs_use_independently_rotated_syslog_destinations(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -332,7 +364,7 @@ class AlpineBuild(unittest.TestCase):
         self.assertIn("PS1='\\u@\\h:\\w\\$ '", footer)
         self.assertIn('Based on Alpine Linux $(cat /etc/alpine-release)', footer)
         self.assertIn('Linux kernel $(uname -r)', footer)
-        self.assertLess(footer.index('Linux kernel'), footer.index('Guides: [link coming soon]'))
+        self.assertLess(footer.index('Linux kernel'), footer.index('Guides: https://k2unlocked.org/'))
 
     def verify_platform_layout(self, target):
         self.assertFalse((target / 'etc/runlevels/default/dropbear').is_symlink())
