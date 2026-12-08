@@ -66,7 +66,7 @@ print(json.dumps({'version':'.'.join(map(str,sys.version_info[:3])),
 
 
 def source_inputs():
-    paths = [Path(__file__).resolve(), ROOT / 'platform/VERSION',
+    paths = [Path(__file__).resolve(),
              ROOT / 'shared/build_identity.py', ROOT / 'shared/build_cache.py',
              LOCK, PYTHON_LOCK, PYTHON_LOCK.with_name('python-build-apks.lock.json')]
     paths.extend(Path(__file__).resolve().parent / 'support' / name for name in

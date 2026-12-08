@@ -23,7 +23,7 @@ Unlocked repository assembles and releases the installable firmware.
   application-only change can reuse the artifacts when their interfaces and
   dependencies still match.
 - Assign the firmware version at assembly. The kernel release and Alpine
-  Platform version come from their own version files and can stay the same
+  Platform version have independent release identities and can stay the same
   across firmware releases.
 
 See [build identity](build-versioning.md) for version sources, the

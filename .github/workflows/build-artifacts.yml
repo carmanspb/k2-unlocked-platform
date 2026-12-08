@@ -6,6 +6,26 @@ on:
         description: Optional Platform version for a release draft build
         type: string
         default: ''
+      source-sha:
+        description: Verified canonical source commit selected by release preparation
+        type: string
+        default: ''
+      force-rebuild:
+        description: Bypass all restored build and release artifacts for troubleshooting
+        type: boolean
+        default: false
+      release-required:
+        description: Whether the selected inputs require publishing a new Platform release
+        type: boolean
+        default: true
+      prepare-release-assets:
+        description: Upload the verified flat distribution assets for assembly
+        type: boolean
+        default: false
+      approved-major-version:
+        description: Numeric major release selected by the owner, such as 2.0.0
+        type: string
+        default: ''
       extended-validation:
         type: boolean
         default: false
@@ -21,22 +41,41 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     env:
-      K2_PLATFORM_RELEASE_VERSION: ${{ inputs.release-version }}
       K2_FORCE_STAGE: ${{ inputs.rebuild-stage }}
+      K2_FORCE_REBUILD: ${{ inputs.force-rebuild }}
+      K2_PLATFORM_RELEASE_REQUIRED: ${{ inputs.release-required }}
     steps:
+      - name: Validate selected source commit
+        env:
+          SOURCE_SHA: ${{ inputs.source-sha }}
+        run: '[[ -z "$SOURCE_SHA" || "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]'
       - uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ inputs.source-sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Validate requested release version
-        if: inputs.release-version != ''
-        run: python3 platform/build/build-artifacts.py validate-release "$K2_PLATFORM_RELEASE_VERSION"
+      - name: Calculate Platform version
+        id: semantic
+        uses: ./.github/actions/platform-version
+      - name: Select Platform build version
+        env:
+          REQUESTED_VERSION: ${{ inputs.release-version }}
+          K2_INITIAL_PLATFORM_VERSION: ${{ vars.K2_INITIAL_PLATFORM_VERSION }}
+          APPROVED_MAJOR: ${{ inputs.approved-major-version }}
+          STABLE_BASELINE: ${{ steps.semantic.outputs.previous-version }}
+          CALCULATED_VERSION: ${{ steps.semantic.outputs.version }}
+          KERNEL_VERSION: ${{ steps.semantic.outputs.kernel-version }}
+          COMPATIBILITY_VERSION: ${{ steps.semantic.outputs.compatibility-version }}
+        run: |
+          version=$(python3 .github/scripts/select-build-version.py)
+          echo "K2_PLATFORM_RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "K2_KERNEL_VERSION=$KERNEL_VERSION" >> "$GITHUB_ENV"
+          echo "K2_COMPATIBILITY_VERSION=$COMPATIBILITY_VERSION" >> "$GITHUB_ENV"
       - name: Verify Platform
         uses: ./.github/actions/platform-tests
-        env:
-          K2_PLATFORM_RELEASE_VERSION: ''
         timeout-minutes: 10
       - name: Cache pinned downloads
+        if: ${{ !inputs.force-rebuild }}
         uses: actions/cache@v6.1.0
         with:
           path: |
@@ -53,6 +92,7 @@ jobs:
         with:
           layer: kernel
       - name: Alpine wheelhouse
+        if: ${{ !inputs.force-rebuild }}
         uses: actions/cache@v6.1.0
         with:
           path: work/ci/downloads/wheelhouse
@@ -90,6 +130,7 @@ jobs:
       - name: Collect the build and its source identity
         run: python3 platform/build/build-artifacts.py bundle work/ci/export
       - name: Attach artifacts to the workflow run
+        if: ${{ !inputs.prepare-release-assets }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: platform-artifacts
@@ -97,3 +138,42 @@ jobs:
           if-no-files-found: error
           compression-level: 1
           retention-days: 14
+      - name: Prepare verified distribution files
+        if: inputs.prepare-release-assets
+        run: python3 platform/build/build-artifacts.py release-assets work/ci/export work/ci/release
+      - name: Retrieve the immutable baseline for a forced unchanged build
+        if: inputs.prepare-release-assets && !inputs.release-required
+        uses: actions/download-artifact@v7
+        with:
+          name: platform-reused-release-assets
+          path: work/retained-release-assets
+      - name: Preserve all immutable bytes under a retained Platform version
+        if: inputs.prepare-release-assets && !inputs.release-required
+        run: |
+          python3 .github/scripts/verify-retained-platform-assets.py \
+            work/retained-release-assets work/ci/release
+      - name: Preserve failed rebuild outputs for troubleshooting
+        if: failure() && inputs.prepare-release-assets && inputs.force-rebuild
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: platform-rebuild-diagnostics
+          path: work/ci/release
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload unpublished Platform assets
+        if: inputs.prepare-release-assets
+        id: release
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: platform-release-assets
+          path: work/ci/release/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 14
+      - name: Record candidate provenance
+        if: inputs.prepare-release-assets
+        env:
+          ARTIFACT_ID: ${{ steps.release.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.release.outputs.artifact-digest }}
+          RELEASE_ASSETS: work/ci/release
+        run: python3 .github/scripts/summarize-platform-candidate.py
