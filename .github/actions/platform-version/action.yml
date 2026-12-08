@@ -1,5 +1,14 @@
 name: Calculate Platform version
 description: Resolve the stable ancestor and compute the semantic version for this checkout
+inputs:
+  initial-kernel-version:
+    description: Repository-selected initial kernel version before a stable tag exists
+    required: false
+    default: ''
+  initial-compatibility-version:
+    description: Repository-selected initial Compatibility Check version before a stable tag exists
+    required: false
+    default: ''
 outputs:
   previous-version:
     description: Stable baseline without the v prefix, empty before migration
@@ -15,7 +24,7 @@ outputs:
     value: ${{ steps.kernel.outputs.changed }}
   kernel-version:
     description: Independently calculated kernel version
-    value: ${{ steps.kernel.outputs.previous-version == '' && steps.initial.outputs.kernel || steps.kernel.outputs.version }}
+    value: ${{ steps.selected.outputs.kernel }}
   compatibility-previous-version:
     description: Previous stable Compatibility Check baseline
     value: ${{ steps.compatibility.outputs.previous-version }}
@@ -24,7 +33,7 @@ outputs:
     value: ${{ steps.compatibility.outputs.changed }}
   compatibility-version:
     description: Independently calculated Compatibility Check version
-    value: ${{ steps.compatibility.outputs.previous-version == '' && steps.initial.outputs.compatibility || steps.compatibility.outputs.version }}
+    value: ${{ steps.selected.outputs.compatibility }}
 runs:
   using: composite
   steps:
@@ -40,15 +49,6 @@ runs:
       uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@11abcf0a8af4f7b381c7b2f2102df57a463f4018
       with:
         change-path: "kernel platform shared compatibility-check/runtime/stock-boot-template compatibility-check/support/prepare-diagnostic.py :(exclude)**/*.md :(exclude)**/tests/** :(exclude)**/test_*.py :(exclude)kernel/VERSION"
-    - name: Read component bootstrap versions
-      id: initial
-      shell: bash
-      env:
-        INITIAL_KERNEL: ${{ vars.K2_INITIAL_KERNEL_VERSION }}
-        INITIAL_COMPATIBILITY: ${{ vars.K2_INITIAL_COMPATIBILITY_VERSION }}
-      run: |
-        echo "kernel=$INITIAL_KERNEL" >> "$GITHUB_OUTPUT"
-        echo "compatibility=$INITIAL_COMPATIBILITY" >> "$GITHUB_OUTPUT"
     - name: Calculate kernel version
       id: kernel
       uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@11abcf0a8af4f7b381c7b2f2102df57a463f4018
@@ -61,3 +61,30 @@ runs:
       with:
         tag-prefix: compatibility-v
         change-path: 'kernel compatibility-check shared platform/build/build-diagnostics.sh platform/build/build-kernel.sh platform/update/boot-selection :(exclude)**/*.md :(exclude)**/tests/** :(exclude)kernel/VERSION'
+
+    - name: Select component versions
+      id: selected
+      shell: bash
+      env:
+        KERNEL_INITIAL: ${{ inputs.initial-kernel-version }}
+        KERNEL_PREVIOUS: ${{ steps.kernel.outputs.previous-version }}
+        KERNEL_CALCULATED: ${{ steps.kernel.outputs.version }}
+        COMPAT_INITIAL: ${{ inputs.initial-compatibility-version }}
+        COMPAT_PREVIOUS: ${{ steps.compatibility.outputs.previous-version }}
+        COMPAT_CALCULATED: ${{ steps.compatibility.outputs.version }}
+      run: |
+        kernel="$KERNEL_CALCULATED"
+        compatibility="$COMPAT_CALCULATED"
+        if [[ -z "$KERNEL_PREVIOUS" ]]; then kernel="$KERNEL_INITIAL"; fi
+        if [[ -z "$COMPAT_PREVIOUS" ]]; then compatibility="$COMPAT_INITIAL"; fi
+        stable='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+        if [[ ! "$kernel" =~ $stable ]]; then
+          echo "::error::Set K2_INITIAL_KERNEL_VERSION before the first stable kernel release."
+          exit 1
+        fi
+        if [[ ! "$compatibility" =~ $stable ]]; then
+          echo "::error::Set K2_INITIAL_COMPATIBILITY_VERSION before the first stable Compatibility Check release."
+          exit 1
+        fi
+        echo "kernel=$kernel" >> "$GITHUB_OUTPUT"
+        echo "compatibility=$compatibility" >> "$GITHUB_OUTPUT"

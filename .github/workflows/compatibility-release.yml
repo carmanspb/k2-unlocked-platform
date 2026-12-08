@@ -43,6 +43,9 @@ jobs:
       - name: Calculate versions
         id: semantic
         uses: ./.github/actions/platform-version
+        with:
+          initial-kernel-version: ${{ vars.K2_INITIAL_KERNEL_VERSION }}
+          initial-compatibility-version: ${{ vars.K2_INITIAL_COMPATIBILITY_VERSION }}
       - name: Require coordinated stable release for a changed kernel
         if: inputs.channel == 'stable' && steps.semantic.outputs.kernel-previous-version != '' && steps.semantic.outputs.kernel-changed == 'true'
         run: |
