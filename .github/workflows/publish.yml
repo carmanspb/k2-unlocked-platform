@@ -2,6 +2,14 @@ name: Publish assembled Platform release
 on:
   workflow_call:
     inputs:
+      promotion-sha:
+        description: Persisted approved stable promotion snapshot
+        type: string
+        default: ''
+      assembly-artifact-id:
+        description: Persisted exact distribution firmware candidate artifact ID
+        type: string
+        default: ''
       platform-candidate:
         description: Approved Platform preparation artifact descriptor
         required: true
@@ -19,7 +27,10 @@ on:
     secrets:
       release-token:
         description: Scoped short-lived installation token for Platform and distribution
-        required: true
+        required: false
+      K2_RELEASE_APP_PRIVATE_KEY:
+        description: App key used to mint scoped tokens inside the called job
+        required: false
   workflow_dispatch:
     inputs:
       platform-candidate:
@@ -45,6 +56,8 @@ jobs:
   publish:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    env:
+      HAS_RELEASE_TOKEN: ${{ secrets.release-token != '' }}
     steps:
       - name: Check the release caller
         env:
@@ -60,7 +73,7 @@ jobs:
             *) echo "Unexpected release caller." >&2; exit 1 ;;
           esac
       - name: Get standalone assembly read token
-        if: github.repository == 'carmanspb/k2-unlocked-platform'
+        if: env.HAS_RELEASE_TOKEN != 'true'
         id: read
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -83,7 +96,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: fcf23843209b560dd6312e5f7cec1753e417f6c5
+          ref: 6579c9e141258e1d5a729cf69662e8069be30bb8
           token: ${{ secrets.release-token || steps.read.outputs.token }}
           path: feed-tools
           persist-credentials: false
@@ -100,9 +113,11 @@ jobs:
           GH_TOKEN: ${{ secrets.release-token || steps.read.outputs.token }}
           PLATFORM_CANDIDATE: ${{ inputs.platform-candidate }}
           ASSEMBLY_RUN_ID: ${{ inputs.assembly-run-id }}
+          PROMOTION_SHA: ${{ inputs.promotion-sha }}
+          ASSEMBLY_ARTIFACT_ID: ${{ inputs.assembly-artifact-id }}
         run: python3 -B .github/scripts/publish-platform.py verify
       - name: Get standalone Platform publication token
-        if: github.repository == 'carmanspb/k2-unlocked-platform'
+        if: env.HAS_RELEASE_TOKEN != 'true'
         id: write
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:

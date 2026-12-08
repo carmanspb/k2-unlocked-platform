@@ -85,7 +85,9 @@ def prepare(source, run_id):
     if artifact['name'] != 'platform-release-assets':
         raise ValueError('Incorrect Platform artifact name')
     version, manifest, checksums = unpack_platform(path, source, WORK / 'assets')
-    selection, assembly, _ = gate.verify_assembly(run_id, WORK / 'assembly')
+    selection, assembly, _ = gate.verify_assembly(
+        run_id, WORK / 'assembly', os.environ.get('PROMOTION_SHA') or None,
+        os.environ.get('ASSEMBLY_ARTIFACT_ID') or None)
     check_selection(selection, source, version)
     check_assembly(assembly, source, manifest)
     required = manifest.get('release_required', True)
