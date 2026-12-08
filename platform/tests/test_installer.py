@@ -324,6 +324,7 @@ class Installer(unittest.TestCase):
                 stock.read.return_value = 'root=/dev/mmcblk0p7' + (' k2_dev_origin=A' if has_trial_marker else '')
                 with (patch.dict(namespace, boot_session=session,
                                  Path=Mock(return_value=Mock(**{'is_dir.return_value': has_platform}))),
+                      patch.object(namespace['os'], 'geteuid', return_value=0),
                       patch.object(namespace['baseline'], 'Stock', return_value=stock)):
                     self.assertRaisesRegex(ValueError, 'Reboot into stock Creality firmware', eligibility)
                     session.assert_not_called()
@@ -335,10 +336,16 @@ class Installer(unittest.TestCase):
         stock = Mock(read=Mock(return_value='root=/dev/mmcblk0p7'))
         for version in ('1.1.8.0', 'V1.1.8.0', '1.1.9.0', '2.0.0'):
             with self.subTest(version=version), patch.dict(namespace,
-                    boot_session=lambda: nullcontext(('boot', 'config', TEMPLATE)),
-                    inventory=Mock(return_value=({'version': version}, {'model': 'k2-plus'}))):
-                with patch.object(namespace['baseline'], 'Stock', return_value=stock):
-                    self.assertEqual(eligibility(), 'k2-plus')
+                    boot_session=lambda **_: nullcontext(('boot', 'config', TEMPLATE)),
+                    inventory=Mock(return_value=({'version': version}, {'model': 'k2-plus', 'running_slot': 'A'}))):
+                with (patch.object(namespace['os'], 'geteuid', return_value=0),
+                      patch.object(namespace['baseline'], 'Stock', return_value=stock)):
+                    with redirect_stdout(io.StringIO()) as output:
+                        self.assertEqual(eligibility(), 'k2-plus')
+                    self.assertEqual(output.getvalue().splitlines()[:3], [
+                        'Checking installation prerequisites...', '  ✓ Root access',
+                        '  ✓ Running stock Creality firmware'])
+                    self.assertIn(f'✓ Supported stock firmware version: {version}', output.getvalue())
 
     def test_installer_rejects_unknown_or_unsupported_stock_version(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
@@ -346,9 +353,10 @@ class Installer(unittest.TestCase):
         namespace = eligibility.__globals__
         for version in (None, '', 'unknown', '1.1.7.0', 'V1.1.7.9', '1.1.8.0-extra'):
             with self.subTest(version=version), patch.dict(namespace,
-                    boot_session=lambda: nullcontext(('boot', 'config', TEMPLATE)),
-                    inventory=Mock(return_value=({'version': version}, {}))):
-                with patch.object(namespace['baseline'], 'Stock', return_value=Mock(read=Mock(return_value='root=/dev/mmcblk0p6'))):
+                    boot_session=lambda **_: nullcontext(('boot', 'config', TEMPLATE)),
+                    inventory=Mock(return_value=({'version': version}, {'running_slot': 'A'}))):
+                with (patch.object(namespace['os'], 'geteuid', return_value=0),
+                      patch.object(namespace['baseline'], 'Stock', return_value=Mock(read=Mock(return_value='root=/dev/mmcblk0p6')))):
                     with self.assertRaisesRegex(ValueError, 'version'):
                         eligibility()
 
@@ -419,8 +427,11 @@ class Installer(unittest.TestCase):
               patch.object(namespace['baseline'], 'partition_inventory', return_value=(partitions, [])),
               patch.dict(namespace, UDISK=mount, boot_tools=Mock(return_value=(
                   {'developer_lock': lock}, TEMPLATE)))):
-            with session():
+            report = Mock()
+            with session(report=report):
                 pass
+            self.assertEqual([call.args[0] for call in report.call_args_list],
+                             ['Printer model: k2-pro', 'Partition layout and UDISK mount'])
             lock.assert_called_once()
             mount.stat.return_value.st_dev = os.makedev(179, 15)
             with self.assertRaisesRegex(ValueError, 'must be mounted'):
@@ -477,10 +488,15 @@ class Installer(unittest.TestCase):
                 args = argparse.Namespace(clear_boot_once=False, boot_once=once, install=not once,
                                           image=Path('.'), sha256=None)
                 installed = Mock()
-                with patch.dict(namespace, eligibility=Mock(), warning=Mock(return_value=accepted),
+                output = io.StringIO()
+                def session():
+                    self.assertIn('Preparing the installation...', output.getvalue())
+                    return nullcontext(('boot', 'config', TEMPLATE))
+                with redirect_stdout(output), patch.dict(namespace, eligibility=Mock(), warning=Mock(return_value=accepted),
                                 menu=Mock(side_effect=AssertionError('unexpected menu')),
-                                boot_session=lambda: nullcontext(('boot', 'config', TEMPLATE)), install=installed):
+                                boot_session=session, install=installed):
                     execute(args)
+                self.assertEqual('Preparing the installation...' in output.getvalue(), accepted)
                 self.assertEqual(installed.call_count, int(accepted))
                 if accepted:
                     self.assertEqual(installed.call_args.kwargs['once'], once)
