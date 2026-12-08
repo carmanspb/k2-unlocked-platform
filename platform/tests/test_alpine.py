@@ -330,6 +330,30 @@ class AlpineBuild(unittest.TestCase):
                          {'rw', 'nodev', 'nosuid', 'noexec', 'nofail'})
         self.assertIn('mode=1777', mounts[1][3])
 
+    def test_sysctl_policy_masks_vendor_defaults_without_removing_hardening(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            vendor = target / 'usr/lib/sysctl.d/00-alpine.conf'
+            vendor.parent.mkdir(parents=True)
+            original = 'net.ipv6.conf.all.accept_redirects=0\nkernel.unprivileged_bpf_disabled=1\n'
+            vendor.write_text(original)
+            self.configure_base_fixture(target)
+            profile = target / 'etc/sysctl.d/00-alpine.conf'
+            settings = dict(line.split(' = ', 1) for line in profile.read_text().splitlines()
+                            if line and not line.startswith('#'))
+            self.assertEqual(vendor.read_text(), original)
+            self.assertEqual(settings['net.ipv4.tcp_syncookies'], '1')
+            self.assertEqual(settings['net.ipv4.conf.all.accept_redirects'], '0')
+            self.assertEqual(settings['net.ipv4.conf.all.rp_filter'], '1')
+            self.assertEqual(settings['fs.protected_hardlinks'], '1')
+            self.assertEqual(settings['fs.protected_symlinks'], '1')
+            self.assertEqual(settings['net.ipv6.conf.all.accept_redirects'], '0')
+            self.assertEqual(settings['net.ipv6.conf.all.accept_source_route'], '0')
+            self.assertEqual(settings['net.ipv6.conf.default.use_tempaddr'], '2')
+            self.assertEqual(settings['net.ipv6.conf.all.use_tempaddr'], '2')
+            self.assertFalse(any('bpf' in key for key in settings))
+            self.assertEqual(profile.stat().st_mode & 0o777, 0o644)
+
     def test_configuration_keeps_service_accounts_but_disables_interactive_login(self):
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary)

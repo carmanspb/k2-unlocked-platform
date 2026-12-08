@@ -13,6 +13,34 @@ def enable_services(target, levels):
             (folder / service).symlink_to('/etc/init.d/' + service)
 
 
+def configure_sysctl(target):
+    settings = {
+        'net.ipv4.tcp_syncookies': 1,
+        'net.ipv4.conf.default.rp_filter': 1,
+        'net.ipv4.conf.all.rp_filter': 1,
+        'net.ipv4.ping_group_range': '999 59999',
+        'net.ipv4.conf.all.accept_redirects': 0,
+        'net.ipv4.conf.all.secure_redirects': 1,
+        'net.ipv4.conf.all.accept_source_route': 0,
+        'net.ipv4.tcp_rfc1337': 1,
+        'net.ipv6.conf.all.accept_redirects': 0,
+        'net.ipv6.conf.all.accept_source_route': 0,
+        'net.ipv6.conf.default.use_tempaddr': 2,
+        'net.ipv6.conf.all.use_tempaddr': 2,
+        'kernel.panic': 120,
+        'fs.protected_hardlinks': 1,
+        'fs.protected_symlinks': 1,
+    }
+    folder = target / 'etc/sysctl.d'
+    folder.mkdir(parents=True, exist_ok=True)
+    profile = folder / '00-alpine.conf'
+    profile.write_text(
+        '# K2 Unlocked policy; overrides the same-named Alpine vendor profile.\n'
+        '# The BPF syscall is not enabled in this kernel.\n'
+        + ''.join(f'{key} = {value}\n' for key, value in settings.items()))
+    profile.chmod(0o644)
+
+
 def configure_wifi_executor(target):
     executor = target / 'usr/libexec/ifupdown-ng/wifi'
     if executor.is_symlink() or not executor.is_file():
@@ -29,6 +57,7 @@ def configure_wifi_executor(target):
 
 def configure_linux(target):
     configure_wifi_executor(target)
+    configure_sysctl(target)
     (target / 'etc/inittab').write_text(
         '::sysinit:/sbin/openrc sysinit\n::sysinit:/sbin/openrc boot\n'
         '::wait:/sbin/openrc default\n::shutdown:/sbin/openrc shutdown\n')
