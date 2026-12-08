@@ -26,11 +26,15 @@ The Linux base layer installs `/etc/sysctl.d/00-alpine.conf` (a printer
 filesystem path). OpenRC uses this file instead of Alpine's same-named vendor
 profile. The vendor file remains intact for package upgrades.
 
-The policy keeps the IPv4 and filesystem hardening defaults, including SYN
-cookies with `net.ipv4.tcp_syncookies=1`. The standard K2 kernel builds in
-`CONFIG_SYN_COOKIES`. IPv6 and the BPF syscall remain disabled, so the profile
-omits their unsupported sysctl entries. It does not suppress errors from other
-sysctl files or change the service's error handling.
+The standard K2 kernel builds in IPv6 and SYN-cookie support. The policy keeps
+the IPv4, IPv6 and filesystem hardening defaults, including
+`net.ipv4.tcp_syncookies=1` and IPv6 temporary-address settings. The BPF syscall
+remains disabled, so the profile omits its unsupported sysctl entry. It does not
+suppress errors from other sysctl files or change the service's error handling.
+
+IPv6 availability does not establish network reachability or access policy.
+Verify addressing, routes, DNS and each service's listeners on the intended
+network, including any firewall rules for IPv6.
 
 ## Inspect a running system
 

@@ -300,7 +300,11 @@ class AlpineBuild(unittest.TestCase):
             self.assertEqual(settings['net.ipv4.conf.all.rp_filter'], '1')
             self.assertEqual(settings['fs.protected_hardlinks'], '1')
             self.assertEqual(settings['fs.protected_symlinks'], '1')
-            self.assertFalse(any('ipv6' in key or 'bpf' in key for key in settings))
+            self.assertEqual(settings['net.ipv6.conf.all.accept_redirects'], '0')
+            self.assertEqual(settings['net.ipv6.conf.all.accept_source_route'], '0')
+            self.assertEqual(settings['net.ipv6.conf.default.use_tempaddr'], '2')
+            self.assertEqual(settings['net.ipv6.conf.all.use_tempaddr'], '2')
+            self.assertFalse(any('bpf' in key for key in settings))
             self.assertEqual(profile.stat().st_mode & 0o777, 0o644)
 
     def test_configuration_keeps_service_accounts_but_disables_interactive_login(self):

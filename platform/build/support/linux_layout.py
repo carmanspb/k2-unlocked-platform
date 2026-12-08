@@ -23,6 +23,10 @@ def configure_sysctl(target):
         'net.ipv4.conf.all.secure_redirects': 1,
         'net.ipv4.conf.all.accept_source_route': 0,
         'net.ipv4.tcp_rfc1337': 1,
+        'net.ipv6.conf.all.accept_redirects': 0,
+        'net.ipv6.conf.all.accept_source_route': 0,
+        'net.ipv6.conf.default.use_tempaddr': 2,
+        'net.ipv6.conf.all.use_tempaddr': 2,
         'kernel.panic': 120,
         'fs.protected_hardlinks': 1,
         'fs.protected_symlinks': 1,
@@ -32,7 +36,7 @@ def configure_sysctl(target):
     profile = folder / '00-alpine.conf'
     profile.write_text(
         '# K2 Unlocked policy; overrides the same-named Alpine vendor profile.\n'
-        '# IPv6 and the BPF syscall are not enabled in this kernel.\n'
+        '# The BPF syscall is not enabled in this kernel.\n'
         + ''.join(f'{key} = {value}\n' for key, value in settings.items()))
     profile.chmod(0o644)
 
