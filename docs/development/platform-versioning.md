@@ -13,6 +13,13 @@ shared Git Semantic Version action. The release workflow accepts the calculated
 base with an optional candidate suffix such as `-beta.2`. To change the
 major version, the owner must select the exact new major, such as `2.0.0`.
 Ordinary CI keeps the previous stable version until a major is selected.
+The owner can select a new major even when native SemVer proposes a minor or
+patch. Preparation recovers an approved major from a verified prior full
+Platform release or draft manifest, including before the first stable tag.
+That plan carries across alpha, beta, and stable candidates without repeating
+the override. Docs-only preparation retains the existing candidate and its
+exact assets. After the new stable tag exists, native SemVer progression
+resumes from that baseline.
 
 During migration, set the repository variable `K2_INITIAL_VERSION` to the
 owner-selected numeric version. You can override it with `initial-version`

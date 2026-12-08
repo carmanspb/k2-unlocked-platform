@@ -38,6 +38,7 @@ jobs:
     outputs:
       version: ${{ steps.baseline.outputs.version || steps.channel.outputs.version }}
       release-required: ${{ steps.baseline.outputs.release-required }}
+      approved-major-version: ${{ inputs.approved-major-version || steps.plan.outputs.planned-version }}
       source-sha: ${{ steps.source.outputs.source-sha }}
     steps:
       - name: Verify canonical release source
@@ -71,15 +72,37 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: d2333f249b9cee0496c77f413145a5900e3bce7b
+          ref: 04e4f4dd912c0617f00fac28dd742fd96b215ffc
           path: .release-tools
           persist-credentials: false
+      - name: Recover the prior owner-approved Platform major plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ steps.source.outputs.source-sha }}
+          PREVIOUS_VERSION: ${{ steps.semantic.outputs.previous-version }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          python3 .github/scripts/platform-release-baseline.py --mode plan \
+            --previous-version "$PREVIOUS_VERSION" --channel "$CHANNEL" \
+            --source-sha "$SOURCE_SHA" --output work/approved-major-plan
+      - name: Select channel and sequence
+        id: channel
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-channel@eb8d716c3e24bd14eea2d7d6b6d8826b67172477
+        with:
+          channel: ${{ inputs.channel }}
+          base-version: ${{ steps.semantic.outputs.version }}
+          previous-version: ${{ steps.semantic.outputs.previous-version }}
+          initial-version: ${{ steps.semantic.outputs.previous-version == '' && (inputs.initial-version || vars.K2_INITIAL_VERSION) || '' }}
+          platform: 'true'
+          manual-platform-version: ${{ inputs.approved-major-version }}
+          planned-platform-version: ${{ steps.plan.outputs.planned-version }}
       - name: Retain a verified unchanged same-channel Platform baseline
         id: baseline
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ steps.source.outputs.source-sha }}
-          BASE_VERSION: ${{ inputs.approved-major-version || steps.semantic.outputs.version || inputs.initial-version || vars.K2_INITIAL_VERSION }}
+          BASE_VERSION: ${{ steps.channel.outputs.base-version }}
           CHANNEL: ${{ inputs.channel }}
         run: |
           python3 .github/scripts/platform-release-baseline.py --base-version "$BASE_VERSION" \
@@ -92,17 +115,6 @@ jobs:
           path: work/reused-release-assets
           if-no-files-found: error
           retention-days: 1
-      - name: Select channel and sequence
-        if: steps.baseline.outputs.release-required != 'false'
-        id: channel
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-channel@08a487d54dcf631e314d7220348af696584fe420
-        with:
-          channel: ${{ inputs.channel }}
-          base-version: ${{ steps.semantic.outputs.version }}
-          previous-version: ${{ steps.semantic.outputs.previous-version }}
-          initial-version: ${{ steps.semantic.outputs.previous-version == '' && (inputs.initial-version || vars.K2_INITIAL_VERSION) || '' }}
-          platform: 'true'
-          manual-platform-version: ${{ inputs.approved-major-version }}
       - name: Verify planned release version
         if: inputs.version != ''
         env:
@@ -122,7 +134,7 @@ jobs:
       release-required: ${{ needs.version.outputs.release-required != 'false' }}
       force-rebuild: ${{ inputs.force-rebuild }}
       source-sha: ${{ needs.version.outputs.source-sha }}
-      approved-major-version: ${{ inputs.approved-major-version }}
+      approved-major-version: ${{ needs.version.outputs.approved-major-version }}
       release-version: ${{ needs.version.outputs.version }}
       extended-validation: true
 
