@@ -162,11 +162,12 @@ replaces the writable layer along with the compressed base.
 ### Install or try Developer Boot
 
 The ZIP contains `boot.img`, `rootfs.ext4`, `manifest.json`,
-`k2-install.py`, `README.md`, and the firmware license collection in
+`k2-install.py`, `k2-switch.py`, `k2-cleanup.py`, `README.md`, and the firmware license collection in
 `licenses/`. There is no external installer support directory.
 
-With physical trial authorization, unpack the reviewed package into a private
-directory. From that directory, as root, run:
+With physical trial authorization, unpack the reviewed package into the private
+`/mnt/UDISK/k2-unlocked/installation/package` directory. From that directory, as
+root, run:
 
 ```sh
 python3 k2-install.py --help
@@ -192,7 +193,9 @@ bootloader memory, while the saved default stays unchanged. The installer checks
 the legacy RTC arming interface before trial payload writes; the read-only NVMEM
 fallback does not provide an arming interface. See the
 [boot lifecycle](../architecture/boot-lifecycle.md) for request consumption and
-cleanup ownership.
+cleanup ownership. After accepting and normally booting the installed default,
+use the [explicit installation cleanup](installation-files.md#explicit-cleanup)
+to remove the downloads. No startup service performs this deletion.
 
 For Developer Boot, inspect `/run/k2-boot-once.json` after confirmation runs and
 copy it before rebooting. A matching startup report does not qualify permanent

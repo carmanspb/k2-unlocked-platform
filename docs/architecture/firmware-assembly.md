@@ -90,13 +90,17 @@ assembled firmware contains the selected application runtimes and defaults.
 | `rootfs.ext4` | Slot-sized operating-system payload; the assembled firmware uses the SquashFS/overlay container. |
 | `manifest.json` | Firmware identity, supported model, and payload checksums. |
 | `k2-install.py` | Standalone A/B installer; no external support directory. |
-| `README.md` | Installer help pointer until the user guide is prepared. |
+| `k2-switch.py` | Standalone firmware selector. |
+| `k2-cleanup.py` | Explicit, resumable removal of recorded installation files. |
+| `README.md` | Installation, switching, and cleanup command pointers. |
 | `licenses/` | Files exported from the assembled root filesystem's license collection. |
 
 The Platform archive (`rootfs.tar`) is an assembly input, not this installable
 ZIP. The distribution owns component selection and package publication; Platform
 owns the [shared installer](../../platform/slot-trial/k2-install.py) and slot
-packer. See the [boot lifecycle](boot-lifecycle.md) and
+packer. Platform records the managed installation inventory; the owner invokes
+cleanup explicitly. See [Installation files and cleanup](../development/installation-files.md)
+and the [boot lifecycle](boot-lifecycle.md) and
 [distribution assembly procedure](https://github.com/carmanspb/k2-unlocked/blob/develop/packaging/README.md).
 
 ## Separate signed maintenance updates

@@ -253,3 +253,13 @@ reinstall firmware or restore shared data.
 - [Boot-image memory layout](boot-layout.md),
   [host layout validation](../development/boot-layout-validation.md), and
   [hardware qualification](../development/kernel-validation.md).
+
+
+## Installation-file cleanup
+
+Boot-handler reconciliation and deletion of installation downloads are separate
+operations. Startup services retain the download. The packaged `k2-cleanup.py`
+command removes recorded installation files only on an explicit owner request,
+after validating the running/default roles and reconciling recognized consumed
+boot state. It does not switch slots or reboot. See
+[Manual installation files and cleanup](../development/installation-files.md).
