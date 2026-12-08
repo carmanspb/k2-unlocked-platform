@@ -19,6 +19,16 @@ from Alpine Linux 3.24.4.
 The main K2 Unlocked repository combines the base with the matching kernel
 and modules, application files, and printer configuration defaults.
 
+## Runtime log storage
+
+Platform mounts `/var/log` on an 8 MiB RAM filesystem. BusyBox rotates
+`/var/log/messages` and `/var/log/nginx-access.log` at 128 KiB each, retaining
+two previous files per destination. nginx sends warnings and errors to the
+system log and HTTP access records to the separate access log, so routine
+web traffic cannot displace service diagnostics. Both logs are lost on reboot.
+
+Klipper and Moonraker keep their own logs on persistent printer storage.
+
 ## Build layers
 
 | Layer | Input | Output under `platform/artifacts/<platform-version>/` |

@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('alpine_build', ROOT / 'platform/build/build-alpine.py')
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
-from linux_layout import configure_wifi_executor
+from linux_layout import configure_logging, configure_wifi_executor
 from rootfs_layers import publish_rootfs, read_rootfs
 from rootfs_tree import package_ownership
 
@@ -186,6 +186,9 @@ class AlpineBuild(unittest.TestCase):
                                                'video:x:27:root\ninput:x:97:\n')
         (target / 'etc/shadow').write_text('root::20000:0:99999:7:::\nchrony:*:20000:0:99999:7:::\n')
         (target / 'var/log/apk.log').write_text('build timestamp\n')
+        (target / 'etc/nginx/nginx.conf').write_text(
+            'error_log /var/log/nginx/error.log warn;\n'
+            'http {\n\taccess_log /var/log/nginx/access.log main;\n}\n')
         default_site = target / 'etc/nginx/http.d/default.conf'
         default_site.write_text('server { listen 80 default_server; }\n')
         build.configure_alpine(target, {'openrc', 'dropbear'})
@@ -226,6 +229,36 @@ class AlpineBuild(unittest.TestCase):
             subprocess.run(['sh', '-ec', entrypoint, 'wifi', str(profile), str(other_file)], check=True)
             self.assertEqual(profile.stat().st_mode & 0o777, 0o600)
             self.assertEqual(other_file.stat().st_mode & 0o777, 0o644)
+
+    def test_nginx_logs_use_independently_rotated_syslog_destinations(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            config = target / 'etc/nginx/nginx.conf'
+            config.parent.mkdir(parents=True)
+            (target / 'etc/conf.d').mkdir()
+            config.write_text('error_log /var/log/nginx/error.log warn;\n'
+                              'http {\n\taccess_log /var/log/nginx/access.log main;\n}\n')
+            configure_logging(target)
+            self.assertIn('error_log stderr crit;', config.read_text())
+            self.assertIn('error_log syslog:server=unix:/dev/log,facility=daemon,tag=k2_nginx warn;',
+                          config.read_text())
+            self.assertIn('access_log syslog:server=unix:/dev/log,facility=local6,'
+                          'tag=k2_nginx_access,severity=info main;', config.read_text())
+            self.assertEqual((target / 'etc/syslog.conf').read_text(),
+                             '*.*;local6.none /var/log/messages\nlocal6.* /var/log/nginx-access.log\n')
+            self.assertEqual((target / 'etc/conf.d/syslog').read_text(), 'SYSLOGD_OPTS="-t -s 128 -b 2"\n')
+
+    def test_nginx_log_patch_rejects_changed_alpine_defaults(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            config = target / 'etc/nginx/nginx.conf'
+            config.parent.mkdir(parents=True)
+            source = 'error_log /var/log/nginx/error.log warn;\naccess_log off;\n'
+            config.write_text(source)
+            with self.assertRaisesRegex(ValueError, 'Unexpected packaged nginx'):
+                configure_logging(target)
+            self.assertEqual(config.read_text(), source)
+            self.assertFalse((target / 'etc/syslog.conf').exists())
 
     def test_wifi_executor_patch_rejects_unexpected_packaged_launch(self):
         with tempfile.TemporaryDirectory() as temporary:
