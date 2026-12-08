@@ -153,7 +153,7 @@ def publish(version, source, checksums, release_required=True):
     if not record:
         flags = ['--prerelease'] if prerelease else []
         subprocess.run(['gh', 'release', 'create', tag, '--repo', PLATFORM, '--verify-tag', '--draft',
-                        '--title', tag, '--notes-file', notes, *flags], check=True)
+                        '--title', tag, '--target', source['source_commit'], '--notes-file', notes, *flags], check=True)
         record = release_record(tag)
     upload_missing(tag, record, checksums)
     if not prerelease and record['draft']:

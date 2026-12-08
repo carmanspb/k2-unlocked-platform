@@ -42,7 +42,7 @@ jobs:
     steps:
       - name: Verify canonical release source
         id: source
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@5a3809ff88acac84a0ba55b0755414ef0ac08841
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@9bbcabefea9326fc4c770c78fafc8f6c6449937e
         with:
           channel: ${{ inputs.channel }}
       - name: Verify preparation branch and selected source
@@ -71,7 +71,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: 6ceb328b8baa83a37a4b6d212ef595a1a82d6b78
+          ref: d2333f249b9cee0496c77f413145a5900e3bce7b
           path: .release-tools
           persist-credentials: false
       - name: Retain a verified unchanged same-channel Platform baseline
