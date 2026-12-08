@@ -15,7 +15,7 @@ Match the message to the exact kernel, rootfs, board, and boot route. See the
 | Missing Goodix external configuration | Retain the controller configuration when touch operation is correct |
 | Deprecated static GPIO base | Retain numbering compatibility; migrate consumers before changing allocation |
 | Missing model-specific Broadcom firmware name | Accept only when the qualified generic firmware loads and the radio initializes |
-| Missing Wi-Fi `clm_blob` or `txcap_blob` | Retain qualified firmware; treat channel or radio limitations as unresolved capability questions |
+| Missing Wi-Fi `clm_blob` or `txcap_blob` | Follow Creality’s firmware/calibration approach; investigate actual channel or radio limitations |
 | Missing sysctl paths | Addressed by the Platform kernel/configuration policy; investigate recurrence |
 
 ## Missing early RAM filesystem entry
@@ -31,9 +31,12 @@ Creality can supply `rdinit=/rdinit`; older trial handlers supplied `/init`.
 without that program, Linux reports the missing entry and proceeds to mount the
 real root. The shared K2 image supplies `init=/sbin/init` for the installed system.
 
-**Decision:** Keep `CONFIG_BLK_DEV_INITRD` enabled for diagnostic and maintenance
-images. Do not disable that capability merely to silence a direct-root warning.
-Removing `rdinit=` alone can still leave Linux checking its default `/init`.
+**Decision:** Keep `CONFIG_BLK_DEV_INITRD` enabled so the shared kernel can
+support Compatibility Check, diagnostic, and maintenance paths that need early
+RAM userspace. Accept the warning on a successful direct-root boot rather than
+remove that capability. Enabling it does not require every compatibility image
+to contain an initramfs. Removing `rdinit=` alone can still leave Linux checking
+its default `/init`.
 
 **Accept when:** Linux mounts the intended root and starts the intended init.
 **Investigate when:** The image is meant to run an initramfs entry, the root
@@ -75,9 +78,11 @@ Creality-compatible global GPIO numbers can be affected if allocation becomes
 dynamic. Dynamic allocation does not move physical pins; it can change the
 numbers used to address them through older interfaces.
 
-**Decision:** Retain fixed numbering until affected configurations and consumers
-have a coordinated migration to stable controller/line references. A deprecation
-message alone is not a reason to change the addressing contract.
+**Decision:** Keep the fixed numbering used by Creality. The compatibility
+assumption is that existing predefined printer configurations may depend on those
+numbers; dynamic allocation could break them. This does not mean every consumer
+has been shown to depend on global numbering. Change the allocation only with a
+coordinated review and migration of affected configurations.
 
 **Accept when:** The expected controller and line mapping is preserved.
 **Investigate when:** A consumer cannot resolve its line, a mapping changes,
@@ -93,7 +98,9 @@ Direct firmware load for brcm/brcmfmac43456-sdio.creality,k2plus.bin failed with
 ```
 
 The driver can try a board-specific filename before a generic one. A failed
-first lookup does not establish that the final firmware load failed.
+first lookup does not establish that the final firmware load failed. After the
+qualified generic firmware loads and the radio initializes, the unsuccessful
+filename lookup itself does not reduce runtime Wi-Fi performance.
 
 **Decision:** Keep the qualified generic firmware fallback. Do not add a
 replacement or alias solely to hide an unsuccessful lookup.
@@ -117,10 +124,12 @@ can initialize without them, but that does not prove complete channel, band, or
 transmission capability. A disabled channel alone does not prove a missing-blob
 fault; the active country settings and driver/firmware rules also matter.
 
-**Decision:** Retain the qualified firmware and board calibration. Do not import
-arbitrary blobs from another device. Investigate compatible data and any required
-network capability before changing the package. These messages are not accepted
-as proof that Wi-Fi is fully qualified.
+**Decision:** Follow Creality's Wi-Fi setup by retaining the stock-derived
+firmware and board calibration, rather than introducing additional unqualified
+blobs. Keep the missing-blob messages with that setup; their presence alone is
+not a reason to replace it. This is a compatibility decision, not proof that the
+country configuration causes the messages or that every channel is available.
+Any replacement data needs separate compatibility validation.
 
 **Investigate when:** The intended network or band is unavailable, association
 is unreliable, or behavior differs from stock under comparable conditions.
