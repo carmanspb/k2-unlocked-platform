@@ -55,9 +55,35 @@ def configure_wifi_executor(target):
     executor.write_bytes(source.replace(launch, secured))
 
 
+def configure_logging(target):
+    config = target / 'etc/nginx/nginx.conf'
+    if config.is_symlink() or not config.is_file():
+        raise ValueError('Missing packaged nginx configuration')
+    source = config.read_bytes()
+    directives = {
+        # nginx otherwise adds its compiled-in error file alongside syslog.
+        b'error_log /var/log/nginx/error.log warn;':
+            b'error_log stderr crit;\n'
+            b'error_log syslog:server=unix:/dev/log,facility=daemon,tag=k2_nginx warn;',
+        b'access_log /var/log/nginx/access.log main;':
+            b'access_log syslog:server=unix:/dev/log,facility=local6,tag=k2_nginx_access,severity=info main;',
+    }
+    if any(source.count(line) != 1 for line in directives):
+        raise ValueError('Unexpected packaged nginx log configuration')
+    for original, replacement in directives.items():
+        source = source.replace(original, replacement)
+    config.write_bytes(source)
+    # Keep high-volume HTTP access records out of the operational log.
+    (target / 'etc/syslog.conf').write_text(
+        '*.*;local6.none /var/log/messages\n'
+        'local6.* /var/log/nginx-access.log\n')
+    (target / 'etc/conf.d/syslog').write_text('SYSLOGD_OPTS="-t -s 128 -b 2"\n')
+
+
 def configure_linux(target):
     configure_wifi_executor(target)
     configure_sysctl(target)
+    configure_logging(target)
     (target / 'etc/inittab').write_text(
         '::sysinit:/sbin/openrc sysinit\n::sysinit:/sbin/openrc boot\n'
         '::wait:/sbin/openrc default\n::shutdown:/sbin/openrc shutdown\n')
@@ -81,4 +107,3 @@ def configure_linux(target):
     (home / '.profile').chmod(0o644)
     (target / 'mnt/UDISK').mkdir(mode=0o755, parents=True, exist_ok=True)
     (target / 'etc/k2-unlocked').mkdir(exist_ok=True)
-    (target / 'etc/conf.d/syslog').write_text('SYSLOGD_OPTS="-t -s 128 -b 2"\n')
