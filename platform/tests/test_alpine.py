@@ -10,6 +10,7 @@ import json
 import os
 import runpy
 from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -19,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('alpine_build', ROOT / 'platform/build/build-alpine.py')
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
+from linux_layout import configure_wifi_executor
 from rootfs_layers import publish_rootfs, read_rootfs
 from rootfs_tree import package_ownership
 
@@ -143,6 +145,17 @@ class AlpineBuild(unittest.TestCase):
                     'chronyd', 'killprocs', 'mount-ro', 'localmount')
         for name in services:
             (target / 'etc/init.d' / name).write_text('packaged service\n')
+        executor = target / 'usr/libexec/ifupdown-ng/wifi'
+        executor.parent.mkdir(parents=True)
+        executor.write_text(
+            '#!/bin/sh\n'
+            'start() {\n'
+            '\tif use_supplicant; then\n'
+            '\t\t/sbin/wpa_supplicant $WPA_SUPPLICANT_OPTS\n'
+            '\tfi\n'
+            '}\n'
+        )
+        executor.chmod(0o755)
         (target / 'etc/passwd').write_text('root:x:0:0:root:/root:/bin/sh\nchrony:x:100:101:NTP:/dev/null:/bin/sh\n')
         (target / 'etc/group').write_text('root:x:0:root\nchrony:x:101:chrony\n'
                                                'dialout:x:20:root\n'
@@ -168,6 +181,40 @@ class AlpineBuild(unittest.TestCase):
         self.assertFalse((target / 'etc/init.d/k2-startup-checker').exists())
         self.assertFalse((target / 'usr/libexec/k2-unlocked/trial-storage').exists())
         return default_site, platform
+
+    def test_linux_base_keeps_supplicant_profile_saves_private(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            self.configure_base_fixture(target)
+            executor = target / 'usr/libexec/ifupdown-ng/wifi'
+            self.assertEqual(executor.stat().st_mode & 0o777, 0o755)
+            profile = target / 'profile.conf'
+            profile.touch(mode=0o600)
+            daemon = target / 'supplicant'
+            # Model SAVE_CONFIG replacing the original file under the daemon's umask.
+            daemon.write_text('#!/bin/sh\n: > "$1.tmp"\nmv "$1.tmp" "$1"\n')
+            daemon.chmod(0o755)
+            script = executor.read_text().replace('/sbin/wpa_supplicant', str(daemon))
+            entrypoint = ('umask 022\nuse_supplicant() { return 0; }\n' +
+                          'WPA_SUPPLICANT_OPTS="$1"\n' + script +
+                          '\nstart\n: > "$2"\n')
+            other_file = target / 'unrelated'
+            subprocess.run(['sh', '-ec', entrypoint, 'wifi', str(profile), str(other_file)], check=True)
+            self.assertEqual(profile.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(other_file.stat().st_mode & 0o777, 0o644)
+
+    def test_wifi_executor_patch_rejects_unexpected_packaged_launch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            executor = target / 'usr/libexec/ifupdown-ng/wifi'
+            executor.parent.mkdir(parents=True)
+            launch = '\t\t/sbin/wpa_supplicant $WPA_SUPPLICANT_OPTS\n'
+            for source in ('other launch\n', launch * 2):
+                with self.subTest(source=source):
+                    executor.write_text(source)
+                    with self.assertRaisesRegex(ValueError, 'Unexpected packaged'):
+                        configure_wifi_executor(target)
+                    self.assertEqual(executor.read_text(), source)
 
     def configure_platform_fixture(self, target, default_site, platform):
         release = target / 'usr/lib/os-release'
