@@ -11,11 +11,11 @@ Match the message to the exact kernel, rootfs, board, and boot route. See the
 
 | Message | Decision |
 | --- | --- |
-| Missing `rdinit` entry during direct-root startup | Keep initramfs support; accept the warning only when startup continues to the intended root and init |
-| Missing Goodix external configuration | Retain the controller configuration when touch operation is correct |
-| Deprecated static GPIO base | Retain numbering compatibility; migrate consumers before changing allocation |
-| Missing model-specific Broadcom firmware name | Accept only when the qualified generic firmware loads and the radio initializes |
-| Missing Wi-Fi `clm_blob` or `txcap_blob` | Follow Creality’s firmware/calibration approach; investigate actual channel or radio limitations |
+| Missing `rdinit` entry during direct-root startup | Keep initramfs support for compatibility checks, diagnostics, and maintenance; accept this warning when direct-root startup succeeds |
+| Missing Goodix external configuration | Use the configuration already held by the controller while touch operation is correct |
+| Deprecated static GPIO base | Keep Creality’s fixed numbering because dynamic allocation could break predefined printer configurations |
+| Missing model-specific Broadcom firmware name | Use the qualified generic firmware; the failed filename lookup does not reduce runtime performance after the radio initializes |
+| Missing Wi-Fi `clm_blob` or `txcap_blob` | Keep Creality’s stock-derived firmware and calibration approach without adding unqualified blobs; investigate actual connectivity or channel limitations |
 | Missing sysctl paths | Addressed by the Platform kernel/configuration policy; investigate recurrence |
 
 ## Missing early RAM filesystem entry
