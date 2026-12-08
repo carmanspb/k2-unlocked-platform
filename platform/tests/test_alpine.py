@@ -9,7 +9,9 @@ import io
 import json
 import os
 import runpy
+import subprocess
 from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -19,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('alpine_build', ROOT / 'platform/build/build-alpine.py')
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
+from linux_layout import configure_wifi_executor
 from rootfs_layers import publish_rootfs, read_rootfs
 from rootfs_tree import package_ownership
 
@@ -34,6 +37,8 @@ class AlpineBuild(unittest.TestCase):
                          'py3-numpy', 'py3-scipy', 'py3-typing-extensions', 'py3-pillow',
                          'py3-tornado', 'py3-yaml', 'py3-zeroconf', 'ffmpeg', 'wireless-tools', 'util-linux-misc'} <= names)
         self.assertIn('util-linux-misc', lock['requested'])
+        self.assertIn('kexec-tools', lock['requested'])
+        self.assertTrue({'kexec-tools', 'musl', 'xz-libs', 'zlib', 'zstd-libs'} <= names)
         self.assertFalse({'sudo', 'busybox-suid', 'klipper', 'moonraker', 'systemd'} & names)
 
     def test_python_runtime_must_match_locked_version_architecture_and_normal_gil(self):
@@ -46,6 +51,27 @@ class AlpineBuild(unittest.TestCase):
                        {'pointer_bytes': 8}, {'gil_disabled': 1}, {'zip_sqlite_threads_tls_checked': False}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 build.check_python_runtime(dict(info, **change), lock)
+
+    def test_runtime_rejects_unusable_kexec_before_media_probes(self):
+        commands = []
+
+        def run(argv, **kwargs):
+            commands.append(argv)
+            if argv == ['/usr/sbin/kexec', '--version']:
+                raise subprocess.CalledProcessError(127, argv)
+
+        def guest(proot, qemu, target, cache, argv):
+            return argv
+
+        with patch.object(build, 'guest_command', side_effect=guest), \
+                patch.object(build, 'check_python_runtime'), \
+                patch.object(build.subprocess, 'check_output', return_value='{}') as output, \
+                patch.object(build.subprocess, 'run', side_effect=run):
+            with self.assertRaises(subprocess.CalledProcessError):
+                build.verify_runtime(argparse.Namespace(wheelhouse=None), {}, None, None,
+                                     None, None, None, {})
+            self.assertIn(['/usr/sbin/kexec', '--version'], commands)
+            self.assertEqual(output.call_count, 1)
 
     def test_lock_rejects_missing_dependencies_wrong_arch_duplicates_and_paths(self):
         lock = build.read_lock(build.LOCK)
@@ -143,6 +169,17 @@ class AlpineBuild(unittest.TestCase):
                     'chronyd', 'killprocs', 'mount-ro', 'localmount')
         for name in services:
             (target / 'etc/init.d' / name).write_text('packaged service\n')
+        executor = target / 'usr/libexec/ifupdown-ng/wifi'
+        executor.parent.mkdir(parents=True)
+        executor.write_text(
+            '#!/bin/sh\n'
+            'start() {\n'
+            '\tif use_supplicant; then\n'
+            '\t\t/sbin/wpa_supplicant $WPA_SUPPLICANT_OPTS\n'
+            '\tfi\n'
+            '}\n'
+        )
+        executor.chmod(0o755)
         (target / 'etc/passwd').write_text('root:x:0:0:root:/root:/bin/sh\nchrony:x:100:101:NTP:/dev/null:/bin/sh\n')
         (target / 'etc/group').write_text('root:x:0:root\nchrony:x:101:chrony\n'
                                                'dialout:x:20:root\n'
@@ -168,6 +205,40 @@ class AlpineBuild(unittest.TestCase):
         self.assertFalse((target / 'etc/init.d/k2-startup-checker').exists())
         self.assertFalse((target / 'usr/libexec/k2-unlocked/trial-storage').exists())
         return default_site, platform
+
+    def test_linux_base_keeps_supplicant_profile_saves_private(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            self.configure_base_fixture(target)
+            executor = target / 'usr/libexec/ifupdown-ng/wifi'
+            self.assertEqual(executor.stat().st_mode & 0o777, 0o755)
+            profile = target / 'profile.conf'
+            profile.touch(mode=0o600)
+            daemon = target / 'supplicant'
+            # Model SAVE_CONFIG replacing the original file under the daemon's umask.
+            daemon.write_text('#!/bin/sh\n: > "$1.tmp"\nmv "$1.tmp" "$1"\n')
+            daemon.chmod(0o755)
+            script = executor.read_text().replace('/sbin/wpa_supplicant', str(daemon))
+            entrypoint = ('umask 022\nuse_supplicant() { return 0; }\n' +
+                          'WPA_SUPPLICANT_OPTS="$1"\n' + script +
+                          '\nstart\n: > "$2"\n')
+            other_file = target / 'unrelated'
+            subprocess.run(['sh', '-ec', entrypoint, 'wifi', str(profile), str(other_file)], check=True)
+            self.assertEqual(profile.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(other_file.stat().st_mode & 0o777, 0o644)
+
+    def test_wifi_executor_patch_rejects_unexpected_packaged_launch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            executor = target / 'usr/libexec/ifupdown-ng/wifi'
+            executor.parent.mkdir(parents=True)
+            launch = '\t\t/sbin/wpa_supplicant $WPA_SUPPLICANT_OPTS\n'
+            for source in ('other launch\n', launch * 2):
+                with self.subTest(source=source):
+                    executor.write_text(source)
+                    with self.assertRaisesRegex(ValueError, 'Unexpected packaged'):
+                        configure_wifi_executor(target)
+                    self.assertEqual(executor.read_text(), source)
 
     def configure_platform_fixture(self, target, default_site, platform):
         release = target / 'usr/lib/os-release'
@@ -258,6 +329,30 @@ class AlpineBuild(unittest.TestCase):
         self.assertEqual(set(mounts[0][3].split(',')),
                          {'rw', 'nodev', 'nosuid', 'noexec', 'nofail'})
         self.assertIn('mode=1777', mounts[1][3])
+
+    def test_sysctl_policy_masks_vendor_defaults_without_removing_hardening(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            vendor = target / 'usr/lib/sysctl.d/00-alpine.conf'
+            vendor.parent.mkdir(parents=True)
+            original = 'net.ipv6.conf.all.accept_redirects=0\nkernel.unprivileged_bpf_disabled=1\n'
+            vendor.write_text(original)
+            self.configure_base_fixture(target)
+            profile = target / 'etc/sysctl.d/00-alpine.conf'
+            settings = dict(line.split(' = ', 1) for line in profile.read_text().splitlines()
+                            if line and not line.startswith('#'))
+            self.assertEqual(vendor.read_text(), original)
+            self.assertEqual(settings['net.ipv4.tcp_syncookies'], '1')
+            self.assertEqual(settings['net.ipv4.conf.all.accept_redirects'], '0')
+            self.assertEqual(settings['net.ipv4.conf.all.rp_filter'], '1')
+            self.assertEqual(settings['fs.protected_hardlinks'], '1')
+            self.assertEqual(settings['fs.protected_symlinks'], '1')
+            self.assertEqual(settings['net.ipv6.conf.all.accept_redirects'], '0')
+            self.assertEqual(settings['net.ipv6.conf.all.accept_source_route'], '0')
+            self.assertEqual(settings['net.ipv6.conf.default.use_tempaddr'], '2')
+            self.assertEqual(settings['net.ipv6.conf.all.use_tempaddr'], '2')
+            self.assertFalse(any('bpf' in key for key in settings))
+            self.assertEqual(profile.stat().st_mode & 0o777, 0o644)
 
     def test_configuration_keeps_service_accounts_but_disables_interactive_login(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -36,3 +36,24 @@ watchdog first priority. K2 Pro gives firmware restart first priority.
 
 For source paths and commands, see [Build the kernel](../development/kernel-build.md).
 For acceptance criteria, see [Validate a kernel on hardware](../development/kernel-validation.md).
+
+## Kexec support
+
+The standard kernel enables `CONFIG_KEXEC` and ARM CPU hotplug so a running
+K2 Unlocked system can load a replacement kernel into RAM. The builder and
+shared-image audit require these settings in the resolved configuration.
+Crash-dump support is disabled; this does not configure kdump or reserve crash
+kernel memory.
+
+A handoff also requires a loadable kernel payload, the correct device tree and
+boot arguments. The Alpine base image includes pinned ARMv7 `kexec-tools` and
+its library dependencies; it does not run kexec automatically. The Android
+`.img` is the firmware boot container; do not pass it directly to kexec as a raw
+Linux kernel.
+Enabling kexec in the candidate does not enable it in a running stock kernel.
+
+Kexec bypasses U-Boot and does not itself change the persistent boot slot.
+Device shutdown and reinitialization still need a separate hardware test,
+including both CPUs, storage, networking and peripherals. A compatibility-check
+pass or successful build does not establish that the handoff works. A failed
+handoff may require a power cycle to return through the normal bootloader.

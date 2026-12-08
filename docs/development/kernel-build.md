@@ -99,7 +99,8 @@ The audit checks these properties of the build.
   are disabled. GPT, MMC and MMC block, Sunxi MMC, devtmpfs and its
   automount, SquashFS with gzip and Zstd, loop devices, OverlayFS, and
   writes outside a mounted block filesystem for the bounded evidence writer
-  are built in.
+  are built in. Kexec, its core support, ARM CPU hotplug and automatic kernel
+  load-address calculation are also required.
 - **Compiled trees.** Both board identities, the eMMC controller and its
   supplies, the Goodix I²C address and interrupt/reset wiring, and each
   board's panel and regulator references match the expected layout.
