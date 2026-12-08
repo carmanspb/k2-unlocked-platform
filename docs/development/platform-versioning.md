@@ -52,14 +52,16 @@ the exact PR head.
 | Pull request to `develop` | Host verification. |
 | Push to `develop` | Host verification and incremental artifact build for the reusable Platform and Compatibility Check artifacts. |
 | Promotion pull request to `main` | Host verification, same-repository `develop` source, and a successful artifact build for the exact PR head. |
-| Push to `main` | Host verification and incremental artifact build for the reusable Platform and Compatibility Check artifacts. |
-| Manual release preparation | Prepare verified candidate assets, then publish after the matching distribution assembly and promotion. |
+| Push to `main` | Promote already verified preparation; no duplicate Platform artifact build. |
+| Coordinated release preparation | Prepare verified candidate assets; the distribution finalizer publishes after assembly and approved stable promotion. |
 
-Before promoting `develop` to `main`, check that it contains the latest
-`main` commit. If it does not, open a separate pull request that merges
-`main` into `develop`. Merge that pull request using a merge commit, not
-squash or rebase, to preserve the shared history. Wait for verification
-on the updated `develop` head before merging the promotion.
+Promote the verified `develop` head to `main` with a same-repository merge
+PR. The shared branch policy checks the source branch. The required
+`platform/main-promotion-source` check verifies that the synthetic promotion
+merge has exactly the expected parents and the same complete tree as develop.
+Routine promotions preserve source history without a reverse history merge.
+If main contains a real source change absent from develop, reconcile that
+change and validate develop before promoting again.
 
 The optional **Pre-Promotion Verification for Main** workflow installs
 the compatibility bundle in a temporary directory and runs an ARM BusyBox
@@ -98,6 +100,12 @@ A Git checkout defaults to the nearest reachable Platform tag. A source export
 records the build label `exported`.
 
 ### Publish the assembled Platform
+
+The distribution's [coordinated finalizer](https://github.com/carmanspb/k2-unlocked/blob/main/docs/development/release-finalization.md)
+is the routine publisher after successful assembly and approved stable promotion.
+Platform tag pushes, release events, and main pushes do not trigger another build.
+Keep **Prepare Platform release assets** with `force-rebuild` for diagnostics;
+**Develop Build & Verification** and PR verification still run as CI.
 
 After the dependency approval and distribution assembly, the coordinator calls
 **Publish assembled Platform release** with the approved Platform artifact descriptor
@@ -150,9 +158,7 @@ commit. The owner can then apply the
 while preserving the other branch protections. The ruleset restricts promotion to merge commits. Do not enable the required
 check before a workflow can report it. **Main PR Checks** reports
 `platform/main-promotion-source` as a regular, read-only pull request check.
-Apply `skip-changelog` when opening a promotion PR. The optional
-pre-promotion and release draft workflows become manually dispatchable after
-they reach the default branch.
+Apply `skip-changelog` when opening a promotion PR. The optional pre-promotion and preparation workflows become manually dispatchable after they reach the default branch.
 
 ### Prepare unpublished assets for assembly
 
