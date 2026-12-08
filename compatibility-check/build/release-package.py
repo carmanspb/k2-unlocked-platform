@@ -68,6 +68,7 @@ def add_trial_rootfs(contents, manifest, trial_rootfs, digest, kernel_release):
         contents[helper] = (ROOT.parent / 'shared' / helper).read_bytes()
     for helper in ('shared_transaction.py', 'shared_workflow.py', 'root_slot_evidence.py'):
         contents[helper] = (ROOT / 'runtime' / helper).read_bytes()
+    contents['bundle_setup.py'] = (ROOT / 'installer/install.py').read_bytes()
     contents['boot-selection.py'] = (ROOT.parent / 'platform/update/boot-selection').read_bytes()
     contents['fw_env.config'] = b'/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n'
     manifest['files'] = {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}

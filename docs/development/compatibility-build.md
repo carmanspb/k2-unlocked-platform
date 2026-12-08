@@ -151,7 +151,8 @@ no flags, the launcher selects the most recently published stable GitHub
 release that includes all three assets. Use `--release TAG` to choose an
 exact published release, including an alpha or beta. Setup stops when a
 bundle is already installed. Use `--info` to inspect that bundle and
-`--report` to finish a pending test before moving it aside.
+`--report` to finish a pending test. Completed checks remove their bundle
+automatically; older releases may still require moving a completed bundle aside.
 
 | Launcher flag | Behavior |
 | --- | --- |
@@ -192,3 +193,24 @@ and also exposes these maintainer actions.
 | --- | --- |
 | `--baseline` | Capture a read-only inventory from the running stock firmware. |
 | `--verify-baseline` | Capture a second stock inventory and compare it with the saved baseline. |
+
+
+## Cleanup after reporting
+
+The report saves the tested kernel release in the terminal output, ZIP filename,
+`summary.txt`, and `result.json`. After verified restoration, it saves the ZIP,
+removes the recovery backups and transaction state, then removes the bundle.
+The launcher and results remain available for repeated `--report` calls.
+
+A private `.cleanup.json` receipt records the saved report checksum and bundle
+file checksums before bundle deletion. The launcher can finish an interrupted
+deletion without importing the partially removed bundle. Cleanup checks the
+saved restoration result, rejects changed files, symlinks, and unknown entries,
+and never recursively deletes the shared test folder. An incomplete recovery
+or `--keep-staged` retains the bundle and backups.
+
+The launcher serializes setup and reporting with a lock on the test directory.
+New download workspaces contain an ownership marker; a later launcher invocation
+removes abandoned marked workspaces while holding that lock. Unmarked staging
+folders from older releases are retained because their ownership is unverified.
+Older flat bundles also remain outside automatic bundle deletion.

@@ -6,6 +6,8 @@
 import argparse
 import contextlib
 import hashlib
+import io
+import fcntl
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -244,6 +246,9 @@ def install(release, repository, directory, source_archive=None, expected_sha256
             raise ValueError('A separately obtained archive requires its explicit SHA-256')
     elif expected_sha256 is not None:
         raise ValueError('--sha256 requires --archive')
+    requested = directory.expanduser().absolute()
+    if requested.name == 'bundle' and requested.parent.is_dir():
+        resume_cleanup(requested.parent)
     destination = install_destination(directory)
     if automatic:
         release = latest_release(repository)
@@ -251,6 +256,13 @@ def install(release, repository, directory, source_archive=None, expected_sha256
     base = 'https://github.com/' + repository + '/releases/download/' + urllib.parse.quote(release, safe='') + '/'
     with tempfile.TemporaryDirectory(prefix='.kernel-test-install-', dir=str(destination.parent)) as temporary:
         temporary = Path(temporary)
+        marker = temporary / '.setup-owner'
+        with marker.open('xb') as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(b'k2-kernel-test-download-v1\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        sync_directory(temporary)
         archive, checksum = temporary / ASSET, temporary / (ASSET + '.sha256')
         verified_archive(base, archive, checksum, source_archive, expected_sha256)
         staged = temporary / 'package'
@@ -271,10 +283,192 @@ def install(release, repository, directory, source_archive=None, expected_sha256
     return manifest, destination
 
 
+@contextlib.contextmanager
+def launcher_lock(directory):
+    owner = directory.expanduser().absolute().parent
+    if not owner.exists():
+        owner.mkdir(mode=0o700, parents=True)
+    private_directory(owner)
+    descriptor = os.open(owner, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError('Another compatibility setup or report is running') from error
+        cleanup_downloads(owner)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def cleanup_downloads(owner):
+    for directory in owner.glob('.kernel-test-install-*'):
+        marker = directory / '.setup-owner'
+        if not marker.exists() and not marker.is_symlink():
+            continue  # Do not guess ownership of staging left by older releases.
+        private_directory(directory)
+        if private_file(marker, 64) != b'k2-kernel-test-download-v1\n':
+            raise ValueError('Unrecognized compatibility download workspace')
+        for path in directory.rglob('*'):
+            if path.is_dir() and not path.is_symlink():
+                private_directory(path)
+            else:
+                private_file(path, MAX_DOWNLOAD)
+        shutil.rmtree(directory)
+        sync_directory(owner)
+
+
+def private_file(path, limit):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or
+                info.st_nlink != 1 or info.st_mode & 0o022 or info.st_size > limit):
+            raise ValueError('Unsafe compatibility cleanup file: ' + str(path))
+        return stream.read(limit + 1)
+
+
+def private_directory(path):
+    info = path.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or
+            stat.S_IMODE(info.st_mode) != 0o700 or any(parent.is_symlink() for parent in path.parents)):
+        raise ValueError('Unsafe compatibility cleanup directory: ' + str(path))
+
+
+def sync_directory(path):
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def restored_report(owner, name, expected):
+    if Path(name).name != name or not name.startswith('compatibility-check-') or not name.endswith('.zip'):
+        raise ValueError('Invalid compatibility report path')
+    reports = owner / 'results'
+    private_directory(reports)
+    content = private_file(reports / name, MAX_UNPACKED)
+    if hashlib.sha256(content).hexdigest() != expected:
+        raise ValueError('Saved compatibility report changed; cleanup stopped')
+    with zipfile.ZipFile(io.BytesIO(content)) as bundle:
+        if bundle.getinfo('result.json').file_size > 16384:
+            raise ValueError('Oversized compatibility result')
+        result = json.loads(bundle.read('result.json'))
+    if result.get('stock_restored') is not True or result.get('test_slot_kept'):
+        raise ValueError('Restoration must verify before removing the compatibility bundle')
+    return result
+
+
+def schedule_cleanup(package, manifest, archive):
+    if package.name != 'bundle':
+        return  # Older flat installations may contain unrelated owner files.
+    owner = package.parent
+    private_directory(owner)
+    content = private_file(archive, MAX_UNPACKED)
+    record = dict(schema=1, report=archive.name, sha256=hashlib.sha256(content).hexdigest(),
+                  files=manifest['files'])
+    pending = owner / '.cleanup.json.pending'
+    if pending.exists() or pending.is_symlink():
+        private_file(pending, 256 * 1024)
+        pending.unlink()
+    with pending.open('xb') as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        stream.write(json.dumps(record, sort_keys=True).encode())
+        stream.flush()
+        os.fsync(stream.fileno())
+    pending.replace(owner / '.cleanup.json')
+    sync_directory(owner)
+
+
+def cleanup_inventory(package, files):
+    allowed = set(files) | {'release.json', 'kernel-test.lock'}
+    directories = set()
+    for name in files:
+        directories.update(str(parent) for parent in checked_name(name).parents if str(parent) != '.')
+    entries = list(package.rglob('*'))
+    for path in entries:
+        name = path.relative_to(package).as_posix()
+        if name in directories:
+            private_directory(path)
+        elif name in allowed:
+            data = private_file(path, MAX_UNPACKED)
+            if name in files and hashlib.sha256(data).hexdigest() != files[name]:
+                raise ValueError('Compatibility bundle changed; cleanup stopped: ' + name)
+        else:
+            raise ValueError('Unexpected compatibility file; cleanup stopped: ' + name)
+    return entries
+
+
+def resume_cleanup(owner):
+    package = owner / 'bundle'
+    if any((package / name).exists() or (package / name).is_symlink()
+           for name in ('state', '.finished-state')):
+        return  # Let the verified reporter finish its recovery/state transaction first.
+    finish_cleanup(owner)
+
+
+def finish_cleanup(owner):
+    marker = owner / '.cleanup.json'
+    if not marker.exists() and not marker.is_symlink():
+        return
+    private_directory(owner)
+    record = json.loads(private_file(marker, 256 * 1024))
+    if not isinstance(record, dict) or not isinstance(record.get('report'), str) or not isinstance(record.get('sha256'), str):
+        raise ValueError('Invalid compatibility cleanup record')
+    files = record.get('files')
+    if record.get('schema') != 1 or not isinstance(files, dict) or len(files) > 512:
+        raise ValueError('Invalid compatibility cleanup record')
+    for name, digest in files.items():
+        checked_name(name)
+        if not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest):
+            raise ValueError('Invalid compatibility cleanup checksum')
+    restored_report(owner, record['report'], record['sha256'])
+    package = owner / 'bundle'
+    if package.exists() or package.is_symlink():
+        private_directory(package)
+        entries = cleanup_inventory(package, files)
+        for path in sorted(entries, key=lambda item: len(item.parts), reverse=True):
+            if path.is_dir():
+                path.rmdir()
+            else:
+                path.unlink()
+            sync_directory(path.parent)
+        package.rmdir()
+        sync_directory(owner)
+    marker.unlink()
+    sync_directory(owner)
+
+
+def show_saved_report(owner):
+    reports = owner / 'results'
+    private_directory(owner)
+    private_directory(reports)
+    archives = sorted(reports.glob('compatibility-check-*.zip'), key=lambda path: path.stat().st_mtime_ns)
+    for archive in reversed(archives):
+        if archive.name.endswith('-staged.zip'):
+            continue
+        content = private_file(archive, MAX_UNPACKED)
+        with zipfile.ZipFile(io.BytesIO(content)) as bundle:
+            if max(bundle.getinfo(name).file_size for name in ('result.json', 'summary.txt')) > 16384:
+                raise ValueError('Oversized compatibility report')
+            result = json.loads(bundle.read('result.json'))
+            print(bundle.read('summary.txt').decode(), end='')
+        print('Results saved to ' + str(archive))
+        return 0 if result['status'] == 'passed' else 1
+    raise ValueError('No completed compatibility report was found')
+
+
 def launch_existing(args, parser):
     if args.release or args.archive or args.sha256:
         parser.error('Release and archive selection apply only to setup')
-    entry = args.directory.expanduser().absolute() / 'kernel-test'
+    package = args.directory.expanduser().absolute()
+    if package.name == 'bundle':
+        resume_cleanup(package.parent)
+        if args.action == '--report' and not package.exists():
+            if args.keep_staged:
+                raise ValueError('No staged compatibility trial was found')
+            sys.exit(show_saved_report(package.parent))
+    entry = package / 'kernel-test'
     if not entry.exists() and not entry.is_symlink():
         parser.exit(1, 'Bundle missing. Run the launcher without options to set up the check.\n')
     info = entry.lstat()
@@ -287,7 +481,10 @@ def launch_existing(args, parser):
     if args.reuse_staged:
         options.append('--reuse-staged')
     try:
-        sys.exit(subprocess.call([str(entry), *options]))
+        result = subprocess.call([str(entry), *options])
+        if args.action == '--report' and package.name == 'bundle' and not args.keep_staged:
+            resume_cleanup(package.parent)
+        sys.exit(result)
     except KeyboardInterrupt:
         sys.exit(130)
 
@@ -313,6 +510,14 @@ def main():
         parser.error('--reuse-staged requires --start')
     if args.keep_staged and args.action != '--report':
         parser.error('--keep-staged requires --report')
+    try:
+        with launcher_lock(args.directory):
+            run_action(args, parser)
+    except (OSError, ValueError, zipfile.BadZipFile) as error:
+        parser.exit(1, 'Compatibility check stopped: ' + str(error) + '\n')
+
+
+def run_action(args, parser):
     if args.action:
         launch_existing(args, parser)
     try:

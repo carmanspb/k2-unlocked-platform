@@ -118,7 +118,8 @@ setup tools only, stop here.
 
 > [!WARNING]
 > If setup finds an existing bundle, finish any pending report or recovery
-> first. If no test is pending, move `bundle/` aside and run setup again.
+> first. A completed check removes `bundle/` automatically. Older bundles may
+> need to be moved aside after restoration is confirmed.
 
 ## Start the check
 
@@ -145,9 +146,20 @@ cd /mnt/UDISK/k2-unlocked/kernel-test && python3 kernel-test.py --report
 ```
 
 The report restores the test slot and saves a
-[results ZIP](#what-is-in-the-results-zip) in `results/`. Keep the test
-folder and backups until the report confirms restoration. If restoration
-fails, follow [Recovery](#recovery).
+[results ZIP](#what-is-in-the-results-zip) in `results/`. The terminal output,
+ZIP filename, and summary identify the kernel that was tested.
+
+After restoration is verified and the ZIP is safely saved, the tool removes
+`bundle/`, including the downloaded images and temporary recovery files.
+Only `kernel-test.py` and `results/` remain in the test folder. You can run
+`--report` again to read the saved result, or run setup again to download
+another check.
+
+If cleanup is interrupted, run `--report` again to finish it. If restoration
+fails, the tool keeps the recovery files; follow [Recovery](#recovery).
+Do not delete or move the test folder before restoration is confirmed.
+After that, you can copy the results elsewhere and remove the test folder
+if you no longer need it.
 
 If the check fails or is inconclusive,
 review the ZIP before attaching it to a
@@ -157,7 +169,7 @@ review the ZIP before attaching it to a
 
 | File | Contents |
 | --- | --- |
-| `summary.txt` | The verdict and checklist shown by the report command. |
+| `summary.txt` | The tested kernel version, verdict, and checklist shown by the report command. |
 | `result.json` | The kernel version, verdict, reason, and individual check results. |
 | `startup.log`, `early-startup.log`, `device-tree-checkpoint.log` | Startup evidence recovered from the trial. A log is included when it was available. |
 | `boot-state-before-restore.json` | The default and trial slots and the status of the one-time boot request before recovery. |
