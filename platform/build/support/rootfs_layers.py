@@ -4,7 +4,6 @@
 """Artifact paths and checksum contract shared by the Platform builders."""
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -16,7 +15,7 @@ from build_identity import platform_version
 
 
 def release_version():
-    return platform_version(ROOT, override=os.environ.get('K2_PLATFORM_RELEASE_VERSION') or None)
+    return platform_version(ROOT)
 
 
 def artifact_root(override=None):
@@ -26,6 +25,10 @@ def artifact_root(override=None):
 def digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def write_json(path, record):
+    path.write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
 
 
 def read_rootfs(directory, profile, version):
@@ -52,5 +55,5 @@ def publish_rootfs(archive, manifest, output, version):
         shutil.copyfile(archive, exported)
         record = dict(manifest, platform_version=version,
                       artifacts={'rootfs.tar': {'sha256': digest(exported), 'bytes': exported.stat().st_size}})
-        (staged / 'manifest.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
+        write_json(staged / 'manifest.json', record)
         staged.rename(output)

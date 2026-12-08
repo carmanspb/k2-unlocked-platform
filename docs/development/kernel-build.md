@@ -26,9 +26,7 @@ before extraction. The builder applies the patch set under
 
 ## Build
 
-1. Use the checked-in `kernel/VERSION` for a first build. Change it when
-   preparing a new kernel version. Platform userspace has its own
-   `platform/VERSION`.
+1. Set `K2_KERNEL_VERSION` to the selected build version for local builds. CI calculates it independently from Platform.
 2. Build the shared image from the repository root.
 
    ```sh
@@ -105,7 +103,8 @@ The audit checks these properties of the build.
   automount, SquashFS with gzip and Zstd, loop devices, OverlayFS, and
   writes outside a mounted block filesystem for the bounded evidence writer
   are built in. Kexec, its core support, ARM CPU hotplug and automatic kernel
-  load-address calculation are also required.
+  load-address calculation are also required. IPv6 and SYN-cookie support
+  are required in the standard configuration.
 - **Compiled trees.** Both board identities, the eMMC controller and its
   supplies, the Goodix I²C address and interrupt/reset wiring, and each
   board's panel and regulator references match the expected layout.
@@ -125,7 +124,10 @@ request and the handoff to `/sbin/init`. Follow the
 to verify the module archive and the kernel digest used in assembly.
 
 Apply [hardware acceptance criteria](kernel-validation.md)
-before qualifying the build on a printer.
+before qualifying the build on a printer. Use
+[Known boot warnings and rationale](../kernel/boot-warnings.md) to distinguish
+accepted fallback messages from initialization failures. A successful build or
+selector audit does not qualify hardware, permanent boot, or kexec handoff.
 
 ## Kernel source map
 

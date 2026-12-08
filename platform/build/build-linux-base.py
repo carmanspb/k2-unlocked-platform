@@ -8,13 +8,14 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'support'))
 from derive_rootfs import build_layer
-from linux_layout import configure_linux
+from linux_layout import configure_linux, verify_timezone
 
 LAYOUT = Path(__file__).resolve().parent / 'support/linux_layout.py'
 
 
 def configure(target, _args):
     configure_linux(target)
+    verify_timezone(target)
     return {'build_profile': 'linux-base', 'scope': 'Alpine with packaged OpenRC boot services.'}
 
 

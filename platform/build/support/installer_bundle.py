@@ -10,11 +10,12 @@ ROOT = Path(__file__).resolve().parents[3]
 README_TEXT = (
     '# K2 Unlocked firmware\n\n'
     'Run `python3 k2-install.py` to choose a trial or permanent installation.\n'
+    'After accepting the installed default and rebooting normally, run `python3 k2-cleanup.py` to remove installation files.\n'
     'Run `python3 k2-switch.py` to view the installed systems and choose the default boot slot.\n'
     'The installer also places the switcher at `/mnt/UDISK/.k2-unlocked/tools/k2-switch.py`.\n'
 )
 MODULES = ('shared/baseline.py', 'shared/pair_storage.py', 'shared/pair_transaction.py',
-           'shared/stock_helpers.py', 'platform/slot-trial/stock_wifi.py')
+           'shared/stock_helpers.py', 'platform/slot-trial/stock_wifi.py', 'platform/slot-trial/installation_files.py')
 
 
 def installer_source(root=ROOT):
@@ -24,6 +25,11 @@ def installer_source(root=ROOT):
 def switch_source(root=ROOT):
     installer = _installer_source(root)
     return f'BUNDLED_INSTALLER_SOURCE = {installer!r}\n' + (root / 'platform/slot-trial/k2-switch.py').read_text()
+
+
+def cleanup_source(root=ROOT):
+    installer = _installer_source(root)
+    return f'BUNDLED_INSTALLER_SOURCE = {installer!r}\n' + (root / 'platform/slot-trial/k2-cleanup.py').read_text()
 
 
 def _installer_source(root, switcher=None):
@@ -39,6 +45,7 @@ def _installer_source(root, switcher=None):
     header.append(f'BUNDLED_BOOT_TEMPLATE = {(root / "compatibility-check/runtime/stock-boot-template").read_text().strip()!r}')
     if switcher is not None:
         header.append(f'BUNDLED_SWITCH_SOURCE = {switcher!r}')
+        header.append(f'BUNDLED_CLEANUP_SOURCE = {cleanup_source(root)!r}')
     return '\n'.join(header) + '\n' + (root / 'platform/slot-trial/k2-install.py').read_text()
 
 

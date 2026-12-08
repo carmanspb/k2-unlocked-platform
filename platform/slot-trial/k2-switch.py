@@ -158,6 +158,27 @@ def switch(boot, config, template, target, tools, *, expected=None):
     print(f'Default boot slot: {target}. Reboot when ready.', flush=True)
 
 
+def offer_reboot(tools):
+    print('\n1. Reboot now\n2. Reboot later', flush=True)
+    try:
+        while True:
+            answer = input('Choose [1/2]: ').strip()
+            if answer in ('1', '2'):
+                break
+            print('Choose 1 or 2.', flush=True)
+    except (EOFError, KeyboardInterrupt):
+        print('\nDefault firmware saved. Exited without rebooting.', flush=True)
+        return
+    if answer == '2':
+        print('Default firmware saved. Reboot when ready.', flush=True)
+        return
+    # Recheck immediately before reboot: a print may have started at the prompt.
+    if not Path('/etc/k2-unlocked/minimal-linux').is_file():
+        tools['idle']()
+    print('Rebooting into the selected default firmware.', flush=True)
+    tools['stock_command'](['reboot'])
+
+
 def main():
     parser = argparse.ArgumentParser(description='Choose the default boot slot for the system already installed there.')
     selection = parser.add_mutually_exclusive_group()
@@ -177,6 +198,8 @@ def main():
                 target, snapshot = choose_slot(boot, config, tools)
                 if target:
                     switch(boot, config, template, target, tools, expected=snapshot)
+            if target and sys.stdin.isatty():
+                offer_reboot(tools)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, struct.error) as error:
         parser.exit(1, f'Slot switch stopped: {error}\n')
 

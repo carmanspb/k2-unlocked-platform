@@ -328,6 +328,8 @@ def show_report(result, *, restored=False, color=False, output=None):
 
     status = result['status']
     output('Kernel compatibility result: ' + emphasize(status.upper(), status))
+    if result.get('kernel'):
+        output('Tested kernel: ' + result['kernel'])
     reasons = {
         'missing-trial-evidence': 'Test environment startup could not be confirmed. No startup logs were recorded.',
         'startup-not-confirmed': 'The startup log did not confirm that the test environment started.',
@@ -400,6 +402,7 @@ def capture_boot_state(state, boot, config, original, template):
 
 
 def build_results_archive(state, result, kernel, serial):
+    result = dict(result, kernel=kernel)
     data = io.BytesIO()
     with zipfile.ZipFile(data, 'w') as bundle:
         summary = []
@@ -516,14 +519,20 @@ def remove_finished_state(state):
         storage.sync_directory(retired.parent)
 
 
-def report_saved_trial(package, state, keep_staged, progress):
+def report_saved_trial(package, state, keep_staged, progress, release=None):
     storage.require(not keep_staged, 'No staged compatibility trial was found')
+    if ((package / 'bundle_setup.py').is_file()
+            and not (package.parent / '.cleanup.json').is_file()):
+        raise ValueError('No compatibility check has started in this bundle')
     remove_finished_state(state)
     results = results_directory(package)
     if results.is_dir():
         results = transaction.state_directory(results)
-        archives = sorted(path for path in results.glob('compatibility-check-*.zip')
-                          if path.is_file() and not path.is_symlink() and not path.name.endswith('-staged.zip'))
+        archives = sorted((path for path in results.glob('compatibility-check-*.zip')
+                          if path.is_file() and not path.is_symlink() and not path.name.endswith('-staged.zip')
+                          and (release is None or path.name.startswith(
+                              'compatibility-check-' + release['kernel']['release'] + '-sn'))),
+                          key=lambda path: path.stat().st_mtime_ns)
         if archives:
             progress('Found a saved report. Reading the results archive…')
             archive = archives[-1]
@@ -594,7 +603,7 @@ def report(package, state, manual_recovery=False, keep_staged=False):
     progress("Reading the saved compatibility test record…")
     release, model, template = inputs(package)
     if not state.exists() and not state.is_symlink():
-        return report_saved_trial(package, state, keep_staged, progress)
+        return report_saved_trial(package, state, keep_staged, progress, release)
     boot = runpy.run_path(str(package / 'boot-selection.py'))
     config = package / 'fw_env.config'
     boot['verify_devices'](config)
@@ -606,6 +615,7 @@ def report(package, state, manual_recovery=False, keep_staged=False):
                                   manual_recovery, keep_staged, progress)
     announce(REPORT_STAGES, 'archive', progress)
     restored = (state / 'pair-restore-verified.json').is_file()
+    result['kernel'] = release['kernel']['release']
     archive = save_results(package, state, result, release['kernel']['release'], original['serial_number'])
     if keep_staged:
         show_report(result, color=sys.stdout.isatty() and 'NO_COLOR' not in os.environ)
@@ -617,7 +627,17 @@ def report(package, state, manual_recovery=False, keep_staged=False):
     shared_transaction.discard_restored_backups(state, check, check_layout=check_layout)
     progress('Removing temporary test files…')
     transaction.discard_pending(state, 'pair-next-stage-intent.json')
+    lifecycle = prepare_bundle_cleanup(package, release, archive)
     remove_finished_state(state)
     show_report(result, restored=restored, color=sys.stdout.isatty() and 'NO_COLOR' not in os.environ)
     progress(f'Results saved to {archive}')
+    if lifecycle is not None:
+        lifecycle['finish_cleanup'](package.parent)
     return 0 if result['status'] == 'passed' else 1
+
+
+def prepare_bundle_cleanup(package, release, archive):
+    if package.name == 'bundle' and (package / 'bundle_setup.py').is_file():
+        lifecycle = runpy.run_path(str(package / 'bundle_setup.py'))
+        lifecycle['schedule_cleanup'](package, release, archive)
+        return lifecycle

@@ -12,6 +12,18 @@ Run the [host tests](../../tests/README.md) and
 [boot-image layout checks](boot-layout-validation.md) first. Record the
 results separately from physical tests.
 
+## Choose the validation route
+
+| Route | What it establishes | What it does not establish |
+| --- | --- | --- |
+| Compatibility Check from stock | The exact shared kernel starts with the bundled read-only diagnostic filesystem and completes its checks; reporting verifies restoration of the inactive payloads | Installed Alpine startup, application readiness, permanent switching, or kexec handoff |
+| Developer Boot with `--boot-once` | The matching kernel/base rootfs starts through the temporary normal-path handler while the saved default stays selected | Earlier normal-bootloader initialization or a successful permanent selection/reboot |
+| Separately authorized permanent switch | The installed pair starts through the saved normal route and can switch back | Qualification of other models, board revisions, or untested devices |
+
+See [Creality K2 Boot lifecycle and K2 Unlocked boot management](../architecture/boot-lifecycle.md)
+for the routes and cleanup owners. Keep host, emulated, and physical evidence
+separate; record actual run results in the PR or release record.
+
 ## Before a live trial
 
 1. Confirm the printer model and record the boot image and root filesystem
@@ -19,10 +31,12 @@ results separately from physical tests.
 2. Verify the printer is idle and heater targets are zero. Read the
    [recovery procedure](../user-guide/kernel-compatibility.md#recovery) and arrange physical
    access to power.
-3. Confirm that the running stock slot is also the default boot slot and
-   that the other slot is the trial target. Verify both roles on the printer
-   before staging. Preserve the stock slot, its default selection, factory
-   partition layout, and printer identity storage.
+3. Identify the running slot, saved default, and inactive target from the
+   printer's own labels and boot settings. The running slot must match the
+   default before staging. Compatibility Check starts from stock Creality;
+   Developer Boot also requires the legacy RTC arming interface. Preserve the
+   original default pair, factory partition layout, and printer identity storage.
+   Neither firmware is tied to a particular slot letter.
 4. Verify that the inactive targets are unmounted and that the boot image and
    root filesystem fit their respective partitions. Verify staged readback
    against the expected payloads before arming the one-time boot.
@@ -34,8 +48,9 @@ results separately from physical tests.
 The shared image targets K2 Plus and K2 Pro. The compatibility bundle enables
 trial profiles for both models. The manual A/B installer checks the factory
 model, stock panel selector, package model, and reference slot geometry for
-both models. K2 Pro physical qualification is pending. Record model and stock
-boot inputs for each board and verify the route for the exact candidate pair.
+both models. Qualify physical startup separately for each supported model and
+board revision. Record the model and stock boot inputs, and verify the route
+for the exact candidate pair.
 For release qualification, observe the candidate boot, consumption
 of the temporary request, and return to the original firmware for each
 model the release supports.
@@ -49,6 +64,14 @@ its result, return to stock, and verified restoration. Its
 result covers the checks in that bundle. The Platform base-image checks
 below apply when the candidate includes the Alpine base.
 
+Verify that the terminal report and saved ZIP identify the tested kernel release.
+After confirmed restoration, check that automatic cleanup removes the bundle and
+recovery files while preserving the launcher and results. A repeated `--report`
+must read the saved result without another trial. Include interrupted-cleanup
+recovery and preservation of unfinished recovery state in the host checks. See
+[Cleanup after reporting](compatibility-build.md#cleanup-after-reporting) for the
+file lifecycle and exceptions.
+
 ## Developer base-image boot
 
 Use this checklist when validating the kernel with the Platform base image.
@@ -56,12 +79,19 @@ Use the [shared firmware installer](alpine-base.md#install-or-try-developer-boot
 with `--boot-once`. Unlike the kernel compatibility check, Developer Boot
 replaces the inactive payloads without creating an inactive-slot backup.
 Keep the configured default unchanged until the trial is accepted.
+When Developer Boot's confirmation path runs, inspect `/run/k2-boot-once.json`
+before rebooting. Confirm the root and effective init match, filesystem detection
+uses the normal path, the saved default is unchanged, and handler cleanup
+succeeded. `trial_confirmation_passed` covers those checks, not permanent startup
+or all hardware. Standard assembled firmware's automatic cleanup service does
+not create this report; inspect its service result and boot settings instead.
+
 Record which checks passed, failed, or remain inconclusive. Record unavailable
 hardware or evidence alongside the affected check.
 
 | Area | Evidence |
 | --- | --- |
-| Boot | Verify the running kernel, model-specific device tree, and root filesystem. Review boot logs for kernel faults and repeated driver errors. |
+| Boot | Verify the running kernel, model-specific device tree, and root filesystem. Review boot logs for kernel faults and repeated driver errors. Classify messages using [Known boot warnings and rationale](../kernel/boot-warnings.md), then verify the affected feature. |
 | SSH | Verify Dropbear password login, the expected host key from trusted provisioning, the `/root` landing directory, and the shell shortcuts. |
 | Storage | Verify mount sources and options, protection of the original slot, and access boundaries around stock settings and printer identity. |
 | Persistent layout | Verify `.k2-unlocked` directories, ownership, and symlink targets. Resolve the shared G-code and timelapse links without modifying their contents. |
@@ -87,7 +117,10 @@ For a separately authorized Developer Boot or assembled-firmware trial,
 the newly installed inactive pair remains in place. Confirm the temporary
 request was consumed and the configured default did not change. If the
 owner accepts the trial, use [the slot switcher](../architecture/boot-lifecycle.md#manual-installation-and-slot-selection)
-with `--slot A` or `--slot B` to select the tested slot.
+with `--slot A` or `--slot B` to select the tested slot. Then verify a normal
+reboot into that pair, persistence of the selection, and switching back to the
+other installed firmware. Obtain authorization for each physical route; do not
+infer permanent-boot qualification from the one-time report.
 
 The restoration evidence below applies to the Compatibility Check.
 

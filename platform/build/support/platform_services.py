@@ -18,6 +18,7 @@ SWITCH_SOURCES = (
     ROOT / 'platform/build/support/installer_bundle.py',
     ROOT / 'platform/slot-trial/k2-install.py',
     ROOT / 'platform/slot-trial/k2-switch.py',
+    ROOT / 'platform/slot-trial/k2-cleanup.py',
     ROOT / 'compatibility-check/runtime/stock-boot-template',
     *(ROOT / name for name in MODULES),
 )

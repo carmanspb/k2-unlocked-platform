@@ -17,8 +17,11 @@ import tarfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'platform/build/support'))
-from rootfs_layers import artifact_root, digest, read_rootfs, release_version
+import base_archives
+from build_identity import checked_version, component_version
+from rootfs_layers import artifact_root, digest, read_rootfs, release_version, write_json
 from resolve_services import resolve
+import released_layers
 
 WORK = ROOT / 'work/ci'
 KERNEL = ROOT / 'kernel/artifacts'
@@ -37,11 +40,11 @@ LAYERS = 'platform/build/support/rootfs_layers.py'
 IDENTITY = 'shared/build_identity.py'
 PAIR = ('shared/pair_storage.py', 'shared/pair_transaction.py')
 SOURCES = {
-    'kernel': ('kernel/VERSION', 'kernel/build', 'kernel/boot', 'kernel/configs', 'kernel/drivers',
+    'kernel': ('kernel/build', 'kernel/boot', 'kernel/configs', 'kernel/drivers',
                'kernel/dts', 'kernel/patches', 'kernel/validate', 'kernel/tests/audit-shared-boot.py',
                'compatibility-check/support/prepare-diagnostic.py', 'shared/baseline.py', 'shared/boot_image.py',
                'shared/build_cache.py', IDENTITY, 'platform/build/build-kernel.sh'),
-    'alpine': ('platform/VERSION', 'platform/rootfs/profiles/system/alpine.lock.json',
+    'alpine': ('platform/rootfs/profiles/system/alpine.lock.json',
                'platform/rootfs/profiles/system/python-inputs.lock.json',
                'platform/rootfs/profiles/system/python-build-apks.lock.json',
                'platform/build/build-alpine.py', 'platform/build/build-component-wheels.py',
@@ -61,7 +64,7 @@ SOURCES = {
                              'compatibility-check/support', 'compatibility-check/runtime', 'compatibility-check/assets',
                              'shared'),
     'compatibility-bundle': ('compatibility-check/build/release-package.py', 'compatibility-check/runtime',
-                             'compatibility-check/installer', 'compatibility-check/support', 'shared', 'platform/VERSION',
+                             'compatibility-check/installer', 'compatibility-check/support', 'shared',
                              'platform/update/boot-selection'),
 }
 
@@ -74,10 +77,6 @@ def read_json(path):
     return json.loads(path.read_text())
 
 
-def write_json(path, record):
-    path.write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
-
-
 def kernel_directory():
     manifests = list(KERNEL.glob('*/manifest.json'))
     if len(manifests) != 1:
@@ -88,7 +87,9 @@ def kernel_directory():
 def location(stage):
     if stage == 'kernel':
         return KERNEL
-    return artifact_root() / stage
+    if stage in PROFILES:
+        return artifact_root() / stage
+    return ROOT / 'compatibility-check/artifacts' / stage
 
 
 def receipt(stage):
@@ -104,15 +105,26 @@ def host_identity():
             'architecture': host_platform.machine()}
 
 
+def parent_inputs(parent):
+    record = read_json(receipt(parent))
+    if parent in base_archives.STAGES:
+        return base_archives.manifest_inputs(location(parent), record)
+    return record['files']
+
+
 def fingerprint(stage):
     # Bump a stage's recipe revision if its coordinator invocation changes.
     files = [name for name in git('ls-files', '--cached', '--others', '--exclude-standard', '--', 'platform/build/host-tools.sh',
                                *SOURCES[stage]).splitlines() if not name.endswith('.md')]
     record = {'stage': stage, 'recipe': RECIPES[stage], 'runner': host_identity(),
               'sources': {name: digest(ROOT / name) for name in files},
-              'parents': {parent: read_json(receipt(parent))['files'] for parent in PARENTS.get(stage, ())}}
-    if stage != 'kernel':
+              'parents': {parent: parent_inputs(parent) for parent in PARENTS.get(stage, ())}}
+    if stage == 'platform':
         record['platform_version'] = release_version()
+    elif stage == 'kernel':
+        record['kernel_version'] = component_version(ROOT, 'kernel')
+    elif stage == 'compatibility-bundle':
+        record['compatibility_version'] = component_version(ROOT, 'compatibility')
     return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
 
 
@@ -147,7 +159,7 @@ def outputs(stage):
     manifest = read_json(manifest_path)
     names = {kernel.name + '.img', 'modules.tar', 'kernel.config'}
     if (manifest['model'] != 'shared' or manifest['profile'] != 'standard' or
-            manifest['kernel_version'] != (ROOT / 'kernel/VERSION').read_text().strip() or
+            manifest['kernel_version'] != component_version(ROOT, 'kernel') or
             manifest['boot_image'] != kernel.name + '.img' or manifest['module_release'] != kernel.name or
             manifest['contains_printer_identity'] is not False or set(manifest['files']) != names):
         raise ValueError('Unexpected shared kernel manifest')
@@ -181,7 +193,7 @@ def build_compatibility(stage):
     else:
         command = [sys.executable, scripts / 'release-package.py', '--kernel', kernel_directory(),
                    '--trial-rootfs', location('compatibility-rootfs'), '--output', target,
-                   '--release', f'v{release_version()}']
+                   '--release', 'compat-' + fingerprint(stage)]
     subprocess.run(command, cwd=ROOT, check=True)
 
 
@@ -189,9 +201,16 @@ def reuse_candidate(stage, key):
     index = CANDIDATE / 'build-index.json'
     if not index.is_file():
         return False
-    record = read_json(index)['artifacts'].get(stage)
+    candidate = read_json(index)
+    record = candidate['artifacts'].get(stage)
     if record is None or record['input_sha256'] != key:
         return False
+    if stage in base_archives.STAGES:
+        previous = checked_version(candidate['platform_version'])
+        source = CANDIDATE / 'platform/artifacts' / previous / stage
+        if not source.resolve().is_relative_to(CANDIDATE.resolve()):
+            raise ValueError('Unexpected base archive candidate path')
+        return base_archives.restore(source, location(stage), stage, PROFILES[stage], record, key, release_version())
     for name, expected in record['files'].items():
         source, target = CANDIDATE / name, ROOT / name
         if (not source.resolve().is_relative_to(CANDIDATE) or
@@ -205,12 +224,28 @@ def reuse_candidate(stage, key):
     return True
 
 
+def cache_location(stage, key):
+    return WORK / 'base-archives' / stage / key if stage in base_archives.STAGES else location(stage)
+
+
+def reuse_base_cache(stage, key):
+    if stage not in base_archives.STAGES:
+        return False
+    source = cache_location(stage, key)
+    if not source.is_dir():
+        return False
+    metadata = read_json(source / 'ci-provenance.json')
+    if metadata.get('input_sha256') != key:
+        raise ValueError(f'{stage} shared cache input fingerprint differs')
+    return base_archives.restore(source, location(stage), stage, PROFILES[stage], metadata, key, release_version())
+
+
 def ensure(stage, force=False):
     key = fingerprint(stage)
     record = receipt(stage)
     if force and location(stage).exists():
         raise ValueError(f'Move existing {stage} outputs aside before forcing a rebuild')
-    cached = not force and (record.exists() or reuse_candidate(stage, key))
+    cached = not force and (record.exists() or reuse_base_cache(stage, key) or reuse_candidate(stage, key))
     if not cached:
         build(stage)
     checksums = {path.relative_to(ROOT).as_posix(): digest(path) for path in outputs(stage)}
@@ -220,6 +255,8 @@ def ensure(stage, force=False):
             raise ValueError(f'{stage} cache failed provenance verification')
     else:
         write_json(record, {'input_sha256': key, 'files': checksums, 'source_revision': git('rev-parse', 'HEAD')})
+    if stage in base_archives.STAGES:
+        base_archives.remember(location(stage), cache_location(stage, key))
     print(f'{stage}: {"verified cached artifact" if cached else "built and verified"}')
 
 
@@ -303,7 +340,7 @@ def release_assets(source, destination):
             if not path.resolve().is_relative_to(source.resolve()) or digest(path) != sha256:
                 raise ValueError(f'{stage} release artifact checksum differs')
     platform_archive = f'platform/artifacts/{version}/platform/rootfs.tar'
-    bundle = f'platform/artifacts/{version}/compatibility-bundle'
+    bundle = 'compatibility-check/artifacts/compatibility-bundle'
     for stage, names in (('platform', (platform_archive, manifest_name)),
                          ('compatibility-bundle', tuple(f'{bundle}/{name}' for name in COMPATIBILITY_ASSETS))):
         if not set(names) <= index['artifacts'][stage]['files'].keys():
@@ -317,14 +354,43 @@ def release_assets(source, destination):
     archive_distribution_kernel(source, destination / 'kernel-bundle.tar',
                                 index['artifacts']['kernel']['files'])
     archive_distribution_tools(destination / 'platform-tools.tar', index['source_revision'])
+    released = released_layers.export_layers(source, destination, index['artifacts'])
     write_json(destination / 'distribution-assets.json', {
+        **released,
         'schema': 1, 'platform_version': version, 'source_revision': index['source_revision'],
+        'kernel_version': component_version(ROOT, 'kernel'),
+        'compatibility_version': component_version(ROOT, 'compatibility'),
+        'release_required': os.environ.get('K2_PLATFORM_RELEASE_REQUIRED', 'true') == 'true',
+        'compatibility_check': index['artifacts']['compatibility-bundle'],
         'files': {name: digest(destination / name) for name in
                   ('rootfs.tar', 'kernel-bundle.tar', 'platform-tools.tar')},
     })
 
 
-def verify_compatibility_bundle(bundle):
+def compatibility_assets(destination, version):
+    """Collect only Compatibility Check layers, without building a Platform rootfs."""
+    destination.mkdir(parents=True)
+    records = {stage: read_json(receipt(stage)) for stage in released_layers.LAYERS}
+    for stage, record in records.items():
+        if record['input_sha256'] != fingerprint(stage):
+            raise ValueError(f'{stage} receipt differs from the selected inputs')
+        for name, sha256 in record['files'].items():
+            if digest(ROOT / name) != sha256:
+                raise ValueError(f'{stage} artifact checksum differs')
+    verify_compatibility_bundle(location('compatibility-bundle'), 'compatibility-v' + checked_version(version))
+    for name in COMPATIBILITY_ASSETS:
+        shutil.copyfile(location('compatibility-bundle') / name, destination / name)
+    archive_distribution_kernel(ROOT, destination / 'kernel-bundle.tar', records['kernel']['files'])
+    metadata = released_layers.export_layers(ROOT, destination, records)
+    names = (*COMPATIBILITY_ASSETS, 'kernel-bundle.tar', released_layers.DIAGNOSTICS)
+    write_json(destination / 'compatibility-assets.json', {
+        **metadata, 'schema': 1, 'source_revision': git('rev-parse', 'HEAD'),
+        'kernel_version': component_version(ROOT, 'kernel'), 'compatibility_version': checked_version(version),
+        'files': {name: digest(destination / name) for name in names},
+    })
+
+
+def verify_compatibility_bundle(bundle, release=None):
     checksum = (bundle / 'kernel-test.zip.sha256').read_text().split()[0]
     if checksum != digest(bundle / 'kernel-test.zip'):
         raise ValueError('Compatibility bundle checksum differs')
@@ -332,7 +398,7 @@ def verify_compatibility_bundle(bundle):
         target = Path(directory) / 'bundle'
         installer = [sys.executable, bundle / 'kernel-test.py', '--directory', target]
         subprocess.run([*installer, '--archive', bundle / 'kernel-test.zip', '--sha256', checksum,
-                        '--release', f'v{release_version()}'], cwd=ROOT, check=True)
+                        '--release', release or f'v{release_version()}'], cwd=ROOT, check=True)
         manifest = read_json(target / 'release.json')
         if (manifest.get('workflow_qualified') is not True or
                 manifest.get('trial_kind') != 'shared-kernel-rootfs' or manifest.get('bundle_layout') != 1):
@@ -353,7 +419,7 @@ def verify_extended():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    for name in ('cache', 'ensure'):
+    for name in ('cache', 'ensure', 'restore-release'):
         command = commands.add_parser(name)
         command.add_argument('stage', choices=STAGES)
         if name == 'ensure':
@@ -369,12 +435,19 @@ def main():
     assets.add_argument('destination', type=Path)
     args = parser.parse_args()
     if args.command == 'cache':
-        print(f'key=platform-{args.stage}-{fingerprint(args.stage)}')
-        print(f'path={location(args.stage).relative_to(ROOT)}')
+        key = fingerprint(args.stage)
+        print(f'key=platform-{args.stage}-{key}')
+        print(f'path={cache_location(args.stage, key).relative_to(ROOT)}')
     elif args.command == 'ensure':
         ensure(args.stage, args.force)
     elif args.command == 'verify-extended':
         verify_extended()
+    elif args.command == 'restore-release':
+        stage = args.stage
+        if stage in released_layers.LAYERS and not receipt(stage).exists():
+            key = fingerprint(stage)
+            if not reuse_candidate(stage, key):
+                released_layers.recover(ROOT, stage, key)
     elif args.command == 'all':
         for stage in STAGES:
             ensure(stage)

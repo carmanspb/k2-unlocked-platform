@@ -117,6 +117,11 @@ def select_profile(args):
                          stock_wait, model_restart, watchdog_first, pwm_controller)
 
 
+def kernel_version():
+    from build_identity import component_version
+    return component_version(ROOT, 'kernel')
+
+
 def select_identity(args, options):
     shared, profile, minimal = options.shared, options.profile, options.minimal
     maintenance, developer_slot = options.maintenance, options.developer_slot
@@ -124,9 +129,7 @@ def select_identity(args, options):
     localversion = None
     standard_version = None
     if model_restart and (shared or not maintenance):
-        standard_version = (ROOT / 'kernel/VERSION').read_text().strip()
-        if not re.fullmatch(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}', standard_version):
-            raise ValueError('kernel/VERSION must have the form major.minor.patch')
+        standard_version = kernel_version()
     expected_release = None
     record = None
     mode = getattr(args, 'build_mode', None)
@@ -136,7 +139,7 @@ def select_identity(args, options):
                                   (minimal and args.model == 'k2-plus' and peripheral)):
             raise ValueError('Versioned builds cover standard and K2 Plus minimal peripheral profiles')
         record = build_identity.identity(ROOT, mode)
-        expected_release = build_identity.kernel_release(VERSION, record, profile)
+        expected_release = build_identity.kernel_release(VERSION, standard_version or kernel_version(), profile)
     if standard_version:
         expected_release = f'{VERSION}-k2unlocked-{standard_version}'
         if len(expected_release) > 64:
@@ -432,9 +435,8 @@ def collect_inputs(options, identity, support, inputs):
         import build_identity
         if build_identity.identity(ROOT, mode) != record:
             raise ValueError('Platform build identity changed during compilation')
-        inputs.extend((ROOT / 'platform/VERSION', ROOT / 'shared/build_identity.py'))
-    if standard_version:
-        inputs.append(ROOT / 'kernel/VERSION')
+        inputs.append(ROOT / 'shared/build_identity.py')
+
 
 
 def write_manifest(args, options, identity, artifacts, kernel, dtb, release, config, inputs, initramfs_hash, private_identity):
