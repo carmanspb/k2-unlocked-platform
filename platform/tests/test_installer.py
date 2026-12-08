@@ -350,6 +350,19 @@ class Installer(unittest.TestCase):
                     deploy()
             self.assertTrue(target.is_symlink())
 
+    def test_install_readiness_does_not_depend_on_stock_moonraker(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            ready = runpy.run_path(str(TOOLS / 'k2-install.py'))['ready']
+        values = {'boot_fastboot': 'stock'}
+        layout = {'normal_slot': 'A', 'running_slot': 'A'}
+        stock, config = Mock(), Mock()
+        boot = {'STOCK_FASTBOOT': 'stock', 'STOCK_RUN_KEYS': ()}
+        idle = Mock(side_effect=AssertionError('Moonraker must not be queried'))
+        with (patch.dict(ready.__globals__, inventory=Mock(return_value=(values, layout)), idle=idle),
+              patch.object(ready.__globals__['os'].path, 'lexists', return_value=False)):
+            self.assertEqual(ready(stock, boot, config, 'template'), (values, layout))
+        idle.assert_not_called()
+
     def test_install_refuses_trial_running_without_promoting(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             install = runpy.run_path(str(TOOLS / 'k2-install.py'))['install']
@@ -407,8 +420,11 @@ class Installer(unittest.TestCase):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             detect = runpy.run_path(str(TOOLS / 'k2-install.py'))['detect_model']
         panel = 'lcm_id=st7701_9bit_mipi_tjc_480_800'
+        plus_panel = 'lcm_id=gc9503cv_ue_480_800'
         for factory, compatible, arguments, expected in (
                 ('model = F008', b'creality,k2plus\0', [], 'k2-plus'),
+                ('model = F008', b'allwinner,t113_i\0', [plus_panel], 'k2-plus'),
+                ('model = F008', b'creality,k2plus\0', [plus_panel], 'k2-plus'),
                 ('[sst] model = F012', b'creality,k2pro\0', [panel], 'k2-pro'),
                 ('model = F012', b'allwinner,t113_i\0', [panel], 'k2-pro')):
             with self.subTest(factory=factory, compatible=compatible):
@@ -418,6 +434,9 @@ class Installer(unittest.TestCase):
                 ('model = F012', b'creality,k2plus\0', [panel]),
                 ('model = F012', b'creality,k2pro\0', []),
                 ('model = F008', b'creality,k2plus\0', [panel]),
+                ('model = F012', b'creality,k2pro\0', [plus_panel]),
+                ('model = F008', b'creality,k2plus\0', [plus_panel, plus_panel]),
+                ('model = F008', b'creality,k2plus\0', ['lcm_id=unknown']),
                 ('model = F013', b'creality,k2pro\0', [panel])):
             with self.subTest(rejected=factory, compatible=compatible, arguments=arguments):
                 stock = Mock(command=Mock(return_value=factory), read=Mock(return_value=compatible))
@@ -428,15 +447,18 @@ class Installer(unittest.TestCase):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             detect = runpy.run_path(str(TOOLS / 'k2-install.py'))['detect_model']
         panel = 'lcm_id=st7701_9bit_mipi_tjc_480_800'
+        plus_panel = 'lcm_id=gc9503cv_ue_480_800'
         for tree, args, expected in (
                 (b'creality,k2plus\0', ['k2_dev_origin=A'], 'k2-plus'),
+                (b'creality,k2plus\0', ['k2_dev_origin=A', plus_panel], 'k2-plus'),
                 (b'creality,k2pro\0', ['k2_dev_origin=B', panel], 'k2-pro')):
             stock = Mock(read=Mock(return_value=tree))
             self.assertEqual(detect(stock, args), expected)
             stock.command.assert_not_called()
         for tree, args in ((b'allwinner,t113_i\0', ['k2_dev_origin=A']),
                            (b'creality,k2plus\0creality,k2pro\0', ['k2_dev_origin=B']),
-                           (b'creality,k2plus\0', ['k2_dev_origin=A', panel])):
+                           (b'creality,k2plus\0', ['k2_dev_origin=A', panel]),
+                           (b'creality,k2pro\0', ['k2_dev_origin=B', plus_panel])):
             stock = Mock(read=Mock(return_value=tree))
             with self.assertRaises(ValueError):
                 detect(stock, args)
@@ -521,6 +543,8 @@ class Installer(unittest.TestCase):
         with patch('builtins.input', return_value=''), redirect_stdout(io.StringIO()) as output:
             warning('k2-pro')
         self.assertIn('if-the-original-firmware-still-will-not-start', output.getvalue())
+        self.assertIn('Ensure the printer is idle and all heaters are turned off.', output.getvalue())
+        self.assertIn('The installer does not verify this through Moonraker', output.getvalue())
         self.assertNotIn('/k2-plus/firmware-flashing', output.getvalue())
 
     def test_command_line_modes_share_acknowledgment_gate(self):

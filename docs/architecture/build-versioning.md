@@ -6,8 +6,9 @@ during firmware assembly.
 | Identity | Source and use |
 | --- | --- |
 | Linux release | Upstream version and source digest pinned by the kernel builder. |
-| K2 kernel release | `kernel/VERSION` provides the K2 suffix after the Linux release. |
-| Platform version | `platform/VERSION` provides the default base filesystem version. The draft workflow uses the entered version for the build and its release tag. |
+| K2 kernel release | Semantic kernel version provides the K2 suffix after the Linux release. |
+| Platform version | CI calculates the base filesystem version from Git tags and Conventional Commits. Release builds use the selected candidate or stable version. |
+| Compatibility Check | Independent semantic version that tracks its own inputs and kernel changes. |
 | Firmware version | The main K2 Unlocked project assigns the distribution release version. |
 
 The kernel builder verifies the resolved Linux release and records artifact

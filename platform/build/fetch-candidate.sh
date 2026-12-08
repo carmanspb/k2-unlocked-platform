@@ -13,16 +13,24 @@ workflows=(develop-build.yml)
 if [[ "${K2_CANDIDATE_CHANNEL:-development}" == release ]]; then
   workflows=(pre-promotion.yml develop-build.yml)
 fi
+# A successful docs-only run carries a verified status without uploading a new artifact.
+# Start with the retained artifacts, then validate the originating workflow before use.
+repository="repos/$GITHUB_REPOSITORY"
+runs=$(gh api --paginate "$repository/actions/artifacts?name=platform-artifacts&per_page=100" \
+  --jq '.artifacts[] | select(.expired == false and .workflow_run.head_branch == "develop") | .workflow_run.id' || true)
 for workflow in "${workflows[@]}"; do
-  run_id=$(gh run list --workflow "$workflow" --branch develop --status success \
-    --limit 1 --json databaseId --jq '.[0].databaseId // empty' || true)
-  if [[ -z "$run_id" ]]; then
-    continue
-  fi
-  download=$(mktemp -d work/ci/candidate-download.XXXXXX)
-  if gh run download "$run_id" --name platform-artifacts --dir "$download"; then
-    mv "$download" work/ci/candidate
-    exit 0
-  fi
+  for run_id in $runs; do
+    path=$(gh api "$repository/actions/runs/$run_id" --jq '
+      select(.conclusion == "success" and .head_repository.id == .repository.id
+             and (.event == "push" or .event == "workflow_dispatch")) | .path' || true)
+    if [[ "$path" != ".github/workflows/$workflow" ]]; then
+      continue
+    fi
+    download=$(mktemp -d work/ci/candidate-download.XXXXXX)
+    if gh run download "$run_id" --name platform-artifacts --dir "$download"; then
+      mv "$download" work/ci/candidate
+      exit 0
+    fi
+  done
 done
 echo "Verified candidate artifacts unavailable. Using layer caches or rebuilding."

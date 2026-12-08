@@ -1,80 +1,141 @@
-name: Prepare Platform Release Draft
-run-name: Prepare Platform v${{ inputs.version }}
+name: Publish assembled Platform release
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
-      version:
-        description: Platform release version (for example 1.2.3 or 1.2.3-beta.1)
+      promotion-sha:
+        description: Persisted approved stable promotion snapshot
+        type: string
+        default: ''
+      assembly-run-attempt:
+        description: Persisted successful assembly workflow attempt
+        type: string
+        default: ''
+      assembly-artifact-id:
+        description: Persisted exact distribution firmware candidate artifact ID
+        type: string
+        default: ''
+      platform-candidate:
+        description: Approved Platform preparation artifact descriptor
+        required: true
+        type: string
+      assembly-run-id:
+        description: Successful K2 Unlocked firmware candidate assembly run
         required: true
         type: string
       highlights:
-        description: Optional release highlights (one or two sentences)
+        type: string
+        default: ''
+      previous-tag:
+        type: string
+        default: ''
+    secrets:
+      release-token:
+        description: Scoped short-lived installation token for Platform and distribution
         required: false
+      K2_RELEASE_APP_PRIVATE_KEY:
+        description: App key used to mint scoped tokens inside the called job
+        required: false
+  workflow_dispatch:
+    inputs:
+      platform-candidate:
+        description: JSON descriptor from the Platform preparation summary
+        required: true
+        type: string
+      assembly-run-id:
+        description: Successful K2 Unlocked firmware candidate assembly run ID
+        required: true
+        type: string
+      highlights:
+        description: Optional release highlights
         type: string
       previous-tag:
-        description: Optional previous published tag for release notes (automatic when omitted)
-        required: false
+        description: Optional previous release tag for categorized notes
         type: string
 concurrency:
-  group: platform-release-${{ inputs.version }}
+  group: platform-publication-${{ fromJSON(inputs.platform-candidate).source_commit }}
   cancel-in-progress: false
 permissions:
   contents: read
-  actions: read
 jobs:
-  build:
-    if: github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/build-artifacts.yml
-    with:
-      release-version: ${{ inputs.version }}
-  release:
-    needs: build
-    env:
-      K2_PLATFORM_RELEASE_VERSION: ${{ inputs.version }}
+  publish:
     runs-on: ubuntu-26.04
-    permissions:
-      contents: write
-      actions: read
-      pull-requests: read
+    timeout-minutes: 30
+    environment: release-orchestration
+    env:
+      HAS_RELEASE_TOKEN: ${{ secrets.release-token != '' }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - name: Check the release caller
+        env:
+          SOURCE: ${{ inputs.platform-candidate }}
+          CALLER: ${{ github.repository }}
+        run: |
+          case "$CALLER" in
+            carmanspb/k2-unlocked-platform)
+              branch=$(jq -er '.branch | select(. == "main" or . == "develop")' <<< "$SOURCE")
+              test "$GITHUB_REF" = "refs/heads/$branch"
+              ;;
+            carmanspb/k2-unlocked) ;;
+            *) echo "Unexpected release caller." >&2; exit 1 ;;
+          esac
+      - name: Get standalone assembly read token
+        if: env.HAS_RELEASE_TOKEN != 'true'
+        id: read
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
+          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
+          owner: carmanspb
+          repositories: k2-unlocked,k2-unlocked-platform,k2-unlocked-package-feed
+          permission-actions: read
+          permission-contents: read
+          permission-pull-requests: read
+      - name: Check out the publisher and Platform history
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: carmanspb/k2-unlocked-platform
+          ref: ${{ job.workflow_sha }}
+          token: ${{ secrets.release-token || steps.read.outputs.token }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Download this run's verified artifacts
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --name platform-artifacts --dir work/ci/export
-      - name: Verify and prepare release assets
-        env:
-          PLATFORM_VERSION: ${{ inputs.version }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          python3 platform/build/build-artifacts.py validate-release "$PLATFORM_VERSION"
-          python3 platform/build/build-artifacts.py release-assets work/ci/export work/ci/release
-          tag="v$PLATFORM_VERSION"
-          if git show-ref --verify --quiet "refs/tags/$tag"; then
-            test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$GITHUB_SHA"
-          else
-            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
-              -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" --silent
-          fi
-      - name: Render shared release notes
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-notes@main
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Check out shared artifact verification tools
+        uses: actions/checkout@v7.0.1
         with:
-          version: v${{ inputs.version }}
-          starting-tag: ${{ inputs.previous-tag }}
-          highlights: ${{ inputs.highlights }}
-      - name: Create GitHub release draft
+          repository: carmanspb/k2-unlocked-package-feed
+          ref: 04e4f4dd912c0617f00fac28dd742fd96b215ffc
+          token: ${{ secrets.release-token || steps.read.outputs.token }}
+          path: feed-tools
+          persist-credentials: false
+      - name: Check out categorized release notes tools
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: carmanspb/k2-unlocked-package-feed
+          ref: 296bc030e19919113b84bcf3ad1d2a4da8de47fd
+          token: ${{ secrets.release-token || steps.read.outputs.token }}
+          path: notes-tools
+          persist-credentials: false
+      - name: Verify candidate and promoted assembly
         env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v${{ inputs.version }}
-        run: |
-          set -euo pipefail
-          flags=()
-          if [[ "$RELEASE_TAG" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$RELEASE_TAG" --verify-tag --draft --title "$RELEASE_TAG" \
-            --notes-file release-notes.md "${flags[@]}" work/ci/release/*
+          GH_TOKEN: ${{ secrets.release-token || steps.read.outputs.token }}
+          PLATFORM_CANDIDATE: ${{ inputs.platform-candidate }}
+          ASSEMBLY_RUN_ID: ${{ inputs.assembly-run-id }}
+          PROMOTION_SHA: ${{ inputs.promotion-sha }}
+          ASSEMBLY_RUN_ATTEMPT: ${{ inputs.assembly-run-attempt }}
+          ASSEMBLY_ARTIFACT_ID: ${{ inputs.assembly-artifact-id }}
+        run: python3 -B .github/scripts/publish-platform.py verify
+      - name: Get standalone Platform publication token
+        if: env.HAS_RELEASE_TOKEN != 'true'
+        id: write
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
+          owner: carmanspb
+          repositories: k2-unlocked-platform
+          permission-contents: write
+          permission-pull-requests: read
+      - name: Attach the verified assets and categorized release notes
+        env:
+          GH_TOKEN: ${{ secrets.release-token || steps.write.outputs.token }}
+          STARTING_TAG: ${{ inputs.previous-tag }}
+          HIGHLIGHTS: ${{ inputs.highlights }}
+        run: python3 -B .github/scripts/publish-platform.py publish

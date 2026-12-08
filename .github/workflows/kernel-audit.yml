@@ -12,6 +12,17 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Calculate component versions
+        id: semantic
+        uses: ./.github/actions/platform-version
+        with:
+          initial-kernel-version: ${{ vars.K2_INITIAL_KERNEL_VERSION }}
+          initial-compatibility-version: ${{ vars.K2_INITIAL_COMPATIBILITY_VERSION }}
+      - name: Set kernel identity
+        env:
+          VERSION: ${{ steps.semantic.outputs.kernel-version }}
+        run: echo "K2_KERNEL_VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: Cache pinned Linux source and audit wheel
         uses: actions/cache@v6.1.0
         with:

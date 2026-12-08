@@ -58,7 +58,7 @@ def configure_login_banner(target):
     width = max(map(len, title))
     slogan = 'Fully open • Tuned for Efficiency • Community driven'
     divider = ('─' * (width * 3 // 4)).center(width).rstrip()
-    guides = 'Guides: [link coming soon]'
+    guides = 'Guides: https://k2unlocked.org/'
     (target / 'etc/motd').write_text(
         '\n\x1b[1;36m' + '\n'.join(title) + '\x1b[0m\n\n'
         + ' ' * ((width - len(slogan)) // 2) + '\x1b[1;97m' + slogan + '\x1b[0m\n'

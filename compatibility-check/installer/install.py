@@ -26,6 +26,7 @@ DEFAULT_REPOSITORY = 'carmanspb/k2-unlocked-platform'
 TEST_DIRECTORY = Path('/mnt/UDISK/k2-unlocked/kernel-test')
 DEFAULT_DIRECTORY = str(TEST_DIRECTORY / 'bundle')
 ASSET = 'kernel-test.zip'
+BUNDLED_SHA256 = None
 MAX_DOWNLOAD = 64 * 1024 * 1024
 MAX_UNPACKED = 128 * 1024 * 1024
 
@@ -38,9 +39,12 @@ def checked_name(name):
     return path
 
 
-def validate_manifest(manifest, release, repository):
+def validate_manifest(manifest, release, repository, *, reusable=False):
+    identity = manifest.get('release')
+    matches = identity == release or (reusable and isinstance(identity, str) and
+                                      re.fullmatch(r'compat-[0-9a-f]{64}', identity))
     if (manifest.get('schema') != 1 or manifest.get('tool') != 'kernel-test' or
-            manifest.get('release') != release or manifest.get('repository') != repository):
+            not matches or manifest.get('repository') != repository):
         raise ValueError('Bundle does not match the requested repository and release')
     files = manifest.get('files')
     if not isinstance(files, dict) or not {'kernel-test', 'kernel_test.py', 'WARNING.txt'} <= files.keys():
@@ -52,7 +56,7 @@ def validate_manifest(manifest, release, repository):
     return files
 
 
-def unpack_bundle(archive, destination, release, repository):
+def unpack_bundle(archive, destination, release, repository, *, reusable=False):
     """Extract only manifest-listed regular files into a new private directory."""
     with zipfile.ZipFile(archive) as bundle:
         entries = bundle.infolist()
@@ -71,7 +75,7 @@ def unpack_bundle(archive, destination, release, repository):
             raise ValueError('Missing or oversized release manifest')
         manifest_data = bundle.read('release.json')
         manifest = json.loads(manifest_data)
-        files = validate_manifest(manifest, release, repository)
+        files = validate_manifest(manifest, release, repository, reusable=reusable)
         if set(names) != set(files) | {'release.json'}:
             raise ValueError('Bundle contains unlisted or missing files')
         destination.mkdir(mode=0o700)
@@ -181,7 +185,7 @@ def latest_release(repository):
         tag = release.get('tag_name')
         published = release.get('published_at')
         if (release.get('draft') is False and release.get('prerelease') is False and
-                isinstance(tag, str) and re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag) and
+                isinstance(tag, str) and re.fullmatch(r'(?:compatibility-)?v[0-9]+\.[0-9]+\.[0-9]+', tag) and
                 isinstance(published, str) and published and
                 required <= {asset.get('name') for asset in release.get('assets', [])
                              if asset.get('state') == 'uploaded'}):
@@ -231,9 +235,10 @@ def verified_archive(base, archive, checksum, source_archive, expected_sha256):
             digest.update(block)
     if digest.hexdigest() != expected_sha256:
         raise ValueError('Downloaded ZIP checksum mismatch')
+    return expected_sha256
 
 
-def install(release, repository, directory, source_archive=None, expected_sha256=None):
+def validate_install_arguments(release, repository, source_archive, expected_sha256):
     automatic = release is None
     if not automatic and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}', release):
         raise ValueError('Use a release tag without slashes')
@@ -246,6 +251,11 @@ def install(release, repository, directory, source_archive=None, expected_sha256
             raise ValueError('A separately obtained archive requires its explicit SHA-256')
     elif expected_sha256 is not None:
         raise ValueError('--sha256 requires --archive')
+    return automatic
+
+
+def install(release, repository, directory, source_archive=None, expected_sha256=None):
+    automatic = validate_install_arguments(release, repository, source_archive, expected_sha256)
     requested = directory.expanduser().absolute()
     if requested.name == 'bundle' and requested.parent.is_dir():
         resume_cleanup(requested.parent)
@@ -264,9 +274,12 @@ def install(release, repository, directory, source_archive=None, expected_sha256
             os.fsync(stream.fileno())
         sync_directory(temporary)
         archive, checksum = temporary / ASSET, temporary / (ASSET + '.sha256')
-        verified_archive(base, archive, checksum, source_archive, expected_sha256)
+        digest = verified_archive(base, archive, checksum, source_archive, expected_sha256)
         staged = temporary / 'package'
-        manifest = unpack_bundle(archive, staged, release, repository)
+        # Remote download and checksum both come from the requested tag. Offline,
+        # a release launcher additionally binds its exact ZIP across Platform tags.
+        reusable = source_archive is None or digest == BUNDLED_SHA256
+        manifest = unpack_bundle(archive, staged, release, repository, reusable=reusable)
         if destination == TEST_DIRECTORY / 'bundle' and manifest.get('bundle_layout') != 1:
             raise ValueError('This release uses an older launcher and folder layout')
         if automatic and (manifest.get('workflow_qualified') is not True or
