@@ -280,7 +280,15 @@ data must verify the mount before writing to it.
 | --- | --- | --- |
 | Alpine APK lock or Python dependencies | Alpine. Rebuild the wheelhouse when Python inputs or the wheel build environment change. | Linux base, Platform, then Developer Boot |
 | Common boot configuration or base networking | Linux base using the existing Alpine archive | Platform, then Developer Boot |
+| Platform version only | Reuse the verified Alpine and Linux-base archives. | Stamp and build the final Platform rootfs for the selected version. |
 | Developer Boot services package pin | Developer Boot using the existing Platform archive | Local Developer Boot image |
+
+The CI coordinator can recover the Alpine and Linux-base tar files from an
+exact input cache or a previous successful workflow artifact. It verifies
+their original build receipts and preserves their bytes and source revision.
+Each version directory still has its own manifest with the selected Platform
+version and the original tar checksum. Explicitly versioned local builds
+embed their identity in the filesystem and keep separate artifacts.
 
 Builders require fresh destination directories. Move aside the affected
 output and its downstream outputs before rebuilding. For a separate build,
