@@ -148,7 +148,7 @@ fw_printenv -c "$config" k2_compat_load k2_compat_boot
 | The RTC request is still armed | If reboot has started, wait for the trial and return to finish. If the tool stopped before rebooting, inspect its error and saved intent before proceeding. If stock does not return, follow [Recovery](../user-guide/kernel-compatibility.md#recovery). |
 | Stock has returned after a compatibility trial | Run `python3 kernel-test.py --report` from that trial's original folder. The report restores the test slot and verifies it against the backup. |
 | K2 Unlocked is running from the developer trial slot | Storage startup should clear the developer handler. If it warned or the handler remains, save the output and journal. Reboot normally to the original default, then inspect the state from stock. |
-| Stock is running from the default, the RTC flag is clear, and a developer handler remains | Check the developer journal below. If it matches the trial, use the updated compatibility check to reconcile it. |
+| Stock is running from the default, the RTC flag is clear, and a developer handler remains | Check the developer journal below. If it matches the trial, run the installer’s `--clear-boot-once` procedure. |
 | The handler is unfamiliar, or the journal is missing or disagrees | Keep the original files and the readback. Investigate the mismatch before changing the environment. |
 
 For a leftover developer handler, inspect the saved intent without

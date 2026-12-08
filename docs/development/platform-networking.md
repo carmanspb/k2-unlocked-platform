@@ -36,6 +36,10 @@ IPv6 availability does not establish network reachability or access policy.
 Verify addressing, routes, DNS and each service's listeners on the intended
 network, including any firewall rules for IPv6.
 
+For model-specific firmware lookup and missing `clm_blob` / `txcap_blob`
+messages, see [Known boot warnings and rationale](../kernel/boot-warnings.md).
+Successful radio initialization is not proof of complete channel availability.
+
 ## Inspect a running system
 
 Run these commands from a shell on the installed system. Substitute the

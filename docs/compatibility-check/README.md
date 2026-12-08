@@ -21,7 +21,10 @@ for the build command and output paths.
 The check lets you find boot or hardware compatibility problems before you
 install K2 Unlocked firmware. It verifies whether the selected kernel starts
 on your printer and completes the release's checks. A pass applies to that
-kernel, printer, and set of checks.
+kernel, printer, and set of checks. It does not qualify the installed Alpine
+filesystem, permanent slot switching, or kexec handoff. See the
+[validation routes](../development/kernel-validation.md#choose-the-validation-route)
+for those separate checks.
 
 ## What the check verifies
 
@@ -40,6 +43,9 @@ the optional tap check does not change the kernel verdict.
 
 The trial checks whether UDISK mounts read-only with journal replay
 disabled. The report shows whether the storage check passed or failed.
+
+For familiar boot messages, see [Known boot warnings and rationale](../kernel/boot-warnings.md).
+An accepted warning still requires the associated initialization or feature check.
 
 ## How the check reduces risk
 

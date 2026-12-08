@@ -87,7 +87,10 @@ inputs, and a live trial needs separate hardware verification.
   rootfs contains `/sbin/init`, the splash renderer, and the slot evidence
   writer. Verify that the one-time route supplies one `root=` for the inactive
   root partition, `rootfstype=squashfs`, `init=/sbin/init`, `rdinit=/init`,
-  and the compatibility and model flags.
+  and the compatibility and model flags. The shared image also appends
+  `init=/sbin/init`: the parser accepts repeated identical init entries and
+  rejects conflicting values. Root, filesystem-type, and rdinit checks remain
+  strict.
 - Verify that the report collects checkpoints from the reserved test slot
   area before recovery and includes `summary.txt`. Confirm that normal
   recovery restores the full partition, including the evidence area.

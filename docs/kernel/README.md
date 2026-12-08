@@ -17,8 +17,8 @@ the shared builder writes these files to `kernel/artifacts/<kernel-release>/`.
 
 `KERNEL_RELEASE` follows `LINUX_VERSION-k2unlocked-KERNEL_VERSION`, with
 the K2 version suffix taken from `kernel/VERSION`. For example, Linux
-`6.18.66` and K2 kernel version `0.1.0` produce
-`6.18.66-k2unlocked-0.1.0.img`.
+`6.18.66` and K2 kernel version `1.0.1` produce
+`6.18.66-k2unlocked-1.0.1.img`.
 
 Compare the image SHA-256 with the firmware assembly manifest to confirm its identity. See the
 [build identity reference](../architecture/build-versioning.md).
@@ -36,6 +36,26 @@ watchdog first priority. K2 Pro gives firmware restart first priority.
 
 For source paths and commands, see [Build the kernel](../development/kernel-build.md).
 For acceptance criteria, see [Validate a kernel on hardware](../development/kernel-validation.md).
+
+## Standard kernel and startup contract
+
+The standard shared build enables IPv6, SYN cookies, kexec, and initramfs
+support. BPF syscalls and crash-dump support remain disabled. Verify the resolved
+`kernel.config` and manifest for the exact image; restricted diagnostic and
+`minimal-ssh` profiles have different policies.
+
+The Android image command line appends `init=/sbin/init`. It does not force a
+root device or filesystem type for normal installation. The bootloader supplies
+the selected root, and Linux detects its filesystem. Compatibility and maintenance
+routes have their own root and startup checks. See
+[Creality K2 Boot lifecycle and K2 Unlocked boot management](../architecture/boot-lifecycle.md)
+for the full handoff, one-time request, and cleanup sequence.
+
+Enabling initramfs support does not mean every image contains an initramfs.
+Use the manifest's `boot_config.initramfs_source` to distinguish a direct-root
+image from one built with an early userspace. See
+[Known boot warnings and rationale](boot-warnings.md) for the retained `rdinit`,
+Goodix, GPIO, and firmware lookup messages and their limits.
 
 ## Kexec support
 

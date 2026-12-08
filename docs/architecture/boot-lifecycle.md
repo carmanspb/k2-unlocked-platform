@@ -74,7 +74,8 @@ for initramfs remains enabled for diagnostic and maintenance images.
 `rdinit` selects an entry inside that early RAM filesystem; it is not the
 installed system's `init` setting. With no such entry, Linux can log a nonfatal
 missing-`rdinit` warning and continue to the real root. That warning alone does
-not indicate a failed boot.
+not indicate a failed boot. See [Known boot warnings and rationale](../kernel/boot-warnings.md)
+for the conditions under which this warning is accepted.
 
 ## How boot-once works
 

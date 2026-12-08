@@ -19,3 +19,5 @@ sources and build artifacts live.
 
 For Creality startup, one-time boot requests, and handler cleanup, see
 [Creality K2 Boot lifecycle and K2 Unlocked boot management](architecture/boot-lifecycle.md).
+For retained messages and their acceptance conditions, see
+[Known boot warnings and rationale](kernel/boot-warnings.md).
