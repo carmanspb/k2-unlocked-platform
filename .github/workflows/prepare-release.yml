@@ -1,4 +1,4 @@
-name: Prepare Platform release assets
+name: 01 Prepare release assets
 run-name: Prepare ${{ inputs.channel }} Platform assets at ${{ github.sha }}
 on:
   workflow_dispatch:
@@ -93,7 +93,7 @@ jobs:
           channel: ${{ inputs.channel }}
           base-version: ${{ steps.semantic.outputs.version }}
           previous-version: ${{ steps.semantic.outputs.previous-version }}
-          initial-version: ${{ steps.semantic.outputs.previous-version == '' && (inputs.initial-version || vars.K2_INITIAL_VERSION) || '' }}
+          initial-version: ${{ steps.semantic.outputs.previous-version == '' && (inputs.initial-version || vars.K2_INITIAL_PLATFORM_VERSION) || '' }}
           platform: 'true'
           manual-platform-version: ${{ inputs.approved-major-version }}
           planned-platform-version: ${{ steps.plan.outputs.planned-version }}

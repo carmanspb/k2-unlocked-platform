@@ -7,6 +7,12 @@ outputs:
   version:
     description: Calculated semantic base version, empty before migration
     value: ${{ steps.semantic.outputs.version }}
+  kernel-version:
+    description: Independently calculated kernel version
+    value: ${{ steps.kernel.outputs.previous-version == '' && steps.initial.outputs.kernel || steps.kernel.outputs.version }}
+  compatibility-version:
+    description: Independently calculated Compatibility Check version
+    value: ${{ steps.compatibility.outputs.previous-version == '' && steps.initial.outputs.compatibility || steps.compatibility.outputs.version }}
 runs:
   using: composite
   steps:
@@ -19,4 +25,27 @@ runs:
     - name: Calculate semantic version
       if: steps.baseline.outputs.version != ''
       id: semantic
-      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@5ffedccbe11d6d6bcc177b798470d4ae86b24701
+      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@b3c4d26b26eea34984337a7e05c611d947955345
+      with:
+        change-path: "kernel platform compatibility-check shared :(exclude)**/*.md :(exclude)**/tests/** :(exclude)**/test_*.py :(exclude)kernel/VERSION"
+    - name: Read component bootstrap versions
+      id: initial
+      shell: bash
+      env:
+        INITIAL_KERNEL: ${{ vars.K2_INITIAL_KERNEL_VERSION }}
+        INITIAL_COMPATIBILITY: ${{ vars.K2_INITIAL_COMPATIBILITY_VERSION }}
+      run: |
+        echo "kernel=$INITIAL_KERNEL" >> "$GITHUB_OUTPUT"
+        echo "compatibility=$INITIAL_COMPATIBILITY" >> "$GITHUB_OUTPUT"
+    - name: Calculate kernel version
+      id: kernel
+      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@b3c4d26b26eea34984337a7e05c611d947955345
+      with:
+        tag-prefix: kernel-v
+        change-path: 'kernel shared/build_identity.py shared/build_cache.py shared/boot_image.py shared/baseline.py platform/build/build-kernel.sh compatibility-check/support/prepare-diagnostic.py :(exclude)**/*.md :(exclude)**/tests/** :(exclude)kernel/VERSION'
+    - name: Calculate Compatibility Check version
+      id: compatibility
+      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@b3c4d26b26eea34984337a7e05c611d947955345
+      with:
+        tag-prefix: compatibility-v
+        change-path: 'kernel compatibility-check shared platform/build/build-diagnostics.sh platform/build/build-kernel.sh platform/update/boot-selection :(exclude)**/*.md :(exclude)**/tests/** :(exclude)kernel/VERSION'

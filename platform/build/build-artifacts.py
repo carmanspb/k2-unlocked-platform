@@ -18,7 +18,7 @@ import tarfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'platform/build/support'))
 import base_archives
-from build_identity import checked_version
+from build_identity import checked_version, component_version
 from rootfs_layers import artifact_root, digest, read_rootfs, release_version, write_json
 from resolve_services import resolve
 import released_layers
@@ -40,7 +40,7 @@ LAYERS = 'platform/build/support/rootfs_layers.py'
 IDENTITY = 'shared/build_identity.py'
 PAIR = ('shared/pair_storage.py', 'shared/pair_transaction.py')
 SOURCES = {
-    'kernel': ('kernel/VERSION', 'kernel/build', 'kernel/boot', 'kernel/configs', 'kernel/drivers',
+    'kernel': ('kernel/build', 'kernel/boot', 'kernel/configs', 'kernel/drivers',
                'kernel/dts', 'kernel/patches', 'kernel/validate', 'kernel/tests/audit-shared-boot.py',
                'compatibility-check/support/prepare-diagnostic.py', 'shared/baseline.py', 'shared/boot_image.py',
                'shared/build_cache.py', IDENTITY, 'platform/build/build-kernel.sh'),
@@ -121,6 +121,10 @@ def fingerprint(stage):
               'parents': {parent: parent_inputs(parent) for parent in PARENTS.get(stage, ())}}
     if stage == 'platform':
         record['platform_version'] = release_version()
+    elif stage == 'kernel':
+        record['kernel_version'] = component_version(ROOT, 'kernel')
+    elif stage == 'compatibility-bundle':
+        record['compatibility_version'] = component_version(ROOT, 'compatibility')
     return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
 
 
@@ -155,7 +159,7 @@ def outputs(stage):
     manifest = read_json(manifest_path)
     names = {kernel.name + '.img', 'modules.tar', 'kernel.config'}
     if (manifest['model'] != 'shared' or manifest['profile'] != 'standard' or
-            manifest['kernel_version'] != (ROOT / 'kernel/VERSION').read_text().strip() or
+            manifest['kernel_version'] != component_version(ROOT, 'kernel') or
             manifest['boot_image'] != kernel.name + '.img' or manifest['module_release'] != kernel.name or
             manifest['contains_printer_identity'] is not False or set(manifest['files']) != names):
         raise ValueError('Unexpected shared kernel manifest')
@@ -189,7 +193,7 @@ def build_compatibility(stage):
     else:
         command = [sys.executable, scripts / 'release-package.py', '--kernel', kernel_directory(),
                    '--trial-rootfs', location('compatibility-rootfs'), '--output', target,
-                   '--release', 'compat-' + fingerprint(stage)]
+                   '--release', 'compat-' + component_version(ROOT, 'compatibility')]
     subprocess.run(command, cwd=ROOT, check=True)
 
 
@@ -354,6 +358,8 @@ def release_assets(source, destination):
     write_json(destination / 'distribution-assets.json', {
         **released,
         'schema': 1, 'platform_version': version, 'source_revision': index['source_revision'],
+        'kernel_version': component_version(ROOT, 'kernel'),
+        'compatibility_version': component_version(ROOT, 'compatibility'),
         'release_required': os.environ.get('K2_PLATFORM_RELEASE_REQUIRED', 'true') == 'true',
         'compatibility_check': index['artifacts']['compatibility-bundle'],
         'files': {name: digest(destination / name) for name in

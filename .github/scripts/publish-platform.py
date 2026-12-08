@@ -118,6 +118,28 @@ def ensure_tag(tag, revision):
         existing.check_returncode()
 
 
+def record_component_tags(version, source):
+    """Record stable component baselines only after verified publication."""
+    if '-' in version:
+        return
+    manifest = json.loads((WORK / 'assets' / MANIFEST).read_text())
+    revision = source['source_commit']
+    for component in ('kernel', 'compatibility'):
+        component_version = checked_version(manifest[component + '_version'])
+        if '-' in component_version:
+            raise ValueError('Component baselines must be stable versions')
+        tag = component + '-v' + component_version
+        existing = subprocess.run(['git', 'rev-parse', '--verify', '--quiet', f'refs/tags/{tag}^{{commit}}'],
+                                  cwd=ROOT, capture_output=True, text=True)
+        if existing.returncode == 0:
+            subprocess.run(['git', 'merge-base', '--is-ancestor', existing.stdout.strip(), revision],
+                           cwd=ROOT, check=True)
+        elif existing.returncode == 1:
+            ensure_tag(tag, revision)
+        else:
+            existing.check_returncode()
+
+
 def upload_missing(tag, record, checksums):
     remote = {a['name']: a.get('digest') for a in record['assets']}
     if any(name not in checksums or sha != 'sha256:' + checksums[name] for name, sha in remote.items()):
@@ -167,6 +189,9 @@ if __name__ == '__main__':
         version, checksums, required = prepare(source, os.environ['ASSEMBLY_RUN_ID'])
         receipt.write_text(json.dumps(dict(version=version, source=source, checksums=checksums, release_required=required)))
     elif sys.argv[1:] == ['publish']:
-        publish(**json.loads(receipt.read_text()))
+        approved = json.loads(receipt.read_text())
+        publish(**approved)
+        if approved['release_required']:
+            record_component_tags(approved['version'], approved['source'])
     else:
         sys.exit('Select verify or publish')

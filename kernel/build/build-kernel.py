@@ -118,10 +118,8 @@ def select_profile(args):
 
 
 def kernel_version():
-    version = (ROOT / 'kernel/VERSION').read_text().strip()
-    if not re.fullmatch(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}', version):
-        raise ValueError('kernel/VERSION must have the form major.minor.patch')
-    return version
+    from build_identity import component_version
+    return component_version(ROOT, 'kernel')
 
 
 def select_identity(args, options):
@@ -437,9 +435,8 @@ def collect_inputs(options, identity, support, inputs):
         import build_identity
         if build_identity.identity(ROOT, mode) != record:
             raise ValueError('Platform build identity changed during compilation')
-        inputs.extend((ROOT / 'kernel/VERSION', ROOT / 'shared/build_identity.py'))
-    if standard_version:
-        inputs.append(ROOT / 'kernel/VERSION')
+        inputs.append(ROOT / 'shared/build_identity.py')
+
 
 
 def write_manifest(args, options, identity, artifacts, kernel, dtb, release, config, inputs, initramfs_hash, private_identity):

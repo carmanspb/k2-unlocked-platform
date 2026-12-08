@@ -22,7 +22,26 @@ def platform_version(root, *, override=None):
                              capture_output=True, text=True, timeout=10)
         if tag.returncode == 0:
             return checked_version(tag.stdout.strip().removeprefix('v'))
-    raise ValueError('Set K2_PLATFORM_RELEASE_VERSION when no Platform release tag is available')
+    initial = os.environ.get('K2_INITIAL_PLATFORM_VERSION')
+    if initial:
+        return checked_version(initial)
+    raise ValueError('Set K2_PLATFORM_RELEASE_VERSION or K2_INITIAL_PLATFORM_VERSION when no Platform release tag is available')
+
+
+def component_version(root, component):
+    """Resolve the selected stable component identity without a tracked VERSION file."""
+    variable = 'K2_' + component.upper() + '_VERSION'
+    version = os.environ.get(variable)
+    if not version and (root / '.git').exists():
+        prefix = component + '-v'
+        result = subprocess.run(['git', '-C', str(root), 'describe', '--tags', '--abbrev=0',
+                                 '--match', prefix + '[0-9]*'], capture_output=True, text=True, timeout=10)
+        if result.returncode == 0:
+            version = result.stdout.strip().removeprefix(prefix)
+    version = version or os.environ.get('K2_INITIAL_' + component.upper() + '_VERSION')
+    if not version or '-' in version:
+        raise ValueError(f'Set {variable} or K2_INITIAL_{component.upper()}_VERSION to a stable version')
+    return checked_version(version)
 
 
 def identity(root, mode):

@@ -1,12 +1,11 @@
 # Choose versions and prepare a release
 
-CI calculates the Platform version. Maintainers select major releases and
-update the kernel version when its identity changes. The [build identity reference](../architecture/build-versioning.md)
+CI calculates the Platform, kernel and Compatibility Check versions. Maintainers approve major Platform releases. The [build identity reference](../architecture/build-versioning.md)
 describes how those versions appear on the printer.
 
 ## Platform and kernel versions
 
-Use `kernel/VERSION` for the K2 suffix in
+The calculated kernel version supplies the K2 suffix in
 `LINUX_VERSION-k2unlocked-KERNEL_VERSION`. Platform CI calculates its next
 version from the stable ancestor tags and Conventional Commits using the
 shared Git Semantic Version action. The release workflow accepts the calculated
@@ -17,12 +16,12 @@ The owner can select a new major even when native SemVer proposes a minor or
 patch. Preparation recovers an approved major from a verified prior full
 Platform release or draft manifest, including before the first stable tag.
 That plan carries across alpha, beta, and stable candidates without repeating
-the override. Docs-only preparation retains the existing candidate and its
+the override. Documentation- and administrative CI-only preparation retains the existing candidate and its
 exact assets. After the new stable tag exists, native SemVer progression
 resumes from that baseline.
 
-During migration, set the repository variable `K2_INITIAL_VERSION` to the
-owner-selected numeric version. You can override it with `initial-version`
+During migration, set repository variables `K2_INITIAL_PLATFORM_VERSION`,
+`K2_INITIAL_KERNEL_VERSION`, and `K2_INITIAL_COMPATIBILITY_VERSION` to the owner-selected numeric versions. You can override it with `initial-version`
 for one preparation run. The default applies only before a stable baseline
 exists. Ordinary builds can use the most recent reachable
 Platform tag during this period. Firmware release versions belong to the

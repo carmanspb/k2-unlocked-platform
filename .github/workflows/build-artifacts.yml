@@ -60,12 +60,17 @@ jobs:
       - name: Select Platform build version
         env:
           REQUESTED_VERSION: ${{ inputs.release-version }}
+          K2_INITIAL_PLATFORM_VERSION: ${{ vars.K2_INITIAL_PLATFORM_VERSION }}
           APPROVED_MAJOR: ${{ inputs.approved-major-version }}
           STABLE_BASELINE: ${{ steps.semantic.outputs.previous-version }}
           CALCULATED_VERSION: ${{ steps.semantic.outputs.version }}
+          KERNEL_VERSION: ${{ steps.semantic.outputs.kernel-version }}
+          COMPATIBILITY_VERSION: ${{ steps.semantic.outputs.compatibility-version }}
         run: |
           version=$(python3 .github/scripts/select-build-version.py)
           echo "K2_PLATFORM_RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "K2_KERNEL_VERSION=$KERNEL_VERSION" >> "$GITHUB_ENV"
+          echo "K2_COMPATIBILITY_VERSION=$COMPATIBILITY_VERSION" >> "$GITHUB_ENV"
       - name: Verify Platform
         uses: ./.github/actions/platform-tests
         timeout-minutes: 10
