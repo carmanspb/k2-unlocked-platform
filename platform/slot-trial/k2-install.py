@@ -29,6 +29,7 @@ import pair_storage as storage
 import pair_transaction as transaction
 from stock_helpers import idle
 import stock_wifi
+import installation_files
 from stock_wifi import STOCK_CONFIG
 
 UDISK = Path('/mnt/UDISK')
@@ -346,7 +347,8 @@ def install(directory, digest, boot, config, template, *, once):
     boot['one_shot_route'](values, target, 'developer', template, stock_run=True)
     check_passed('Inactive installation slot is available')
     print('Checking firmware images and checksums...', flush=True)
-    candidates, _manifest = payloads(directory, digest, normal, layout['model'])
+    candidates, manifest = payloads(directory, digest, normal, layout['model'])
+    receipt, record = installation_files.prepare(UDISK, directory, manifest, target)
     check_passed('Firmware images verified')
     staged_radio = stock_wifi.staged_radio(UDISK)
     seeds = {}
@@ -361,13 +363,13 @@ def install(directory, digest, boot, config, template, *, once):
                                   progress=lambda message: print(message, flush=True))
     require(inventory(stock, boot, config, for_write=True) == (values, layout), 'Boot state changed before selection')
     deploy_slot_switcher()
+    installation_files.installed(receipt, record)
     if seeds:
         stock_wifi.publish_wifi_bundle(UDISK, staged_radio, seeds)
     if once:
         STATE.mkdir(mode=0o700)
         storage.sync_directory(STATE)
         storage.sync_directory(UDISK)
-    if once:
         boot['arm_one_shot'](target, 'developer', template,
                              lambda intent: transaction.save(STATE, 'boot-intent.json',
                                  boot['developer_intent'](intent, values, template, config)),
@@ -405,7 +407,8 @@ def deploy_slot_switcher():
         info = destination.lstat()
         require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1 and
                 not info.st_mode & 0o022, 'Unsafe existing slot switcher')
-    with tempfile.TemporaryDirectory(prefix='.slot-switch-', dir=directory) as temporary:
+    workspace = UDISK / 'k2-unlocked/installation'
+    with installation_files.staging(workspace if workspace.is_dir() else directory) as temporary:
         staged = Path(temporary) / destination.name
         with staged.open('x', encoding='utf-8') as stream:
             os.fchmod(stream.fileno(), 0o644)
@@ -416,7 +419,31 @@ def deploy_slot_switcher():
     storage.sync_directory(directory)
     storage.sync_directory(base)
     storage.sync_directory(UDISK)
+    deploy_cleanup_tool(directory)
     print(f'Slot switcher installed at {destination}.', flush=True)
+
+
+def deploy_cleanup_tool(directory):
+    if 'BUNDLED_CLEANUP_SOURCE' in globals():
+        source = BUNDLED_CLEANUP_SOURCE
+    else:
+        builder = runpy.run_path(str(HERE.parents[1] / 'platform/build/support/installer_bundle.py'))
+        source = builder['cleanup_source']()
+    destination = directory / 'k2-cleanup.py'
+    if os.path.lexists(destination):
+        info = destination.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1
+                and not info.st_mode & 0o022, 'Unsafe existing installation cleanup tool')
+    workspace = UDISK / 'k2-unlocked/installation'
+    with installation_files.staging(workspace if workspace.is_dir() else directory) as temporary:
+        staged = Path(temporary) / destination.name
+        with staged.open('x', encoding='utf-8') as stream:
+            os.fchmod(stream.fileno(), 0o644)
+            stream.write(source)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(staged, destination)
+    storage.sync_directory(directory)
 
 
 def restore_boot_intent(boot, config, template, normal):
@@ -533,7 +560,8 @@ def execute(args):
         if args.clear_boot_once:
             clear_boot_once(boot, config, template)
         else:
-            install(args.image.resolve(), args.sha256, boot, config, template, once=args.boot_once)
+            with installation_files.locked(UDISK / 'k2-unlocked/installation'):
+                install(args.image.resolve(), args.sha256, boot, config, template, once=args.boot_once)
 
 
 def main():

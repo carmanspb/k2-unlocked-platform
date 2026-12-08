@@ -14,6 +14,7 @@ For a first checkout, follow [Start developing Platform](getting-started.md).
 
 - [Build the shared kernel](kernel-build.md)
 - [Build the Platform filesystem](alpine-base.md)
+- [Manage manual installation files and cleanup](installation-files.md)
 - [Package the K2 kernel compatibility check](compatibility-build.md)
 - [Choose versions and prepare a release](platform-versioning.md)
 

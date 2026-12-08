@@ -176,7 +176,7 @@ class Installer(unittest.TestCase):
                                  ready=Mock(return_value=(values, layout)), inventory=Mock(return_value=(values, layout)),
                                  payloads=Mock(return_value=(candidates, {})), wifi_radio=Mock(return_value={}),
                                  transaction=Mock(write_payload=history.write), stock_command=history.reboot,
-                                 deploy_slot_switcher=history.deploy),
+                                 deploy_slot_switcher=history.deploy, installation_files=Mock(prepare=Mock(return_value=(None, None)))),
                       patch.object(namespace['os'], 'sync')):
                     with redirect_stdout(io.StringIO()) as output:
                         install(root, None, boot, root / 'config', TEMPLATE, once=once)
@@ -502,7 +502,8 @@ class Installer(unittest.TestCase):
                 args = argparse.Namespace(clear_boot_once=False, boot_once=False, install=False,
                                           image=Path('.'), sha256=None)
                 with (patch.dict(namespace, eligibility=Mock(), warning=Mock(return_value=accepted),
-                                 boot_session=lambda: nullcontext(('boot', 'config', TEMPLATE)), install=installed),
+                                 boot_session=lambda: nullcontext(('boot', 'config', TEMPLATE)), install=installed,
+                                 installation_files=Mock(locked=lambda _: nullcontext())),
                       patch('builtins.input', return_value=answer)):
                     execute(args)
                 if expected is None:
@@ -537,7 +538,8 @@ class Installer(unittest.TestCase):
                     return nullcontext(('boot', 'config', TEMPLATE))
                 with redirect_stdout(output), patch.dict(namespace, eligibility=Mock(), warning=Mock(return_value=accepted),
                                 menu=Mock(side_effect=AssertionError('unexpected menu')),
-                                boot_session=session, install=installed):
+                                boot_session=session, install=installed,
+                                installation_files=Mock(locked=lambda _: nullcontext())):
                     execute(args)
                 self.assertEqual('Preparing the installation...' in output.getvalue(), accepted)
                 self.assertEqual(installed.call_count, int(accepted))
@@ -623,6 +625,7 @@ class Installer(unittest.TestCase):
                             inventory=Mock(return_value=(values, layout)),
                             payloads=Mock(return_value=([('bootB', Path('boot'), 1, 'digest')], {})),
                             wifi_radio=Mock(return_value={}), stock_command=command,
+                            installation_files=Mock(prepare=Mock(return_value=(None, None))),
                             transaction=Mock(write_payload=Mock(side_effect=OSError('write failed')))):
                 with self.assertRaisesRegex(OSError, 'write failed'):
                     install(Path('.'), None, boot, 'config', TEMPLATE, once=once)
