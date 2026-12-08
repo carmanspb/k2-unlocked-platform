@@ -8,37 +8,21 @@ the request before choosing a recovery command.
 
 ## Direct-root boot arguments
 
-The developer boot-once handler selects the candidate kernel and root filesystem
-in memory, sets its matching `mmc_root`, and runs the qualified stock
-`setargs_mmc` template and `boot_normal` command. It does not save the candidate
-selectors. The saved default pair remains the return target after the one-time
-request is consumed.
+See [Boot lifecycle and K2 Unlocked boot management](../architecture/boot-lifecycle.md)
+for Creality startup, the one-time request, saved versus in-memory settings,
+and cleanup ownership. This guide covers how to inspect and recover a request.
 
-The MMC template leaves filesystem detection to Linux. The shared K2 boot image
-appends `init=/sbin/init` after the inherited `init=/init`; Linux uses the last
-`init=` value. The handler does not override init, filesystem type, or `rdinit`.
-A missing initramfs entry can produce a nonfatal `rdinit` warning before Linux
-mounts the installed root. Keep initramfs support for diagnostic and maintenance
-images.
-
-After developer boot confirmation runs, read the temporary startup report:
+When Developer Boot's confirmation path runs, inspect its temporary report:
 
 ```sh
 cat /run/k2-boot-once.json
 ```
 
-The report checks the received root device, effective init, filesystem
-autodetection, and origin marker. It also records the kernel release, running and
-default slots, and whether handler cleanup succeeded.
-`trial_confirmation_passed` requires both matching arguments and successful cleanup. It excludes the full command line,
-serial numbers, and network identifiers. Copy the report before rebooting;
-`/run` is temporary. A passing report checks startup consistency, not every stage
-of a permanent boot or hardware recovery.
-
-Recovery recognizes exact older developer handlers as well as the MMC handler.
-The cleared RTC request, original environment digest, and recognized-route checks
-still apply. Compatibility and maintenance paths keep their separate startup
-arguments.
+`trial_confirmation_passed` requires matching startup arguments and successful
+handler cleanup. The report excludes the full command line, serial numbers, and
+network identifiers. Copy it before rebooting; `/run` is temporary. The standard
+firmware cleanup service does not generate this report. A passing report does
+not qualify every stage of permanent boot or physical recovery.
 
 ## Developer command reference
 
