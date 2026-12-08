@@ -239,9 +239,11 @@ def detect_model(stock, command):
         require(not tree_models or model in tree_models,
                 'Factory model disagrees with the stock device tree')
     panels = [arg for arg in command if arg.startswith('lcm_id=')]
-    require(panels in ([], ['lcm_id=st7701_9bit_mipi_tjc_480_800']),
+    plus_panel = ['lcm_id=gc9503cv_ue_480_800']
+    pro_panel = ['lcm_id=st7701_9bit_mipi_tjc_480_800']
+    require(panels in ([], plus_panel, pro_panel),
             'Unsupported or ambiguous stock panel selector')
-    require((model == 'k2-pro') == bool(panels),
+    require((model == 'k2-pro') == (panels == pro_panel),
             'Factory model disagrees with the stock panel selector')
     return model
 

@@ -407,8 +407,11 @@ class Installer(unittest.TestCase):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             detect = runpy.run_path(str(TOOLS / 'k2-install.py'))['detect_model']
         panel = 'lcm_id=st7701_9bit_mipi_tjc_480_800'
+        plus_panel = 'lcm_id=gc9503cv_ue_480_800'
         for factory, compatible, arguments, expected in (
                 ('model = F008', b'creality,k2plus\0', [], 'k2-plus'),
+                ('model = F008', b'allwinner,t113_i\0', [plus_panel], 'k2-plus'),
+                ('model = F008', b'creality,k2plus\0', [plus_panel], 'k2-plus'),
                 ('[sst] model = F012', b'creality,k2pro\0', [panel], 'k2-pro'),
                 ('model = F012', b'allwinner,t113_i\0', [panel], 'k2-pro')):
             with self.subTest(factory=factory, compatible=compatible):
@@ -418,6 +421,9 @@ class Installer(unittest.TestCase):
                 ('model = F012', b'creality,k2plus\0', [panel]),
                 ('model = F012', b'creality,k2pro\0', []),
                 ('model = F008', b'creality,k2plus\0', [panel]),
+                ('model = F012', b'creality,k2pro\0', [plus_panel]),
+                ('model = F008', b'creality,k2plus\0', [plus_panel, plus_panel]),
+                ('model = F008', b'creality,k2plus\0', ['lcm_id=unknown']),
                 ('model = F013', b'creality,k2pro\0', [panel])):
             with self.subTest(rejected=factory, compatible=compatible, arguments=arguments):
                 stock = Mock(command=Mock(return_value=factory), read=Mock(return_value=compatible))
@@ -428,15 +434,18 @@ class Installer(unittest.TestCase):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             detect = runpy.run_path(str(TOOLS / 'k2-install.py'))['detect_model']
         panel = 'lcm_id=st7701_9bit_mipi_tjc_480_800'
+        plus_panel = 'lcm_id=gc9503cv_ue_480_800'
         for tree, args, expected in (
                 (b'creality,k2plus\0', ['k2_dev_origin=A'], 'k2-plus'),
+                (b'creality,k2plus\0', ['k2_dev_origin=A', plus_panel], 'k2-plus'),
                 (b'creality,k2pro\0', ['k2_dev_origin=B', panel], 'k2-pro')):
             stock = Mock(read=Mock(return_value=tree))
             self.assertEqual(detect(stock, args), expected)
             stock.command.assert_not_called()
         for tree, args in ((b'allwinner,t113_i\0', ['k2_dev_origin=A']),
                            (b'creality,k2plus\0creality,k2pro\0', ['k2_dev_origin=B']),
-                           (b'creality,k2plus\0', ['k2_dev_origin=A', panel])):
+                           (b'creality,k2plus\0', ['k2_dev_origin=A', panel]),
+                           (b'creality,k2pro\0', ['k2_dev_origin=B', plus_panel])):
             stock = Mock(read=Mock(return_value=tree))
             with self.assertRaises(ValueError):
                 detect(stock, args)
