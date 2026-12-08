@@ -158,8 +158,6 @@ another check.
 If cleanup is interrupted, run `--report` again to finish it. If restoration
 fails, the tool keeps the recovery files; follow [Recovery](#recovery).
 Do not delete or move the test folder before restoration is confirmed.
-After that, you can copy the results elsewhere and remove the test folder
-if you no longer need it.
 
 If the check fails or is inconclusive,
 review the ZIP before attaching it to a
@@ -174,6 +172,22 @@ review the ZIP before attaching it to a
 | `startup.log`, `early-startup.log`, `device-tree-checkpoint.log` | Startup evidence recovered from the trial. A log is included when it was available. |
 | `boot-state-before-restore.json` | The default and trial slots and the status of the one-time boot request before recovery. |
 | `staging-diagnostics.json`, `recovery-timing.json` | Available staging checks and recovery timing. |
+
+
+## Remove the test folder
+
+If the check passed and `--report` confirmed restoration and finished cleanup,
+you can delete the remaining test folder. Copy the results ZIP to your computer
+first if you want to keep it.
+
+Run this command in the printer's SSH session:
+
+```sh
+cd / && rm -rf -- /mnt/UDISK/k2-unlocked/kernel-test
+```
+
+This deletes the compatibility-check launcher and all saved results in that
+folder. Do not run it while a check or recovery is pending.
 
 
 ## Recovery
