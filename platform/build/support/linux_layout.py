@@ -13,7 +13,22 @@ def enable_services(target, levels):
             (folder / service).symlink_to('/etc/init.d/' + service)
 
 
+def configure_wifi_executor(target):
+    executor = target / 'usr/libexec/ifupdown-ng/wifi'
+    if executor.is_symlink() or not executor.is_file():
+        raise ValueError('Missing packaged ifupdown-ng Wi-Fi executor')
+    source = executor.read_bytes()
+    launch = b'\t\t/sbin/wpa_supplicant $WPA_SUPPLICANT_OPTS\n'
+    if source.count(launch) != 1:
+        raise ValueError('Unexpected packaged ifupdown-ng supplicant launch')
+    # SAVE_CONFIG replaces the credential file using the daemon's umask.
+    secured = (b'\t\t# K2 Unlocked: keep saved Wi-Fi credentials private.\n'
+               b'\t\t(umask 077; /sbin/wpa_supplicant $WPA_SUPPLICANT_OPTS)\n')
+    executor.write_bytes(source.replace(launch, secured))
+
+
 def configure_linux(target):
+    configure_wifi_executor(target)
     (target / 'etc/inittab').write_text(
         '::sysinit:/sbin/openrc sysinit\n::sysinit:/sbin/openrc boot\n'
         '::wait:/sbin/openrc default\n::shutdown:/sbin/openrc shutdown\n')
