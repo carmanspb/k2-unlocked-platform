@@ -71,7 +71,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: d523d2deda1dc71d0165c4d3d33fee623e44c24f
+          ref: 96d0e59ddde32596b34d69ea52419b9df8ceac5b
           path: .release-tools
           persist-credentials: false
       - name: Retain a verified unchanged same-channel Platform baseline
