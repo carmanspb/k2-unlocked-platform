@@ -125,7 +125,8 @@ for argument in $(cat /proc/cmdline); do
         root=*) exit 1 ;;
         rootfstype=squashfs) [ -z "$rootfstype" ]; rootfstype=1 ;;
         rootfstype=*) exit 1 ;;
-        init=/sbin/init) [ -z "$init" ]; init=1 ;;
+        # The compatibility handler and shared image both supply this entry.
+        init=/sbin/init) init=1 ;;
         init=*) exit 1 ;;
         rdinit=/init) [ -z "$rdinit" ]; rdinit=1 ;;
         rdinit=*) exit 1 ;;
