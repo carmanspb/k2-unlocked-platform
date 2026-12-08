@@ -285,7 +285,7 @@ def validate_configuration(config, options, identity, minimal_profile, command_l
             raise ValueError(f'Required build setting missing: {setting}')
     if profile == 'standard':
         for setting in ('CONFIG_UEVENT_HELPER=y', 'CONFIG_UEVENT_HELPER_PATH=""',
-                        'CONFIG_KEXEC=y', 'CONFIG_KEXEC_CORE=y',
+                        'CONFIG_KEXEC=y', 'CONFIG_KEXEC_CORE=y', 'CONFIG_SYN_COOKIES=y',
                         'CONFIG_HOTPLUG_CPU=y', 'CONFIG_AUTO_ZRELADDR=y',
                         'CONFIG_FW_LOADER_COMPRESS=y', 'CONFIG_FW_LOADER_COMPRESS_ZSTD=y',
                         'CONFIG_CFG80211=m', 'CONFIG_BRCMFMAC=m', 'CONFIG_BRCMUTIL=m'):

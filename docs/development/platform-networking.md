@@ -20,6 +20,18 @@ credentials and full printer identities from shared logs. For images built
 with `k2-storage`, use the storage handoff and OpenRC definitions from that
 image's Platform revision.
 
+## Boot sysctl policy
+
+The Linux base layer installs `/etc/sysctl.d/00-alpine.conf` (a printer
+filesystem path). OpenRC uses this file instead of Alpine's same-named vendor
+profile. The vendor file remains intact for package upgrades.
+
+The policy keeps the IPv4 and filesystem hardening defaults, including SYN
+cookies with `net.ipv4.tcp_syncookies=1`. The standard K2 kernel builds in
+`CONFIG_SYN_COOKIES`. IPv6 and the BPF syscall remain disabled, so the profile
+omits their unsupported sysctl entries. It does not suppress errors from other
+sysctl files or change the service's error handling.
+
 ## Inspect a running system
 
 Run these commands from a shell on the installed system. Substitute the

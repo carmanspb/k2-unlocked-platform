@@ -315,7 +315,7 @@ class SourceIntegration(unittest.TestCase):
             compile_kernel.assert_not_called()
             artifact_directory.assert_not_called()
 
-    def test_standard_kernel_refuses_missing_kexec_prerequisites(self):
+    def test_standard_kernel_refuses_missing_runtime_prerequisites(self):
         build = load_script('build-kernel')
         args = SimpleNamespace(model='k2-plus', jobs=1, shared=True)
         options = build.select_profile(args)
@@ -324,7 +324,7 @@ class SourceIntegration(unittest.TestCase):
         config += ('CONFIG_KEXEC_CORE=y\nCONFIG_EXTRA_FIRMWARE=""\n'
                    'CONFIG_K2_MODEL_RESTART=y\n')
         self.assertIsNone(build.validate_configuration(config, options, identity, None, None))
-        for symbol in ('KEXEC', 'KEXEC_CORE', 'HOTPLUG_CPU', 'AUTO_ZRELADDR'):
+        for symbol in ('KEXEC', 'KEXEC_CORE', 'HOTPLUG_CPU', 'AUTO_ZRELADDR', 'SYN_COOKIES'):
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, symbol):
                 build.validate_configuration(config.replace(f'CONFIG_{symbol}=y\n', ''),
                                              options, identity, None, None)
