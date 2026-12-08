@@ -165,6 +165,22 @@ def arm_one_shot(slot, mode, qualified_template, save_intent, *, command=run,
     require(flag.read_text().strip() == "0x5f", "One-time RTC request did not verify")
 
 
+def recognized_one_shot_changes(stock, intent, template):
+    stock_run = intent.get("stock_run", False)
+    route = one_shot_route(stock, intent["slot"], intent["mode"], template, stock_run=stock_run)
+    changes = route if stock_run else {"boot_fastboot": route}
+    candidates = [changes]
+    if intent["mode"] == "developer":
+        # Old journals reconstruct the handler instead of recording its bytes.
+        # Recognize that exact legacy form only after the original-state checks.
+        key = "k2_compat_boot" if stock_run else "boot_fastboot"
+        legacy = changes[key].replace(direct_root_bootargs(template), "run setargs_nand", 1)
+        legacy = legacy.replace("setenv init /sbin/init; ",
+                                "setenv init /sbin/init; setenv rdinit /init; ", 1)
+        candidates.append(dict(changes, **{key: legacy}))
+    return candidates
+
+
 def restore_one_shot(intent, qualified_template, *, command=run, config=CONFIG,
                      runtime="/run", flag=RTC_FLAG):
     """Repair a consumed request or a handler left installed before RTC arming."""
@@ -181,9 +197,9 @@ def restore_one_shot(intent, qualified_template, *, command=run, config=CONFIG,
             stock.pop(key, None)
     require(environment_digest(stock) == intent["environment_sha256"],
             "Unrelated boot environment changed since the request")
-    route = one_shot_route(stock, intent["slot"], intent["mode"], qualified_template, stock_run=stock_run)
-    changes = route if stock_run else {"boot_fastboot": route}
-    require(observed in (stock, dict(stock, **changes)), "Unrecognized temporary boot route")
+    candidates = recognized_one_shot_changes(stock, intent, qualified_template)
+    changes = next((item for item in candidates if observed == dict(stock, **item)), None)
+    require(observed == stock or changes is not None, "Unrecognized temporary boot route")
     if observed != stock:
         commit(observed, {name: stock.get(name) for name in changes}, command, config, runtime)
 

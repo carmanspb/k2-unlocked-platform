@@ -17,6 +17,10 @@ stock template and omits only `rdinit=${rdinit}`. It keeps the original
 Compatibility and maintenance paths retain their existing initramfs argument
 handling. Keep `/init` on paths that supply an initramfs.
 
+Recovery also recognizes the exact previous direct-root handler when reading
+an older journal that did not record the handler bytes. The cleared RTC request,
+original environment digest and recognized-route checks still apply.
+
 ## Developer command reference
 
 Use the K2 installer from the package directory. Use the compatibility

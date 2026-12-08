@@ -220,6 +220,70 @@ class BootSelection(unittest.TestCase):
         self.assertEqual(self.values, original)
         self.assertEqual(len(self.writes), 1)
 
+    def legacy_developer_changes(self, stock_run):
+        if stock_run:
+            return dict(boot_fastboot='run k2_compat_load k2_compat_boot',
+                        k2_compat_load='sunxi_flash read 43000000 bootB',
+                        k2_compat_boot=(
+                            'setenv nand_root /dev/mmcblk0p7; setenv rootfstype ext4; '
+                            'setenv init /sbin/init; setenv rdinit /init; run setargs_nand; '
+                            'setenv bootargs ${bootargs} rw rootwait k2_dev_origin=A; bootm 43000000'))
+        return dict(boot_fastboot=(
+            'if setenv boot_fastboot fastboot; then if saveenv; then '
+            'if sunxi_flash read 43000000 bootB; then '
+            'if setenv nand_root /dev/mmcblk0p7; then '
+            'setenv rootfstype ext4; setenv init /sbin/init; setenv rdinit /init; '
+            'if run setargs_nand; then '
+            'if setenv bootargs ${bootargs} rw rootwait k2_dev_origin=A; then bootm 43000000; fi; '
+            'fi; fi; fi; fi; fi; reset'))
+
+    def test_legacy_journals_restore_prechange_developer_routes(self):
+        template = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text().strip()
+        self.values.update(boot_fastboot='fastboot', setargs_nand=template)
+        before = self.values.copy()
+        flag = Mock()
+        flag.read_text.return_value = '0x0'
+        for stock_run in (False, True):
+            with self.subTest(stock_run=stock_run):
+                intent = dict(slot='B', mode='developer',
+                              environment_sha256=backend['environment_digest'](before))
+                if stock_run:
+                    intent['stock_run'] = True
+                self.values.update(self.legacy_developer_changes(stock_run))
+                backend['restore_one_shot'](intent, template, command=self.command,
+                                           config='/fixture/config', runtime=self.runtime, flag=flag)
+                self.assertEqual(self.values, before)
+                writes = len(self.writes)
+                backend['restore_one_shot'](intent, template, command=self.command,
+                                           config='/fixture/config', runtime=self.runtime, flag=flag)
+                self.assertEqual(len(self.writes), writes)
+
+    def test_legacy_route_recognition_keeps_ownership_and_rtc_guards(self):
+        template = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text().strip()
+        self.values.update(boot_fastboot='fastboot', setargs_nand=template)
+        before = self.values.copy()
+        flag = Mock()
+        for stock_run in (False, True):
+            intent = dict(slot='B', mode='developer',
+                          environment_sha256=backend['environment_digest'](before))
+            if stock_run:
+                intent['stock_run'] = True
+            legacy = self.legacy_developer_changes(stock_run)
+            for fault, message in [('handler', 'Unrecognized'), ('rtc', 'still active'),
+                                   ('environment', 'Unrelated')]:
+                with self.subTest(stock_run=stock_run, fault=fault):
+                    self.values.clear()
+                    self.values.update(before, **legacy)
+                    flag.read_text.return_value = '0x5f' if fault == 'rtc' else '0x0'
+                    if fault == 'handler':
+                        self.values['k2_compat_boot' if stock_run else 'boot_fastboot'] += '; unexpected'
+                    if fault == 'environment':
+                        self.values['protected'] = 'changed'
+                    with self.assertRaisesRegex(ValueError, message):
+                        backend['restore_one_shot'](intent, template, command=self.command,
+                                                   config='/fixture/config', runtime=self.runtime, flag=flag)
+                    self.assertFalse(self.writes)
+
     def test_shared_compatibility_route_can_arm_and_restore_either_inactive_slot(self):
         for normal, target, model, root in (("A", "B", "k2-plus", "7"), ("B", "A", "k2-pro", "6")):
             with self.subTest(normal=normal):
