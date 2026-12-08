@@ -101,7 +101,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: 6ceb328b8baa83a37a4b6d212ef595a1a82d6b78
+          ref: d2333f249b9cee0496c77f413145a5900e3bce7b
           token: ${{ secrets.release-token || steps.read.outputs.token }}
           path: feed-tools
           persist-credentials: false
@@ -109,7 +109,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: 7b96bb976d7ed94a1681c455edb783b50dc4fd5e
+          ref: 296bc030e19919113b84bcf3ad1d2a4da8de47fd
           token: ${{ secrets.release-token || steps.read.outputs.token }}
           path: notes-tools
           persist-credentials: false
