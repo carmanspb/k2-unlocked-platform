@@ -42,6 +42,38 @@ class SlotPacker(unittest.TestCase):
                 result = subprocess.run([sys.executable, script, *options], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 2)
 
+    def test_standalone_installer_and_switcher_read_the_qualified_nvmem_flag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            device = root / 'rtc'
+            provider = device / 'nvmem3'
+            provider.mkdir(parents=True)
+            tree = device / 'of_node'
+            tree.mkdir()
+            (tree / 'compatible').write_bytes(b'allwinner,sun20i-d1-rtc\0allwinner,sun50i-r329-rtc\0')
+            (tree / 'reg').write_bytes(bytes.fromhex('07090000 00000400'))
+            board = root / 'compatible'
+            bank = provider / 'nvmem'
+            check = (
+                'from pathlib import Path; import runpy, sys; '
+                'root=Path(sys.argv[1]); tools=runpy.run_path(sys.argv[2]); '
+                'tools=tools["installer_tools"]() if "installer_tools" in tools else tools; '
+                'boot, _=tools["boot_tools"](root); reader=boot["read_rtc_flag"]; '
+                'reader.__globals__.update(RTC_BOARD_COMPATIBLE=root/"compatible", RTC_FLAG=root/"rtc/flag"); '
+                'print(reader())'
+            )
+            for name, source, model, value in (
+                    ('k2-install.py', installer_source(), 'k2plus', 0),
+                    ('k2-switch.py', switch_source(), 'k2pro', 0x5f)):
+                with self.subTest(name=name):
+                    script = root / name
+                    script.write_text(source)
+                    board.write_bytes(f'creality,{model}\0allwinner,sun8i-t113s\0'.encode())
+                    bank.write_bytes(bytes(24) + value.to_bytes(4, 'little') + bytes(4))
+                    result = subprocess.run([sys.executable, '-c', check, directory, str(script)],
+                                            capture_output=True, text=True, check=True)
+                    self.assertEqual(result.stdout.strip(), f'0x{value:x}')
+
     @unittest.skipUnless(all(shutil.which(tool) for tool in ('sqfstar', 'mke2fs', 'e2fsck', 'debugfs')), 'filesystem tools')
     def test_dynamic_overlay_and_license_export(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -18,6 +18,154 @@ ROOT = Path(__file__).resolve().parents[2]
 backend = runpy.run_path(str(ROOT / "platform/update/boot-selection"))
 
 
+class RTCRead(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.device = root / "rtc"
+        self.device.mkdir()
+        self.tree = self.device / "of_node"
+        self.tree.mkdir()
+        self.board = root / "compatible"
+        self.board.write_bytes(b"creality,k2plus\0allwinner,sun8i-t113s\0")
+        (self.tree / "compatible").write_bytes(b"allwinner,sun20i-d1-rtc\0allwinner,sun50i-r329-rtc\0")
+        (self.tree / "reg").write_bytes(bytes.fromhex("07090000 00000400"))
+        self.flag = self.device / "flag"
+        self.provider = self.device / "nvmem7"
+        self.provider.mkdir()
+        self.bank = self.provider / "nvmem"
+        self.bank.write_bytes(bytes(32))
+        self.read_flag = backend["read_rtc_flag"]
+        fixture = patch.dict(self.read_flag.__globals__, RTC_FLAG=self.flag, RTC_BOARD_COMPATIBLE=self.board)
+        fixture.start()
+        self.addCleanup(fixture.stop)
+
+    def test_legacy_is_used_before_any_device_tree_or_nvmem_reads(self):
+        self.board.unlink()
+        for value in ("0x0", "0x5f"):
+            self.flag.write_text(value + "\n")
+            self.assertEqual(self.read_flag(), value)
+        self.flag.write_text("0x10\n")
+        with self.assertRaisesRegex(ValueError, "Unsupported RTC"):
+            self.read_flag()
+
+    def test_legacy_errors_never_trigger_fallback(self):
+        fallback = Mock()
+        flag = Mock()
+        with patch.dict(self.read_flag.__globals__, rtc_nvmem_flag=fallback):
+            for error in (PermissionError("denied"), OSError("I/O failure"), FileNotFoundError("disappeared")):
+                with self.subTest(error=error):
+                    flag.read_text.side_effect = error
+                    with self.assertRaises(type(error)):
+                        self.read_flag(flag)
+            flag.lstat.side_effect = PermissionError("denied")
+            with self.assertRaises(PermissionError):
+                self.read_flag(flag)
+            fallback.assert_not_called()
+
+    def test_missing_legacy_reads_only_qualified_word_on_both_models(self):
+        for model in ("k2plus", "k2pro"):
+            self.board.write_bytes(f"creality,{model}\0allwinner,sun8i-t113s\0".encode())
+            for value in (0, 0x5f):
+                with self.subTest(model=model, value=value):
+                    bank = bytes([0xff]) * 24 + value.to_bytes(4, "little") + bytes([0xff]) * 4
+                    self.bank.write_bytes(bank)
+                    self.assertEqual(self.read_flag(), f"0x{value:x}")
+                    self.assertEqual(self.bank.read_bytes(), bank)
+
+    def test_developer_cleanup_with_nvmem_only_restores_a_consumed_request(self):
+        template = (ROOT / "compatibility-check/runtime/stock-boot-template").read_text().strip()
+        original = {"bootcmd": backend["BOOT_COMMAND"], "boot_normal": backend["NORMAL_ROUTE"],
+                    "boot_partition": "bootA", "root_partition": "rootfsA",
+                    "boot_fastboot": "fastboot", "setargs_nand": template, "protected": "keep"}
+        restore = backend["restore_developer_intent"]
+        commit = Mock()
+        environment = Mock()
+        active = bytes(24) + bytes.fromhex("5f000000") + bytes(4)
+        with patch.dict(restore.__globals__, boot_device_identity=Mock(return_value="fixture"),
+                        environment=environment, commit=commit):
+            intent = backend["developer_intent"](
+                {"mode": "developer", "slot": "B", "stock_run": True,
+                 "environment_sha256": backend["environment_digest"](original)},
+                original, template, "fixture")
+            observed = dict(original, **intent["armed"])
+            environment.return_value = observed
+            self.bank.write_bytes(active)
+            with self.assertRaisesRegex(ValueError, "still active"):
+                restore(intent, "A")
+            commit.assert_not_called()
+            self.bank.write_bytes(bytes(32))
+            self.assertEqual(restore(intent, "A"), original)
+            commit.assert_called_once()
+            self.assertEqual(commit.call_args.args[:2], (observed, intent["restore"]))
+            commit.reset_mock()
+            # The flag must still be clear immediately before the environment write.
+            def rearm(*args):
+                self.bank.write_bytes(active)
+                return observed
+
+            environment.side_effect = rearm
+            with self.assertRaisesRegex(ValueError, "changed before cleanup"):
+                restore(intent, "A")
+            commit.assert_not_called()
+
+    def test_fallback_rejects_unqualified_board_or_rtc_region(self):
+        for path, value in (
+                (self.board, b"allwinner,sun8i-t113s\0"),
+                (self.board, b"creality,k2plus\0creality,k2pro\0allwinner,sun8i-t113s\0"),
+                (self.board, b"creality,k2plus\0"),
+                (self.tree / "compatible", b"allwinner,sun50i-r329-rtc\0"),
+                (self.tree / "reg", bytes.fromhex("07080000 00000400")),
+                (self.tree / "reg", bytes.fromhex("07090000 00000100")),
+                (self.tree / "reg", bytes(4))):
+            with self.subTest(path=path.name, value=value):
+                original = path.read_bytes()
+                path.write_bytes(value)
+                with self.assertRaisesRegex(ValueError, "not qualified"):
+                    self.read_flag()
+                path.write_bytes(original)
+
+    def test_fallback_rejects_invalid_bank_size_and_flag_values(self):
+        for bank, error in ((bytes(31), "bank size"), (bytes(33), "bank size"),
+                            (bytes(24) + bytes.fromhex("0000005f") + bytes(4), "Unsupported RTC"),
+                            (bytes(24) + bytes.fromhex("10000000") + bytes(4), "Unsupported RTC")):
+            with self.subTest(bank=bank), self.assertRaisesRegex(ValueError, error):
+                self.bank.write_bytes(bank)
+                self.read_flag()
+
+    def test_fallback_rejects_missing_ambiguous_or_unsafe_providers(self):
+        other = self.device / "nvmem0"
+        other.mkdir()
+        with self.assertRaisesRegex(ValueError, "provider"):
+            self.read_flag()
+        other.rmdir()
+        self.bank.unlink()
+        self.provider.rmdir()
+        misleading = self.device / "nvmem-not-numeric"
+        misleading.mkdir()
+        with self.assertRaisesRegex(ValueError, "provider"):
+            self.read_flag()
+        self.provider.symlink_to(misleading, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "provider"):
+            self.read_flag()
+        self.provider.unlink()
+        self.provider.touch()
+        with self.assertRaisesRegex(ValueError, "provider"):
+            self.read_flag()
+
+    def test_fallback_rejects_symlink_bank_and_does_not_write_nvmem(self):
+        self.bank.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.read_flag()
+        outside = self.device.parent / "outside"
+        outside.write_bytes(bytes(32))
+        self.bank.symlink_to(outside)
+        with self.assertRaises(OSError):
+            self.read_flag()
+        self.assertEqual(outside.read_bytes(), bytes(32))
+        self.assertFalse(self.flag.exists())
+
 class BootSelection(unittest.TestCase):
     def setUp(self):
         self.values = {"bootcmd": backend["BOOT_COMMAND"], "boot_normal": backend["NORMAL_ROUTE"],

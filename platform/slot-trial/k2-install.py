@@ -277,7 +277,7 @@ def inventory(stock, boot, config, *, for_write=False):
         layout = {'inactive_payloads': list(storage.pair(running)),
                   'layout_sha256': hashlib.sha256(canonical).hexdigest()}
     layout.update(normal_slot=normal, running_slot=running, model=model)
-    require(boot['RTC_FLAG'].read_text().strip() == '0x0', 'A one-time boot request is already active')
+    require(boot['read_rtc_flag']() == '0x0', 'A one-time boot request is already active')
     return values, layout
 
 
@@ -329,6 +329,8 @@ def install(directory, digest, boot, config, template, *, once):
     normal = layout['normal_slot']
     require(layout['running_slot'] == normal,
             'Return to the default slot or switch to the running trial before installing')
+    if once:
+        require(boot['RTC_FLAG'].read_text().strip() == '0x0', 'Legacy RTC arming interface is not clear')
     require(inventory(stock, boot, config, for_write=True) == (values, layout),
             'Storage or boot state changed before installing')
     target = storage.pair(normal)[0][-1]
