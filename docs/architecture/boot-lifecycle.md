@@ -129,7 +129,12 @@ startup service are separate implementations; updating one does not update the o
 | Developer Boot: `k2-trial-storage` | Validates the mounted root and storage roles, protects the original pair, invokes `confirm-developer-boot`, and creates the temporary startup report; journal/staging cleanup is separate |
 | Installer: `--clear-boot-once` | Restores a recognized consumed developer request using its saved journal, without installing, switching, or rebooting |
 | Installer/switcher preflight | Reconciles saved developer state or an exact recognized leftover route before proceeding; unknown state is rejected |
-| Compatibility Check: `--report` | Reconciles its diagnostic request, restores and verifies backed-up inactive payloads, and produces the compatibility result |
+| Compatibility Check: `--report` | Reconciles its diagnostic request, restores and verifies inactive payloads, saves the results ZIP, and removes the completed bundle and recovery files |
+
+Compatibility-check file cleanup runs only after restoration and durable report
+saving. It does not remove the shared parent folder or firmware installation
+files. See [Cleanup after reporting](../development/compatibility-build.md#cleanup-after-reporting)
+for retained results, interruption recovery, and cleanup exceptions.
 
 For a device-bound developer journal, cleanup verifies the device identity,
 expected mode/target, unchanged saved default, clear RTC flag, original environment
@@ -193,8 +198,14 @@ python3 /mnt/UDISK/.k2-unlocked/tools/k2-switch.py --opposite
 ```
 
 Choose one command. The switcher changes the default without writing either
-slot image or rebooting. `--opposite` is relative to the configured default.
-The selected slot boots whatever was installed there.
+slot image. In an interactive terminal, it then offers **1. Reboot now** or
+**2. Reboot later**. Choosing 1 rechecks printer readiness before requesting a
+reboot on full firmware; base-only Developer Boot skips the printer-service query. Choosing 2, Ctrl+C, or closed input leaves the saved selection in place
+without rebooting. Invalid answers repeat the choice. Noninteractive calls save
+the selection without prompting or rebooting.
+
+`--opposite` is relative to the configured default. The selected slot boots
+whatever was installed there.
 
 For example, with A as the running and default slot:
 
@@ -242,3 +253,13 @@ reinstall firmware or restore shared data.
 - [Boot-image memory layout](boot-layout.md),
   [host layout validation](../development/boot-layout-validation.md), and
   [hardware qualification](../development/kernel-validation.md).
+
+
+## Installation-file cleanup
+
+Boot-handler reconciliation and deletion of installation downloads are separate
+operations. Startup services retain the download. The packaged `k2-cleanup.py`
+command removes recorded installation files only on an explicit owner request,
+after validating the running/default roles and reconciling recognized consumed
+boot state. It does not switch slots or reboot. See
+[Manual installation files and cleanup](../development/installation-files.md).

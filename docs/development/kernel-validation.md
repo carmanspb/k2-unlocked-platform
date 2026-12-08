@@ -64,6 +64,14 @@ its result, return to stock, and verified restoration. Its
 result covers the checks in that bundle. The Platform base-image checks
 below apply when the candidate includes the Alpine base.
 
+Verify that the terminal report and saved ZIP identify the tested kernel release.
+After confirmed restoration, check that automatic cleanup removes the bundle and
+recovery files while preserving the launcher and results. A repeated `--report`
+must read the saved result without another trial. Include interrupted-cleanup
+recovery and preservation of unfinished recovery state in the host checks. See
+[Cleanup after reporting](compatibility-build.md#cleanup-after-reporting) for the
+file lifecycle and exceptions.
+
 ## Developer base-image boot
 
 Use this checklist when validating the kernel with the Platform base image.

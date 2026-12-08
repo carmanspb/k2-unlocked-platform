@@ -217,6 +217,15 @@
     },
     {
       "arch": "armv7",
+      "file": "dosfstools-4.2-r2.apk",
+      "license": "GPL-3.0-or-later",
+      "name": "dosfstools",
+      "sha256": "68890042143b154fbdc1682c8aaee8749a7ebc18ce4c4021951d117b7669b85e",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/dosfstools-4.2-r2.apk",
+      "version": "4.2-r2"
+    },
+    {
+      "arch": "armv7",
       "file": "dropbear-2026.91-r0.apk",
       "license": "MIT",
       "name": "dropbear",
@@ -2081,7 +2090,8 @@
     "util-linux-misc",
     "u-boot-tools",
     "openssl",
-    "kexec-tools"
+    "kexec-tools",
+    "dosfstools"
   ],
   "schema": 1,
   "version": "3.24.4"

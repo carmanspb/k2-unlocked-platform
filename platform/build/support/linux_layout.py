@@ -80,10 +80,31 @@ def configure_logging(target):
     (target / 'etc/conf.d/syslog').write_text('SYSLOGD_OPTS="-t -s 128 -b 2"\n')
 
 
+def configure_timezone(target):
+    zone = target / 'usr/share/zoneinfo/Etc/UTC'
+    if not zone.is_file() or zone.read_bytes()[:4] != b'TZif':
+        raise ValueError('Packaged UTC time-zone data is missing or invalid')
+    # Image assembly seeds UTC; runtime timezone.set replaces these in OverlayFS.
+    (target / 'etc/timezone').write_text('Etc/UTC\n')
+    (target / 'etc/timezone').chmod(0o644)
+    localtime = target / 'etc/localtime'
+    if localtime.exists() or localtime.is_symlink():
+        localtime.unlink()
+    localtime.symlink_to('/usr/share/zoneinfo/Etc/UTC')
+
+
+def verify_timezone(target):
+    if ((target / 'etc/timezone').read_text().strip() != 'Etc/UTC' or
+            (target / 'etc/localtime').readlink().as_posix() != '/usr/share/zoneinfo/Etc/UTC' or
+            (target / 'usr/share/zoneinfo/Etc/UTC').read_bytes()[:4] != b'TZif'):
+        raise ValueError('Initial UTC time-zone configuration is inconsistent')
+
+
 def configure_linux(target):
     configure_wifi_executor(target)
     configure_sysctl(target)
     configure_logging(target)
+    configure_timezone(target)
     (target / 'etc/inittab').write_text(
         '::sysinit:/sbin/openrc sysinit\n::sysinit:/sbin/openrc boot\n'
         '::wait:/sbin/openrc default\n::shutdown:/sbin/openrc shutdown\n')
@@ -106,4 +127,5 @@ def configure_linux(target):
     (home / '.profile').write_text('umask 077\n')
     (home / '.profile').chmod(0o644)
     (target / 'mnt/UDISK').mkdir(mode=0o755, parents=True, exist_ok=True)
+    (target / 'mnt/exUDISK').mkdir(mode=0o755, parents=True, exist_ok=True)
     (target / 'etc/k2-unlocked').mkdir(exist_ok=True)
