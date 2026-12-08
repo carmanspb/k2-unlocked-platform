@@ -160,7 +160,7 @@ automatically; older releases may still require moving a completed bundle aside.
 | `--info` | Show what the installed bundle checks and what it changes. |
 | `--preflight` | Verify bundle files and read the factory model, panel selector, and running root slot. Both A and B must have their expected kernel and root filesystem partitions. Full readiness, layout, and default-slot checks run under `--start`. |
 | `--start` | Check the running firmware and request acknowledgment. Then back up the inactive slot, stage and verify the test files, and request one test boot. The original slot remains the default. |
-| `--report` | Run after returning to stock. Collect trial evidence, finish boot cleanup, restore and verify the inactive slot, and write the report. |
+| `--report` | Run after returning to stock. Collect evidence, restore and verify the inactive slot, save the results ZIP, and remove the completed bundle. After cleanup, show the saved report without the bundle. |
 | `--manual-recovery` | Use with `--report` to record that a manual power cycle was required. |
 | `--keep-staged` | Developer use with `--report`. Collect results and clear the temporary boot route while keeping the test files in the inactive slot and retaining its original verified backup. Requires the shared kernel compatibility workflow. |
 | `--reuse-staged` | Developer use with `--start`. Verify a completed staged trial and reuse its original backup when staging the next trial. Requires the shared kernel compatibility workflow. |
@@ -200,7 +200,9 @@ and also exposes these maintainer actions.
 The report saves the tested kernel release in the terminal output, ZIP filename,
 `summary.txt`, and `result.json`. After verified restoration, it saves the ZIP,
 removes the recovery backups and transaction state, then removes the bundle.
-The launcher and results remain available for repeated `--report` calls.
+A ZIP is kept for each completed verdict, including a pass. The launcher and
+results remain available for repeated `--report` calls; no test is rerun.
+The bundle is no longer available for `--start`, so another check requires setup.
 
 A private `.cleanup.json` receipt records the saved report checksum and bundle
 file checksums before bundle deletion. The launcher can finish an interrupted
@@ -214,3 +216,8 @@ New download workspaces contain an ownership marker; a later launcher invocation
 removes abandoned marked workspaces while holding that lock. Unmarked staging
 folders from older releases are retained because their ownership is unverified.
 Older flat bundles also remain outside automatic bundle deletion.
+
+The owner can remove the launcher and saved results using the
+[final cleanup command](../user-guide/kernel-compatibility.md#remove-the-test-folder)
+after a passed check and confirmed restoration. That command removes only the
+`kernel-test` folder; the shared parent and firmware installation files remain.

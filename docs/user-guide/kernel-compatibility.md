@@ -147,7 +147,8 @@ cd /mnt/UDISK/k2-unlocked/kernel-test && python3 kernel-test.py --report
 
 The report restores the test slot and saves a
 [results ZIP](#what-is-in-the-results-zip) in `results/`. The terminal output,
-ZIP filename, and summary identify the kernel that was tested.
+ZIP filename, and summary identify the kernel that was tested. A ZIP is saved
+for every completed check, whether it passed, failed, or was inconclusive.
 
 After restoration is verified and the ZIP is safely saved, the tool removes
 `bundle/`, including the downloaded images and temporary recovery files.
@@ -187,7 +188,14 @@ cd / && rm -rf -- /mnt/UDISK/k2-unlocked/kernel-test
 ```
 
 This deletes the compatibility-check launcher and all saved results in that
-folder. Do not run it while a check or recovery is pending.
+folder. No compatibility-check files remain there after the command succeeds.
+The parent `/mnt/UDISK/k2-unlocked/` stays in place because it may contain
+firmware installation files. Do not remove that parent folder as part of this
+cleanup.
+
+Do not run the command while a check or recovery is pending. Older bundles
+or unexpected files can stop automatic cleanup; keep them until restoration
+is confirmed.
 
 
 ## Recovery

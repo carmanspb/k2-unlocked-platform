@@ -32,7 +32,7 @@ for those separate checks.
 | --- | --- |
 | Before reboot | The tool checks model and stock boot inputs, confirms the running slot matches the default boot slot, verifies the package, and reads back the staged payloads. |
 | During startup | The bundled runtime checks the running kernel release, selected device tree, and expected read-only root filesystem. It records online CPU cores, visible memory, and a bounded kernel log. |
-| Back on stock firmware | The report checks that the original default boot slot is still selected and verifies restoration before backup cleanup. |
+| Back on stock firmware | The report checks the original default boot slot, verifies restoration, saves the results ZIP, and then removes the recovery files and bundle. |
 
 The startup runtime detects the touchscreen and displays five targets in
 sequence for up to five minutes. The report records how many registered.
@@ -85,3 +85,25 @@ to return or the report cannot finish.
 | Passed | The checks completed for this kernel and printer. |
 | Failed | The tool recorded a fault or a result that disagreed with the expected boot. |
 | Inconclusive | The tool could not gather enough reliable evidence. |
+
+
+## Files kept after the check
+
+Every completed check saves a results ZIP, including passed, failed, and
+inconclusive results. The ZIP filename, `summary.txt`, and `result.json`
+identify the tested kernel release.
+
+After restoration is verified and the ZIP is safely saved, automatic cleanup
+removes the bundle, downloaded images, recovery backups, and working state.
+The test folder keeps only `kernel-test.py` and `results/`. The launcher can
+read the saved report without downloading or running another check.
+
+Interrupted cleanup resumes on the next launcher invocation. Incomplete recovery
+and developer `--keep-staged` trials retain the bundle and backups. Unexpected
+files stop bundle deletion rather than being removed. Older flat bundles are
+not removed automatically.
+
+After a passed check and confirmed restoration, you can remove the remaining
+test folder using [Remove the test folder](../user-guide/kernel-compatibility.md#remove-the-test-folder).
+Copy any reports you want to keep first. The shared parent folder and firmware
+installation files are outside compatibility-check cleanup.
