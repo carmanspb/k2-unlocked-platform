@@ -17,6 +17,13 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def setUpModule():
+    # Synthetic version identity for offline tests; not a release bootstrap value.
+    versions = mock.patch.dict('os.environ', K2_KERNEL_VERSION='1.0.0')
+    versions.start()
+    unittest.addModuleCleanup(versions.stop)
+
+
 def load_script(name):
     spec = importlib.util.spec_from_file_location(name, ROOT / 'kernel/build' / f'{name}.py')
     module = importlib.util.module_from_spec(spec)

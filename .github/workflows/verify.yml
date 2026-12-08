@@ -9,10 +9,6 @@ jobs:
     name: Verification
     runs-on: ubuntu-26.04
     timeout-minutes: 10
-    env:
-      K2_INITIAL_KERNEL_VERSION: ${{ vars.K2_INITIAL_KERNEL_VERSION }}
-      K2_INITIAL_COMPATIBILITY_VERSION: ${{ vars.K2_INITIAL_COMPATIBILITY_VERSION }}
-      K2_INITIAL_PLATFORM_VERSION: ${{ vars.K2_INITIAL_PLATFORM_VERSION }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:

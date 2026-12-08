@@ -18,6 +18,13 @@ ci = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ci)
 
 
+def setUpModule():
+    # Test fingerprints and manifests must not depend on repository variables.
+    versions = patch.dict('os.environ', K2_KERNEL_VERSION='1.0.0', K2_COMPATIBILITY_VERSION='1.0.0')
+    versions.start()
+    unittest.addModuleCleanup(versions.stop)
+
+
 class CandidateReuse(unittest.TestCase):
     def test_kernel_inputs_include_boot_image_packer(self):
         with tempfile.TemporaryDirectory() as directory:
