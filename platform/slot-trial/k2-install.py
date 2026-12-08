@@ -110,6 +110,7 @@ Before continuing:
     {COMPATIBILITY_URL}
 
   - Ensure the printer is idle and all heaters are turned off.
+    The installer does not verify this through Moonraker; you are responsible for checking it.
   - Do not disconnect power during installation.
 
 The installer will overwrite the inactive firmware slot.
@@ -316,8 +317,6 @@ def payloads(directory, digest, normal, model):
 
 def ready(stock, boot, config, template):
     values, layout = inventory(stock, boot, config)
-    if not Path('/etc/k2-unlocked/minimal-linux').is_file():
-        idle()
     if os.path.lexists(STATE):
         cleanup(boot, config, template)
         values, layout = inventory(stock, boot, config)

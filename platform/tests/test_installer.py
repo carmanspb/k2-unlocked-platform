@@ -308,6 +308,19 @@ class Installer(unittest.TestCase):
                     deploy()
             self.assertTrue(target.is_symlink())
 
+    def test_install_readiness_does_not_depend_on_stock_moonraker(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            ready = runpy.run_path(str(TOOLS / 'k2-install.py'))['ready']
+        values = {'boot_fastboot': 'stock'}
+        layout = {'normal_slot': 'A', 'running_slot': 'A'}
+        stock, config = Mock(), Mock()
+        boot = {'STOCK_FASTBOOT': 'stock', 'STOCK_RUN_KEYS': ()}
+        idle = Mock(side_effect=AssertionError('Moonraker must not be queried'))
+        with (patch.dict(ready.__globals__, inventory=Mock(return_value=(values, layout)), idle=idle),
+              patch.object(ready.__globals__['os'].path, 'lexists', return_value=False)):
+            self.assertEqual(ready(stock, boot, config, 'template'), (values, layout))
+        idle.assert_not_called()
+
     def test_install_refuses_trial_running_without_promoting(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             install = runpy.run_path(str(TOOLS / 'k2-install.py'))['install']
@@ -478,6 +491,8 @@ class Installer(unittest.TestCase):
         with patch('builtins.input', return_value=''), redirect_stdout(io.StringIO()) as output:
             warning('k2-pro')
         self.assertIn('if-the-original-firmware-still-will-not-start', output.getvalue())
+        self.assertIn('Ensure the printer is idle and all heaters are turned off.', output.getvalue())
+        self.assertIn('The installer does not verify this through Moonraker', output.getvalue())
         self.assertNotIn('/k2-plus/firmware-flashing', output.getvalue())
 
     def test_command_line_modes_share_acknowledgment_gate(self):
