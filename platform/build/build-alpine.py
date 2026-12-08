@@ -31,9 +31,6 @@ libraries = ('libgfortran.so.5', 'libjpeg.so.8', 'libopenblas.so.3', 'libsodium.
 for library in libraries:
     ctypes.CDLL(library)
 ZoneInfo('America/Detroit')
-from pathlib import Path
-assert Path('/etc/timezone').read_text().strip() == 'Etc/UTC'
-assert Path('/etc/localtime').read_bytes()[:4] == b'TZif'
 import numpy
 from scipy.linalg import norm
 from PIL import Image

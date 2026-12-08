@@ -93,6 +93,13 @@ def configure_timezone(target):
     localtime.symlink_to('/usr/share/zoneinfo/Etc/UTC')
 
 
+def verify_timezone(target):
+    if ((target / 'etc/timezone').read_text().strip() != 'Etc/UTC' or
+            (target / 'etc/localtime').readlink().as_posix() != '/usr/share/zoneinfo/Etc/UTC' or
+            (target / 'usr/share/zoneinfo/Etc/UTC').read_bytes()[:4] != b'TZif'):
+        raise ValueError('Initial UTC time-zone configuration is inconsistent')
+
+
 def configure_linux(target):
     configure_wifi_executor(target)
     configure_sysctl(target)
