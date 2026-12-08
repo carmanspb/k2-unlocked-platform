@@ -211,6 +211,8 @@ def verify_runtime(args, lock, output, target, cache, proot, qemu, env):
             runtime_command, env, digest)
     subprocess.run(guest_command(proot, qemu, target, cache, ['/usr/sbin/nginx', '-v']),
                    env=env, check=True, timeout=30)
+    subprocess.run(guest_command(proot, qemu, target, cache, ['/usr/sbin/kexec', '--version']),
+                   env=env, check=True, timeout=30)
     subprocess.run(guest_command(proot, qemu, target, cache, [
         '/bin/sh', '-ec', 'test -x /usr/bin/taskset; exec /usr/bin/taskset --version']),
         env=env, check=True, timeout=30)
