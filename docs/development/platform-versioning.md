@@ -155,8 +155,13 @@ After the workflow changes merge into `develop`, confirm a successful
 **Develop Build & Verification** records `platform/develop-build-verified` on the exact
 commit. The owner can then apply the
 [main promotion ruleset](../../.github/rulesets/main-promotion-checks.json)
-while preserving the other branch protections. The ruleset restricts promotion to merge commits. Do not enable the required
-check before a workflow can report it. **Main PR Checks** reports
+while preserving the other branch protections. The ruleset restricts promotion to merge commits and disables strict
+up-to-date status checks. Exact develop verification and promotion tree
+identity remain required, so an earlier main merge does not force an
+unnecessary history-sync PR. Do not enable the required
+check before a workflow can report it on the protected heads. The owner
+reviews and applies this template; editing the template does not change live
+repository protection. **Main PR Checks** reports
 `platform/main-promotion-source` as a regular, read-only pull request check.
 Apply `skip-changelog` when opening a promotion PR. The optional pre-promotion and preparation workflows become manually dispatchable after they reach the default branch.
 
