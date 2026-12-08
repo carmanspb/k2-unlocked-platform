@@ -185,7 +185,7 @@ def latest_release(repository):
         tag = release.get('tag_name')
         published = release.get('published_at')
         if (release.get('draft') is False and release.get('prerelease') is False and
-                isinstance(tag, str) and re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag) and
+                isinstance(tag, str) and re.fullmatch(r'(?:compatibility-)?v[0-9]+\.[0-9]+\.[0-9]+', tag) and
                 isinstance(published, str) and published and
                 required <= {asset.get('name') for asset in release.get('assets', [])
                              if asset.get('state') == 'uploaded'}):
@@ -238,7 +238,7 @@ def verified_archive(base, archive, checksum, source_archive, expected_sha256):
     return expected_sha256
 
 
-def install(release, repository, directory, source_archive=None, expected_sha256=None):
+def validate_install_arguments(release, repository, source_archive, expected_sha256):
     automatic = release is None
     if not automatic and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}', release):
         raise ValueError('Use a release tag without slashes')
@@ -251,6 +251,11 @@ def install(release, repository, directory, source_archive=None, expected_sha256
             raise ValueError('A separately obtained archive requires its explicit SHA-256')
     elif expected_sha256 is not None:
         raise ValueError('--sha256 requires --archive')
+    return automatic
+
+
+def install(release, repository, directory, source_archive=None, expected_sha256=None):
+    automatic = validate_install_arguments(release, repository, source_archive, expected_sha256)
     requested = directory.expanduser().absolute()
     if requested.name == 'bundle' and requested.parent.is_dir():
         resume_cleanup(requested.parent)

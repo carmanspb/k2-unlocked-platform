@@ -306,9 +306,13 @@ class ReleaseAssets(unittest.TestCase):
             self.assertEqual({path.name for path in destination.iterdir()},
                              {'rootfs.tar', 'kernel-test.py', 'kernel-test.zip', 'kernel-test.zip.sha256',
                               'kernel-bundle.tar', 'platform-tools.tar', 'distribution-assets.json', 'diagnostic-userspace.tar.gz'})
-            record = json.loads((destination / 'distribution-assets.json').read_text())
-            self.assertEqual(record['source_revision'], 'revision')
-            self.assertEqual(record['files']['kernel-bundle.tar'], ci.digest(destination / 'kernel-bundle.tar'))
+            self.assert_release_manifest(destination)
+
+
+    def assert_release_manifest(self, destination):
+        record = json.loads((destination / 'distribution-assets.json').read_text())
+        self.assertEqual(record['source_revision'], 'revision')
+        self.assertEqual(record['files']['kernel-bundle.tar'], ci.digest(destination / 'kernel-bundle.tar'))
 
 
 class ReleasedLayerReuse(unittest.TestCase):

@@ -110,7 +110,7 @@ records the build label `exported`.
 The distribution's [coordinated finalizer](https://github.com/carmanspb/k2-unlocked/blob/main/docs/development/release-finalization.md)
 is the routine publisher after successful assembly and approved stable promotion.
 Platform tag pushes, release events, and main pushes do not trigger another build.
-Keep **Prepare Platform release assets** with `force-rebuild` for diagnostics;
+Keep **01 Prepare release assets** with `force-rebuild` for diagnostics;
 **Develop Build & Verification** and PR verification still run as CI.
 
 After the dependency approval and distribution assembly, the coordinator calls
@@ -173,7 +173,7 @@ Apply `skip-changelog` when opening a promotion PR. The optional pre-promotion a
 
 ### Prepare unpublished assets for assembly
 
-Run **Prepare Platform release assets** on `develop` for alpha or beta, or
+Run **01 Prepare release assets** on `develop` for alpha or beta, or
 `main` for stable. Choose the channel. Configure the initial migration
 version or select the owner-approved version when advancing the major.
 For troubleshooting, enable `force-rebuild` to rebuild all layers without
@@ -195,6 +195,22 @@ develop source while the workflow executes on main. The canonical stable tag
 uses that source, preserving the develop version baseline without an extra tag. The release
 coordinator can download that artifact for dependency review and firmware
 assembly before publishing a release.
+
+### Release Compatibility Check independently
+
+Run **02 Release Compatibility Check** on `develop` for alpha or beta, or
+`main` for stable. The workflow calculates the Compatibility Check version
+from its own inputs and the kernel, then restores or builds only the four
+required layers. An unchanged release is retained without allocating a new
+version. Alpha and beta remain drafts. Stable releases publish separately
+under `compatibility-v<version>` without changing the latest Platform
+release or APK feed.
+
+When a kernel change requires a Platform release, publish through the coordinated
+Platform workflow instead. It includes the verified Compatibility Check bytes
+and publishes the independent stable Compatibility Check release when needed.
+A later Platform release reuses matching layers from that release. A
+Compatibility Check-only change does not change the Platform tag or rootfs.
 
 ### Retain an unchanged Platform release
 

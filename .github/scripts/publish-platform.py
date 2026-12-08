@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -124,7 +125,7 @@ def record_component_tags(version, source):
         return
     manifest = json.loads((WORK / 'assets' / MANIFEST).read_text())
     revision = source['source_commit']
-    for component in ('kernel', 'compatibility'):
+    for component in ('kernel',):
         component_version = checked_version(manifest[component + '_version'])
         if '-' in component_version:
             raise ValueError('Component baselines must be stable versions')
@@ -138,6 +139,37 @@ def record_component_tags(version, source):
             ensure_tag(tag, revision)
         else:
             existing.check_returncode()
+
+
+def publish_compatibility(version, source):
+    if '-' in version:
+        return
+    manifest = json.loads((WORK / 'assets' / MANIFEST).read_text())
+    compatibility = checked_version(manifest['compatibility_version'])
+    tag = 'compatibility-v' + compatibility
+    record = release_record(tag)
+    if record and not record['draft']:
+        remote = {asset['name']: asset.get('digest') for asset in record['assets']}
+        # Independent releases remain immutable; reused bundle bytes must match.
+        for name in COMPAT:
+            if remote.get(name) != 'sha256:' + candidates.digest(WORK / 'assets' / name):
+                raise ValueError('Existing Compatibility Check release differs from the Platform bundle')
+        return
+    tools = runpy.run_path(str(ROOT / '.github/scripts/compatibility-release.py'))
+    folder = WORK / 'compatibility'
+    tools['stage_assets'](WORK / 'assets', folder, manifest, compatibility)
+    previous = subprocess.run(['git', 'describe', '--tags', '--abbrev=0', '--match',
+                               'compatibility-v[0-9]*', '--exclude', '*-alpha.*', '--exclude', '*-beta.*',
+                               source['source_commit']], cwd=ROOT, capture_output=True, text=True)
+    command = [sys.executable, ROOT / 'notes-tools/.github/actions/release-notes/render.py',
+               '--repository', PLATFORM, '--source', source['source_commit'], '--version', tag]
+    if previous.returncode == 0 and previous.stdout.strip() != tag:
+        command.extend(['--starting-tag', previous.stdout.strip()])
+    notes = WORK / 'compatibility-notes.md'
+    notes.write_text(subprocess.check_output(command, cwd=ROOT, text=True))
+    # Reusable workflow callers may run in the distribution repository.
+    os.environ['GITHUB_REPOSITORY'] = PLATFORM
+    tools['publish'](folder, compatibility, source['source_commit'], notes)
 
 
 def upload_missing(tag, record, checksums):
@@ -193,5 +225,6 @@ if __name__ == '__main__':
         publish(**approved)
         if approved['release_required']:
             record_component_tags(approved['version'], approved['source'])
+            publish_compatibility(approved['version'], approved['source'])
     else:
         sys.exit('Select verify or publish')

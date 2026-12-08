@@ -17,6 +17,7 @@ from rootfs_layers import digest
 LAYERS = ('kernel', 'diagnostic-userspace', 'compatibility-rootfs', 'compatibility-bundle')
 DIAGNOSTICS = 'diagnostic-userspace.tar.gz'
 METADATA = 'distribution-assets.json'
+COMPAT_METADATA = 'compatibility-assets.json'
 BUNDLE = ('kernel-test.py', 'kernel-test.zip', 'kernel-test.zip.sha256')
 
 
@@ -60,7 +61,7 @@ def download(repository, cache, asset):
 
 
 def ancestor_revision(root, tag):
-    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?', tag):
+    if not re.fullmatch(r'(?:compatibility-)?v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?', tag):
         return None
     revision = subprocess.run(['git', 'rev-parse', '--verify', '--quiet', f'refs/tags/{tag}^{{commit}}'],
                               cwd=root, capture_output=True, text=True)
@@ -132,7 +133,8 @@ def recover(root, stage, key):
     cache.mkdir(parents=True, exist_ok=True)
     for release in inventory(repository, cache):
         assets = {item['name']: item for item in release['assets']}
-        if METADATA not in assets or DIAGNOSTICS not in assets:
+        metadata_name = COMPAT_METADATA if release['tag_name'].startswith('compatibility-v') else METADATA
+        if metadata_name not in assets or DIAGNOSTICS not in assets:
             continue  # Older releases lack input fingerprints for all reusable stages.
         tag = release['tag_name']
         revision = ancestor_revision(root, tag)
@@ -140,8 +142,10 @@ def recover(root, stage, key):
             continue
         def asset(name):
             return download(repository, cache, assets[name])
-        metadata = json.loads(asset(METADATA).read_bytes())
-        if metadata['source_revision'] != revision or f'v{metadata["platform_version"]}' != tag:
+        metadata = json.loads(asset(metadata_name).read_bytes())
+        expected_tag = ('compatibility-v' + metadata['compatibility_version']
+                        if metadata_name == COMPAT_METADATA else 'v' + metadata['platform_version'])
+        if metadata['source_revision'] != revision or expected_tag != tag:
             raise ValueError(f'Release provenance differs from tag {tag}')
         if metadata['layers'][stage]['input_sha256'] == key:
             restore(root, stage, metadata, asset)

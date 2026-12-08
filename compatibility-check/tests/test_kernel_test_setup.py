@@ -481,6 +481,10 @@ class KernelTestSetup(unittest.TestCase):
             response.read.return_value = json.dumps(releases).encode()
             self.assertEqual(self.installer.latest_release('example/kernel-project'), 'v0.1.0')
             self.assertEqual(network.call_args.args[0].full_url, url)
+            standalone = dict(tag_name='compatibility-v1.0.0', published_at='2026-05-01T00:00:00Z',
+                              draft=False, prerelease=False, assets=assets)
+            response.read.return_value = json.dumps(releases + [standalone]).encode()
+            self.assertEqual(self.installer.latest_release('example/kernel-project'), 'compatibility-v1.0.0')
             response.read.return_value = json.dumps(releases[:-1]).encode()
             with self.assertRaisesRegex(ValueError, 'No stable published GitHub release'):
                 self.installer.latest_release('example/kernel-project')

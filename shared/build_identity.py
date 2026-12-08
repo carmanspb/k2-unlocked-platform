@@ -35,7 +35,7 @@ def component_version(root, component):
     if not version and (root / '.git').exists():
         prefix = component + '-v'
         result = subprocess.run(['git', '-C', str(root), 'describe', '--tags', '--abbrev=0',
-                                 '--match', prefix + '[0-9]*'], capture_output=True, text=True, timeout=10)
+                                 '--match', prefix + '[0-9]*', '--exclude', '*-alpha.*', '--exclude', '*-beta.*'], capture_output=True, text=True, timeout=10)
         if result.returncode == 0:
             version = result.stdout.strip().removeprefix(prefix)
     version = version or os.environ.get('K2_INITIAL_' + component.upper() + '_VERSION')
