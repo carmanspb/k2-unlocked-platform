@@ -29,7 +29,7 @@ jobs:
           persist-credentials: false
       - name: Check changed build inputs
         id: changes
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@83ecd4987a5c492b2606656000d9a45916a56f08
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@03ba30edacd704fb87739fc8d92962de4a820632
         with:
           ignored-paths: |
             .github/workflows/*
