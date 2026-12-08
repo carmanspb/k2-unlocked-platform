@@ -193,7 +193,7 @@ def build_compatibility(stage):
     else:
         command = [sys.executable, scripts / 'release-package.py', '--kernel', kernel_directory(),
                    '--trial-rootfs', location('compatibility-rootfs'), '--output', target,
-                   '--release', 'compat-' + component_version(ROOT, 'compatibility')]
+                   '--release', 'compat-' + fingerprint(stage)]
     subprocess.run(command, cwd=ROOT, check=True)
 
 

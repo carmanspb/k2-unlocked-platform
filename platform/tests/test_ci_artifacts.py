@@ -134,6 +134,24 @@ class StageFingerprints(unittest.TestCase):
 
 
 class ExtendedVerification(unittest.TestCase):
+    def test_compatibility_bundle_uses_reusable_fingerprint_identity(self):
+        key = 'a' * 64
+        with (patch.object(ci, 'fingerprint', return_value=key),
+              patch.object(ci, 'kernel_directory', return_value=Path('kernel')),
+              patch.object(ci.subprocess, 'run') as run):
+            ci.build_compatibility('compatibility-bundle')
+        command = run.call_args.args[0]
+        self.assertEqual(command[command.index('--release') + 1], 'compat-' + key)
+
+    def test_forced_layer_skips_every_restore_step(self):
+        action = ci.ROOT / '.github/actions/platform-layer/action.yml'
+        steps = action.read_text().split('    - name: ')[1:]
+        restore_steps = [step for step in steps if step.startswith(
+            ('Restore exact layer', 'Fetch earlier verified outputs', 'Recover matching released layer'))]
+        self.assertEqual(len(restore_steps), 3)
+        for step in restore_steps:
+            self.assertIn("if: env.K2_FORCE_REBUILD != 'true' && inputs.layer != env.K2_FORCE_STAGE", step)
+
     def test_force_refuses_to_overwrite_existing_local_artifacts(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(ci, 'fingerprint', return_value='key'):
             with patch.object(ci, 'location', return_value=Path(directory)):

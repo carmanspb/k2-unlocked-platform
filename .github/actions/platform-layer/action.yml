@@ -27,7 +27,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
       run: bash platform/build/fetch-candidate.sh
     - name: Recover matching released layer
-      if: inputs.layer != env.K2_FORCE_STAGE && steps.cache.outputs.cache-hit != 'true'
+      if: env.K2_FORCE_REBUILD != 'true' && inputs.layer != env.K2_FORCE_STAGE && steps.cache.outputs.cache-hit != 'true'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
