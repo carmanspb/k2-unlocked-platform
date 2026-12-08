@@ -193,8 +193,14 @@ python3 /mnt/UDISK/.k2-unlocked/tools/k2-switch.py --opposite
 ```
 
 Choose one command. The switcher changes the default without writing either
-slot image or rebooting. `--opposite` is relative to the configured default.
-The selected slot boots whatever was installed there.
+slot image. In an interactive terminal, it then offers **1. Reboot now** or
+**2. Reboot later**. Choosing 1 rechecks printer readiness before requesting a
+reboot on full firmware; base-only Developer Boot skips the printer-service query. Choosing 2, Ctrl+C, or closed input leaves the saved selection in place
+without rebooting. Invalid answers repeat the choice. Noninteractive calls save
+the selection without prompting or rebooting.
+
+`--opposite` is relative to the configured default. The selected slot boots
+whatever was installed there.
 
 For example, with A as the running and default slot:
 

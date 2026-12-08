@@ -215,6 +215,48 @@ class Installer(unittest.TestCase):
                 command.assert_not_called()
 
 
+    def test_reboot_choice_rechecks_idle_before_rebooting(self):
+        offer = runpy.run_path(str(TOOLS / 'k2-switch.py'))['offer_reboot']
+        history = Mock()
+        tools = {'idle': history.idle, 'stock_command': history.command}
+        with (patch('builtins.input', side_effect=['', 'invalid', '1']),
+              patch('builtins.print'), patch.object(Path, 'is_file', return_value=False)):
+            offer(tools)
+        self.assertEqual([call[0] for call in history.mock_calls], ['idle', 'command'])
+        history.command.assert_called_once_with(['reboot'])
+        history.reset_mock()
+        history.idle.side_effect = ValueError('Printer is busy')
+        with (patch('builtins.input', return_value='1'), patch('builtins.print'),
+              patch.object(Path, 'is_file', return_value=False), self.assertRaisesRegex(ValueError, 'busy')):
+            offer(tools)
+        history.command.assert_not_called()
+
+    def test_reboot_later_and_termination_do_not_reboot(self):
+        offer = runpy.run_path(str(TOOLS / 'k2-switch.py'))['offer_reboot']
+        tools = {'idle': Mock(), 'stock_command': Mock()}
+        for answer in ('2', EOFError(), KeyboardInterrupt()):
+            with (patch('builtins.input', side_effect=[answer]), patch('builtins.print')):
+                offer(tools)
+        tools['idle'].assert_not_called()
+        tools['stock_command'].assert_not_called()
+
+    def test_switcher_offers_reboot_only_after_successful_interactive_selection(self):
+        main = runpy.run_path(str(TOOLS / 'k2-switch.py'))['main']
+        tools = {'boot_session': lambda: nullcontext(({}, 'config', TEMPLATE))}
+        for interactive, target in ((True, 'B'), (True, ''), (False, 'B')):
+            switch, offer = Mock(), Mock()
+            argv = ['k2-switch.py'] if interactive else ['k2-switch.py', '--slot', 'B']
+            with (patch.object(sys, 'argv', argv), patch.object(sys.stdin, 'isatty', return_value=interactive),
+                  patch.dict(main.__globals__, installer_tools=lambda: tools, switch=switch, offer_reboot=offer,
+                             choose_slot=lambda *_: (target, 'snapshot'))):
+                main()
+                self.assertEqual(offer.call_count, int(interactive and bool(target)))
+                if target:
+                    switch.side_effect = ValueError('Selection failed')
+                    with self.assertRaises(SystemExit):
+                        main()
+                    self.assertEqual(offer.call_count, int(interactive and bool(target)))
+
     def test_interactive_switch_lists_two_k2_versions_and_cancels(self):
         choose = runpy.run_path(str(TOOLS / 'k2-switch.py'))['choose_slot']
         layout = {'running_slot': 'B', 'normal_slot': 'A'}

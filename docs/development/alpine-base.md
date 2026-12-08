@@ -178,8 +178,10 @@ The installer requires the payload files to be owned by the invoking root user
 and have mode `0600`. It verifies their manifest hashes, replaces only the
 inactive slot, and requests one boot into that slot without changing the configured default.
 After reviewing the trial, use the [standalone slot switcher](../architecture/boot-lifecycle.md#manual-installation-and-slot-selection)
-to choose the default slot. The switcher leaves both slot images in place
-and does not reboot.
+to choose the default slot. The switcher leaves both slot images in place.
+After an interactive selection, choose **1. Reboot now** or **2. Reboot later**.
+Ctrl+C or closed input exits without rebooting; the selected default stays saved.
+Noninteractive calls do not prompt or reboot.
 Use `--install` to write the inactive slot, make it the default, and reboot
 without a trial. If the running slot differs from the default, switch to it and reboot,
 or return to the default before installing another image.
