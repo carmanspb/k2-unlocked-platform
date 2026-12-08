@@ -14,5 +14,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check changed build inputs
+        id: changes
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@83ecd4987a5c492b2606656000d9a45916a56f08
       - name: Verify Platform
+        if: steps.changes.outputs.build == 'true'
         uses: ./.github/actions/platform-tests
