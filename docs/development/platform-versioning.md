@@ -197,5 +197,10 @@ payload provenance. Publication skips tags and releases for that decision.
 This also retains alpha or beta identities before the first stable tag.
 
 `force-rebuild` still rebuilds the selected version for troubleshooting. It
-does not turn unchanged inputs into another release. Fresh changed builds
+does not turn unchanged inputs into another release. Every forced unchanged
+output must match the retained rootfs, kernel, tools, Compatibility Check, and
+complete asset inventory before the standard candidate is uploaded. A mismatch
+fails the workflow and preserves only a separate `platform-rebuild-diagnostics`
+artifact for troubleshooting. Matching outputs retain the original manifest
+and qualification provenance. Fresh changed builds
 record `release_required=true` and follow the assembly approval gate.

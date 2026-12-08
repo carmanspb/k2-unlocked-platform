@@ -136,6 +136,25 @@ jobs:
       - name: Prepare verified distribution files
         if: inputs.prepare-release-assets
         run: python3 platform/build/build-artifacts.py release-assets work/ci/export work/ci/release
+      - name: Retrieve the immutable baseline for a forced unchanged build
+        if: inputs.prepare-release-assets && !inputs.release-required
+        uses: actions/download-artifact@v7
+        with:
+          name: platform-reused-release-assets
+          path: work/retained-release-assets
+      - name: Preserve all immutable bytes under a retained Platform version
+        if: inputs.prepare-release-assets && !inputs.release-required
+        run: |
+          python3 .github/scripts/verify-retained-platform-assets.py \
+            work/retained-release-assets work/ci/release
+      - name: Preserve failed rebuild outputs for troubleshooting
+        if: failure() && inputs.prepare-release-assets && inputs.force-rebuild
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: platform-rebuild-diagnostics
+          path: work/ci/release
+          if-no-files-found: warn
+          retention-days: 7
       - name: Upload unpublished Platform assets
         if: inputs.prepare-release-assets
         id: release
