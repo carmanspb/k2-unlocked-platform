@@ -1,16 +1,32 @@
 # Choose versions and prepare a release
 
-Maintainers choose the version for each artifact and verify the build inputs
-before release. The [build identity reference](../architecture/build-versioning.md)
+CI calculates the Platform version. Maintainers select major releases and
+update the kernel version when its identity changes. The [build identity reference](../architecture/build-versioning.md)
 describes how those versions appear on the printer.
 
-## Version files
+## Platform and kernel versions
 
 Use `kernel/VERSION` for the K2 suffix in
-`LINUX_VERSION-k2unlocked-KERNEL_VERSION`. Use `platform/VERSION` for the
-default Alpine userspace version. The release draft workflow uses the version
-you enter. Firmware release versions belong to the main
-K2 Unlocked project.
+`LINUX_VERSION-k2unlocked-KERNEL_VERSION`. Platform CI calculates its next
+version from the stable ancestor tags and Conventional Commits using the
+shared Git Semantic Version action. The release workflow accepts the calculated
+base with an optional candidate suffix such as `-beta.2`. To change the
+major version, the owner must select the exact new major, such as `2.0.0`.
+Ordinary CI keeps the previous stable version until a major is selected.
+The owner can select a new major even when native SemVer proposes a minor or
+patch. Preparation recovers an approved major from a verified prior full
+Platform release or draft manifest, including before the first stable tag.
+That plan carries across alpha, beta, and stable candidates without repeating
+the override. Docs-only preparation retains the existing candidate and its
+exact assets. After the new stable tag exists, native SemVer progression
+resumes from that baseline.
+
+During migration, set the repository variable `K2_INITIAL_VERSION` to the
+owner-selected numeric version. You can override it with `initial-version`
+for one preparation run. The default applies only before a stable baseline
+exists. Ordinary builds can use the most recent reachable
+Platform tag during this period. Firmware release versions belong to the
+main K2 Unlocked project.
 
 The module archive belongs to the exact kernel release used by firmware assembly.
 
@@ -43,14 +59,16 @@ the exact PR head.
 | Pull request to `develop` | Host verification. |
 | Push to `develop` | Host verification and incremental artifact build for the reusable Platform and Compatibility Check artifacts. |
 | Promotion pull request to `main` | Host verification, same-repository `develop` source, and a successful artifact build for the exact PR head. |
-| Push to `main` | Host verification and incremental artifact build for the reusable Platform and Compatibility Check artifacts. |
-| Manual release preparation | Build or reuse artifacts for the requested Platform version, verify them, and create a formatted release draft. |
+| Push to `main` | Promote already verified preparation; no duplicate Platform artifact build. |
+| Coordinated release preparation | Prepare verified candidate assets; the distribution finalizer publishes after assembly and approved stable promotion. |
 
-Before promoting `develop` to `main`, check that it contains the latest
-`main` commit. If it does not, open a separate pull request that merges
-`main` into `develop`. Merge that pull request using a merge commit, not
-squash or rebase, to preserve the shared history. Wait for verification
-on the updated `develop` head before merging the promotion.
+Promote the verified `develop` head to `main` with a same-repository merge
+PR. The shared branch policy checks the source branch. The required
+`platform/main-promotion-source` check verifies that the synthetic promotion
+merge has exactly the expected parents and the same complete tree as develop.
+Routine promotions preserve source history without a reverse history merge.
+If main contains a real source change absent from develop, reconcile that
+change and validate develop before promoting again.
 
 The optional **Pre-Promotion Verification for Main** workflow installs
 the compatibility bundle in a temporary directory and runs an ARM BusyBox
@@ -83,28 +101,43 @@ of each artifact. To print the checkout identity, run:
 python3 platform/build/build-artifacts.py identity
 ```
 
-Source exports use the version file and the label `exported`.
+For a local build at a specific version or a source export, set
+`K2_PLATFORM_RELEASE_VERSION` to the full version without the leading `v`.
+A Git checkout defaults to the nearest reachable Platform tag. A source export
+records the build label `exported`.
 
-### Prepare a release draft
+### Publish the assembled Platform
 
-1. In the Actions tab, open **Prepare Platform Release Draft**.
-2. Select `main` and enter the version to release, such as `1.2.3`,
-   `1.2.3-alpha.1`, `1.2.3-beta.1`, or `1.2.3-rc.1`. Omit the `v` prefix.
-3. Enter optional release highlights. The workflow selects the previous
-   published tag on the main history. You can specify a different published
-   ancestor tag for the notes.
-4. Review the draft's tag, Platform archive, three compatibility check files,
-   and generated release notes. Follow the
-   [shared release notes policy](https://github.com/carmanspb/k2-unlocked/blob/develop/docs/development/release-notes.md)
-   to add highlights and required migration instructions, check the previous
-   tag range, and remove irrelevant entries.
-5. The owner publishes the verified draft when ready.
+The distribution's [coordinated finalizer](https://github.com/carmanspb/k2-unlocked/blob/main/docs/development/release-finalization.md)
+is the routine publisher after successful assembly and approved stable promotion.
+Platform tag pushes, release events, and main pushes do not trigger another build.
+Keep **Prepare Platform release assets** with `force-rebuild` for diagnostics;
+**Develop Build & Verification** and PR verification still run as CI.
 
-The workflow reuses layers with matching inputs and verifies the source
-revision, version, and artifact checksums before creating the draft. An alpha,
-beta, or RC version produces a GitHub prerelease draft.
+After the dependency approval and distribution assembly, the coordinator calls
+**Publish assembled Platform release** with the approved Platform artifact descriptor
+and the successful distribution assembly run ID. For alpha and beta the
+assembly commit must be present on distribution `develop`. Stable releases
+require the approved same-repository develop-to-main promotion. The shared
+assembly gate permits only documentation changes after assembly and verifies
+the exact signed feed bundle and selected Platform root filesystem.
 
-The draft contains the following deliverables:
+The publisher checks the exact prepared ZIP against the assembly's recorded
+candidate selection and compares the rootfs, kernel, and tools with the
+verified assembly inputs. It attaches the prepared assets and shared
+categorized release notes. Alpha and beta remain drafts. A stable release
+becomes public after the uploaded assets match their checksums.
+
+For a standalone retry, run **Publish assembled Platform release** on the
+Platform branch used for that channel. Supply the same preparation descriptor
+and distribution assembly run ID. The workflow can resume missing uploads for
+the same verified candidate. Configure `K2_RELEASE_APP_ID` as a repository
+variable and `K2_RELEASE_APP_PRIVATE_KEY` as a secret during initial setup.
+Standalone verification needs contents, Actions artifact, and promotion PR
+read access in Platform, distribution, and Package Feed. The publication token needs Platform contents write and pull
+request read access for release notes.
+
+The release includes these files.
 
 - **Platform archive** — `rootfs.tar` contains the unpacked filesystem tree
   for the firmware assembler.
@@ -129,9 +162,63 @@ After the workflow changes merge into `develop`, confirm a successful
 **Develop Build & Verification** records `platform/develop-build-verified` on the exact
 commit. The owner can then apply the
 [main promotion ruleset](../../.github/rulesets/main-promotion-checks.json)
-while preserving the other branch protections. The ruleset restricts promotion to merge commits. Do not enable the required
-check before a workflow can report it. **Main PR Checks** reports
+while preserving the other branch protections. The ruleset restricts promotion to merge commits and disables strict
+up-to-date status checks. Exact develop verification and promotion tree
+identity remain required, so an earlier main merge does not force an
+unnecessary history-sync PR. Do not enable the required
+check before a workflow can report it on the protected heads. The owner
+reviews and applies this template; editing the template does not change live
+repository protection. **Main PR Checks** reports
 `platform/main-promotion-source` as a regular, read-only pull request check.
-Apply `skip-changelog` when opening a promotion PR. The optional
-pre-promotion and release draft workflows become manually dispatchable after
-they reach the default branch.
+Apply `skip-changelog` when opening a promotion PR. The optional pre-promotion and preparation workflows become manually dispatchable after they reach the default branch.
+
+### Prepare unpublished assets for assembly
+
+Run **Prepare Platform release assets** on `develop` for alpha or beta, or
+`main` for stable. Choose the channel. Configure the initial migration
+version or select the owner-approved version when advancing the major.
+For troubleshooting, enable `force-rebuild` to rebuild all layers without
+restoring download, wheelhouse, layer, or released-artifact caches. The
+default reuses verified artifacts when their inputs match.
+The shared release actions calculate the version and candidate sequence.
+The short version-selection job needs push access to list unpublished drafts,
+including drafts without tags. It reads existing versions. The separate
+build and verification job uses read-only repository permissions.
+The coordinator may pass its expected version and commit. A mismatch stops
+preparation so the coordinator can refresh its plan.
+
+The successful run attaches `platform-release-assets` for 14 days. It contains
+the same verified root filesystem, kernel, assembly tools, Compatibility Check,
+and distribution manifest used for Platform release packaging. The run summary
+records the artifact ID, ZIP checksum, canonical source commit, workflow
+commit, and branch. Stable preparation builds the byte-identical promoted
+develop source while the workflow executes on main. The canonical stable tag
+uses that source, preserving the develop version baseline without an extra tag. The release
+coordinator can download that artifact for dependency review and firmware
+assembly before publishing a release.
+
+### Retain an unchanged Platform release
+
+Preparation checks the newest verified release or draft in the selected
+channel before allocating another version. If the complete build inputs are
+unchanged, it retains that version and copies the original root filesystem,
+kernel, tools, and Compatibility Check bytes. It verifies the prior tag,
+manifest source, complete asset inventory, and all checksums. Root Markdown,
+`docs/`, and `.agents/` changes do not require another release. Runtime
+Markdown, kernel, checker, tools, and recipe changes remain release inputs.
+
+The version-selection job performs privileged draft lookup and preserves the
+verified files as an internal artifact. A separate read-only job attaches the
+standard `platform-release-assets` ZIP. Its distribution manifest records
+`release_required=false`, the selected source, and the original release and
+payload provenance. Publication skips tags and releases for that decision.
+This also retains alpha or beta identities before the first stable tag.
+
+`force-rebuild` still rebuilds the selected version for troubleshooting. It
+does not turn unchanged inputs into another release. Every forced unchanged
+output must match the retained rootfs, kernel, tools, Compatibility Check, and
+complete asset inventory before the standard candidate is uploaded. A mismatch
+fails the workflow and preserves only a separate `platform-rebuild-diagnostics`
+artifact for troubleshooting. Matching outputs retain the original manifest
+and qualification provenance. Fresh changed builds
+record `release_required=true` and follow the assembly approval gate.

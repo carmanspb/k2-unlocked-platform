@@ -27,8 +27,7 @@ before extraction. The builder applies the patch set under
 ## Build
 
 1. Use the checked-in `kernel/VERSION` for a first build. Change it when
-   preparing a new kernel version. Platform userspace has its own
-   `platform/VERSION`.
+   preparing a new kernel version. Platform CI calculates its userspace version independently.
 2. Build the shared image from the repository root.
 
    ```sh

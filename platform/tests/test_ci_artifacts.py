@@ -87,6 +87,14 @@ class StageFingerprints(unittest.TestCase):
                 self.assertEqual(kernel, ci.fingerprint('kernel'))
                 self.assertNotEqual(alpine, ci.fingerprint('alpine'))
 
+    def test_platform_version_does_not_invalidate_compatibility_or_change_cache_location(self):
+        with patch.multiple(ci, git=lambda *_: '', read_json=lambda _: {'files': {}}):
+            for stage in ('diagnostic-userspace', 'compatibility-rootfs', 'compatibility-bundle'):
+                with patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION='1.0.0'):
+                    key, path = ci.fingerprint(stage), ci.location(stage)
+                with patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION='2.0.0'):
+                    self.assertEqual((ci.fingerprint(stage), ci.location(stage)), (key, path))
+
     def test_release_version_override_accepts_supported_versions(self):
         for version in ('2.1.0', '2.1.0-alpha.1', '2.1.0-beta.2', '2.1.0-rc.3'):
             with self.subTest(version=version), patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION=version):
@@ -117,8 +125,8 @@ class StageFingerprints(unittest.TestCase):
                 self.assertEqual(kernel, ci.fingerprint('kernel'))
 
     def test_parent_output_change_invalidates_child(self):
-        with patch.multiple(ci, git=lambda *_: '', release_version=lambda: '1.0.0',
-                            host_identity=lambda: {'distribution': 'test'}):
+        with (patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION='1.0.0'),
+              patch.multiple(ci, git=lambda *_: '', host_identity=lambda: {'distribution': 'test'})):
             with patch.object(ci, 'read_json', return_value={'files': {'rootfs': 'first'}}):
                 first = ci.fingerprint('linux-base')
             with patch.object(ci, 'read_json', return_value={'files': {'rootfs': 'second'}}):
@@ -131,6 +139,22 @@ class ExtendedVerification(unittest.TestCase):
             with patch.object(ci, 'location', return_value=Path(directory)):
                 with self.assertRaisesRegex(ValueError, 'Move existing kernel outputs aside'):
                     ci.ensure('kernel', force=True)
+
+    def test_forced_layer_build_bypasses_candidate_reuse(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'fresh-layer'
+            with (patch.object(ci, 'fingerprint', return_value='key'),
+                  patch.object(ci, 'location', return_value=path),
+                  patch.object(ci, 'receipt', return_value=path / 'ci-provenance.json'),
+                  patch.object(ci, 'reuse_candidate') as reuse,
+                  patch.object(ci, 'build') as build,
+                  patch.object(ci, 'outputs', return_value=[]),
+                  patch.object(ci, 'write_json') as write,
+                  patch.object(ci, 'git', return_value='source')):
+                ci.ensure('kernel', force=True)
+                reuse.assert_not_called()
+                build.assert_called_once_with('kernel')
+                self.assertEqual(write.call_args.args[1]['source_revision'], 'source')
 
 
 def write_rootfs_fixture(path, data):
@@ -169,6 +193,7 @@ class ReleaseAssets(unittest.TestCase):
                 if stage == 'kernel':
                     base, names = 'kernel/artifacts/shared', ['shared.img', 'modules.tar', 'kernel.config', 'manifest.json']
                 elif stage == 'compatibility-bundle':
+                    base = 'compatibility-check/artifacts/compatibility-bundle'
                     names = ci.COMPATIBILITY_ASSETS
                 files = {}
                 for name in names:
@@ -186,13 +211,15 @@ class ReleaseAssets(unittest.TestCase):
             }))
             index['artifacts']['kernel']['files'][kernel_manifest.relative_to(source).as_posix()] = ci.digest(kernel_manifest)
             (source / 'build-index.json').write_text(json.dumps(index))
-            with (patch.multiple(ci, release_version=lambda: version, git=lambda *_: 'revision'),
+            with (patch.dict('os.environ', K2_PLATFORM_RELEASE_REQUIRED='true'),
+                  patch.multiple(ci, release_version=lambda: version, git=lambda *_: 'revision'),
                   patch.object(ci, 'verify_compatibility_bundle') as verify_bundle,
                   patch.object(ci, 'archive_distribution_tools',
                                side_effect=lambda path, revision: path.write_bytes(revision.encode()))):
                 ci.release_assets(source, destination)
-                verify_bundle.assert_called_once_with(source / f'platform/artifacts/{version}/compatibility-bundle')
-                del index['artifacts']['compatibility-bundle']['files'][f'platform/artifacts/{version}/compatibility-bundle/kernel-test.py']
+                self.assertTrue(json.loads((destination / 'distribution-assets.json').read_text())['release_required'])
+                verify_bundle.assert_called_once_with(source / 'compatibility-check/artifacts/compatibility-bundle')
+                del index['artifacts']['compatibility-bundle']['files']['compatibility-check/artifacts/compatibility-bundle/kernel-test.py']
                 (source / 'build-index.json').write_text(json.dumps(index))
                 with self.assertRaisesRegex(ValueError, 'release files missing from the build index'):
                     ci.release_assets(source, Path(directory) / 'incomplete')

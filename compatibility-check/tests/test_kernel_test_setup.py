@@ -653,6 +653,23 @@ class KernelTestSetup(unittest.TestCase):
         self.assertEqual((target / 'payload/helper').stat().st_mode & 0o7777, 0o700)
         self.assertEqual((target / 'WARNING.txt').stat().st_mode & 0o777, 0o600)
 
+    def test_version_independent_launcher_installs_same_zip_at_two_platform_versions(self):
+        folder = self.directory / 'compatibility'
+        identity = 'compat-' + 'a' * 64
+        self.builder.build(identity, 'example/kernel-project', folder)
+        archive = folder / 'kernel-test.zip'
+        sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+        for tag in ('v1.0.0', 'v1.1.0'):
+            target = self.directory / tag
+            subprocess.run([sys.executable, folder / 'kernel-test.py', '--release', tag,
+                            '--repository', 'example/kernel-project', '--archive', archive,
+                            '--sha256', sha, '--directory', target], check=True, capture_output=True)
+            self.assertEqual(json.loads((target / 'release.json').read_text())['release'], identity)
+        with mock.patch.object(self.installer, 'download', side_effect=lambda url, target, limit:
+                               shutil.copyfile(folder / url.rsplit('/', 1)[1], target)):
+            actual, _ = self.installer.install('v1.1.0', 'example/kernel-project', self.directory / 'remote')
+        self.assertEqual(actual['release'], identity)
+
     def test_wrong_release_or_missing_modified_runtime_is_refused(self):
         with self.assertRaises(ValueError):
             self.installer.unpack_bundle(self.assets / 'kernel-test.zip', self.directory / 'wrong',

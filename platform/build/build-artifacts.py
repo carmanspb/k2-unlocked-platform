@@ -41,7 +41,7 @@ SOURCES = {
                'kernel/dts', 'kernel/patches', 'kernel/validate', 'kernel/tests/audit-shared-boot.py',
                'compatibility-check/support/prepare-diagnostic.py', 'shared/baseline.py', 'shared/boot_image.py',
                'shared/build_cache.py', IDENTITY, 'platform/build/build-kernel.sh'),
-    'alpine': ('platform/VERSION', 'platform/rootfs/profiles/system/alpine.lock.json',
+    'alpine': ('platform/rootfs/profiles/system/alpine.lock.json',
                'platform/rootfs/profiles/system/python-inputs.lock.json',
                'platform/rootfs/profiles/system/python-build-apks.lock.json',
                'platform/build/build-alpine.py', 'platform/build/build-component-wheels.py',
@@ -61,7 +61,7 @@ SOURCES = {
                              'compatibility-check/support', 'compatibility-check/runtime', 'compatibility-check/assets',
                              'shared'),
     'compatibility-bundle': ('compatibility-check/build/release-package.py', 'compatibility-check/runtime',
-                             'compatibility-check/installer', 'compatibility-check/support', 'shared', 'platform/VERSION',
+                             'compatibility-check/installer', 'compatibility-check/support', 'shared',
                              'platform/update/boot-selection'),
 }
 
@@ -88,7 +88,9 @@ def kernel_directory():
 def location(stage):
     if stage == 'kernel':
         return KERNEL
-    return artifact_root() / stage
+    if stage in PROFILES:
+        return artifact_root() / stage
+    return ROOT / 'compatibility-check/artifacts' / stage
 
 
 def receipt(stage):
@@ -111,7 +113,7 @@ def fingerprint(stage):
     record = {'stage': stage, 'recipe': RECIPES[stage], 'runner': host_identity(),
               'sources': {name: digest(ROOT / name) for name in files},
               'parents': {parent: read_json(receipt(parent))['files'] for parent in PARENTS.get(stage, ())}}
-    if stage != 'kernel':
+    if stage in PROFILES:
         record['platform_version'] = release_version()
     return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
 
@@ -181,7 +183,7 @@ def build_compatibility(stage):
     else:
         command = [sys.executable, scripts / 'release-package.py', '--kernel', kernel_directory(),
                    '--trial-rootfs', location('compatibility-rootfs'), '--output', target,
-                   '--release', f'v{release_version()}']
+                   '--release', 'compat-' + fingerprint(stage)]
     subprocess.run(command, cwd=ROOT, check=True)
 
 
@@ -303,7 +305,7 @@ def release_assets(source, destination):
             if not path.resolve().is_relative_to(source.resolve()) or digest(path) != sha256:
                 raise ValueError(f'{stage} release artifact checksum differs')
     platform_archive = f'platform/artifacts/{version}/platform/rootfs.tar'
-    bundle = f'platform/artifacts/{version}/compatibility-bundle'
+    bundle = 'compatibility-check/artifacts/compatibility-bundle'
     for stage, names in (('platform', (platform_archive, manifest_name)),
                          ('compatibility-bundle', tuple(f'{bundle}/{name}' for name in COMPATIBILITY_ASSETS))):
         if not set(names) <= index['artifacts'][stage]['files'].keys():
@@ -319,6 +321,8 @@ def release_assets(source, destination):
     archive_distribution_tools(destination / 'platform-tools.tar', index['source_revision'])
     write_json(destination / 'distribution-assets.json', {
         'schema': 1, 'platform_version': version, 'source_revision': index['source_revision'],
+        'release_required': os.environ.get('K2_PLATFORM_RELEASE_REQUIRED', 'true') == 'true',
+        'compatibility_check': index['artifacts']['compatibility-bundle'],
         'files': {name: digest(destination / name) for name in
                   ('rootfs.tar', 'kernel-bundle.tar', 'platform-tools.tar')},
     })
