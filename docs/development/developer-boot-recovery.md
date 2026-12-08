@@ -19,7 +19,8 @@ config=bundle/fw_env.config
 cat /sys/class/rtc/rtc0/device/flag
 ```
 
-On K2 Unlocked, use the installed read-only RTC helper instead:
+On K2 Unlocked firmware or Developer Boot using the shared standard kernel,
+use the installed read-only RTC helper instead:
 
 ```sh
 config=/etc/k2-unlocked/fw_env.config
