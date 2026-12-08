@@ -124,6 +124,32 @@ class BootSelection(unittest.TestCase):
         backend["restore_one_shot"](intent[0], template, **options)
         self.assertEqual(len(self.writes), 2)
 
+    def test_developer_boot_omits_rdinit_without_changing_stock_or_compatibility(self):
+        template = (ROOT / "compatibility-check/runtime/stock-boot-template").read_text().strip()
+        for normal, target in (("A", "B"), ("B", "A")):
+            self.values.update(boot_partition="boot" + normal, root_partition="rootfs" + normal,
+                               boot_fastboot="fastboot", setargs_nand=template)
+            before = self.values.copy()
+            direct = backend['direct_root_bootargs'](template)
+            self.assertEqual(direct.split(), [word for word in template.split()
+                                             if word != 'rdinit=${rdinit}'])
+            for stock_run in (False, True):
+                with self.subTest(normal=normal, stock_run=stock_run):
+                    route = backend['one_shot_route'](before, target, 'developer', template,
+                                                       stock_run=stock_run)
+                    command = route['k2_compat_boot'] if stock_run else route
+                    self.assertNotIn('rdinit=', command)
+                    self.assertNotIn('setenv rdinit', command)
+                    self.assertIn(direct, command)
+                    self.assertIn(f'k2_dev_origin={normal}', command)
+                    self.assertEqual(self.values, before)
+            compatibility = backend['one_shot_route'](before, target, 'compatibility-k2-plus',
+                                                       template, stock_run=True)
+            self.assertIn('setenv rdinit /init; run setargs_nand;', compatibility['k2_compat_boot'])
+            maintenance = backend['one_shot_route'](before, normal, 'maintenance', template)
+            self.assertIn('run setargs_nand', maintenance)
+            self.assertNotIn(direct, maintenance)
+
     def test_arming_rejects_active_rtc_flag_and_trial_of_default_slot(self):
         template = "setenv bootargs root=${nand_root} ro"
         self.values.update(boot_fastboot="fastboot", setargs_nand=template)
@@ -137,6 +163,42 @@ class BootSelection(unittest.TestCase):
         self.assertFalse(self.writes)
         journal.assert_not_called()
         flag.write_text.assert_not_called()
+
+    def test_direct_root_arguments_expand_without_an_inherited_rdinit(self):
+        template = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text().strip()
+        command = backend['direct_root_bootargs'](template)
+        shell = 'setenv() { test "$1" = bootargs || exit 91; shift; printf "%s\\n" "$@"; }; '
+        result = subprocess.run(['sh', '-ec', shell + command], check=True, capture_output=True,
+                                text=True, env={'PATH': os.defpath, 'nand_root': '/dev/mmcblk0p7',
+                                                'rootfstype': 'ext4', 'init': '/sbin/init', 'rdinit': '/init'})
+        arguments = result.stdout.splitlines()
+        self.assertIn('root=/dev/mmcblk0p7', arguments)
+        self.assertIn('rootfstype=ext4', arguments)
+        self.assertIn('init=/sbin/init', arguments)
+        self.assertFalse(any(word.startswith('rdinit=') for word in arguments))
+        with self.assertRaisesRegex(ValueError, 'Unsupported direct-root'):
+            backend['direct_root_bootargs']('run an-unqualified-command')
+
+    def test_saved_prechange_developer_handler_can_still_be_restored(self):
+        template = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text().strip()
+        self.values.update(boot_fastboot='fastboot', setargs_nand=template)
+        before = self.values.copy()
+        restore = backend['restore_developer_intent']
+        flag = Mock()
+        flag.read_text.return_value = '0x0'
+        identity = Mock(return_value='fixture-device')
+        with patch.dict(restore.__globals__, boot_device_identity=identity, RTC_FLAG=flag):
+            intent = backend['developer_intent'](
+                dict(mode='developer', slot='B', stock_run=True,
+                     environment_sha256=backend['environment_digest'](before)),
+                before, template, '/fixture/config')
+            intent['armed']['k2_compat_boot'] = (
+                'setenv nand_root /dev/mmcblk0p7; setenv rootfstype ext4; '
+                'setenv init /sbin/init; setenv rdinit /init; run setargs_nand; '
+                'setenv bootargs ${bootargs} rw rootwait k2_dev_origin=A; bootm 43000000')
+            self.values.update(intent['armed'])
+            restore(intent, 'A', command=self.command, config='/fixture/config', runtime=self.runtime)
+        self.assertEqual(self.values, before)
 
     def test_maintenance_arming_preserves_default_and_waits_for_rtc_consumption(self):
         template = "setenv bootargs root=${nand_root} ro"

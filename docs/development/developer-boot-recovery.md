@@ -6,6 +6,17 @@ handler. Use the printer's own partition labels and boot settings to
 identify the running slot, the default slot, and the workflow that created
 the request before choosing a recovery command.
 
+## Direct-root boot arguments
+
+Installed K2 Unlocked system images can start through the installer's
+`developer` route. These images mount their external root directly and have no
+initramfs. The temporary boot handler derives arguments from the qualified
+stock template and omits only `rdinit=${rdinit}`. It keeps the original
+`setargs_nand` value, normal boot route and persistent slot selectors unchanged.
+
+Compatibility and maintenance paths retain their existing initramfs argument
+handling. Keep `/init` on paths that supply an initramfs.
+
 ## Developer command reference
 
 Use the K2 installer from the package directory. Use the compatibility

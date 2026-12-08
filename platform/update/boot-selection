@@ -82,6 +82,11 @@ def commit(before, changes, command, config, runtime):
     require(environment(command, config) == expected, "Boot environment readback differs")
 
 
+def direct_root_bootargs(template):
+    require(template.startswith("setenv bootargs "), "Unsupported direct-root argument template")
+    return " ".join(word for word in template.split() if word != "rdinit=${rdinit}")
+
+
 def one_shot_route(values, slot, mode, qualified_template, *, stock_run=False):
     """Generate a temporary route which restores stock fastboot before loading."""
     normal = selected(values)
@@ -94,7 +99,7 @@ def one_shot_route(values, slot, mode, qualified_template, *, stock_run=False):
             and template.split().count("root=${nand_root}") == 1, "Unqualified boot argument template")
     target_root = "/dev/mmcblk0p" + {"A": "6", "B": "7"}[slot]
     markers = {"maintenance": "k2_maintenance=1", "trial": "k2_update_trial=1"}
-    argument_setup = ""
+    argument_setup, setargs = "", "run setargs_nand"
     if mode in compatibility or mode == "developer":
         require(slot != normal, "Compatibility trials require the inactive slot")
         require(not any(word.startswith("k2_compat") or
@@ -109,7 +114,8 @@ def one_shot_route(values, slot, mode, qualified_template, *, stock_run=False):
         if mode == "developer":
             require(not any(word.startswith("k2_dev_origin=") for word in template.split()),
                     "Stock boot arguments conflict with the developer trial")
-            argument_setup = "setenv rootfstype ext4; setenv init /sbin/init; setenv rdinit /init; "
+            argument_setup = "setenv rootfstype ext4; setenv init /sbin/init; "
+            setargs = direct_root_bootargs(template)
             markers[mode] = f"rw rootwait k2_dev_origin={normal}"
         else:
             argument_setup = "setenv rootfstype squashfs; setenv init /sbin/init; setenv rdinit /init; "
@@ -121,14 +127,14 @@ def one_shot_route(values, slot, mode, qualified_template, *, stock_run=False):
         return {
             "boot_fastboot": "run k2_compat_load k2_compat_boot",
             "k2_compat_load": f"sunxi_flash read 43000000 boot{slot}",
-            "k2_compat_boot": (f"setenv nand_root {target_root}; {argument_setup}run setargs_nand; "
+            "k2_compat_boot": (f"setenv nand_root {target_root}; {argument_setup}{setargs}; "
                                f"setenv bootargs ${{bootargs}} {markers[mode]}; bootm 43000000"),
         }
     boot = f"if setenv bootargs ${{bootargs}} {markers[mode]}; then bootm 43000000; fi"
     return (
         "if setenv boot_fastboot fastboot; then if saveenv; then "
         f"if sunxi_flash read 43000000 boot{slot}; then "
-        f"if setenv nand_root {target_root}; then {argument_setup}if run setargs_nand; then "
+        f"if setenv nand_root {target_root}; then {argument_setup}if {setargs}; then "
         f"{boot}; fi; fi; fi; fi; fi; reset"
     )
 
