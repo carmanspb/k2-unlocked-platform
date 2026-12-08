@@ -332,7 +332,7 @@ class AlpineBuild(unittest.TestCase):
         self.assertIn("PS1='\\u@\\h:\\w\\$ '", footer)
         self.assertIn('Based on Alpine Linux $(cat /etc/alpine-release)', footer)
         self.assertIn('Linux kernel $(uname -r)', footer)
-        self.assertLess(footer.index('Linux kernel'), footer.index('Guides: [link coming soon]'))
+        self.assertLess(footer.index('Linux kernel'), footer.index('Guides: https://k2unlocked.org/'))
 
     def verify_platform_layout(self, target):
         self.assertFalse((target / 'etc/runlevels/default/dropbear').is_symlink())
