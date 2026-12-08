@@ -184,13 +184,28 @@ Use `--install` to write the inactive slot, make it the default, and reboot
 without a trial. If the running slot differs from the default, switch to it and reboot,
 or return to the default before installing another image.
 
+The one-time handler uses the qualified MMC template and normal boot command;
+the image supplies the init entry. The candidate pair is selected only in
+bootloader memory, while the saved default stays unchanged. The installer checks
+the legacy RTC arming interface before trial payload writes; the read-only NVMEM
+fallback does not provide an arming interface. See the
+[boot lifecycle](../architecture/boot-lifecycle.md) for request consumption and
+cleanup ownership.
+
+For Developer Boot, inspect `/run/k2-boot-once.json` after confirmation runs and
+copy it before rebooting. A matching startup report does not qualify permanent
+boot. Use the [validation guide](kernel-validation.md) for the remaining checks.
+
 The installer doesn't back up or restore the overwritten slot. The separate
 Compatibility Check retains its diagnostic recovery procedure.
 
 ### Build Developer Boot with a startup report
 
 Use `--startup-report` when you need to diagnose startup without a working
-SSH connection. Reuse the verified Platform archive, services package, and
+SSH connection. This optional persistent diagnostic collector is separate from
+the temporary `/run/k2-boot-once.json` argument and handler-cleanup report.
+It does not change slot selection or make the trial permanent.
+Reuse the verified Platform archive, services package, and
 shared kernel. From the repository root, run the ext4 diagnostic build.
 
 ```sh

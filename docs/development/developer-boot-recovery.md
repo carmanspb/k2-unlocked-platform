@@ -8,37 +8,21 @@ the request before choosing a recovery command.
 
 ## Direct-root boot arguments
 
-The developer boot-once handler selects the candidate kernel and root filesystem
-in memory, sets its matching `mmc_root`, and runs the qualified stock
-`setargs_mmc` template and `boot_normal` command. It does not save the candidate
-selectors. The saved default pair remains the return target after the one-time
-request is consumed.
+See [Creality K2 Boot lifecycle and K2 Unlocked boot management](../architecture/boot-lifecycle.md)
+for Creality startup, the one-time request, saved versus in-memory settings,
+and cleanup ownership. This guide covers how to inspect and recover a request.
 
-The MMC template leaves filesystem detection to Linux. The shared K2 boot image
-appends `init=/sbin/init` after the inherited `init=/init`; Linux uses the last
-`init=` value. The handler does not override init, filesystem type, or `rdinit`.
-A missing initramfs entry can produce a nonfatal `rdinit` warning before Linux
-mounts the installed root. Keep initramfs support for diagnostic and maintenance
-images.
-
-After developer boot confirmation runs, read the temporary startup report:
+When Developer Boot's confirmation path runs, inspect its temporary report:
 
 ```sh
 cat /run/k2-boot-once.json
 ```
 
-The report checks the received root device, effective init, filesystem
-autodetection, and origin marker. It also records the kernel release, running and
-default slots, and whether handler cleanup succeeded.
-`trial_confirmation_passed` requires both matching arguments and successful cleanup. It excludes the full command line,
-serial numbers, and network identifiers. Copy the report before rebooting;
-`/run` is temporary. A passing report checks startup consistency, not every stage
-of a permanent boot or hardware recovery.
-
-Recovery recognizes exact older developer handlers as well as the MMC handler.
-The cleared RTC request, original environment digest, and recognized-route checks
-still apply. Compatibility and maintenance paths keep their separate startup
-arguments.
+`trial_confirmation_passed` requires matching startup arguments and successful
+handler cleanup. The report excludes the full command line, serial numbers, and
+network identifiers. Copy it before rebooting; `/run` is temporary. The standard
+firmware cleanup service does not generate this report. A passing report does
+not qualify every stage of permanent boot or physical recovery.
 
 ## Developer command reference
 
@@ -164,7 +148,7 @@ fw_printenv -c "$config" k2_compat_load k2_compat_boot
 | The RTC request is still armed | If reboot has started, wait for the trial and return to finish. If the tool stopped before rebooting, inspect its error and saved intent before proceeding. If stock does not return, follow [Recovery](../user-guide/kernel-compatibility.md#recovery). |
 | Stock has returned after a compatibility trial | Run `python3 kernel-test.py --report` from that trial's original folder. The report restores the test slot and verifies it against the backup. |
 | K2 Unlocked is running from the developer trial slot | Storage startup should clear the developer handler. If it warned or the handler remains, save the output and journal. Reboot normally to the original default, then inspect the state from stock. |
-| Stock is running from the default, the RTC flag is clear, and a developer handler remains | Check the developer journal below. If it matches the trial, use the updated compatibility check to reconcile it. |
+| Stock is running from the default, the RTC flag is clear, and a developer handler remains | Check the developer journal below. If it matches the trial, run the installer’s `--clear-boot-once` procedure. |
 | The handler is unfamiliar, or the journal is missing or disagrees | Keep the original files and the readback. Investigate the mismatch before changing the environment. |
 
 For a leftover developer handler, inspect the saved intent without

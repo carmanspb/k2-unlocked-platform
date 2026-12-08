@@ -6,7 +6,7 @@ For a first checkout, follow [Start developing Platform](getting-started.md).
 
 ## Architecture references
 
-- [Firmware boot lifecycle and recovery](../architecture/boot-lifecycle.md)
+- [Creality K2 Boot lifecycle and K2 Unlocked boot management](../architecture/boot-lifecycle.md)
 - [Platform storage integration](../architecture/platform-storage.md)
 - [Firmware assembly contract](../architecture/firmware-assembly.md)
 
@@ -19,6 +19,7 @@ For a first checkout, follow [Start developing Platform](getting-started.md).
 
 ## Validate a build
 
+- [Known boot warnings and rationale](../kernel/boot-warnings.md)
 - [Plan and assess hardware validation](kernel-validation.md)
 - [Validate boot-image layout](boot-layout-validation.md)
 - [Diagnose a leftover one-time boot request](developer-boot-recovery.md)
