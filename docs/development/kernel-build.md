@@ -69,6 +69,11 @@ before extraction. The builder applies the patch set under
   built in. The compatibility filesystem must mount before userspace can
   load modules. Verify `CONFIG_BLK_DEV_WRITE_MOUNTED=y` for the bounded evidence
   writer, which writes outside the mounted SquashFS.
+- The shared Android image command line appends `init=/sbin/init` to the
+  bootloader's arguments. Keep this image-specific entry so direct-root
+  boot-once and permanent startup use the same init program. The stock MMC
+  template supplies the selected root device and leaves filesystem detection
+  to Linux.
 - For a build with a maintenance initramfs, verify that its `/init` recognizes
   the compatibility flags, mounts the test root read-only, and hands off to
   `/sbin/init`. Without that initramfs, Linux mounts the test root directly.

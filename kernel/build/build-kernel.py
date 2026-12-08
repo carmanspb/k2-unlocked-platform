@@ -400,7 +400,7 @@ def package_kernel(options, obj, artifacts, dtb, release, minimal_profile):
         packer = runpy.run_path(str(packer_path))
         combined = packer['append_linux_tree'](kernel.read_bytes(), dtb.read_bytes())
         image = packer['android_boot_image'](combined, packer['pad_bootloader_tree'](dtb.read_bytes()),
-                                            'k2-unlocked', 'console=ttyS0,115200 rootwait')
+                                            'k2-unlocked', 'console=ttyS0,115200 rootwait init=/sbin/init')
         (artifacts / f'{release}.img').write_bytes(image)
         inputs.extend((packer_path, ROOT / 'kernel/build/embed-device-trees.py'))
     else:

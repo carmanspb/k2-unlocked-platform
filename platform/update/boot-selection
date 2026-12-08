@@ -82,9 +82,32 @@ def commit(before, changes, command, config, runtime):
     require(environment(command, config) == expected, "Boot environment readback differs")
 
 
-def direct_root_bootargs(template):
-    require(template.startswith("setenv bootargs "), "Unsupported direct-root argument template")
-    return " ".join(word for word in template.split() if word != "rdinit=${rdinit}")
+MMC_BOOT_TEMPLATE = (
+    "setenv bootargs earlyprintk=${earlyprintk} clk_ignore_unused "
+    "initcall_debug=${initcall_debug} user_debug=${user_debug} console=${console} "
+    "loglevel=${loglevel} root=${mmc_root} init=${init} rdinit=${rdinit} "
+    "partitions=${partitions} cma=${cma} snum=${snum} mac_addr=${mac} "
+    "wifi_mac=${wifi_mac} bt_mac=${bt_mac} specialstr=${specialstr} gpt=1"
+)
+
+
+def developer_one_shot_route(values, slot, *, stock_run):
+    """Rehearse the normal MMC route without persisting the trial selectors."""
+    normal = selected(values)
+    require(slot != normal, "Developer trials require the inactive slot")
+    require(values.get("setargs_mmc", "").split() == MMC_BOOT_TEMPLATE.split(),
+            "Unqualified MMC boot argument template")
+    root = "/dev/mmcblk0p" + {"A": "6", "B": "7"}[slot]
+    setup = (f"setenv boot_partition boot{slot} && setenv root_partition rootfs{slot} && "
+             f"setenv mmc_root {root} && run setargs_mmc")
+    boot = f"setenv bootargs ${{bootargs}} k2_dev_origin={normal} && run boot_normal"
+    if stock_run:
+        require(not any(key in values for key in STOCK_RUN_KEYS), "Temporary handler is already installed")
+        return {"boot_fastboot": "run k2_compat_load k2_compat_boot",
+                "k2_compat_load": setup, "k2_compat_boot": boot}
+    # Save only the restored fastboot handler, before changing any trial selectors.
+    return ("if setenv boot_fastboot fastboot; then if saveenv; then "
+            f"if {setup}; then {boot}; fi; fi; fi; reset")
 
 
 def one_shot_route(values, slot, mode, qualified_template, *, stock_run=False):
@@ -94,13 +117,15 @@ def one_shot_route(values, slot, mode, qualified_template, *, stock_run=False):
     require(slot in ("A", "B") and (mode in ("maintenance", "trial", "developer") or mode in compatibility),
             "Invalid one-time boot request")
     require(values.get("boot_fastboot") == STOCK_FASTBOOT, "Stock fastboot route is already changed")
+    if mode == "developer":
+        return developer_one_shot_route(values, slot, stock_run=stock_run)
     template = values.get("setargs_nand")
     require(isinstance(template, str) and template == qualified_template
             and template.split().count("root=${nand_root}") == 1, "Unqualified boot argument template")
     target_root = "/dev/mmcblk0p" + {"A": "6", "B": "7"}[slot]
     markers = {"maintenance": "k2_maintenance=1", "trial": "k2_update_trial=1"}
     argument_setup, setargs = "", "run setargs_nand"
-    if mode in compatibility or mode == "developer":
+    if mode in compatibility:
         require(slot != normal, "Compatibility trials require the inactive slot")
         require(not any(word.startswith("k2_compat") or
                         (word.startswith("rdinit=") and word != "rdinit=${rdinit}")
@@ -111,17 +136,10 @@ def one_shot_route(values, slot, mode, qualified_template, *, stock_run=False):
             settings = [word for word in template.split() if word.partition("=")[0] == argument]
             require(settings == [f"{argument}=${{{variable}}}"],
                     f"Stock boot argument template must set {argument} exactly once")
-        if mode == "developer":
-            require(not any(word.startswith("k2_dev_origin=") for word in template.split()),
-                    "Stock boot arguments conflict with the developer trial")
-            argument_setup = "setenv rootfstype ext4; setenv init /sbin/init; "
-            setargs = direct_root_bootargs(template)
-            markers[mode] = f"rw rootwait k2_dev_origin={normal}"
-        else:
-            argument_setup = "setenv rootfstype squashfs; setenv init /sbin/init; setenv rdinit /init; "
-            markers[mode] = f"ro rootwait k2_compatibility=1 k2_compat_model={compatibility[mode]}"
+        argument_setup = "setenv rootfstype squashfs; setenv init /sbin/init; setenv rdinit /init; "
+        markers[mode] = f"ro rootwait k2_compatibility=1 k2_compat_model={compatibility[mode]}"
     if stock_run:
-        require((mode in compatibility or mode == "developer") and
+        require(mode in compatibility and
                 not any(key in values for key in STOCK_RUN_KEYS),
                 "Stock-run trial requires compatibility or developer mode and an unused handler")
         return {
@@ -165,19 +183,40 @@ def arm_one_shot(slot, mode, qualified_template, save_intent, *, command=run,
     require(flag.read_text().strip() == "0x5f", "One-time RTC request did not verify")
 
 
+def legacy_developer_changes(stock, intent, template):
+    """Recognize exact pre-MMC handlers after the caller validates ownership."""
+    slot, normal = intent["slot"], selected(stock)
+    require(stock.get("setargs_nand") == template and template.split().count("root=${nand_root}") == 1,
+            "Unqualified legacy boot argument template")
+    target = "/dev/mmcblk0p" + {"A": "6", "B": "7"}[slot]
+    marker = f"rw rootwait k2_dev_origin={normal}"
+    direct = " ".join(word for word in template.split() if word != "rdinit=${rdinit}")
+    candidates = []
+    for setup, arguments in (("setenv rdinit /init; ", "run setargs_nand"), ("", direct)):
+        setup = "setenv rootfstype ext4; setenv init /sbin/init; " + setup
+        if intent.get("stock_run", False):
+            candidates.append({"boot_fastboot": "run k2_compat_load k2_compat_boot",
+                               "k2_compat_load": f"sunxi_flash read 43000000 boot{slot}",
+                               "k2_compat_boot": (f"setenv nand_root {target}; {setup}{arguments}; "
+                                                  f"setenv bootargs ${{bootargs}} {marker}; bootm 43000000")})
+        else:
+            boot = f"if setenv bootargs ${{bootargs}} {marker}; then bootm 43000000; fi"
+            route = ("if setenv boot_fastboot fastboot; then if saveenv; then "
+                     f"if sunxi_flash read 43000000 boot{slot}; then "
+                     f"if setenv nand_root {target}; then {setup}if {arguments}; then "
+                     f"{boot}; fi; fi; fi; fi; fi; reset")
+            candidates.append({"boot_fastboot": route})
+    return candidates
+
+
 def recognized_one_shot_changes(stock, intent, template):
     stock_run = intent.get("stock_run", False)
-    route = one_shot_route(stock, intent["slot"], intent["mode"], template, stock_run=stock_run)
-    changes = route if stock_run else {"boot_fastboot": route}
-    candidates = [changes]
+    candidates = []
+    if intent["mode"] != "developer" or stock.get("setargs_mmc", "").split() == MMC_BOOT_TEMPLATE.split():
+        route = one_shot_route(stock, intent["slot"], intent["mode"], template, stock_run=stock_run)
+        candidates.append(route if stock_run else {"boot_fastboot": route})
     if intent["mode"] == "developer":
-        # Old journals reconstruct the handler instead of recording its bytes.
-        # Recognize that exact legacy form only after the original-state checks.
-        key = "k2_compat_boot" if stock_run else "boot_fastboot"
-        legacy = changes[key].replace(direct_root_bootargs(template), "run setargs_nand", 1)
-        legacy = legacy.replace("setenv init /sbin/init; ",
-                                "setenv init /sbin/init; setenv rdinit /init; ", 1)
-        candidates.append(dict(changes, **{key: legacy}))
+        candidates.extend(legacy_developer_changes(stock, intent, template))
     return candidates
 
 
@@ -223,8 +262,9 @@ def clear_developer_route(values, template, *, command=run, config=CONFIG, runti
     stock = dict(values, boot_fastboot=STOCK_FASTBOOT)
     for key in STOCK_RUN_KEYS:
         stock.pop(key, None)
-    route = one_shot_route(stock, target, "developer", template, stock_run=True)
-    require(values == dict(stock, **route), "Unrecognized temporary boot handler; refusing to clear it")
+    candidates = recognized_one_shot_changes(stock, dict(slot=target, mode="developer", stock_run=True), template)
+    route = next((item for item in candidates if values == dict(stock, **item)), None)
+    require(route is not None, "Unrecognized temporary boot handler; refusing to clear it")
     require(environment(command, config) == values and RTC_FLAG.read_text().strip() == "0x0",
             "Temporary boot request is still active or boot settings changed")
     commit(values, {key: stock.get(key) for key in route}, command, config, runtime)
@@ -315,6 +355,44 @@ def verify_devices(config=CONFIG):
                 "Boot environment partition geometry differs")
 
 
+def developer_startup_report(command_line, default, running):
+    """Summarize only startup fields; never retain the identity-bearing command line."""
+    words = command_line.split()
+    roots = [word for word in words if word.startswith("root=")]
+    inits = [word for word in words if word.startswith("init=")]
+    types = [word for word in words if word.startswith("rootfstype=")]
+    origins = [word for word in words if word.startswith("k2_dev_origin=")]
+    expected = "root=/dev/mmcblk0p" + {"A": "6", "B": "7"}[running]
+    checks = {"root_matches_running_slot": roots == [expected],
+              "effective_init_matches_image": bool(inits) and inits[-1] == "init=/sbin/init",
+              "filesystem_autodetection": not types,
+              "trial_origin_matches_default": origins == [f"k2_dev_origin={default}"]}
+    return {"schema": 1, "default_slot": default, "running_slot": running,
+            "root_device": expected.partition("=")[2] if checks["root_matches_running_slot"] else None,
+            "effective_init": "/sbin/init" if checks["effective_init_matches_image"] else None,
+            "rdinit_supplied": any(word.startswith("rdinit=") for word in words),
+            "checks": checks, "normal_startup_matches": all(checks.values()),
+            "scope": "Startup arguments and consumed handler; permanent boot remains unqualified."}
+
+
+def save_developer_startup_report(default, running, *, handler_cleared):
+    require(selected(environment()) == default, "Default boot slot changed before reporting")
+    report = developer_startup_report(Path("/proc/cmdline").read_text(), default, running)
+    report.update(kernel_release=os.uname().release, handler_cleared=handler_cleared,
+                  trial_confirmation_passed=handler_cleared and report["normal_startup_matches"])
+    target = Path("/run/k2-boot-once.json")
+    with tempfile.NamedTemporaryFile(mode="w", dir=target.parent, prefix=".k2-boot-once-",
+                                     delete=False) as stream:
+        try:
+            json.dump(report, stream, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.replace(stream.name, target)
+        finally:
+            Path(stream.name).unlink(missing_ok=True)
+    require(report["normal_startup_matches"], "Startup differs from normal boot; inspect /run/k2-boot-once.json")
+
+
 def main():
     args = sys.argv[1:]
     require(os.geteuid() == 0, "Boot selection requires root")
@@ -325,7 +403,12 @@ def main():
         markers = [arg for arg in Path("/proc/cmdline").read_text().split() if arg.startswith("k2_dev_origin=")]
         require(markers == [f"k2_dev_origin={default}"], "Running trial does not match the developer boot marker")
         verify_devices()
-        clear_saved_developer_boot(default, running)
+        try:
+            clear_saved_developer_boot(default, running)
+        except (OSError, ValueError):
+            save_developer_startup_report(default, running, handler_cleared=False)
+            raise
+        save_developer_startup_report(default, running, handler_cleared=True)
         print(f"Cleared consumed developer boot handler; default slot is {default}.", flush=True)
         return
     require(args == ["default"] or (len(args) == 2 and args[0] == "promote"), "Invalid boot selection action")

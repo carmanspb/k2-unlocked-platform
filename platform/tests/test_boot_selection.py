@@ -5,6 +5,7 @@
 
 from contextlib import nullcontext
 import os
+import json
 from pathlib import Path
 import runpy
 import subprocess
@@ -21,7 +22,7 @@ backend = runpy.run_path(str(ROOT / "platform/update/boot-selection"))
 class BootSelection(unittest.TestCase):
     def setUp(self):
         self.values = {"bootcmd": backend["BOOT_COMMAND"], "boot_normal": backend["NORMAL_ROUTE"],
-                       "boot_partition": "bootA", "root_partition": "rootfsA", "protected": "keep"}
+                       "boot_partition": "bootA", "root_partition": "rootfsA", "protected": "keep", "setargs_mmc": backend["MMC_BOOT_TEMPLATE"]}
         self.writes = []
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -35,7 +36,7 @@ class BootSelection(unittest.TestCase):
         with (patch.object(os, "geteuid", return_value=0),
               patch.object(sys, "argv", ["boot-selection", "confirm-developer-boot", "B", "A"]),
               patch.dict(main.__globals__, Path=lambda _path: cmdline, verify_devices=Mock(),
-                         clear_saved_developer_boot=clear)):
+                         clear_saved_developer_boot=clear, save_developer_startup_report=Mock())):
             main()
             clear.assert_called_once_with("B", "A")
             clear.reset_mock()
@@ -43,6 +44,40 @@ class BootSelection(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Running trial does not match"):
                 main()
             clear.assert_not_called()
+
+    def test_startup_report_checks_both_slots_without_recording_identity(self):
+        for default, running, root in (("A", "B", "7"), ("B", "A", "6")):
+            args = (f"root=/dev/mmcblk0p{root} init=/init rdinit=/rdinit init=/sbin/init "
+                    f"k2_dev_origin={default} snum=PRIVATE wifi_mac=PRIVATE")
+            report = backend['developer_startup_report'](args, default, running)
+            self.assertTrue(report['normal_startup_matches'])
+            self.assertNotIn('PRIVATE', str(report))
+            for suffix in (' root=/dev/other', ' init=/init', ' rootfstype=ext4', ' k2_dev_origin=C'):
+                bad = backend['developer_startup_report'](args + suffix, default, running)
+                self.assertFalse(bad['normal_startup_matches'])
+
+    def test_startup_report_is_private_and_keeps_failed_cleanup_visible(self):
+        report_path = Path(self.runtime) / 'k2-boot-once.json'
+        proc = Mock()
+        proc.read_text.return_value = 'root=/dev/mmcblk0p7 init=/sbin/init k2_dev_origin=A snum=PRIVATE'
+        save = backend['save_developer_startup_report']
+        def paths(name):
+            return proc if str(name) == '/proc/cmdline' else report_path if str(name) == '/run/k2-boot-once.json' else Path(name)
+        with patch.dict(save.__globals__, Path=paths, environment=lambda: self.values):
+            save('A', 'B', handler_cleared=False)
+            report = json.loads(report_path.read_text())
+            self.assertFalse(report['handler_cleared'])
+            self.assertFalse(report['trial_confirmation_passed'])
+            save('A', 'B', handler_cleared=True)
+            report = json.loads(report_path.read_text())
+            self.assertTrue(report['trial_confirmation_passed'])
+            self.assertNotIn('PRIVATE', report_path.read_text())
+            self.assertEqual(report_path.stat().st_mode & 0o777, 0o600)
+            proc.read_text.return_value += ' init=/wrong'
+            with self.assertRaisesRegex(ValueError, 'Startup differs'):
+                save('A', 'B', handler_cleared=True)
+            self.assertFalse(json.loads(report_path.read_text())['trial_confirmation_passed'])
+            self.assertEqual(list(Path(self.runtime).iterdir()), [report_path])
 
     def test_stock_and_trial_share_the_same_saved_intent_cleanup(self):
         clear = backend["clear_saved_developer_boot"]
@@ -124,31 +159,89 @@ class BootSelection(unittest.TestCase):
         backend["restore_one_shot"](intent[0], template, **options)
         self.assertEqual(len(self.writes), 2)
 
-    def test_developer_boot_omits_rdinit_without_changing_stock_or_compatibility(self):
+    def test_developer_boot_rehearses_normal_mmc_startup(self):
         template = (ROOT / "compatibility-check/runtime/stock-boot-template").read_text().strip()
-        for normal, target in (("A", "B"), ("B", "A")):
+        for normal, target, root in (("A", "B", "7"), ("B", "A", "6")):
             self.values.update(boot_partition="boot" + normal, root_partition="rootfs" + normal,
                                boot_fastboot="fastboot", setargs_nand=template)
             before = self.values.copy()
-            direct = backend['direct_root_bootargs'](template)
-            self.assertEqual(direct.split(), [word for word in template.split()
-                                             if word != 'rdinit=${rdinit}'])
             for stock_run in (False, True):
-                with self.subTest(normal=normal, stock_run=stock_run):
-                    route = backend['one_shot_route'](before, target, 'developer', template,
-                                                       stock_run=stock_run)
-                    command = route['k2_compat_boot'] if stock_run else route
-                    self.assertNotIn('rdinit=', command)
-                    self.assertNotIn('setenv rdinit', command)
-                    self.assertIn(direct, command)
-                    self.assertIn(f'k2_dev_origin={normal}', command)
-                    self.assertEqual(self.values, before)
+                route = backend['one_shot_route'](before, target, 'developer', template, stock_run=stock_run)
+                command = ' '.join(route.values()) if stock_run else route
+                for setting in (f'setenv boot_partition boot{target}', f'setenv root_partition rootfs{target}',
+                                f'setenv mmc_root /dev/mmcblk0p{root}', 'run setargs_mmc', 'run boot_normal'):
+                    self.assertIn(setting, command)
+                self.assertNotIn('setenv init', command)
+                self.assertNotIn('setenv rdinit', command)
+                self.assertNotIn('setenv rootfstype', command)
+                self.assertIn(f'k2_dev_origin={normal}', command)
+                if stock_run:
+                    self.assertNotIn('saveenv', command)
+                else:
+                    self.assertLess(command.index('saveenv'), command.index('setenv boot_partition'))
+                self.assertEqual(self.values, before)
             compatibility = backend['one_shot_route'](before, target, 'compatibility-k2-plus',
                                                        template, stock_run=True)
             self.assertIn('setenv rdinit /init; run setargs_nand;', compatibility['k2_compat_boot'])
-            maintenance = backend['one_shot_route'](before, normal, 'maintenance', template)
-            self.assertIn('run setargs_nand', maintenance)
-            self.assertNotIn(direct, maintenance)
+
+    def run_developer_handler(self, normal, target, stock_run, failure=''):
+        template = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text().strip()
+        values = dict(self.values, boot_partition='boot' + normal, root_partition='rootfs' + normal,
+                      boot_fastboot='fastboot', setargs_nand=template)
+        route = backend['one_shot_route'](values, target, 'developer', template, stock_run=stock_run)
+        shell = r"""
+setenv() {
+    key=$1; shift
+    [ "$key" != "$fail_variable" ] || return 1
+    export "$key=$*"
+}
+run() { for key in "$@"; do eval "$(printenv "$key")" || return 1; done; }
+saveenv() { echo "SAVED $boot_partition $root_partition"; }
+sunxi_flash() { echo "LOADED $3 $root_partition"; }
+bootm() { echo "STARTUP $bootargs init=/sbin/init"; }
+reset() { :; }
+"""
+        env = dict(PATH=os.defpath, boot_partition='boot' + normal, root_partition='rootfs' + normal,
+                   boot_normal=backend['NORMAL_ROUTE'], setargs_mmc=backend['MMC_BOOT_TEMPLATE'],
+                   init='/init', rdinit='/rdinit', fail_variable=failure)
+        if stock_run:
+            env.update(route)
+            shell += 'run k2_compat_load k2_compat_boot'
+        else:
+            shell += route
+        return subprocess.run(['/bin/sh', '-c', shell], env=env, text=True, capture_output=True)
+
+    def test_handler_executes_normal_pair_without_saving_trial_selectors(self):
+        for normal, target, root in (('A', 'B', '7'), ('B', 'A', '6')):
+            for stock_run in (False, True):
+                result = self.run_developer_handler(normal, target, stock_run)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f'LOADED boot{target} rootfs{target}', result.stdout)
+                self.assertIn(f'root=/dev/mmcblk0p{root}', result.stdout)
+                self.assertIn('init=/init rdinit=/rdinit', result.stdout)
+                self.assertTrue(result.stdout.strip().endswith('init=/sbin/init'))
+                self.assertNotIn('rootfstype=', result.stdout)
+                if stock_run:
+                    self.assertNotIn('SAVED', result.stdout)
+                else:
+                    self.assertIn(f'SAVED boot{normal} rootfs{normal}', result.stdout)
+                    self.assertNotIn(f'SAVED boot{target}', result.stdout)
+
+    def test_handler_does_not_boot_after_failed_argument_preparation(self):
+        for stock_run in (False, True):
+            for variable in ('boot_partition', 'root_partition', 'mmc_root', 'bootargs'):
+                result = self.run_developer_handler('A', 'B', stock_run, variable)
+                self.assertNotIn('LOADED', result.stdout)
+                self.assertNotIn('STARTUP', result.stdout)
+
+    def test_developer_boot_rejects_unqualified_mmc_templates(self):
+        self.values['boot_fastboot'] = 'fastboot'
+        for template in ('', backend['MMC_BOOT_TEMPLATE'] + '; saveenv',
+                         backend['MMC_BOOT_TEMPLATE'].replace('root=${mmc_root}', 'root=/dev/other')):
+            self.values['setargs_mmc'] = template
+            with self.assertRaisesRegex(ValueError, 'Unqualified MMC'):
+                backend['one_shot_route'](self.values, 'B', 'developer', 'unused', stock_run=True)
+            self.assertFalse(self.writes)
 
     def test_arming_rejects_active_rtc_flag_and_trial_of_default_slot(self):
         template = "setenv bootargs root=${nand_root} ro"
@@ -163,21 +256,6 @@ class BootSelection(unittest.TestCase):
         self.assertFalse(self.writes)
         journal.assert_not_called()
         flag.write_text.assert_not_called()
-
-    def test_direct_root_arguments_expand_without_an_inherited_rdinit(self):
-        template = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text().strip()
-        command = backend['direct_root_bootargs'](template)
-        shell = 'setenv() { test "$1" = bootargs || exit 91; shift; printf "%s\\n" "$@"; }; '
-        result = subprocess.run(['sh', '-ec', shell + command], check=True, capture_output=True,
-                                text=True, env={'PATH': os.defpath, 'nand_root': '/dev/mmcblk0p7',
-                                                'rootfstype': 'ext4', 'init': '/sbin/init', 'rdinit': '/init'})
-        arguments = result.stdout.splitlines()
-        self.assertIn('root=/dev/mmcblk0p7', arguments)
-        self.assertIn('rootfstype=ext4', arguments)
-        self.assertIn('init=/sbin/init', arguments)
-        self.assertFalse(any(word.startswith('rdinit=') for word in arguments))
-        with self.assertRaisesRegex(ValueError, 'Unsupported direct-root'):
-            backend['direct_root_bootargs']('run an-unqualified-command')
 
     def test_saved_prechange_developer_handler_can_still_be_restored(self):
         template = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text().strip()
