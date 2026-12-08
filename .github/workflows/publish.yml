@@ -101,7 +101,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: d9719c8bd14ef7de082d4fe04b8220e59689b5b0
+          ref: 6ceb328b8baa83a37a4b6d212ef595a1a82d6b78
           token: ${{ secrets.release-token || steps.read.outputs.token }}
           path: feed-tools
           persist-credentials: false
