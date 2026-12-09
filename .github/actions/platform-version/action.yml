@@ -48,7 +48,7 @@ runs:
       id: semantic
       uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@11abcf0a8af4f7b381c7b2f2102df57a463f4018
       with:
-        change-path: "kernel platform shared compatibility-check/runtime/stock-boot-template compatibility-check/support/prepare-diagnostic.py :(exclude)**/*.md :(exclude)**/tests/** :(exclude)**/test_*.py :(exclude)kernel/VERSION"
+        change-path: "kernel platform shared compatibility-check :(exclude)compatibility-check/developer/** :(exclude)**/*.md :(exclude)**/tests/** :(exclude)**/test_*.py :(exclude)kernel/VERSION"
     - name: Calculate kernel version
       id: kernel
       uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@11abcf0a8af4f7b381c7b2f2102df57a463f4018
@@ -60,7 +60,7 @@ runs:
       uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@11abcf0a8af4f7b381c7b2f2102df57a463f4018
       with:
         tag-prefix: compatibility-v
-        change-path: 'kernel compatibility-check shared platform/build/build-diagnostics.sh platform/build/build-kernel.sh platform/update/boot-selection :(exclude)**/*.md :(exclude)**/tests/** :(exclude)kernel/VERSION'
+        change-path: 'kernel compatibility-check shared platform/build/build-diagnostics.sh platform/build/build-kernel.sh platform/update/boot-selection :(exclude)compatibility-check/developer/** :(exclude)**/*.md :(exclude)**/tests/** :(exclude)kernel/VERSION'
 
     - name: Select component versions
       id: selected

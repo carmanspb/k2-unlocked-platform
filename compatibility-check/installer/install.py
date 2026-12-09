@@ -185,7 +185,7 @@ def latest_release(repository):
         tag = release.get('tag_name')
         published = release.get('published_at')
         if (release.get('draft') is False and release.get('prerelease') is False and
-                isinstance(tag, str) and re.fullmatch(r'(?:compatibility-)?v[0-9]+\.[0-9]+\.[0-9]+', tag) and
+                isinstance(tag, str) and re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag) and
                 isinstance(published, str) and published and
                 required <= {asset.get('name') for asset in release.get('assets', [])
                              if asset.get('state') == 'uploaded'}):

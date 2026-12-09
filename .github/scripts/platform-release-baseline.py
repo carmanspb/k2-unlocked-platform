@@ -17,8 +17,8 @@ COMPAT = ('kernel-test.py', 'kernel-test.zip', 'kernel-test.zip.sha256')
 PAYLOADS = {'rootfs.tar', 'kernel-bundle.tar', 'platform-tools.tar'}
 SHA = re.compile('[0-9a-f]{40}')
 DIGEST = re.compile('[0-9a-f]{64}')
-PATHS = ['kernel', 'platform', 'shared', 'compatibility-check/runtime/stock-boot-template',
-         'compatibility-check/support/prepare-diagnostic.py',
+PATHS = ['kernel', 'platform', 'shared', 'compatibility-check',
+         ':(exclude)compatibility-check/developer/**',
          ':(exclude)**/*.md', ':(exclude)**/tests/**', ':(exclude)**/test_*.py',
          ':(exclude)kernel/VERSION']
 
