@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   branch-policy:
-    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/release-branch-checks.yml@0a1eb36897ee627e9a58e5099eea87f470fbd9c6
+    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/release-branch-checks.yml@a606df18dab7fb8abdc5e0a133528d9ff8ac48b6
   source:
     name: platform/main-promotion-source
     needs: branch-policy

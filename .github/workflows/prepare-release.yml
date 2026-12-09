@@ -43,7 +43,7 @@ jobs:
     steps:
       - name: Verify canonical release source
         id: source
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@9bbcabefea9326fc4c770c78fafc8f6c6449937e
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@a606df18dab7fb8abdc5e0a133528d9ff8ac48b6
         with:
           channel: ${{ inputs.channel }}
       - name: Verify preparation branch and selected source
@@ -75,7 +75,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: 04e4f4dd912c0617f00fac28dd742fd96b215ffc
+          ref: a606df18dab7fb8abdc5e0a133528d9ff8ac48b6
           path: .release-tools
           persist-credentials: false
       - name: Recover the prior owner-approved Platform major plan
@@ -91,7 +91,7 @@ jobs:
             --source-sha "$SOURCE_SHA" --output work/approved-major-plan
       - name: Select channel and sequence
         id: channel
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-channel@eb8d716c3e24bd14eea2d7d6b6d8826b67172477
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-channel@a606df18dab7fb8abdc5e0a133528d9ff8ac48b6
         with:
           channel: ${{ inputs.channel }}
           base-version: ${{ steps.semantic.outputs.version }}
