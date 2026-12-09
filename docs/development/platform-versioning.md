@@ -196,21 +196,19 @@ uses that source, preserving the develop version baseline without an extra tag. 
 coordinator can download that artifact for dependency review and firmware
 assembly before publishing a release.
 
-### Release Compatibility Check independently
+### Release Platform with its Compatibility Check
 
-Run **02 Release Compatibility Check** on `develop` for alpha or beta, or
-`main` for stable. The workflow calculates the Compatibility Check version
-from its own inputs and the kernel, then restores or builds only the four
-required layers. An unchanged release is retained without allocating a new
-version. Alpha and beta remain drafts. Stable releases publish separately
-under `compatibility-v<version>` without changing the latest Platform
-release or APK feed.
+Every Platform release includes the Compatibility Check and its verification
+files. CI calculates an independent Compatibility Check version from the checker
+and kernel inputs, then records that version in the Platform manifest and a
+stable internal Git tag. It does not create a separate Compatibility Check
+release.
 
-When a kernel change requires a Platform release, publish through the coordinated
-Platform workflow instead. It includes the verified Compatibility Check bytes
-and publishes the independent stable Compatibility Check release when needed.
-A later Platform release reuses matching layers from that release. A
-Compatibility Check-only change does not change the Platform tag or rootfs.
+Kernel changes invalidate the dependent Compatibility Check layers.
+Compatibility Check changes require a new Platform release, but unrelated
+Platform layers can be reused. Platform-only changes retain matching
+Compatibility Check bytes. The checker is downloaded from the latest stable
+Platform release.
 
 ### Retain an unchanged Platform release
 
