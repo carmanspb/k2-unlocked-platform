@@ -74,6 +74,20 @@ def unchanged(previous, current):
     return compared.returncode == 0
 
 
+def legacy_prerelease(manifest, record):
+    """Recognize only the published pre-migration manifest; never reuse its assets."""
+    if record['draft'] or not record['prerelease']:
+        return False
+    if set(manifest) != {'schema', 'platform_version', 'source_revision', 'files'}:
+        return False
+    if (manifest['schema'] != 1 or manifest['platform_version'] != record['tag_name'].removeprefix('v')
+            or not SHA.fullmatch(manifest['source_revision'])
+            or set(manifest['files']) != PAYLOADS
+            or any(not DIGEST.fullmatch(value) for value in manifest['files'].values())):
+        raise ValueError('Invalid legacy Platform prerelease manifest')
+    return True
+
+
 def validate_manifest(manifest, tag):
     if (manifest.get('schema') != 1 or manifest.get('platform_version') != tag.removeprefix('v')
             or not SHA.fullmatch(manifest.get('source_revision', ''))
@@ -83,7 +97,9 @@ def validate_manifest(manifest, tag):
     if tagged != manifest['source_revision']:
         raise ValueError('Prior Platform manifest source differs from its canonical release tag')
     expected = dict(manifest['files'])
-    compatibility = manifest['compatibility_check']['files']
+    compatibility = manifest.get('compatibility_check', {}).get('files', {})
+    if not all('compatibility-check/artifacts/compatibility-bundle/' + name in compatibility for name in COMPAT):
+        raise ValueError('Prior Platform manifest lacks verified Compatibility Check identities')
     for name in COMPAT:
         expected[name] = compatibility['compatibility-check/artifacts/compatibility-bundle/' + name]
     if any(not isinstance(value, str) or not DIGEST.fullmatch(value) for value in expected.values()):
@@ -99,6 +115,9 @@ def restore(record, current, destination):
         folder = Path(directory)
         download(assets['distribution-assets.json'], folder / 'distribution-assets.json')
         manifest = json.loads((folder / 'distribution-assets.json').read_text())
+        if legacy_prerelease(manifest, record):
+            print(f"Retaining historical prerelease {record['tag_name']}; preparing new verified assets")
+            return False
         expected = validate_manifest(manifest, record['tag_name'])
         if not unchanged(manifest['source_revision'], current):
             return False
@@ -155,6 +174,8 @@ def approved_plan(previous, current, destination):
             manifest_path = Path(directory) / 'distribution-assets.json'
             download(assets['distribution-assets.json'], manifest_path)
             manifest = json.loads(manifest_path.read_text())
+            if legacy_prerelease(manifest, record):
+                continue
             expected = validate_manifest(manifest, record['tag_name'])
             if canonical_ancestor(manifest['source_revision'], current) is None:
                 continue

@@ -184,6 +184,20 @@ class PlatformReleaseBaseline(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'canonical release tag'):
             self.major_plan()
 
+    def test_published_legacy_alpha_manifest_reserves_number_but_is_not_reused(self):
+        self.record['draft'] = False
+        self.manifest.pop('compatibility_check')
+        self.refresh()
+        self.assertEqual(self.select('alpha'), '')
+        self.assertFalse((self.root / 'reused').exists())
+        self.assertEqual(self.major_plan(previous=''), '')
+
+    def test_incomplete_new_draft_is_not_treated_as_legacy(self):
+        self.manifest.pop('compatibility_check')
+        self.refresh()
+        with self.assertRaisesRegex(ValueError, 'lacks verified Compatibility Check'):
+            self.select('alpha')
+
     def test_legacy_release_without_full_manifest_does_not_approve_a_major(self):
         self.record['assets'] = []
         self.assertEqual(self.major_plan(previous=''), '')
