@@ -71,6 +71,7 @@ class PlatformReleaseBaseline(unittest.TestCase):
         self.change('docs/release.md', 'documentation')
         self.change('.github/workflows/build.yml', 'CI-only')
         self.change('platform/tests/test_only.py', 'test-only')
+        self.change('compatibility-check/developer/audit.py', 'developer-only')
         self.assertEqual(self.select(), '1.2.3-alpha.1')
         restored = json.loads((self.root / 'reused/distribution-assets.json').read_text())
         self.assertFalse(restored['release_required'])
@@ -80,9 +81,9 @@ class PlatformReleaseBaseline(unittest.TestCase):
         for name in baseline.PAYLOADS | set(baseline.COMPAT):
             self.assertEqual((self.root / 'reused' / name).read_bytes(), self.payloads[name])
 
-    def test_compatibility_only_changes_keep_platform_release(self):
+    def test_compatibility_only_changes_require_platform_release(self):
         self.change('compatibility-check/installer/install.py', 'compatibility only')
-        self.assertEqual(self.select(), '1.2.3-alpha.1')
+        self.assertEqual(self.select(), '')
 
     def test_runtime_kernel_checker_and_tools_changes_require_release(self):
         for name in ('platform/source.py', 'kernel/configs/kernel.config', 'compatibility-check/runtime/stock-boot-template',

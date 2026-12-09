@@ -98,7 +98,8 @@ report verifies restoration.
 ## Set up the check
 
 Paste this block into a root SSH session on stock Creality. It downloads the launcher and verifies and
-unpacks the latest stable published check, including the test images.
+unpacks the Compatibility Check from the latest stable Platform release,
+including the test images.
 
 ```sh
 umask 077 &&

@@ -3,8 +3,10 @@
 # Source: https://github.com/carmanspb/k2-unlocked-platform
 """Check the binding between prepared artifacts, assembly inputs, and publication."""
 import importlib.util
+import json
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 from types import ModuleType
 import unittest
@@ -56,7 +58,7 @@ class PlatformPublication(unittest.TestCase):
         for version in ('1.2.3-alpha.2', '1.2.3-beta.1', '1.2.3'):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as folder:
                 prerelease = '-' in version
-                record = {'draft': True, 'prerelease': prerelease,
+                record = {'id': 17, 'draft': True, 'prerelease': prerelease,
                           'body': '<!-- k2-platform-artifact sha256:' + source['sha256'] + ' -->'}
                 with (patch.object(publisher, 'WORK', Path(folder)),
                       patch.object(publisher, 'release_record', return_value=record),
@@ -67,25 +69,27 @@ class PlatformPublication(unittest.TestCase):
                     upload.assert_called_once()
                     self.assertEqual(run.call_count, 0 if prerelease else 1)
                     if not prerelease:
-                        self.assertIn('--draft=false', run.call_args.args[0])
+                        self.assertIn('repos/' + publisher.PLATFORM + '/releases/17', run.call_args.args[0])
+                        self.assertEqual(json.loads(run.call_args.kwargs['input']), {'draft': False})
 
     def test_notes_and_tag_use_exact_source_instead_of_workflow_commit(self):
         source = {'source_commit': '0' * 40, 'workflow_commit': '2' * 40, 'sha256': '1' * 64}
         for version in ('1.2.3-alpha.1', '1.2.3-beta.1', '1.2.3'):
             with tempfile.TemporaryDirectory() as folder:
                 with (patch.object(publisher, 'WORK', Path(folder)),
-                      patch.object(publisher, 'release_record', side_effect=[None, {'draft': True}]),
+                      patch.object(publisher, 'release_record', return_value=None) as lookup,
                       patch.object(publisher, 'ensure_tag') as tag,
                       patch.object(publisher, 'upload_missing'),
-                      patch.object(publisher.subprocess, 'check_output', return_value='Notes') as notes,
+                      patch.object(publisher.subprocess, 'check_output', side_effect=['Notes', json.dumps({'id': 17, 'draft': True, 'assets': []})]) as notes,
                       patch.object(publisher.subprocess, 'run') as mutate):
                     publisher.publish(version, source, {})
-                    command = notes.call_args.args[0]
+                    command = notes.call_args_list[0].args[0]
                     self.assertEqual(command[command.index('--source') + 1], source['source_commit'])
                     self.assertIn('notes-tools', str(command[1]))
                     tag.assert_called_once_with('v' + version, source['source_commit'])
-                    created = next(call.args[0] for call in mutate.call_args_list if call.args[0][1:3] == ['release', 'create'])
-                    self.assertEqual(created[created.index('--target') + 1], source['source_commit'])
+                    created = json.loads(notes.call_args_list[1].kwargs['input'])
+                    self.assertEqual(created['target_commitish'], source['source_commit'])
+                    lookup.assert_called_once_with('v' + version)
 
     def test_preparation_uses_shared_signed_feed_and_promotion_gate(self):
         source = {'branch': 'main', 'source_commit': 'a' * 40, 'workflow': publisher.PREPARE, 'artifact_id': 17}
@@ -104,6 +108,48 @@ class PlatformPublication(unittest.TestCase):
                   patch.object(publisher.gate, 'verify_assembly', return_value=(selection, assembly, {}), create=True) as gate):
                 self.assertEqual(publisher.prepare(source, '123'), ('1.2.3', {'payload': 'hash'}, True))
                 gate.assert_called_once_with('123', work / 'assembly', 'b' * 40, '99', '1')
+
+    def test_upload_uses_release_id_and_verifies_exact_asset_inventory(self):
+        checksum = '1' * 64
+        record = {'id': 17, 'draft': True, 'assets': []}
+        asset = {'name': 'rootfs.tar', 'digest': 'sha256:' + checksum}
+        with (patch.object(publisher.subprocess, 'check_output', return_value=json.dumps(asset)) as upload,
+              patch.object(publisher, 'verify_uploaded_release') as read):
+            publisher.upload_missing('v1.2.3', record, {'rootfs.tar': checksum})
+            self.assertIn('/releases/17/assets?name=rootfs.tar', upload.call_args.args[0][4])
+            read.assert_called_once_with(17, 'v1.2.3', {'rootfs.tar': checksum})
+
+    def test_release_asset_visibility_can_follow_creation_and_upload(self):
+        asset = {'name': 'rootfs.tar', 'digest': 'sha256:' + '1' * 64}
+        release = {'id': 17, 'tag_name': 'v1.2.3', 'assets': []}
+        replies = [
+            subprocess.CompletedProcess([], 1, stderr='gh: Not Found (HTTP 404)'),
+            subprocess.CompletedProcess([], 0, stdout=json.dumps(release)),
+            subprocess.CompletedProcess([], 0, stdout=json.dumps(dict(release, assets=[asset]))),
+        ]
+        with (patch.object(publisher.subprocess, 'run', side_effect=replies),
+              patch.object(publisher.time, 'sleep') as sleep):
+            publisher.verify_uploaded_release(17, 'v1.2.3', {'rootfs.tar': '1' * 64})
+            self.assertEqual(sleep.call_count, 2)
+
+    def test_stable_platform_records_both_internal_version_tags(self):
+        source = {'source_commit': 'a' * 40}
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            (work / 'assets').mkdir()
+            (work / 'assets' / publisher.MANIFEST).write_text(json.dumps(
+                {'kernel_version': '1.2.3', 'compatibility_version': '2.0.0'}))
+            missing = subprocess.CompletedProcess([], 1, stdout='')
+            with (patch.object(publisher, 'WORK', work),
+                  patch.object(publisher.subprocess, 'run', return_value=missing),
+                  patch.object(publisher, 'ensure_tag') as tag):
+                publisher.record_component_tags('1.0.0', source)
+                self.assertEqual([call.args for call in tag.call_args_list],
+                                 [('kernel-v1.2.3', source['source_commit']),
+                                  ('compatibility-v2.0.0', source['source_commit'])])
+                tag.reset_mock()
+                publisher.record_component_tags('1.0.1-alpha.1', source)
+                tag.assert_not_called()
 
     def test_unchanged_platform_creates_no_tag_or_release(self):
         with (patch.object(publisher, 'ensure_tag') as tag,

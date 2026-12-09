@@ -367,29 +367,6 @@ def release_assets(source, destination):
     })
 
 
-def compatibility_assets(destination, version):
-    """Collect only Compatibility Check layers, without building a Platform rootfs."""
-    destination.mkdir(parents=True)
-    records = {stage: read_json(receipt(stage)) for stage in released_layers.LAYERS}
-    for stage, record in records.items():
-        if record['input_sha256'] != fingerprint(stage):
-            raise ValueError(f'{stage} receipt differs from the selected inputs')
-        for name, sha256 in record['files'].items():
-            if digest(ROOT / name) != sha256:
-                raise ValueError(f'{stage} artifact checksum differs')
-    verify_compatibility_bundle(location('compatibility-bundle'), 'compatibility-v' + checked_version(version))
-    for name in COMPATIBILITY_ASSETS:
-        shutil.copyfile(location('compatibility-bundle') / name, destination / name)
-    archive_distribution_kernel(ROOT, destination / 'kernel-bundle.tar', records['kernel']['files'])
-    metadata = released_layers.export_layers(ROOT, destination, records)
-    names = (*COMPATIBILITY_ASSETS, 'kernel-bundle.tar', released_layers.DIAGNOSTICS)
-    write_json(destination / 'compatibility-assets.json', {
-        **metadata, 'schema': 1, 'source_revision': git('rev-parse', 'HEAD'),
-        'kernel_version': component_version(ROOT, 'kernel'), 'compatibility_version': checked_version(version),
-        'files': {name: digest(destination / name) for name in names},
-    })
-
-
 def verify_compatibility_bundle(bundle, release=None):
     checksum = (bundle / 'kernel-test.zip.sha256').read_text().split()[0]
     if checksum != digest(bundle / 'kernel-test.zip'):

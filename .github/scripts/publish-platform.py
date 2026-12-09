@@ -6,10 +6,11 @@ import json
 import os
 from pathlib import Path
 import re
-import runpy
 import shutil
 import subprocess
 import sys
+import time
+from urllib.parse import urlencode
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -125,7 +126,7 @@ def record_component_tags(version, source):
         return
     manifest = json.loads((WORK / 'assets' / MANIFEST).read_text())
     revision = source['source_commit']
-    for component in ('kernel',):
+    for component in ('kernel', 'compatibility'):
         component_version = checked_version(manifest[component + '_version'])
         if '-' in component_version:
             raise ValueError('Component baselines must be stable versions')
@@ -141,35 +142,22 @@ def record_component_tags(version, source):
             existing.check_returncode()
 
 
-def publish_compatibility(version, source):
-    if '-' in version:
-        return
-    manifest = json.loads((WORK / 'assets' / MANIFEST).read_text())
-    compatibility = checked_version(manifest['compatibility_version'])
-    tag = 'compatibility-v' + compatibility
-    record = release_record(tag)
-    if record and not record['draft']:
-        remote = {asset['name']: asset.get('digest') for asset in record['assets']}
-        # Independent releases remain immutable; reused bundle bytes must match.
-        for name in COMPAT:
-            if remote.get(name) != 'sha256:' + candidates.digest(WORK / 'assets' / name):
-                raise ValueError('Existing Compatibility Check release differs from the Platform bundle')
-        return
-    tools = runpy.run_path(str(ROOT / '.github/scripts/compatibility-release.py'))
-    folder = WORK / 'compatibility'
-    tools['stage_assets'](WORK / 'assets', folder, manifest, compatibility)
-    previous = subprocess.run(['git', 'describe', '--tags', '--abbrev=0', '--match',
-                               'compatibility-v[0-9]*', '--exclude', '*-alpha.*', '--exclude', '*-beta.*',
-                               source['source_commit']], cwd=ROOT, capture_output=True, text=True)
-    command = [sys.executable, ROOT / 'notes-tools/.github/actions/release-notes/render.py',
-               '--repository', PLATFORM, '--source', source['source_commit'], '--version', tag]
-    if previous.returncode == 0 and previous.stdout.strip() != tag:
-        command.extend(['--starting-tag', previous.stdout.strip()])
-    notes = WORK / 'compatibility-notes.md'
-    notes.write_text(subprocess.check_output(command, cwd=ROOT, text=True))
-    # Reusable workflow callers may run in the distribution repository.
-    os.environ['GITHUB_REPOSITORY'] = PLATFORM
-    tools['publish'](folder, compatibility, source['source_commit'], notes)
+def verify_uploaded_release(release_id, tag, checksums):
+    endpoint = f'repos/{PLATFORM}/releases/{release_id}'
+    expected = {name: 'sha256:' + digest for name, digest in checksums.items()}
+    for _ in range(12):
+        result = subprocess.run(['gh', 'api', endpoint], capture_output=True, text=True)
+        if result.returncode == 0:
+            release = json.loads(result.stdout)
+            remote = {a['name']: a['digest'] for a in release['assets']}
+            if release['tag_name'] != tag or any(expected.get(name) != sha for name, sha in remote.items()):
+                raise ValueError('Uploaded release assets differ from the approved candidate')
+            if remote == expected:
+                return
+        elif '(HTTP 404)' not in result.stderr:
+            result.check_returncode()
+        time.sleep(5)
+    raise ValueError('Complete Platform release assets did not become visible')
 
 
 def upload_missing(tag, record, checksums):
@@ -177,14 +165,19 @@ def upload_missing(tag, record, checksums):
     if any(name not in checksums or sha != 'sha256:' + checksums[name] for name, sha in remote.items()):
         raise ValueError('Existing release assets differ from the approved candidate')
     missing = sorted(checksums.keys() - remote.keys())
-    if missing:
-        if not record['draft']:
-            raise ValueError('Published release lacks approved candidate assets')
-        subprocess.run(['gh', 'release', 'upload', tag, '--repo', PLATFORM,
-                        *(str(WORK / 'assets' / name) for name in missing)], check=True)
-        uploaded = release_record(tag)
-        if {a['name']: a['digest'] for a in uploaded['assets']} != {k: 'sha256:' + v for k, v in checksums.items()}:
-            raise ValueError('Uploaded release assets differ from the approved candidate')
+    if not missing:
+        return
+    if not record['draft']:
+        raise ValueError('Published release lacks approved candidate assets')
+    release_id = record['id']
+    for name in missing:
+        endpoint = f'https://uploads.github.com/repos/{PLATFORM}/releases/{release_id}/assets'
+        uploaded = json.loads(subprocess.check_output(
+            ['gh', 'api', '--method', 'POST', f'{endpoint}?{urlencode({"name": name})}',
+             '-H', 'Content-Type: application/octet-stream', '--input', str(WORK / 'assets' / name)], text=True))
+        if uploaded['name'] != name or uploaded.get('digest') != 'sha256:' + checksums[name]:
+            raise ValueError('Uploaded release asset differs from the approved candidate')
+    verify_uploaded_release(release_id, tag, checksums)
 
 
 def publish(version, source, checksums, release_required=True):
@@ -205,13 +198,15 @@ def publish(version, source, checksums, release_required=True):
         notes.write_text(subprocess.check_output(command, cwd=ROOT, text=True) + '\n' + marker + '\n')
     ensure_tag(tag, source['source_commit'])
     if not record:
-        flags = ['--prerelease'] if prerelease else []
-        subprocess.run(['gh', 'release', 'create', tag, '--repo', PLATFORM, '--verify-tag', '--draft',
-                        '--title', tag, '--target', source['source_commit'], '--notes-file', notes, *flags], check=True)
-        record = release_record(tag)
+        payload = {'tag_name': tag, 'name': tag, 'target_commitish': source['source_commit'],
+                   'body': notes.read_text(), 'draft': True, 'prerelease': prerelease}
+        record = json.loads(subprocess.check_output(
+            ['gh', 'api', '--method', 'POST', f'repos/{PLATFORM}/releases', '--input', '-'],
+            input=json.dumps(payload), text=True))
     upload_missing(tag, record, checksums)
     if not prerelease and record['draft']:
-        subprocess.run(['gh', 'release', 'edit', tag, '--repo', PLATFORM, '--draft=false'], check=True)
+        subprocess.run(['gh', 'api', '--method', 'PATCH', f"repos/{PLATFORM}/releases/{record['id']}", '--input', '-'],
+                       input=json.dumps({'draft': False}), text=True, check=True)
 
 
 if __name__ == '__main__':
@@ -225,6 +220,5 @@ if __name__ == '__main__':
         publish(**approved)
         if approved['release_required']:
             record_component_tags(approved['version'], approved['source'])
-            publish_compatibility(approved['version'], approved['source'])
     else:
         sys.exit('Select verify or publish')
