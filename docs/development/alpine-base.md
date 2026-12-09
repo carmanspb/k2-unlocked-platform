@@ -162,11 +162,12 @@ replaces the writable layer along with the compressed base.
 ### Install or try Developer Boot
 
 The ZIP contains `boot.img`, `rootfs.ext4`, `manifest.json`,
-`k2-install.py`, `README.md`, and the firmware license collection in
+`k2-install.py`, `k2-switch.py`, `k2-cleanup.py`, `README.md`, and the firmware license collection in
 `licenses/`. There is no external installer support directory.
 
-With physical trial authorization, unpack the reviewed package into a private
-directory. From that directory, as root, run:
+With physical trial authorization, unpack the reviewed package into the private
+`/mnt/UDISK/k2-unlocked/installation/package` directory. From that directory, as
+root, run:
 
 ```sh
 python3 k2-install.py --help
@@ -178,11 +179,27 @@ The installer requires the payload files to be owned by the invoking root user
 and have mode `0600`. It verifies their manifest hashes, replaces only the
 inactive slot, and requests one boot into that slot without changing the configured default.
 After reviewing the trial, use the [standalone slot switcher](../architecture/boot-lifecycle.md#manual-installation-and-slot-selection)
-to choose the default slot. The switcher leaves both slot images in place
-and does not reboot.
+to choose the default slot. The switcher leaves both slot images in place.
+After an interactive selection, choose **1. Reboot now** or **2. Reboot later**.
+Ctrl+C or closed input exits without rebooting; the selected default stays saved.
+Noninteractive calls do not prompt or reboot.
 Use `--install` to write the inactive slot, make it the default, and reboot
 without a trial. If the running slot differs from the default, switch to it and reboot,
 or return to the default before installing another image.
+
+The one-time handler uses the qualified MMC template and normal boot command;
+the image supplies the init entry. The candidate pair is selected only in
+bootloader memory, while the saved default stays unchanged. The installer checks
+the legacy RTC arming interface before trial payload writes; the read-only NVMEM
+fallback does not provide an arming interface. See the
+[boot lifecycle](../architecture/boot-lifecycle.md) for request consumption and
+cleanup ownership. After accepting and normally booting the installed default,
+use the [explicit installation cleanup](installation-files.md#explicit-cleanup)
+to remove the downloads. No startup service performs this deletion.
+
+For Developer Boot, inspect `/run/k2-boot-once.json` after confirmation runs and
+copy it before rebooting. A matching startup report does not qualify permanent
+boot. Use the [validation guide](kernel-validation.md) for the remaining checks.
 
 The installer doesn't back up or restore the overwritten slot. The separate
 Compatibility Check retains its diagnostic recovery procedure.
@@ -190,7 +207,10 @@ Compatibility Check retains its diagnostic recovery procedure.
 ### Build Developer Boot with a startup report
 
 Use `--startup-report` when you need to diagnose startup without a working
-SSH connection. Reuse the verified Platform archive, services package, and
+SSH connection. This optional persistent diagnostic collector is separate from
+the temporary `/run/k2-boot-once.json` argument and handler-cleanup report.
+It does not change slot selection or make the trial permanent.
+Reuse the verified Platform archive, services package, and
 shared kernel. From the repository root, run the ext4 diagnostic build.
 
 ```sh
@@ -260,7 +280,15 @@ data must verify the mount before writing to it.
 | --- | --- | --- |
 | Alpine APK lock or Python dependencies | Alpine. Rebuild the wheelhouse when Python inputs or the wheel build environment change. | Linux base, Platform, then Developer Boot |
 | Common boot configuration or base networking | Linux base using the existing Alpine archive | Platform, then Developer Boot |
+| Platform version only | Reuse the verified Alpine and Linux-base archives. | Stamp and build the final Platform rootfs for the selected version. |
 | Developer Boot services package pin | Developer Boot using the existing Platform archive | Local Developer Boot image |
+
+The CI coordinator can recover the Alpine and Linux-base tar files from an
+exact input cache or a previous successful workflow artifact. It verifies
+their original build receipts and preserves their bytes and source revision.
+Each version directory still has its own manifest with the selected Platform
+version and the original tar checksum. Explicitly versioned local builds
+embed their identity in the filesystem and keep separate artifacts.
 
 Builders require fresh destination directories. Move aside the affected
 output and its downstream outputs before rebuilding. For a separate build,
@@ -306,3 +334,23 @@ environment paths, and OpenRC runlevel links.
 
 The Alpine checks run ARM userspace in emulation. A VM boot checks startup
 and runtime behavior with virtual devices.
+
+
+## USB storage and initial time zone
+
+The base includes the pinned `dosfstools` package (`mkfs.fat`), `blkid`, mount
+utilities, and `tzdata`. Image assembly creates `/mnt/exUDISK`, seeds
+`/etc/timezone` with `Etc/UTC`, and links `/etc/localtime` to the matching TZif
+file. Runtime time-zone changes use the installed slot's writable OverlayFS
+layer; this image-assembly seed is not reapplied at startup.
+
+K2 System owns automatic USB mounting in the assembled image. Device-node
+creation by mdev alone is not a mount policy. Select a Platform Services build
+with the USB startup/uevent mount lifecycle; the existing services artifact pin
+must be updated after that build is available. The base package changes alone
+do not establish a working USB flow. The selected touchscreen must also route
+USB and time-zone changes through the local K2 System API.
+
+Follow [Validate USB storage](usb-storage.md) for the on-printer checks. Host
+unit tests, ARM cross-compilation, and formatter execution on a disposable image
+file do not validate a physical USB controller or hotplug behavior.

@@ -217,6 +217,15 @@
     },
     {
       "arch": "armv7",
+      "file": "dosfstools-4.2-r2.apk",
+      "license": "GPL-3.0-or-later",
+      "name": "dosfstools",
+      "sha256": "68890042143b154fbdc1682c8aaee8749a7ebc18ce4c4021951d117b7669b85e",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/dosfstools-4.2-r2.apk",
+      "version": "4.2-r2"
+    },
+    {
+      "arch": "armv7",
       "file": "dropbear-2026.91-r0.apk",
       "license": "MIT",
       "name": "dropbear",
@@ -493,6 +502,15 @@
       "sha256": "f1324ea7fe535bee259e71cc0541a2647c4c576a33221a10baea164983f6c667",
       "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/json-c-0.18-r1.apk",
       "version": "0.18-r1"
+    },
+    {
+      "arch": "armv7",
+      "file": "kexec-tools-2.0.32-r2.apk",
+      "license": "GPL-2.0-only",
+      "name": "kexec-tools",
+      "sha256": "91c176bc17c897e19c77f3296337bfe6718150decf947550640abc5d5a9881ec",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/community/armv7/kexec-tools-2.0.32-r2.apk",
+      "version": "2.0.32-r2"
     },
     {
       "arch": "armv7",
@@ -2071,7 +2089,9 @@
     "wireless-tools",
     "util-linux-misc",
     "u-boot-tools",
-    "openssl"
+    "openssl",
+    "kexec-tools",
+    "dosfstools"
   ],
   "schema": 1,
   "version": "3.24.4"

@@ -5,6 +5,7 @@
 
 from contextlib import nullcontext
 import os
+import json
 from pathlib import Path
 import runpy
 import subprocess
@@ -18,10 +19,198 @@ ROOT = Path(__file__).resolve().parents[2]
 backend = runpy.run_path(str(ROOT / "platform/update/boot-selection"))
 
 
+class RTCRead(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.device = root / "rtc"
+        self.device.mkdir()
+        self.tree = self.device / "of_node"
+        self.tree.mkdir()
+        self.board = root / "compatible"
+        self.board.write_bytes(b"creality,k2plus\0allwinner,sun8i-t113s\0")
+        (self.tree / "compatible").write_bytes(b"allwinner,sun20i-d1-rtc\0allwinner,sun50i-r329-rtc\0")
+        (self.tree / "reg").write_bytes(bytes.fromhex("07090000 00000400"))
+        self.flag = self.device / "flag"
+        self.provider = self.device / "nvmem7"
+        self.provider.mkdir()
+        self.bank = self.provider / "nvmem"
+        self.bank.write_bytes(bytes(32))
+        self.read_flag = backend["read_rtc_flag"]
+        fixture = patch.dict(self.read_flag.__globals__, RTC_FLAG=self.flag, RTC_BOARD_COMPATIBLE=self.board)
+        fixture.start()
+        self.addCleanup(fixture.stop)
+
+    def test_legacy_is_used_before_any_device_tree_or_nvmem_reads(self):
+        self.board.unlink()
+        for value in ("0x0", "0x5f"):
+            self.flag.write_text(value + "\n")
+            self.assertEqual(self.read_flag(), value)
+        self.flag.write_text("0x10\n")
+        with self.assertRaisesRegex(ValueError, "Unsupported RTC"):
+            self.read_flag()
+
+    def test_legacy_errors_never_trigger_fallback(self):
+        fallback = Mock()
+        flag = Mock()
+        with patch.dict(self.read_flag.__globals__, rtc_nvmem_flag=fallback):
+            for error in (PermissionError("denied"), OSError("I/O failure"), FileNotFoundError("disappeared")):
+                with self.subTest(error=error):
+                    flag.read_text.side_effect = error
+                    with self.assertRaises(type(error)):
+                        self.read_flag(flag)
+            flag.lstat.side_effect = PermissionError("denied")
+            with self.assertRaises(PermissionError):
+                self.read_flag(flag)
+            fallback.assert_not_called()
+
+    def test_missing_legacy_reads_only_qualified_word_on_both_models(self):
+        for model in ("k2plus", "k2pro"):
+            self.board.write_bytes(f"creality,{model}\0allwinner,sun8i-t113s\0".encode())
+            for value in (0, 0x5f):
+                with self.subTest(model=model, value=value):
+                    bank = bytes([0xff]) * 24 + value.to_bytes(4, "little") + bytes([0xff]) * 4
+                    self.bank.write_bytes(bank)
+                    self.assertEqual(self.read_flag(), f"0x{value:x}")
+                    self.assertEqual(self.bank.read_bytes(), bank)
+
+    def test_developer_cleanup_with_nvmem_only_restores_a_consumed_request(self):
+        template = (ROOT / "compatibility-check/runtime/stock-boot-template").read_text().strip()
+        original = {"bootcmd": backend["BOOT_COMMAND"], "boot_normal": backend["NORMAL_ROUTE"],
+                    "boot_partition": "bootA", "root_partition": "rootfsA",
+                    "boot_fastboot": "fastboot", "setargs_nand": template, "protected": "keep",
+                    "setargs_mmc": backend["MMC_BOOT_TEMPLATE"]}
+        restore = backend["restore_developer_intent"]
+        commit = Mock()
+        environment = Mock()
+        active = bytes(24) + bytes.fromhex("5f000000") + bytes(4)
+        with patch.dict(restore.__globals__, boot_device_identity=Mock(return_value="fixture"),
+                        environment=environment, commit=commit):
+            intent = backend["developer_intent"](
+                {"mode": "developer", "slot": "B", "stock_run": True,
+                 "environment_sha256": backend["environment_digest"](original)},
+                original, template, "fixture")
+            observed = dict(original, **intent["armed"])
+            environment.return_value = observed
+            self.bank.write_bytes(active)
+            with self.assertRaisesRegex(ValueError, "still active"):
+                restore(intent, "A")
+            commit.assert_not_called()
+            self.bank.write_bytes(bytes(32))
+            self.assertEqual(restore(intent, "A"), original)
+            commit.assert_called_once()
+            self.assertEqual(commit.call_args.args[:2], (observed, intent["restore"]))
+            commit.reset_mock()
+            # The flag must still be clear immediately before the environment write.
+            def rearm(*args):
+                self.bank.write_bytes(active)
+                return observed
+
+            environment.side_effect = rearm
+            with self.assertRaisesRegex(ValueError, "changed before cleanup"):
+                restore(intent, "A")
+            commit.assert_not_called()
+
+    def cleanup_routes(self, original, target, template):
+        normal = backend['selected'](original)
+        root = '/dev/mmcblk0p' + {'A': '6', 'B': '7'}[target]
+        routes = [backend['one_shot_route'](original, target, 'developer', template, stock_run=True)]
+        for rdinit, arguments in (('setenv rdinit /init; ', 'run setargs_nand'),
+                                 ('', ' '.join(x for x in template.split() if x != 'rdinit=${rdinit}'))):
+            routes.append(dict(boot_fastboot='run k2_compat_load k2_compat_boot',
+                               k2_compat_load=f'sunxi_flash read 43000000 boot{target}',
+                               k2_compat_boot=(f'setenv nand_root {root}; setenv rootfstype ext4; '
+                                               f'setenv init /sbin/init; {rdinit}{arguments}; '
+                                               f'setenv bootargs ${{bootargs}} rw rootwait k2_dev_origin={normal}; '
+                                               'bootm 43000000')))
+        return routes
+
+    def test_nvmem_cleanup_recognizes_new_and_older_handlers_in_either_slot(self):
+        template = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text().strip()
+        clear = backend['clear_developer_route']
+        for normal, target in (('A', 'B'), ('B', 'A')):
+            original = dict(bootcmd=backend['BOOT_COMMAND'], boot_normal=backend['NORMAL_ROUTE'],
+                            boot_partition='boot' + normal, root_partition='rootfs' + normal,
+                            boot_fastboot='fastboot', setargs_nand=template,
+                            setargs_mmc=backend['MMC_BOOT_TEMPLATE'])
+            for route in self.cleanup_routes(original, target, template):
+                observed = dict(original, **route)
+                commit = Mock()
+                with patch.dict(clear.__globals__, environment=Mock(return_value=observed), commit=commit):
+                    self.bank.write_bytes(bytes(32))
+                    before = self.bank.read_bytes()
+                    self.assertEqual(clear(observed, template), original)
+                    self.assertEqual(commit.call_args.args[:2], (observed, {key: original.get(key) for key in route}))
+                    self.assertEqual(commit.call_args.args[1]['boot_fastboot'], 'fastboot')
+                    self.assertEqual(self.bank.read_bytes(), before)
+                    commit.reset_mock()
+                    self.bank.write_bytes(bytes(24) + bytes.fromhex('5f000000') + bytes(4))
+                    with self.assertRaisesRegex(ValueError, 'still active'):
+                        clear(observed, template)
+                    commit.assert_not_called()
+                    self.assertFalse(self.flag.exists())
+
+    def test_fallback_rejects_unqualified_board_or_rtc_region(self):
+        for path, value in (
+                (self.board, b"allwinner,sun8i-t113s\0"),
+                (self.board, b"creality,k2plus\0creality,k2pro\0allwinner,sun8i-t113s\0"),
+                (self.board, b"creality,k2plus\0"),
+                (self.tree / "compatible", b"allwinner,sun50i-r329-rtc\0"),
+                (self.tree / "reg", bytes.fromhex("07080000 00000400")),
+                (self.tree / "reg", bytes.fromhex("07090000 00000100")),
+                (self.tree / "reg", bytes(4))):
+            with self.subTest(path=path.name, value=value):
+                original = path.read_bytes()
+                path.write_bytes(value)
+                with self.assertRaisesRegex(ValueError, "not qualified"):
+                    self.read_flag()
+                path.write_bytes(original)
+
+    def test_fallback_rejects_invalid_bank_size_and_flag_values(self):
+        for bank, error in ((bytes(31), "bank size"), (bytes(33), "bank size"),
+                            (bytes(24) + bytes.fromhex("0000005f") + bytes(4), "Unsupported RTC"),
+                            (bytes(24) + bytes.fromhex("10000000") + bytes(4), "Unsupported RTC")):
+            with self.subTest(bank=bank), self.assertRaisesRegex(ValueError, error):
+                self.bank.write_bytes(bank)
+                self.read_flag()
+
+    def test_fallback_rejects_missing_ambiguous_or_unsafe_providers(self):
+        other = self.device / "nvmem0"
+        other.mkdir()
+        with self.assertRaisesRegex(ValueError, "provider"):
+            self.read_flag()
+        other.rmdir()
+        self.bank.unlink()
+        self.provider.rmdir()
+        misleading = self.device / "nvmem-not-numeric"
+        misleading.mkdir()
+        with self.assertRaisesRegex(ValueError, "provider"):
+            self.read_flag()
+        self.provider.symlink_to(misleading, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "provider"):
+            self.read_flag()
+        self.provider.unlink()
+        self.provider.touch()
+        with self.assertRaisesRegex(ValueError, "provider"):
+            self.read_flag()
+
+    def test_fallback_rejects_symlink_bank_and_does_not_write_nvmem(self):
+        self.bank.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.read_flag()
+        outside = self.device.parent / "outside"
+        outside.write_bytes(bytes(32))
+        self.bank.symlink_to(outside)
+        with self.assertRaises(OSError):
+            self.read_flag()
+        self.assertEqual(outside.read_bytes(), bytes(32))
+        self.assertFalse(self.flag.exists())
+
 class BootSelection(unittest.TestCase):
     def setUp(self):
         self.values = {"bootcmd": backend["BOOT_COMMAND"], "boot_normal": backend["NORMAL_ROUTE"],
-                       "boot_partition": "bootA", "root_partition": "rootfsA", "protected": "keep"}
+                       "boot_partition": "bootA", "root_partition": "rootfsA", "protected": "keep", "setargs_mmc": backend["MMC_BOOT_TEMPLATE"]}
         self.writes = []
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -35,7 +224,7 @@ class BootSelection(unittest.TestCase):
         with (patch.object(os, "geteuid", return_value=0),
               patch.object(sys, "argv", ["boot-selection", "confirm-developer-boot", "B", "A"]),
               patch.dict(main.__globals__, Path=lambda _path: cmdline, verify_devices=Mock(),
-                         clear_saved_developer_boot=clear)):
+                         clear_saved_developer_boot=clear, save_developer_startup_report=Mock())):
             main()
             clear.assert_called_once_with("B", "A")
             clear.reset_mock()
@@ -43,6 +232,40 @@ class BootSelection(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Running trial does not match"):
                 main()
             clear.assert_not_called()
+
+    def test_startup_report_checks_both_slots_without_recording_identity(self):
+        for default, running, root in (("A", "B", "7"), ("B", "A", "6")):
+            args = (f"root=/dev/mmcblk0p{root} init=/init rdinit=/rdinit init=/sbin/init "
+                    f"k2_dev_origin={default} snum=PRIVATE wifi_mac=PRIVATE")
+            report = backend['developer_startup_report'](args, default, running)
+            self.assertTrue(report['normal_startup_matches'])
+            self.assertNotIn('PRIVATE', str(report))
+            for suffix in (' root=/dev/other', ' init=/init', ' rootfstype=ext4', ' k2_dev_origin=C'):
+                bad = backend['developer_startup_report'](args + suffix, default, running)
+                self.assertFalse(bad['normal_startup_matches'])
+
+    def test_startup_report_is_private_and_keeps_failed_cleanup_visible(self):
+        report_path = Path(self.runtime) / 'k2-boot-once.json'
+        proc = Mock()
+        proc.read_text.return_value = 'root=/dev/mmcblk0p7 init=/sbin/init k2_dev_origin=A snum=PRIVATE'
+        save = backend['save_developer_startup_report']
+        def paths(name):
+            return proc if str(name) == '/proc/cmdline' else report_path if str(name) == '/run/k2-boot-once.json' else Path(name)
+        with patch.dict(save.__globals__, Path=paths, environment=lambda: self.values):
+            save('A', 'B', handler_cleared=False)
+            report = json.loads(report_path.read_text())
+            self.assertFalse(report['handler_cleared'])
+            self.assertFalse(report['trial_confirmation_passed'])
+            save('A', 'B', handler_cleared=True)
+            report = json.loads(report_path.read_text())
+            self.assertTrue(report['trial_confirmation_passed'])
+            self.assertNotIn('PRIVATE', report_path.read_text())
+            self.assertEqual(report_path.stat().st_mode & 0o777, 0o600)
+            proc.read_text.return_value += ' init=/wrong'
+            with self.assertRaisesRegex(ValueError, 'Startup differs'):
+                save('A', 'B', handler_cleared=True)
+            self.assertFalse(json.loads(report_path.read_text())['trial_confirmation_passed'])
+            self.assertEqual(list(Path(self.runtime).iterdir()), [report_path])
 
     def test_stock_and_trial_share_the_same_saved_intent_cleanup(self):
         clear = backend["clear_saved_developer_boot"]
@@ -124,6 +347,90 @@ class BootSelection(unittest.TestCase):
         backend["restore_one_shot"](intent[0], template, **options)
         self.assertEqual(len(self.writes), 2)
 
+    def test_developer_boot_rehearses_normal_mmc_startup(self):
+        template = (ROOT / "compatibility-check/runtime/stock-boot-template").read_text().strip()
+        for normal, target, root in (("A", "B", "7"), ("B", "A", "6")):
+            self.values.update(boot_partition="boot" + normal, root_partition="rootfs" + normal,
+                               boot_fastboot="fastboot", setargs_nand=template)
+            before = self.values.copy()
+            for stock_run in (False, True):
+                route = backend['one_shot_route'](before, target, 'developer', template, stock_run=stock_run)
+                command = ' '.join(route.values()) if stock_run else route
+                for setting in (f'setenv boot_partition boot{target}', f'setenv root_partition rootfs{target}',
+                                f'setenv mmc_root /dev/mmcblk0p{root}', 'run setargs_mmc', 'run boot_normal'):
+                    self.assertIn(setting, command)
+                self.assertNotIn('setenv init', command)
+                self.assertNotIn('setenv rdinit', command)
+                self.assertNotIn('setenv rootfstype', command)
+                self.assertIn(f'k2_dev_origin={normal}', command)
+                if stock_run:
+                    self.assertNotIn('saveenv', command)
+                else:
+                    self.assertLess(command.index('saveenv'), command.index('setenv boot_partition'))
+                self.assertEqual(self.values, before)
+            compatibility = backend['one_shot_route'](before, target, 'compatibility-k2-plus',
+                                                       template, stock_run=True)
+            self.assertIn('setenv rdinit /init; run setargs_nand;', compatibility['k2_compat_boot'])
+
+    def run_developer_handler(self, normal, target, stock_run, failure=''):
+        template = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text().strip()
+        values = dict(self.values, boot_partition='boot' + normal, root_partition='rootfs' + normal,
+                      boot_fastboot='fastboot', setargs_nand=template)
+        route = backend['one_shot_route'](values, target, 'developer', template, stock_run=stock_run)
+        shell = r"""
+setenv() {
+    key=$1; shift
+    [ "$key" != "$fail_variable" ] || return 1
+    export "$key=$*"
+}
+run() { for key in "$@"; do eval "$(printenv "$key")" || return 1; done; }
+saveenv() { echo "SAVED $boot_partition $root_partition"; }
+sunxi_flash() { echo "LOADED $3 $root_partition"; }
+bootm() { echo "STARTUP $bootargs init=/sbin/init"; }
+reset() { :; }
+"""
+        env = dict(PATH=os.defpath, boot_partition='boot' + normal, root_partition='rootfs' + normal,
+                   boot_normal=backend['NORMAL_ROUTE'], setargs_mmc=backend['MMC_BOOT_TEMPLATE'],
+                   init='/init', rdinit='/rdinit', fail_variable=failure)
+        if stock_run:
+            env.update(route)
+            shell += 'run k2_compat_load k2_compat_boot'
+        else:
+            shell += route
+        return subprocess.run(['/bin/sh', '-c', shell], env=env, text=True, capture_output=True)
+
+    def test_handler_executes_normal_pair_without_saving_trial_selectors(self):
+        for normal, target, root in (('A', 'B', '7'), ('B', 'A', '6')):
+            for stock_run in (False, True):
+                result = self.run_developer_handler(normal, target, stock_run)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f'LOADED boot{target} rootfs{target}', result.stdout)
+                self.assertIn(f'root=/dev/mmcblk0p{root}', result.stdout)
+                self.assertIn('init=/init rdinit=/rdinit', result.stdout)
+                self.assertTrue(result.stdout.strip().endswith('init=/sbin/init'))
+                self.assertNotIn('rootfstype=', result.stdout)
+                if stock_run:
+                    self.assertNotIn('SAVED', result.stdout)
+                else:
+                    self.assertIn(f'SAVED boot{normal} rootfs{normal}', result.stdout)
+                    self.assertNotIn(f'SAVED boot{target}', result.stdout)
+
+    def test_handler_does_not_boot_after_failed_argument_preparation(self):
+        for stock_run in (False, True):
+            for variable in ('boot_partition', 'root_partition', 'mmc_root', 'bootargs'):
+                result = self.run_developer_handler('A', 'B', stock_run, variable)
+                self.assertNotIn('LOADED', result.stdout)
+                self.assertNotIn('STARTUP', result.stdout)
+
+    def test_developer_boot_rejects_unqualified_mmc_templates(self):
+        self.values['boot_fastboot'] = 'fastboot'
+        for template in ('', backend['MMC_BOOT_TEMPLATE'] + '; saveenv',
+                         backend['MMC_BOOT_TEMPLATE'].replace('root=${mmc_root}', 'root=/dev/other')):
+            self.values['setargs_mmc'] = template
+            with self.assertRaisesRegex(ValueError, 'Unqualified MMC'):
+                backend['one_shot_route'](self.values, 'B', 'developer', 'unused', stock_run=True)
+            self.assertFalse(self.writes)
+
     def test_arming_rejects_active_rtc_flag_and_trial_of_default_slot(self):
         template = "setenv bootargs root=${nand_root} ro"
         self.values.update(boot_fastboot="fastboot", setargs_nand=template)
@@ -137,6 +444,27 @@ class BootSelection(unittest.TestCase):
         self.assertFalse(self.writes)
         journal.assert_not_called()
         flag.write_text.assert_not_called()
+
+    def test_saved_prechange_developer_handler_can_still_be_restored(self):
+        template = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text().strip()
+        self.values.update(boot_fastboot='fastboot', setargs_nand=template)
+        before = self.values.copy()
+        restore = backend['restore_developer_intent']
+        flag = Mock()
+        flag.read_text.return_value = '0x0'
+        identity = Mock(return_value='fixture-device')
+        with patch.dict(restore.__globals__, boot_device_identity=identity, RTC_FLAG=flag):
+            intent = backend['developer_intent'](
+                dict(mode='developer', slot='B', stock_run=True,
+                     environment_sha256=backend['environment_digest'](before)),
+                before, template, '/fixture/config')
+            intent['armed']['k2_compat_boot'] = (
+                'setenv nand_root /dev/mmcblk0p7; setenv rootfstype ext4; '
+                'setenv init /sbin/init; setenv rdinit /init; run setargs_nand; '
+                'setenv bootargs ${bootargs} rw rootwait k2_dev_origin=A; bootm 43000000')
+            self.values.update(intent['armed'])
+            restore(intent, 'A', command=self.command, config='/fixture/config', runtime=self.runtime)
+        self.assertEqual(self.values, before)
 
     def test_maintenance_arming_preserves_default_and_waits_for_rtc_consumption(self):
         template = "setenv bootargs root=${nand_root} ro"
@@ -157,6 +485,70 @@ class BootSelection(unittest.TestCase):
         backend["restore_one_shot"](intent[0], template, **options)
         self.assertEqual(self.values, original)
         self.assertEqual(len(self.writes), 1)
+
+    def legacy_developer_changes(self, stock_run):
+        if stock_run:
+            return dict(boot_fastboot='run k2_compat_load k2_compat_boot',
+                        k2_compat_load='sunxi_flash read 43000000 bootB',
+                        k2_compat_boot=(
+                            'setenv nand_root /dev/mmcblk0p7; setenv rootfstype ext4; '
+                            'setenv init /sbin/init; setenv rdinit /init; run setargs_nand; '
+                            'setenv bootargs ${bootargs} rw rootwait k2_dev_origin=A; bootm 43000000'))
+        return dict(boot_fastboot=(
+            'if setenv boot_fastboot fastboot; then if saveenv; then '
+            'if sunxi_flash read 43000000 bootB; then '
+            'if setenv nand_root /dev/mmcblk0p7; then '
+            'setenv rootfstype ext4; setenv init /sbin/init; setenv rdinit /init; '
+            'if run setargs_nand; then '
+            'if setenv bootargs ${bootargs} rw rootwait k2_dev_origin=A; then bootm 43000000; fi; '
+            'fi; fi; fi; fi; fi; reset'))
+
+    def test_legacy_journals_restore_prechange_developer_routes(self):
+        template = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text().strip()
+        self.values.update(boot_fastboot='fastboot', setargs_nand=template)
+        before = self.values.copy()
+        flag = Mock()
+        flag.read_text.return_value = '0x0'
+        for stock_run in (False, True):
+            with self.subTest(stock_run=stock_run):
+                intent = dict(slot='B', mode='developer',
+                              environment_sha256=backend['environment_digest'](before))
+                if stock_run:
+                    intent['stock_run'] = True
+                self.values.update(self.legacy_developer_changes(stock_run))
+                backend['restore_one_shot'](intent, template, command=self.command,
+                                           config='/fixture/config', runtime=self.runtime, flag=flag)
+                self.assertEqual(self.values, before)
+                writes = len(self.writes)
+                backend['restore_one_shot'](intent, template, command=self.command,
+                                           config='/fixture/config', runtime=self.runtime, flag=flag)
+                self.assertEqual(len(self.writes), writes)
+
+    def test_legacy_route_recognition_keeps_ownership_and_rtc_guards(self):
+        template = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text().strip()
+        self.values.update(boot_fastboot='fastboot', setargs_nand=template)
+        before = self.values.copy()
+        flag = Mock()
+        for stock_run in (False, True):
+            intent = dict(slot='B', mode='developer',
+                          environment_sha256=backend['environment_digest'](before))
+            if stock_run:
+                intent['stock_run'] = True
+            legacy = self.legacy_developer_changes(stock_run)
+            for fault, message in [('handler', 'Unrecognized'), ('rtc', 'still active'),
+                                   ('environment', 'Unrelated')]:
+                with self.subTest(stock_run=stock_run, fault=fault):
+                    self.values.clear()
+                    self.values.update(before, **legacy)
+                    flag.read_text.return_value = '0x5f' if fault == 'rtc' else '0x0'
+                    if fault == 'handler':
+                        self.values['k2_compat_boot' if stock_run else 'boot_fastboot'] += '; unexpected'
+                    if fault == 'environment':
+                        self.values['protected'] = 'changed'
+                    with self.assertRaisesRegex(ValueError, message):
+                        backend['restore_one_shot'](intent, template, command=self.command,
+                                                   config='/fixture/config', runtime=self.runtime, flag=flag)
+                    self.assertFalse(self.writes)
 
     def test_shared_compatibility_route_can_arm_and_restore_either_inactive_slot(self):
         for normal, target, model, root in (("A", "B", "k2-plus", "7"), ("B", "A", "k2-pro", "6")):

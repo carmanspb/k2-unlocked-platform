@@ -17,6 +17,13 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def setUpModule():
+    # Synthetic version identity for offline tests; not a release bootstrap value.
+    versions = mock.patch.dict('os.environ', K2_KERNEL_VERSION='1.0.0')
+    versions.start()
+    unittest.addModuleCleanup(versions.stop)
+
+
 def load_script(name):
     spec = importlib.util.spec_from_file_location(name, ROOT / 'kernel/build' / f'{name}.py')
     module = importlib.util.module_from_spec(spec)
@@ -65,6 +72,26 @@ unsigned int command_count(int pro) {
         values = (ctypes.c_uint32 * 3)()
         status = self.library.ticks(rate, period, duty, values)
         return status, list(values)
+
+    def test_shared_image_appends_its_normal_init_entry(self):
+        build = load_script('build-kernel')
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            obj, artifacts = base / 'build', base / 'artifacts'
+            (obj / 'arch/arm/boot').mkdir(parents=True)
+            artifacts.mkdir()
+            (obj / '.config').write_text('fixture')
+            (obj / 'arch/arm/boot/zImage').write_bytes(b'kernel')
+            dtb = base / 'tree.dtb'
+            dtb.write_bytes(b'tree')
+            pack = mock.Mock(return_value=b'image')
+            packer = dict(append_linux_tree=lambda *_: b'combined',
+                          pad_bootloader_tree=lambda data: data, android_boot_image=pack)
+            options = SimpleNamespace(shared=True, profile='fixture', minimal=False)
+            with mock.patch.object(build.runpy, 'run_path', return_value=packer):
+                build.package_kernel(options, obj, artifacts, dtb, 'fixture', None)
+            self.assertEqual(pack.call_args.args[-1], 'console=ttyS0,115200 rootwait init=/sbin/init')
+            self.assertEqual((artifacts / 'fixture.img').read_bytes(), b'image')
 
     def test_speed_cell_reads_first_word_of_full_chipid(self):
         value = ctypes.c_uint32()
@@ -314,6 +341,20 @@ class SourceIntegration(unittest.TestCase):
                 build.build(args)
             compile_kernel.assert_not_called()
             artifact_directory.assert_not_called()
+
+    def test_standard_kernel_refuses_missing_runtime_prerequisites(self):
+        build = load_script('build-kernel')
+        args = SimpleNamespace(model='k2-plus', jobs=1, shared=True)
+        options = build.select_profile(args)
+        identity = build.select_identity(args, options)
+        config = (ROOT / 'kernel/configs/k2_defconfig').read_text()
+        config += ('CONFIG_KEXEC_CORE=y\nCONFIG_EXTRA_FIRMWARE=""\n'
+                   'CONFIG_K2_MODEL_RESTART=y\n')
+        self.assertIsNone(build.validate_configuration(config, options, identity, None, None))
+        for symbol in ('KEXEC', 'KEXEC_CORE', 'HOTPLUG_CPU', 'AUTO_ZRELADDR', 'SYN_COOKIES', 'IPV6'):
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, symbol):
+                build.validate_configuration(config.replace(f'CONFIG_{symbol}=y\n', ''),
+                                             options, identity, None, None)
 
     def test_diagnostic_initramfs_preserves_privacy_and_source_identity(self):
         build = load_script('build-kernel')

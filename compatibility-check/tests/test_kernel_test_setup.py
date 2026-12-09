@@ -52,7 +52,7 @@ class KernelTestSetup(unittest.TestCase):
         workflow.assert_not_called()
 
     def test_setup_shows_start_and_report_commands(self):
-        with mock.patch.object(sys, 'argv', ['kernel-test.py']), \
+        with mock.patch.object(sys, 'argv', ['kernel-test.py', '--directory', str(self.directory / 'bundle')]), \
                 mock.patch.object(self.installer, 'install', return_value=(
                     {'release': 'v-test', 'workflow_qualified': True,
                      'trial_kind': 'shared-kernel-rootfs'}, self.directory)), \
@@ -301,6 +301,7 @@ class KernelTestSetup(unittest.TestCase):
         self.assertNotIn('Python:', info)
         self.assertNotIn('backend', info)
         with mock.patch.object(self.runner, 'PACKAGE', installed), \
+                mock.patch.object(sys, 'dont_write_bytecode', True), \
                 mock.patch.object(sys, 'path', [str(installed), *sys.path]):
             backend = self.runner.workflow(shared_bundle)
         self.assertEqual(backend.PURPOSE, 'shared-kernel-compatibility-trial')
@@ -346,7 +347,7 @@ class KernelTestSetup(unittest.TestCase):
                 'boot_environment': 'matches-stock', 'temporary_route_matches_request': False,
             })
             expected_summary = []
-            backend.show_report(result, output=expected_summary.append)
+            backend.show_report(dict(result, kernel=version), output=expected_summary.append)
             self.assertEqual(bundle.read('summary.txt').decode().splitlines(), expected_summary)
             self.assertEqual(json.loads(bundle.read('result.json'))['kernel'], version)
             for identifier in (serial.encode(), b'aa:bb:cc:dd:ee:ff', b'112233445566'):
@@ -372,8 +373,15 @@ class KernelTestSetup(unittest.TestCase):
         self.assertEqual(list(archive.parent.iterdir()), [archive])
         with mock.patch.dict(backend.report.__globals__, {'inputs': lambda _: (shared_bundle, 'k2-plus', '')}), \
                 mock.patch.object(backend.stock_workflow, 'trial_progress') as progress:
+            with self.assertRaisesRegex(ValueError, 'No compatibility check has started'):
+                backend.report(installed, state)
+            lifecycle = backend.prepare_bundle_cleanup(installed, shared_bundle, archive)
             self.assertEqual(backend.report(installed, state), 0)
         self.assertIn(str(archive), progress.call_args.args[0])
+        self.assertIsNotNone(lifecycle)
+        lifecycle['finish_cleanup'](installed.parent)
+        self.assertFalse(installed.exists())
+        self.assertTrue(archive.is_file())
 
     def test_kernel_bundle_preserves_the_versioned_boot_image(self):
         (kernel, trial, version, name, image, digest, rootfs_name, rootfs, manifest, path,
@@ -473,6 +481,10 @@ class KernelTestSetup(unittest.TestCase):
             response.read.return_value = json.dumps(releases).encode()
             self.assertEqual(self.installer.latest_release('example/kernel-project'), 'v0.1.0')
             self.assertEqual(network.call_args.args[0].full_url, url)
+            standalone = dict(tag_name='compatibility-v1.0.0', published_at='2026-05-01T00:00:00Z',
+                              draft=False, prerelease=False, assets=assets)
+            response.read.return_value = json.dumps(releases + [standalone]).encode()
+            self.assertEqual(self.installer.latest_release('example/kernel-project'), 'compatibility-v1.0.0')
             response.read.return_value = json.dumps(releases[:-1]).encode()
             with self.assertRaisesRegex(ValueError, 'No stable published GitHub release'):
                 self.installer.latest_release('example/kernel-project')
@@ -644,6 +656,23 @@ class KernelTestSetup(unittest.TestCase):
         self.installer.unpack_bundle(archive, target, 'v-test', 'example/kernel-project')
         self.assertEqual((target / 'payload/helper').stat().st_mode & 0o7777, 0o700)
         self.assertEqual((target / 'WARNING.txt').stat().st_mode & 0o777, 0o600)
+
+    def test_version_independent_launcher_installs_same_zip_at_two_platform_versions(self):
+        folder = self.directory / 'compatibility'
+        identity = 'compat-' + 'a' * 64
+        self.builder.build(identity, 'example/kernel-project', folder)
+        archive = folder / 'kernel-test.zip'
+        sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+        for tag in ('v1.0.0', 'v1.1.0'):
+            target = self.directory / tag
+            subprocess.run([sys.executable, folder / 'kernel-test.py', '--release', tag,
+                            '--repository', 'example/kernel-project', '--archive', archive,
+                            '--sha256', sha, '--directory', target], check=True, capture_output=True)
+            self.assertEqual(json.loads((target / 'release.json').read_text())['release'], identity)
+        with mock.patch.object(self.installer, 'download', side_effect=lambda url, target, limit:
+                               shutil.copyfile(folder / url.rsplit('/', 1)[1], target)):
+            actual, _ = self.installer.install('v1.1.0', 'example/kernel-project', self.directory / 'remote')
+        self.assertEqual(actual['release'], identity)
 
     def test_wrong_release_or_missing_modified_runtime_is_refused(self):
         with self.assertRaises(ValueError):

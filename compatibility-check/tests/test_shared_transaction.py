@@ -170,6 +170,27 @@ class SharedTransaction(unittest.TestCase):
         self.assertFalse((self.state / evidence.FILES[1]).exists())
         self.assertFalse((self.state / evidence.FILES[2]).exists())
 
+    def validate_trial_arguments(self, arguments):
+        source = (RUNTIME / 'shared-trial/init').read_text()
+        start = source.index('trial=\nexpected=')
+        parser = source[start:source.index('checking_arguments=0', start)]
+        parser = parser.replace('$(cat /proc/cmdline)', '$*')
+        return subprocess.run(['sh', '-efuc', parser, 'trial-arguments', *arguments],
+                              capture_output=True, text=True).returncode
+
+    def test_trial_accepts_the_shared_image_init_argument(self):
+        for model, root in (('k2-plus', '6'), ('k2-pro', '7')):
+            arguments = ['k2_compatibility=1', f'k2_compat_model={model}',
+                         f'root=/dev/mmcblk0p{root}', 'rootfstype=squashfs',
+                         'init=/sbin/init', 'rdinit=/init']
+            self.assertEqual(self.validate_trial_arguments(arguments), 0)
+            self.assertEqual(self.validate_trial_arguments(arguments + ['init=/sbin/init']), 0)
+            for conflict in ('init=/init', 'init=/bin/sh', 'init=', 'root=/dev/mmcblk0p6',
+                             'rdinit=/init', 'rootfstype=squashfs'):
+                self.assertNotEqual(self.validate_trial_arguments(arguments + [conflict]), 0)
+            self.assertNotEqual(self.validate_trial_arguments(['init=/bin/sh', *arguments]), 0)
+            self.assertNotEqual(self.validate_trial_arguments([x for x in arguments if not x.startswith('init=')]), 0)
+
     def test_touchscreen_probe_uses_direct_multitouch_capabilities(self):
         source = (RUNTIME / 'shared-trial/init').read_text()
         probe = source[source.index('touchscreen_found() ('):source.index('\ntouchscreen=missing')]

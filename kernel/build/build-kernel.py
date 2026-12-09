@@ -117,6 +117,11 @@ def select_profile(args):
                          stock_wait, model_restart, watchdog_first, pwm_controller)
 
 
+def kernel_version():
+    from build_identity import component_version
+    return component_version(ROOT, 'kernel')
+
+
 def select_identity(args, options):
     shared, profile, minimal = options.shared, options.profile, options.minimal
     maintenance, developer_slot = options.maintenance, options.developer_slot
@@ -124,9 +129,7 @@ def select_identity(args, options):
     localversion = None
     standard_version = None
     if model_restart and (shared or not maintenance):
-        standard_version = (ROOT / 'kernel/VERSION').read_text().strip()
-        if not re.fullmatch(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}', standard_version):
-            raise ValueError('kernel/VERSION must have the form major.minor.patch')
+        standard_version = kernel_version()
     expected_release = None
     record = None
     mode = getattr(args, 'build_mode', None)
@@ -136,7 +139,7 @@ def select_identity(args, options):
                                   (minimal and args.model == 'k2-plus' and peripheral)):
             raise ValueError('Versioned builds cover standard and K2 Plus minimal peripheral profiles')
         record = build_identity.identity(ROOT, mode)
-        expected_release = build_identity.kernel_release(VERSION, record, profile)
+        expected_release = build_identity.kernel_release(VERSION, standard_version or kernel_version(), profile)
     if standard_version:
         expected_release = f'{VERSION}-k2unlocked-{standard_version}'
         if len(expected_release) > 64:
@@ -285,6 +288,8 @@ def validate_configuration(config, options, identity, minimal_profile, command_l
             raise ValueError(f'Required build setting missing: {setting}')
     if profile == 'standard':
         for setting in ('CONFIG_UEVENT_HELPER=y', 'CONFIG_UEVENT_HELPER_PATH=""',
+                        'CONFIG_KEXEC=y', 'CONFIG_KEXEC_CORE=y', 'CONFIG_SYN_COOKIES=y', 'CONFIG_IPV6=y',
+                        'CONFIG_HOTPLUG_CPU=y', 'CONFIG_AUTO_ZRELADDR=y',
                         'CONFIG_FW_LOADER_COMPRESS=y', 'CONFIG_FW_LOADER_COMPRESS_ZSTD=y',
                         'CONFIG_CFG80211=m', 'CONFIG_BRCMFMAC=m', 'CONFIG_BRCMUTIL=m'):
             if setting not in config.splitlines():
@@ -398,7 +403,7 @@ def package_kernel(options, obj, artifacts, dtb, release, minimal_profile):
         packer = runpy.run_path(str(packer_path))
         combined = packer['append_linux_tree'](kernel.read_bytes(), dtb.read_bytes())
         image = packer['android_boot_image'](combined, packer['pad_bootloader_tree'](dtb.read_bytes()),
-                                            'k2-unlocked', 'console=ttyS0,115200 rootwait')
+                                            'k2-unlocked', 'console=ttyS0,115200 rootwait init=/sbin/init')
         (artifacts / f'{release}.img').write_bytes(image)
         inputs.extend((packer_path, ROOT / 'kernel/build/embed-device-trees.py'))
     else:
@@ -430,9 +435,8 @@ def collect_inputs(options, identity, support, inputs):
         import build_identity
         if build_identity.identity(ROOT, mode) != record:
             raise ValueError('Platform build identity changed during compilation')
-        inputs.extend((ROOT / 'platform/VERSION', ROOT / 'shared/build_identity.py'))
-    if standard_version:
-        inputs.append(ROOT / 'kernel/VERSION')
+        inputs.append(ROOT / 'shared/build_identity.py')
+
 
 
 def write_manifest(args, options, identity, artifacts, kernel, dtb, release, config, inputs, initramfs_hash, private_identity):

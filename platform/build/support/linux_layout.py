@@ -13,7 +13,98 @@ def enable_services(target, levels):
             (folder / service).symlink_to('/etc/init.d/' + service)
 
 
+def configure_sysctl(target):
+    settings = {
+        'net.ipv4.tcp_syncookies': 1,
+        'net.ipv4.conf.default.rp_filter': 1,
+        'net.ipv4.conf.all.rp_filter': 1,
+        'net.ipv4.ping_group_range': '999 59999',
+        'net.ipv4.conf.all.accept_redirects': 0,
+        'net.ipv4.conf.all.secure_redirects': 1,
+        'net.ipv4.conf.all.accept_source_route': 0,
+        'net.ipv4.tcp_rfc1337': 1,
+        'net.ipv6.conf.all.accept_redirects': 0,
+        'net.ipv6.conf.all.accept_source_route': 0,
+        'net.ipv6.conf.default.use_tempaddr': 2,
+        'net.ipv6.conf.all.use_tempaddr': 2,
+        'kernel.panic': 120,
+        'fs.protected_hardlinks': 1,
+        'fs.protected_symlinks': 1,
+    }
+    folder = target / 'etc/sysctl.d'
+    folder.mkdir(parents=True, exist_ok=True)
+    profile = folder / '00-alpine.conf'
+    profile.write_text(
+        '# K2 Unlocked policy; overrides the same-named Alpine vendor profile.\n'
+        '# The BPF syscall is not enabled in this kernel.\n'
+        + ''.join(f'{key} = {value}\n' for key, value in settings.items()))
+    profile.chmod(0o644)
+
+
+def configure_wifi_executor(target):
+    executor = target / 'usr/libexec/ifupdown-ng/wifi'
+    if executor.is_symlink() or not executor.is_file():
+        raise ValueError('Missing packaged ifupdown-ng Wi-Fi executor')
+    source = executor.read_bytes()
+    launch = b'\t\t/sbin/wpa_supplicant $WPA_SUPPLICANT_OPTS\n'
+    if source.count(launch) != 1:
+        raise ValueError('Unexpected packaged ifupdown-ng supplicant launch')
+    # SAVE_CONFIG replaces the credential file using the daemon's umask.
+    secured = (b'\t\t# K2 Unlocked: keep saved Wi-Fi credentials private.\n'
+               b'\t\t(umask 077; /sbin/wpa_supplicant $WPA_SUPPLICANT_OPTS)\n')
+    executor.write_bytes(source.replace(launch, secured))
+
+
+def configure_logging(target):
+    config = target / 'etc/nginx/nginx.conf'
+    if config.is_symlink() or not config.is_file():
+        raise ValueError('Missing packaged nginx configuration')
+    source = config.read_bytes()
+    directives = {
+        # nginx otherwise adds its compiled-in error file alongside syslog.
+        b'error_log /var/log/nginx/error.log warn;':
+            b'error_log stderr crit;\n'
+            b'error_log syslog:server=unix:/dev/log,facility=daemon,tag=k2_nginx warn;',
+        b'access_log /var/log/nginx/access.log main;':
+            b'access_log syslog:server=unix:/dev/log,facility=local6,tag=k2_nginx_access,severity=info main;',
+    }
+    if any(source.count(line) != 1 for line in directives):
+        raise ValueError('Unexpected packaged nginx log configuration')
+    for original, replacement in directives.items():
+        source = source.replace(original, replacement)
+    config.write_bytes(source)
+    # Keep high-volume HTTP access records out of the operational log.
+    (target / 'etc/syslog.conf').write_text(
+        '*.*;local6.none /var/log/messages\n'
+        'local6.* /var/log/nginx-access.log\n')
+    (target / 'etc/conf.d/syslog').write_text('SYSLOGD_OPTS="-t -s 128 -b 2"\n')
+
+
+def configure_timezone(target):
+    zone = target / 'usr/share/zoneinfo/Etc/UTC'
+    if not zone.is_file() or zone.read_bytes()[:4] != b'TZif':
+        raise ValueError('Packaged UTC time-zone data is missing or invalid')
+    # Image assembly seeds UTC; runtime timezone.set replaces these in OverlayFS.
+    (target / 'etc/timezone').write_text('Etc/UTC\n')
+    (target / 'etc/timezone').chmod(0o644)
+    localtime = target / 'etc/localtime'
+    if localtime.exists() or localtime.is_symlink():
+        localtime.unlink()
+    localtime.symlink_to('/usr/share/zoneinfo/Etc/UTC')
+
+
+def verify_timezone(target):
+    if ((target / 'etc/timezone').read_text().strip() != 'Etc/UTC' or
+            (target / 'etc/localtime').readlink().as_posix() != '/usr/share/zoneinfo/Etc/UTC' or
+            (target / 'usr/share/zoneinfo/Etc/UTC').read_bytes()[:4] != b'TZif'):
+        raise ValueError('Initial UTC time-zone configuration is inconsistent')
+
+
 def configure_linux(target):
+    configure_wifi_executor(target)
+    configure_sysctl(target)
+    configure_logging(target)
+    configure_timezone(target)
     (target / 'etc/inittab').write_text(
         '::sysinit:/sbin/openrc sysinit\n::sysinit:/sbin/openrc boot\n'
         '::wait:/sbin/openrc default\n::shutdown:/sbin/openrc shutdown\n')
@@ -36,5 +127,5 @@ def configure_linux(target):
     (home / '.profile').write_text('umask 077\n')
     (home / '.profile').chmod(0o644)
     (target / 'mnt/UDISK').mkdir(mode=0o755, parents=True, exist_ok=True)
+    (target / 'mnt/exUDISK').mkdir(mode=0o755, parents=True, exist_ok=True)
     (target / 'etc/k2-unlocked').mkdir(exist_ok=True)
-    (target / 'etc/conf.d/syslog').write_text('SYSLOGD_OPTS="-t -s 128 -b 2"\n')

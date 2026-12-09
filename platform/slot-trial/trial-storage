@@ -78,6 +78,6 @@ awk -v dev="$(cat /sys/class/block/mmcblk0p14/dev)" '
 if [ -n "$origin" ]; then
     running=$(sed -n 's/^PARTNAME=rootfs//p' "/sys/class/block/mmcblk0p$active/uevent")
     if ! /usr/libexec/k2-unlocked/boot-selection confirm-developer-boot "$origin" "$running"; then
-        printf '%s\n' "Developer boot handler was not cleared. Follow the boot trial runbook." >&2
+        printf '%s\n' "Developer boot confirmation failed. Check /run/k2-boot-once.json and the boot trial runbook." >&2
     fi
 fi

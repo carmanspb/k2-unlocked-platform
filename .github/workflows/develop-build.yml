@@ -10,7 +10,10 @@ jobs:
   pending:
     if: github.ref == 'refs/heads/develop'
     runs-on: ubuntu-26.04
+    outputs:
+      build: ${{ steps.changes.outputs.build }}
     permissions:
+      contents: read
       statuses: write
     steps:
       - name: Mark exact candidate pending
@@ -20,12 +23,43 @@ jobs:
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
             -f state=pending -f context=platform/develop-build-verified \
             -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check changed build inputs
+        id: changes
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@03ba30edacd704fb87739fc8d92962de4a820632
+        with:
+          ignored-paths: |
+            .github/workflows/*
+            .github/rulesets/*
+            kernel/VERSION
+  previous:
+    name: Verify preceding build
+    needs: pending
+    if: needs.pending.outputs.build == 'false'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 130
+    permissions:
+      contents: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Wait for the preceding develop result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS_SHA: ${{ github.event.before }}
+        run: bash .github/scripts/previous-platform-status.sh
   candidate:
+    if: needs.pending.outputs.build == 'true'
     needs: pending
     uses: ./.github/workflows/build-artifacts.yml
   result:
     if: always() && github.ref == 'refs/heads/develop'
-    needs: [pending, candidate]
+    needs: [pending, previous, candidate]
     runs-on: ubuntu-26.04
     permissions:
       statuses: write
@@ -33,10 +67,10 @@ jobs:
       - name: Record exact candidate result
         env:
           GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ needs.candidate.result }}
+          VERIFIED: ${{ needs.pending.result == 'success' && (needs.candidate.result == 'success' || needs.previous.result == 'success') }}
         run: |
           state=failure
-          if [[ "$RESULT" == success ]]; then state=success; fi
+          if [[ "$VERIFIED" == true ]]; then state=success; fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
             -f state="$state" -f context=platform/develop-build-verified \
             -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent

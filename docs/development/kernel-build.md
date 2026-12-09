@@ -26,9 +26,7 @@ before extraction. The builder applies the patch set under
 
 ## Build
 
-1. Use the checked-in `kernel/VERSION` for a first build. Change it when
-   preparing a new kernel version. Platform userspace has its own
-   `platform/VERSION`.
+1. Set `K2_KERNEL_VERSION` to the selected build version for local builds. CI calculates it independently from Platform.
 2. Build the shared image from the repository root.
 
    ```sh
@@ -69,6 +67,11 @@ before extraction. The builder applies the patch set under
   built in. The compatibility filesystem must mount before userspace can
   load modules. Verify `CONFIG_BLK_DEV_WRITE_MOUNTED=y` for the bounded evidence
   writer, which writes outside the mounted SquashFS.
+- The shared Android image command line appends `init=/sbin/init` to the
+  bootloader's arguments. Keep this image-specific entry so direct-root
+  boot-once and permanent startup use the same init program. The stock MMC
+  template supplies the selected root device and leaves filesystem detection
+  to Linux.
 - For a build with a maintenance initramfs, verify that its `/init` recognizes
   the compatibility flags, mounts the test root read-only, and hands off to
   `/sbin/init`. Without that initramfs, Linux mounts the test root directly.
@@ -99,7 +102,9 @@ The audit checks these properties of the build.
   are disabled. GPT, MMC and MMC block, Sunxi MMC, devtmpfs and its
   automount, SquashFS with gzip and Zstd, loop devices, OverlayFS, and
   writes outside a mounted block filesystem for the bounded evidence writer
-  are built in.
+  are built in. Kexec, its core support, ARM CPU hotplug and automatic kernel
+  load-address calculation are also required. IPv6 and SYN-cookie support
+  are required in the standard configuration.
 - **Compiled trees.** Both board identities, the eMMC controller and its
   supplies, the Goodix I²C address and interrupt/reset wiring, and each
   board's panel and regulator references match the expected layout.
@@ -119,7 +124,10 @@ request and the handoff to `/sbin/init`. Follow the
 to verify the module archive and the kernel digest used in assembly.
 
 Apply [hardware acceptance criteria](kernel-validation.md)
-before qualifying the build on a printer.
+before qualifying the build on a printer. Use
+[Known boot warnings and rationale](../kernel/boot-warnings.md) to distinguish
+accepted fallback messages from initialization failures. A successful build or
+selector audit does not qualify hardware, permanent boot, or kexec handoff.
 
 ## Kernel source map
 

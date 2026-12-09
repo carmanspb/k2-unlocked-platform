@@ -105,7 +105,9 @@ def first_boot_tree(base):
     staging = {
         'developer-boot': None,
         'wifi-radio': None,
-        'system': {'platform': {'wifi': None, 'update-handoff.json': 'private-file'}},
+        'system': {'platform': {'wifi': None, 'update-handoff.json': 'private-file',
+                                'installation': {'receipt.json': 'private-file'}}},
+        'tools': {'k2-switch.py': 'protected-tool', 'k2-cleanup.py': 'protected-tool'},
         'update': {'boot-request.json': 'private-file'},
     }
 
@@ -114,8 +116,11 @@ def first_boot_tree(base):
             if child.name not in allowed:
                 return False
             children = allowed[child.name]
-            if children == 'private-file':
-                regular(child, private=True)
+            if children in ('private-file', 'protected-tool'):
+                regular(child, private=children == 'private-file')
+                if children == 'protected-tool':
+                    info = child.lstat()
+                    require(info.st_uid == ROOT_UID and not info.st_mode & 0o022, 'Invalid staged tool ownership')
                 continue
             if not stat.S_ISDIR(child.lstat().st_mode):
                 return False

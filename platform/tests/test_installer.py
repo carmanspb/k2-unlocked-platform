@@ -118,11 +118,12 @@ class Installer(unittest.TestCase):
             with self.subTest(origin=origin):
                 stock = dict(bootcmd=BOOT['BOOT_COMMAND'], boot_normal=BOOT['NORMAL_ROUTE'],
                              boot_partition='boot' + origin, root_partition='rootfs' + origin,
-                             boot_fastboot=BOOT['STOCK_FASTBOOT'], setargs_nand=TEMPLATE)
+                             boot_fastboot=BOOT['STOCK_FASTBOOT'], setargs_nand=TEMPLATE, setargs_mmc=BOOT['MMC_BOOT_TEMPLATE'])
                 route = BOOT['one_shot_route'](stock, target, 'developer', TEMPLATE, stock_run=True)
                 self.assertIn('boot' + target, route['k2_compat_load'])
-                self.assertIn(f'nand_root /dev/mmcblk0p{root}', route['k2_compat_boot'])
-                self.assertIn('setenv rootfstype ext4', route['k2_compat_boot'])
+                self.assertIn(f'mmc_root /dev/mmcblk0p{root}', route['k2_compat_load'])
+                self.assertIn('run setargs_mmc', route['k2_compat_load'])
+                self.assertIn('run boot_normal', route['k2_compat_boot'])
                 self.assertIn(f'k2_dev_origin={origin}', route['k2_compat_boot'])
                 self.assertEqual(BOOT['selected'](dict(stock, **route)), origin)
                 with self.assertRaisesRegex(ValueError, 'inactive slot'):
@@ -169,12 +170,13 @@ class Installer(unittest.TestCase):
                 candidates = [('boot' + inactive, root / 'boot', 1, 'digest'),
                               ('rootfs' + inactive, root / 'root', 1, 'digest')]
                 history = Mock()
-                boot = {'one_shot_route': Mock(), 'arm_one_shot': history.arm, 'promote': history.promote}
+                boot = {'one_shot_route': Mock(), 'arm_one_shot': history.arm, 'promote': history.promote,
+                        'RTC_FLAG': Mock(read_text=Mock(return_value='0x0'))}
                 with (patch.dict(namespace, STATE=root / 'trial', UDISK=root,
                                  ready=Mock(return_value=(values, layout)), inventory=Mock(return_value=(values, layout)),
                                  payloads=Mock(return_value=(candidates, {})), wifi_radio=Mock(return_value={}),
                                  transaction=Mock(write_payload=history.write), stock_command=history.reboot,
-                                 deploy_slot_switcher=history.deploy),
+                                 deploy_slot_switcher=history.deploy, installation_files=Mock(prepare=Mock(return_value=(None, None)))),
                       patch.object(namespace['os'], 'sync')):
                     with redirect_stdout(io.StringIO()) as output:
                         install(root, None, boot, root / 'config', TEMPLATE, once=once)
@@ -212,6 +214,48 @@ class Installer(unittest.TestCase):
                     boot['promote'].assert_called_once_with(target, command=command, config='config')
                 command.assert_not_called()
 
+
+    def test_reboot_choice_rechecks_idle_before_rebooting(self):
+        offer = runpy.run_path(str(TOOLS / 'k2-switch.py'))['offer_reboot']
+        history = Mock()
+        tools = {'idle': history.idle, 'stock_command': history.command}
+        with (patch('builtins.input', side_effect=['', 'invalid', '1']),
+              patch('builtins.print'), patch.object(Path, 'is_file', return_value=False)):
+            offer(tools)
+        self.assertEqual([call[0] for call in history.mock_calls], ['idle', 'command'])
+        history.command.assert_called_once_with(['reboot'])
+        history.reset_mock()
+        history.idle.side_effect = ValueError('Printer is busy')
+        with (patch('builtins.input', return_value='1'), patch('builtins.print'),
+              patch.object(Path, 'is_file', return_value=False), self.assertRaisesRegex(ValueError, 'busy')):
+            offer(tools)
+        history.command.assert_not_called()
+
+    def test_reboot_later_and_termination_do_not_reboot(self):
+        offer = runpy.run_path(str(TOOLS / 'k2-switch.py'))['offer_reboot']
+        tools = {'idle': Mock(), 'stock_command': Mock()}
+        for answer in ('2', EOFError(), KeyboardInterrupt()):
+            with (patch('builtins.input', side_effect=[answer]), patch('builtins.print')):
+                offer(tools)
+        tools['idle'].assert_not_called()
+        tools['stock_command'].assert_not_called()
+
+    def test_switcher_offers_reboot_only_after_successful_interactive_selection(self):
+        main = runpy.run_path(str(TOOLS / 'k2-switch.py'))['main']
+        tools = {'boot_session': lambda: nullcontext(({}, 'config', TEMPLATE))}
+        for interactive, target in ((True, 'B'), (True, ''), (False, 'B')):
+            switch, offer = Mock(), Mock()
+            argv = ['k2-switch.py'] if interactive else ['k2-switch.py', '--slot', 'B']
+            with (patch.object(sys, 'argv', argv), patch.object(sys.stdin, 'isatty', return_value=interactive),
+                  patch.dict(main.__globals__, installer_tools=lambda: tools, switch=switch, offer_reboot=offer,
+                             choose_slot=lambda *_: (target, 'snapshot'))):
+                main()
+                self.assertEqual(offer.call_count, int(interactive and bool(target)))
+                if target:
+                    switch.side_effect = ValueError('Selection failed')
+                    with self.assertRaises(SystemExit):
+                        main()
+                    self.assertEqual(offer.call_count, int(interactive and bool(target)))
 
     def test_interactive_switch_lists_two_k2_versions_and_cancels(self):
         choose = runpy.run_path(str(TOOLS / 'k2-switch.py'))['choose_slot']
@@ -306,6 +350,19 @@ class Installer(unittest.TestCase):
                     deploy()
             self.assertTrue(target.is_symlink())
 
+    def test_install_readiness_does_not_depend_on_stock_moonraker(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            ready = runpy.run_path(str(TOOLS / 'k2-install.py'))['ready']
+        values = {'boot_fastboot': 'stock'}
+        layout = {'normal_slot': 'A', 'running_slot': 'A'}
+        stock, config = Mock(), Mock()
+        boot = {'STOCK_FASTBOOT': 'stock', 'STOCK_RUN_KEYS': ()}
+        idle = Mock(side_effect=AssertionError('Moonraker must not be queried'))
+        with (patch.dict(ready.__globals__, inventory=Mock(return_value=(values, layout)), idle=idle),
+              patch.object(ready.__globals__['os'].path, 'lexists', return_value=False)):
+            self.assertEqual(ready(stock, boot, config, 'template'), (values, layout))
+        idle.assert_not_called()
+
     def test_install_refuses_trial_running_without_promoting(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             install = runpy.run_path(str(TOOLS / 'k2-install.py'))['install']
@@ -323,6 +380,7 @@ class Installer(unittest.TestCase):
                 stock.read.return_value = 'root=/dev/mmcblk0p7' + (' k2_dev_origin=A' if has_trial_marker else '')
                 with (patch.dict(namespace, boot_session=session,
                                  Path=Mock(return_value=Mock(**{'is_dir.return_value': has_platform}))),
+                      patch.object(namespace['os'], 'geteuid', return_value=0),
                       patch.object(namespace['baseline'], 'Stock', return_value=stock)):
                     self.assertRaisesRegex(ValueError, 'Reboot into stock Creality firmware', eligibility)
                     session.assert_not_called()
@@ -334,10 +392,16 @@ class Installer(unittest.TestCase):
         stock = Mock(read=Mock(return_value='root=/dev/mmcblk0p7'))
         for version in ('1.1.8.0', 'V1.1.8.0', '1.1.9.0', '2.0.0'):
             with self.subTest(version=version), patch.dict(namespace,
-                    boot_session=lambda: nullcontext(('boot', 'config', TEMPLATE)),
-                    inventory=Mock(return_value=({'version': version}, {'model': 'k2-plus'}))):
-                with patch.object(namespace['baseline'], 'Stock', return_value=stock):
-                    self.assertEqual(eligibility(), 'k2-plus')
+                    boot_session=lambda **_: nullcontext(('boot', 'config', TEMPLATE)),
+                    inventory=Mock(return_value=({'version': version}, {'model': 'k2-plus', 'running_slot': 'A'}))):
+                with (patch.object(namespace['os'], 'geteuid', return_value=0),
+                      patch.object(namespace['baseline'], 'Stock', return_value=stock)):
+                    with redirect_stdout(io.StringIO()) as output:
+                        self.assertEqual(eligibility(), 'k2-plus')
+                    self.assertEqual(output.getvalue().splitlines()[:3], [
+                        'Checking installation prerequisites...', '  ✓ Root access',
+                        '  ✓ Running stock Creality firmware'])
+                    self.assertIn(f'✓ Supported stock firmware version: {version}', output.getvalue())
 
     def test_installer_rejects_unknown_or_unsupported_stock_version(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
@@ -345,9 +409,10 @@ class Installer(unittest.TestCase):
         namespace = eligibility.__globals__
         for version in (None, '', 'unknown', '1.1.7.0', 'V1.1.7.9', '1.1.8.0-extra'):
             with self.subTest(version=version), patch.dict(namespace,
-                    boot_session=lambda: nullcontext(('boot', 'config', TEMPLATE)),
-                    inventory=Mock(return_value=({'version': version}, {}))):
-                with patch.object(namespace['baseline'], 'Stock', return_value=Mock(read=Mock(return_value='root=/dev/mmcblk0p6'))):
+                    boot_session=lambda **_: nullcontext(('boot', 'config', TEMPLATE)),
+                    inventory=Mock(return_value=({'version': version}, {'running_slot': 'A'}))):
+                with (patch.object(namespace['os'], 'geteuid', return_value=0),
+                      patch.object(namespace['baseline'], 'Stock', return_value=Mock(read=Mock(return_value='root=/dev/mmcblk0p6')))):
                     with self.assertRaisesRegex(ValueError, 'version'):
                         eligibility()
 
@@ -355,8 +420,11 @@ class Installer(unittest.TestCase):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             detect = runpy.run_path(str(TOOLS / 'k2-install.py'))['detect_model']
         panel = 'lcm_id=st7701_9bit_mipi_tjc_480_800'
+        plus_panel = 'lcm_id=gc9503cv_ue_480_800'
         for factory, compatible, arguments, expected in (
                 ('model = F008', b'creality,k2plus\0', [], 'k2-plus'),
+                ('model = F008', b'allwinner,t113_i\0', [plus_panel], 'k2-plus'),
+                ('model = F008', b'creality,k2plus\0', [plus_panel], 'k2-plus'),
                 ('[sst] model = F012', b'creality,k2pro\0', [panel], 'k2-pro'),
                 ('model = F012', b'allwinner,t113_i\0', [panel], 'k2-pro')):
             with self.subTest(factory=factory, compatible=compatible):
@@ -366,6 +434,9 @@ class Installer(unittest.TestCase):
                 ('model = F012', b'creality,k2plus\0', [panel]),
                 ('model = F012', b'creality,k2pro\0', []),
                 ('model = F008', b'creality,k2plus\0', [panel]),
+                ('model = F012', b'creality,k2pro\0', [plus_panel]),
+                ('model = F008', b'creality,k2plus\0', [plus_panel, plus_panel]),
+                ('model = F008', b'creality,k2plus\0', ['lcm_id=unknown']),
                 ('model = F013', b'creality,k2pro\0', [panel])):
             with self.subTest(rejected=factory, compatible=compatible, arguments=arguments):
                 stock = Mock(command=Mock(return_value=factory), read=Mock(return_value=compatible))
@@ -376,15 +447,18 @@ class Installer(unittest.TestCase):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             detect = runpy.run_path(str(TOOLS / 'k2-install.py'))['detect_model']
         panel = 'lcm_id=st7701_9bit_mipi_tjc_480_800'
+        plus_panel = 'lcm_id=gc9503cv_ue_480_800'
         for tree, args, expected in (
                 (b'creality,k2plus\0', ['k2_dev_origin=A'], 'k2-plus'),
+                (b'creality,k2plus\0', ['k2_dev_origin=A', plus_panel], 'k2-plus'),
                 (b'creality,k2pro\0', ['k2_dev_origin=B', panel], 'k2-pro')):
             stock = Mock(read=Mock(return_value=tree))
             self.assertEqual(detect(stock, args), expected)
             stock.command.assert_not_called()
         for tree, args in ((b'allwinner,t113_i\0', ['k2_dev_origin=A']),
                            (b'creality,k2plus\0creality,k2pro\0', ['k2_dev_origin=B']),
-                           (b'creality,k2plus\0', ['k2_dev_origin=A', panel])):
+                           (b'creality,k2plus\0', ['k2_dev_origin=A', panel]),
+                           (b'creality,k2pro\0', ['k2_dev_origin=B', plus_panel])):
             stock = Mock(read=Mock(return_value=tree))
             with self.assertRaises(ValueError):
                 detect(stock, args)
@@ -418,8 +492,11 @@ class Installer(unittest.TestCase):
               patch.object(namespace['baseline'], 'partition_inventory', return_value=(partitions, [])),
               patch.dict(namespace, UDISK=mount, boot_tools=Mock(return_value=(
                   {'developer_lock': lock}, TEMPLATE)))):
-            with session():
+            report = Mock()
+            with session(report=report):
                 pass
+            self.assertEqual([call.args[0] for call in report.call_args_list],
+                             ['Printer model: k2-pro', 'Partition layout and UDISK mount'])
             lock.assert_called_once()
             mount.stat.return_value.st_dev = os.makedev(179, 15)
             with self.assertRaisesRegex(ValueError, 'must be mounted'):
@@ -447,7 +524,8 @@ class Installer(unittest.TestCase):
                 args = argparse.Namespace(clear_boot_once=False, boot_once=False, install=False,
                                           image=Path('.'), sha256=None)
                 with (patch.dict(namespace, eligibility=Mock(), warning=Mock(return_value=accepted),
-                                 boot_session=lambda: nullcontext(('boot', 'config', TEMPLATE)), install=installed),
+                                 boot_session=lambda: nullcontext(('boot', 'config', TEMPLATE)), install=installed,
+                                 installation_files=Mock(locked=lambda _: nullcontext())),
                       patch('builtins.input', return_value=answer)):
                     execute(args)
                 if expected is None:
@@ -465,6 +543,8 @@ class Installer(unittest.TestCase):
         with patch('builtins.input', return_value=''), redirect_stdout(io.StringIO()) as output:
             warning('k2-pro')
         self.assertIn('if-the-original-firmware-still-will-not-start', output.getvalue())
+        self.assertIn('Ensure the printer is idle and all heaters are turned off.', output.getvalue())
+        self.assertIn('The installer does not verify this through Moonraker', output.getvalue())
         self.assertNotIn('/k2-plus/firmware-flashing', output.getvalue())
 
     def test_command_line_modes_share_acknowledgment_gate(self):
@@ -476,10 +556,16 @@ class Installer(unittest.TestCase):
                 args = argparse.Namespace(clear_boot_once=False, boot_once=once, install=not once,
                                           image=Path('.'), sha256=None)
                 installed = Mock()
-                with patch.dict(namespace, eligibility=Mock(), warning=Mock(return_value=accepted),
+                output = io.StringIO()
+                def session():
+                    self.assertIn('Preparing the installation...', output.getvalue())
+                    return nullcontext(('boot', 'config', TEMPLATE))
+                with redirect_stdout(output), patch.dict(namespace, eligibility=Mock(), warning=Mock(return_value=accepted),
                                 menu=Mock(side_effect=AssertionError('unexpected menu')),
-                                boot_session=lambda: nullcontext(('boot', 'config', TEMPLATE)), install=installed):
+                                boot_session=session, install=installed,
+                                installation_files=Mock(locked=lambda _: nullcontext())):
                     execute(args)
+                self.assertEqual('Preparing the installation...' in output.getvalue(), accepted)
                 self.assertEqual(installed.call_count, int(accepted))
                 if accepted:
                     self.assertEqual(installed.call_args.kwargs['once'], once)
@@ -501,7 +587,7 @@ class Installer(unittest.TestCase):
         clear = BOOT['clear_developer_route']
         stock = dict(bootcmd=BOOT['BOOT_COMMAND'], boot_normal=BOOT['NORMAL_ROUTE'],
                      boot_partition='bootA', root_partition='rootfsA',
-                     boot_fastboot=BOOT['STOCK_FASTBOOT'], setargs_nand=TEMPLATE)
+                     boot_fastboot=BOOT['STOCK_FASTBOOT'], setargs_nand=TEMPLATE, setargs_mmc=BOOT['MMC_BOOT_TEMPLATE'])
         route = BOOT['one_shot_route'](stock, 'B', 'developer', TEMPLATE, stock_run=True)
         values = dict(stock, **route)
         flag = Mock()
@@ -540,17 +626,30 @@ class Installer(unittest.TestCase):
                 clear(BOOT, 'fixture-config', TEMPLATE)
             restore.assert_not_called()
 
+    def test_trial_install_requires_legacy_flag_before_writing(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            install = runpy.run_path(str(TOOLS / 'k2-install.py'))['install']
+        values, layout = {}, {'normal_slot': 'A', 'running_slot': 'A', 'model': 'k2-plus'}
+        boot = {'RTC_FLAG': Mock(read_text=Mock(side_effect=FileNotFoundError('legacy flag missing')))}
+        write = Mock()
+        with patch.dict(install.__globals__, ready=Mock(return_value=(values, layout)),
+                        transaction=Mock(write_payload=write)), self.assertRaisesRegex(FileNotFoundError, 'legacy flag missing'):
+            install(Path('.'), None, boot, 'config', TEMPLATE, once=True)
+        write.assert_not_called()
+
     def test_failed_inactive_write_never_selects_or_reboots(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             install = runpy.run_path(str(TOOLS / 'k2-install.py'))['install']
         values, layout = {}, {'normal_slot': 'A', 'running_slot': 'A', 'model': 'k2-plus'}
-        boot = {'one_shot_route': Mock(), 'arm_one_shot': Mock(), 'promote': Mock()}
+        boot = {'one_shot_route': Mock(), 'arm_one_shot': Mock(), 'promote': Mock(),
+                'RTC_FLAG': Mock(read_text=Mock(return_value='0x0'))}
         for once in (True, False):
             command = Mock()
             with patch.dict(install.__globals__, ready=Mock(return_value=(values, layout)),
                             inventory=Mock(return_value=(values, layout)),
                             payloads=Mock(return_value=([('bootB', Path('boot'), 1, 'digest')], {})),
                             wifi_radio=Mock(return_value={}), stock_command=command,
+                            installation_files=Mock(prepare=Mock(return_value=(None, None))),
                             transaction=Mock(write_payload=Mock(side_effect=OSError('write failed')))):
                 with self.assertRaisesRegex(OSError, 'write failed'):
                     install(Path('.'), None, boot, 'config', TEMPLATE, once=once)
@@ -574,16 +673,16 @@ class Installer(unittest.TestCase):
         stock = Mock()
         stock.read.side_effect = ['root=/dev/mmcblk0p7', b'creality,k2plus\0']
         stock.command.return_value = 'model = F008'
-        flag = Mock()
-        flag.read_text.return_value = '0x0'
+        flag = Mock(return_value='0x0')
         boot = {'verify_devices': Mock(), 'environment': Mock(return_value=values),
-                'selected': Mock(return_value='A'), 'RTC_FLAG': flag}
+                'selected': Mock(return_value='A'), 'read_rtc_flag': flag}
         with (patch.object(namespace['baseline'], 'partition_inventory', return_value=(partitions, [])),
               patch.object(storage, 'block_usage', return_value=({'179:7', '179:6'}, set())),
               patch.dict(namespace, verify_udisk=Mock())):
             observed, layout = inventory(stock, boot, 'config')
         self.assertEqual(observed, values)
         self.assertEqual((layout['normal_slot'], layout['running_slot']), ('A', 'B'))
+        flag.assert_called_once_with()
         boot['selected'].return_value = 'B'
         boot['environment'].return_value = {'boot_partition': 'bootB', 'root_partition': 'rootfsB'}
         stock.read.side_effect = ['root=/dev/mmcblk0p7 k2_dev_origin=A', b'creality,k2plus\0']

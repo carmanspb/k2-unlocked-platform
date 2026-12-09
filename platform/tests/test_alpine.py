@@ -9,7 +9,9 @@ import io
 import json
 import os
 import runpy
+import subprocess
 from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -19,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('alpine_build', ROOT / 'platform/build/build-alpine.py')
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
+from linux_layout import configure_logging, configure_wifi_executor, configure_timezone, verify_timezone
 from rootfs_layers import publish_rootfs, read_rootfs
 from rootfs_tree import package_ownership
 
@@ -34,7 +37,18 @@ class AlpineBuild(unittest.TestCase):
                          'py3-numpy', 'py3-scipy', 'py3-typing-extensions', 'py3-pillow',
                          'py3-tornado', 'py3-yaml', 'py3-zeroconf', 'ffmpeg', 'wireless-tools', 'util-linux-misc'} <= names)
         self.assertIn('util-linux-misc', lock['requested'])
+        self.assertIn('kexec-tools', lock['requested'])
+        self.assertIn('dosfstools', lock['requested'])
+        self.assertTrue({'kexec-tools', 'musl', 'xz-libs', 'zlib', 'zstd-libs'} <= names)
         self.assertFalse({'sudo', 'busybox-suid', 'klipper', 'moonraker', 'systemd'} & names)
+
+    def test_apk_runtime_probe_does_not_require_a_selected_system_timezone(self):
+        # The APK stage has tzdata, but /etc time-zone selection belongs to Linux base.
+        probe = build.PYTHON_PROBE.split('import numpy', 1)[0]
+        with patch('ctypes.CDLL'), \
+                patch('pathlib.Path.read_text', side_effect=FileNotFoundError), \
+                patch('pathlib.Path.read_bytes', side_effect=FileNotFoundError):
+            exec(probe, {})
 
     def test_python_runtime_must_match_locked_version_architecture_and_normal_gil(self):
         lock = build.read_lock(build.LOCK)
@@ -46,6 +60,27 @@ class AlpineBuild(unittest.TestCase):
                        {'pointer_bytes': 8}, {'gil_disabled': 1}, {'zip_sqlite_threads_tls_checked': False}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 build.check_python_runtime(dict(info, **change), lock)
+
+    def test_runtime_rejects_unusable_kexec_before_media_probes(self):
+        commands = []
+
+        def run(argv, **kwargs):
+            commands.append(argv)
+            if argv == ['/usr/sbin/kexec', '--version']:
+                raise subprocess.CalledProcessError(127, argv)
+
+        def guest(proot, qemu, target, cache, argv):
+            return argv
+
+        with patch.object(build, 'guest_command', side_effect=guest), \
+                patch.object(build, 'check_python_runtime'), \
+                patch.object(build.subprocess, 'check_output', return_value='{}') as output, \
+                patch.object(build.subprocess, 'run', side_effect=run):
+            with self.assertRaises(subprocess.CalledProcessError):
+                build.verify_runtime(argparse.Namespace(wheelhouse=None), {}, None, None,
+                                     None, None, None, {})
+            self.assertIn(['/usr/sbin/kexec', '--version'], commands)
+            self.assertEqual(output.call_count, 1)
 
     def test_lock_rejects_missing_dependencies_wrong_arch_duplicates_and_paths(self):
         lock = build.read_lock(build.LOCK)
@@ -143,12 +178,29 @@ class AlpineBuild(unittest.TestCase):
                     'chronyd', 'killprocs', 'mount-ro', 'localmount')
         for name in services:
             (target / 'etc/init.d' / name).write_text('packaged service\n')
+        zone = target / 'usr/share/zoneinfo/Etc/UTC'
+        zone.parent.mkdir(parents=True, exist_ok=True)
+        zone.write_bytes(b'TZif' + bytes(40))
+        executor = target / 'usr/libexec/ifupdown-ng/wifi'
+        executor.parent.mkdir(parents=True)
+        executor.write_text(
+            '#!/bin/sh\n'
+            'start() {\n'
+            '\tif use_supplicant; then\n'
+            '\t\t/sbin/wpa_supplicant $WPA_SUPPLICANT_OPTS\n'
+            '\tfi\n'
+            '}\n'
+        )
+        executor.chmod(0o755)
         (target / 'etc/passwd').write_text('root:x:0:0:root:/root:/bin/sh\nchrony:x:100:101:NTP:/dev/null:/bin/sh\n')
         (target / 'etc/group').write_text('root:x:0:root\nchrony:x:101:chrony\n'
                                                'dialout:x:20:root\n'
                                                'video:x:27:root\ninput:x:97:\n')
         (target / 'etc/shadow').write_text('root::20000:0:99999:7:::\nchrony:*:20000:0:99999:7:::\n')
         (target / 'var/log/apk.log').write_text('build timestamp\n')
+        (target / 'etc/nginx/nginx.conf').write_text(
+            'error_log /var/log/nginx/error.log warn;\n'
+            'http {\n\taccess_log /var/log/nginx/access.log main;\n}\n')
         default_site = target / 'etc/nginx/http.d/default.conf'
         default_site.write_text('server { listen 80 default_server; }\n')
         build.configure_alpine(target, {'openrc', 'dropbear'})
@@ -168,6 +220,90 @@ class AlpineBuild(unittest.TestCase):
         self.assertFalse((target / 'etc/init.d/k2-startup-checker').exists())
         self.assertFalse((target / 'usr/libexec/k2-unlocked/trial-storage').exists())
         return default_site, platform
+
+    def test_linux_base_keeps_supplicant_profile_saves_private(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            self.configure_base_fixture(target)
+            executor = target / 'usr/libexec/ifupdown-ng/wifi'
+            self.assertEqual(executor.stat().st_mode & 0o777, 0o755)
+            profile = target / 'profile.conf'
+            profile.touch(mode=0o600)
+            daemon = target / 'supplicant'
+            # Model SAVE_CONFIG replacing the original file under the daemon's umask.
+            daemon.write_text('#!/bin/sh\n: > "$1.tmp"\nmv "$1.tmp" "$1"\n')
+            daemon.chmod(0o755)
+            script = executor.read_text().replace('/sbin/wpa_supplicant', str(daemon))
+            entrypoint = ('umask 022\nuse_supplicant() { return 0; }\n' +
+                          'WPA_SUPPLICANT_OPTS="$1"\n' + script +
+                          '\nstart\n: > "$2"\n')
+            other_file = target / 'unrelated'
+            subprocess.run(['sh', '-ec', entrypoint, 'wifi', str(profile), str(other_file)], check=True)
+            self.assertEqual(profile.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(other_file.stat().st_mode & 0o777, 0o644)
+
+    def test_fresh_timezone_seed_is_consistent_and_requires_packaged_tzdata(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            self.configure_base_fixture(target)
+            verify_timezone(target)
+            self.assertEqual((target / 'etc/timezone').read_text(), 'Etc/UTC\n')
+            self.assertEqual((target / 'etc/timezone').stat().st_mode & 0o777, 0o644)
+            self.assertEqual((target / 'etc/localtime').readlink(), Path('/usr/share/zoneinfo/Etc/UTC'))
+            (target / 'usr/share/zoneinfo/Etc/UTC').unlink()
+            with self.assertRaisesRegex(ValueError, 'UTC time-zone data'):
+                configure_timezone(target)
+
+    def test_linux_base_rejects_an_inconsistent_timezone_seed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            self.configure_base_fixture(target)
+            (target / 'etc/timezone').write_text('Wrong/Zone\n')
+            with self.assertRaisesRegex(ValueError, 'time-zone configuration'):
+                verify_timezone(target)
+
+    def test_nginx_logs_use_independently_rotated_syslog_destinations(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            config = target / 'etc/nginx/nginx.conf'
+            config.parent.mkdir(parents=True)
+            (target / 'etc/conf.d').mkdir()
+            config.write_text('error_log /var/log/nginx/error.log warn;\n'
+                              'http {\n\taccess_log /var/log/nginx/access.log main;\n}\n')
+            configure_logging(target)
+            self.assertIn('error_log stderr crit;', config.read_text())
+            self.assertIn('error_log syslog:server=unix:/dev/log,facility=daemon,tag=k2_nginx warn;',
+                          config.read_text())
+            self.assertIn('access_log syslog:server=unix:/dev/log,facility=local6,'
+                          'tag=k2_nginx_access,severity=info main;', config.read_text())
+            self.assertEqual((target / 'etc/syslog.conf').read_text(),
+                             '*.*;local6.none /var/log/messages\nlocal6.* /var/log/nginx-access.log\n')
+            self.assertEqual((target / 'etc/conf.d/syslog').read_text(), 'SYSLOGD_OPTS="-t -s 128 -b 2"\n')
+
+    def test_nginx_log_patch_rejects_changed_alpine_defaults(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            config = target / 'etc/nginx/nginx.conf'
+            config.parent.mkdir(parents=True)
+            source = 'error_log /var/log/nginx/error.log warn;\naccess_log off;\n'
+            config.write_text(source)
+            with self.assertRaisesRegex(ValueError, 'Unexpected packaged nginx'):
+                configure_logging(target)
+            self.assertEqual(config.read_text(), source)
+            self.assertFalse((target / 'etc/syslog.conf').exists())
+
+    def test_wifi_executor_patch_rejects_unexpected_packaged_launch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            executor = target / 'usr/libexec/ifupdown-ng/wifi'
+            executor.parent.mkdir(parents=True)
+            launch = '\t\t/sbin/wpa_supplicant $WPA_SUPPLICANT_OPTS\n'
+            for source in ('other launch\n', launch * 2):
+                with self.subTest(source=source):
+                    executor.write_text(source)
+                    with self.assertRaisesRegex(ValueError, 'Unexpected packaged'):
+                        configure_wifi_executor(target)
+                    self.assertEqual(executor.read_text(), source)
 
     def configure_platform_fixture(self, target, default_site, platform):
         release = target / 'usr/lib/os-release'
@@ -228,7 +364,7 @@ class AlpineBuild(unittest.TestCase):
         self.assertIn("PS1='\\u@\\h:\\w\\$ '", footer)
         self.assertIn('Based on Alpine Linux $(cat /etc/alpine-release)', footer)
         self.assertIn('Linux kernel $(uname -r)', footer)
-        self.assertLess(footer.index('Linux kernel'), footer.index('Guides: [link coming soon]'))
+        self.assertLess(footer.index('Linux kernel'), footer.index('Guides: https://k2unlocked.org/'))
 
     def verify_platform_layout(self, target):
         self.assertFalse((target / 'etc/runlevels/default/dropbear').is_symlink())
@@ -258,6 +394,30 @@ class AlpineBuild(unittest.TestCase):
         self.assertEqual(set(mounts[0][3].split(',')),
                          {'rw', 'nodev', 'nosuid', 'noexec', 'nofail'})
         self.assertIn('mode=1777', mounts[1][3])
+
+    def test_sysctl_policy_masks_vendor_defaults_without_removing_hardening(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            vendor = target / 'usr/lib/sysctl.d/00-alpine.conf'
+            vendor.parent.mkdir(parents=True)
+            original = 'net.ipv6.conf.all.accept_redirects=0\nkernel.unprivileged_bpf_disabled=1\n'
+            vendor.write_text(original)
+            self.configure_base_fixture(target)
+            profile = target / 'etc/sysctl.d/00-alpine.conf'
+            settings = dict(line.split(' = ', 1) for line in profile.read_text().splitlines()
+                            if line and not line.startswith('#'))
+            self.assertEqual(vendor.read_text(), original)
+            self.assertEqual(settings['net.ipv4.tcp_syncookies'], '1')
+            self.assertEqual(settings['net.ipv4.conf.all.accept_redirects'], '0')
+            self.assertEqual(settings['net.ipv4.conf.all.rp_filter'], '1')
+            self.assertEqual(settings['fs.protected_hardlinks'], '1')
+            self.assertEqual(settings['fs.protected_symlinks'], '1')
+            self.assertEqual(settings['net.ipv6.conf.all.accept_redirects'], '0')
+            self.assertEqual(settings['net.ipv6.conf.all.accept_source_route'], '0')
+            self.assertEqual(settings['net.ipv6.conf.default.use_tempaddr'], '2')
+            self.assertEqual(settings['net.ipv6.conf.all.use_tempaddr'], '2')
+            self.assertFalse(any('bpf' in key for key in settings))
+            self.assertEqual(profile.stat().st_mode & 0o777, 0o644)
 
     def test_configuration_keeps_service_accounts_but_disables_interactive_login(self):
         with tempfile.TemporaryDirectory() as temporary:

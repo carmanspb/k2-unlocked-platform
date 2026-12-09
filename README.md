@@ -24,7 +24,7 @@ or browse the [documentation index](docs/README.md).
 ## Acknowledgments
 
 Thanks to [Jacob10383](https://github.com/Jacob10383/k2-plus-custom-firmware)
-for inspiring me to finally do full cycle kernel and distributive work to make what was used only by me available to the community.
+for filling up some gaps in my own Creality K2 Plus kernel and linux research and inspiring me to finally do full cycle kernel and distributive work to make what was used only by me available to the community.
 
 ## Licenses and third-party notices
 

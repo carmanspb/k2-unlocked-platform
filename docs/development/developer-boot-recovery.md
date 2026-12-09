@@ -6,18 +6,61 @@ handler. Use the printer's own partition labels and boot settings to
 identify the running slot, the default slot, and the workflow that created
 the request before choosing a recovery command.
 
+## Direct-root boot arguments
+
+See [Creality K2 Boot lifecycle and K2 Unlocked boot management](../architecture/boot-lifecycle.md)
+for Creality startup, the one-time request, saved versus in-memory settings,
+and cleanup ownership. This guide covers how to inspect and recover a request.
+
+When Developer Boot's confirmation path runs, inspect its temporary report:
+
+```sh
+cat /run/k2-boot-once.json
+```
+
+`trial_confirmation_passed` requires matching startup arguments and successful
+handler cleanup. The report excludes the full command line, serial numbers, and
+network identifiers. Copy it before rebooting; `/run` is temporary. The standard
+firmware cleanup service does not generate this report. A passing report does
+not qualify every stage of permanent boot or physical recovery.
+
 ## Developer command reference
 
 Use the K2 installer from the package directory. Use the compatibility
 check directory for the stock environment configuration and the report.
 
-**Read the request.** On stock Creality, run this from the compatibility
-check directory. On K2 Unlocked, set `config=/etc/k2-unlocked/fw_env.config`
-instead.
+**Read the request.** On stock Creality, run these commands from the compatibility
+check directory:
 
 ```sh
 config=bundle/fw_env.config
 cat /sys/class/rtc/rtc0/device/flag
+```
+
+On K2 Unlocked firmware or Developer Boot using the shared standard kernel,
+use the installed read-only RTC helper instead:
+
+```sh
+config=/etc/k2-unlocked/fw_env.config
+python3 - <<'PYRTC'
+import runpy
+boot = runpy.run_path('/usr/libexec/k2-unlocked/boot-selection')
+print(boot['read_rtc_flag']())
+PYRTC
+```
+
+The helper reads the legacy flag if present. If absent, it reads the qualified
+K2 Plus or K2 Pro RTC NVMEM flag without modifying the register bank. If the
+flag cannot be validated, stop rather than attempting recovery.
+
+The fallback reads RTC state only. It does not arm a trial or clear RTC registers.
+Handler cleanup restores the verified boot environment entries after the request
+reads clear. Creating a new `--boot-once` request still requires the legacy flag
+interface; the installer checks it before writing either inactive payload.
+
+On either system, read the saved U-Boot settings:
+
+```sh
 fw_printenv -c "$config" boot_partition root_partition boot_fastboot
 fw_printenv -c "$config" k2_compat_load k2_compat_boot
 ```
@@ -62,14 +105,15 @@ If you're running K2 Unlocked, use this instead:
 config=/etc/k2-unlocked/fw_env.config
 ```
 
-Read the current state. If this printer does not expose the expected
-selectors, partition labels, or RTC flag, preserve the output and check
-the boot integration for that model before using any recovery command.
+Read the RTC flag using the command for your firmware in [Developer command
+reference](#developer-command-reference). Then read the running slot and saved
+settings. If the selectors, partition labels, or RTC flag cannot be validated,
+preserve the output and check the boot integration for that model before using
+any recovery command:
 
 ```sh
 tr ' ' '\n' </proc/cmdline | grep -E '^(root=|k2_dev_origin=|k2_compatibility=)'
 grep -H -E '^PARTNAME=rootfs[AB]$' /sys/class/block/*/uevent
-cat /sys/class/rtc/rtc0/device/flag
 fw_printenv -c "$config" boot_partition root_partition boot_fastboot
 fw_printenv -c "$config" k2_compat_load k2_compat_boot
 ```
@@ -80,11 +124,11 @@ fw_printenv -c "$config" k2_compat_load k2_compat_boot
   same slot letter. If they disagree, stop.
 - **Armed state**. Read the RTC flag together with the saved handler.
   The handler can remain after a reboot consumes the flag.
-- **Target slot**. If `boot_fastboot` runs the two helpers, read the last
-  argument of `k2_compat_load`. For example, `sunxi_flash read 43000000 bootB`
-  points to B. Check that `setenv nand_root` in `k2_compat_boot` points to
-  the same slot's root device using the partition labels above. If the two
-  targets disagree, stop and record the output.
+- **Target slot**. If `boot_fastboot` runs the two helpers, inspect both.
+  For the MMC developer handler, read `boot_partition`, `root_partition`,
+  and `mmc_root` in `k2_compat_load`. Older handlers load the image there
+  and set `nand_root` in `k2_compat_boot`. Match the kernel and root targets
+  using the partition labels above. If they disagree, stop and record the output.
 - **Handler owner**. `k2_dev_origin=` identifies a developer trial and gives
   the slot it started from. It does not name the target. For example,
   `k2_dev_origin=A` and a load of `bootB` mean a trial from A into B.
@@ -102,9 +146,9 @@ fw_printenv -c "$config" k2_compat_load k2_compat_boot
 | What you found | What to do |
 | --- | --- |
 | The RTC request is still armed | If reboot has started, wait for the trial and return to finish. If the tool stopped before rebooting, inspect its error and saved intent before proceeding. If stock does not return, follow [Recovery](../user-guide/kernel-compatibility.md#recovery). |
-| Stock has returned after a compatibility trial | Run `python3 kernel-test.py --report` from that trial's original folder. The report restores the test slot and verifies it against the backup. |
+| Stock has returned after a compatibility trial | Run `python3 kernel-test.py --report` from that trial's original folder. The report restores and verifies the test slot, saves the results ZIP, and removes the completed bundle. Keep recovery files if it cannot finish; use the [owner cleanup instructions](../user-guide/kernel-compatibility.md#remove-the-test-folder) only after restoration is confirmed. |
 | K2 Unlocked is running from the developer trial slot | Storage startup should clear the developer handler. If it warned or the handler remains, save the output and journal. Reboot normally to the original default, then inspect the state from stock. |
-| Stock is running from the default, the RTC flag is clear, and a developer handler remains | Check the developer journal below. If it matches the trial, use the updated compatibility check to reconcile it. |
+| Stock is running from the default, the RTC flag is clear, and a developer handler remains | Check the developer journal below. If it matches the trial, run the installer’s `--clear-boot-once` procedure. |
 | The handler is unfamiliar, or the journal is missing or disagrees | Keep the original files and the readback. Investigate the mismatch before changing the environment. |
 
 For a leftover developer handler, inspect the saved intent without
