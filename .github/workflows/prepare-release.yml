@@ -1,5 +1,5 @@
 name: 01 Prepare release assets
-run-name: Prepare ${{ inputs.channel }} Platform assets at ${{ github.sha }}
+run-name: Prepare Platform ${{ inputs.version || inputs.channel }} (${{ github.ref_name }})
 on:
   workflow_dispatch:
     inputs:
@@ -129,6 +129,7 @@ jobs:
             exit 1
           fi
   prepare:
+    name: Prepare Platform ${{ needs.version.outputs.version }}
     needs: version
     if: needs.version.outputs.release-required != 'false' || inputs.force-rebuild
     uses: ./.github/workflows/build-artifacts.yml
@@ -142,7 +143,7 @@ jobs:
       extended-validation: true
 
   reuse:
-    name: Attach unchanged verified Platform assets
+    name: Reuse Platform ${{ needs.version.outputs.version }}
     needs: version
     if: needs.version.outputs.release-required == 'false' && !inputs.force-rebuild
     runs-on: ubuntu-26.04
