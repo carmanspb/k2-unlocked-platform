@@ -148,13 +148,17 @@ def developer_one_shot_route(values, slot, *, stock_run):
     require(values.get("setargs_mmc", "").split() == MMC_BOOT_TEMPLATE.split(),
             "Unqualified MMC boot argument template")
     root = "/dev/mmcblk0p" + {"A": "6", "B": "7"}[slot]
-    setup = (f"setenv boot_partition boot{slot} && setenv root_partition rootfs{slot} && "
-             f"setenv mmc_root {root} && run setargs_mmc")
-    boot = f"setenv bootargs ${{bootargs}} k2_dev_origin={normal} && run boot_normal"
+    commands = (f"setenv boot_partition boot{slot}", f"setenv root_partition rootfs{slot}",
+                f"setenv mmc_root {root}", "run setargs_mmc")
+    marker = f"setenv bootargs ${{bootargs}} k2_dev_origin={normal}"
     if stock_run:
         require(not any(key in values for key in STOCK_RUN_KEYS), "Temporary handler is already installed")
-        return {"boot_fastboot": "run k2_compat_load k2_compat_boot",
-                "k2_compat_load": setup, "k2_compat_boot": boot}
+        # Stock U-Boot splits semicolons but treats shell operators as arguments.
+        # Multi-variable run stops on failure before dispatching boot_normal.
+        return {"boot_fastboot": "run k2_compat_load k2_compat_boot boot_normal",
+                "k2_compat_load": "; ".join(commands), "k2_compat_boot": marker}
+    setup = " && ".join(commands)
+    boot = marker + " && run boot_normal"
     # Save only the restored fastboot handler, before changing any trial selectors.
     return ("if setenv boot_fastboot fastboot; then if saveenv; then "
             f"if {setup}; then {boot}; fi; fi; fi; reset")

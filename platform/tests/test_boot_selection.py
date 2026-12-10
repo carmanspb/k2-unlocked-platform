@@ -8,6 +8,8 @@ import os
 import json
 from pathlib import Path
 import runpy
+import re
+import shlex
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -17,6 +19,42 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 backend = runpy.run_path(str(ROOT / "platform/update/boot-selection"))
+
+
+class StockCommands:
+    """Model stock U-Boot's semicolon parser and fail-fast multi-variable run."""
+
+    def __init__(self, values, failure=''):
+        self.values = values
+        self.failure = failure
+        self.events = []
+
+    def execute(self, command):
+        result = 0
+        for part in command.split(';'):
+            expanded = re.sub(r'\$\{([^}]+)\}', lambda m: self.values.get(m[1], ''), part)
+            words = shlex.split(expanded)
+            if words:
+                result |= self.dispatch(words)
+        return result
+
+    def dispatch(self, words):
+        if words[0] == 'setenv':
+            if words[1] == self.failure or (self.failure == 'marker' and
+                    words[1] == 'bootargs' and any(w.startswith('k2_dev_origin=') for w in words[2:])):
+                return 1
+            self.values[words[1]] = ' '.join(words[2:])
+        elif words[0] == 'run':
+            for name in words[1:]:
+                if name not in self.values or self.execute(self.values[name]):
+                    return 1
+        elif words[0] == 'sunxi_flash':
+            self.events.append(f'LOADED {words[3]} {self.values["root_partition"]}')
+        elif words[0] == 'bootm':
+            self.events.append('STARTUP ' + self.values['bootargs'] + ' init=/sbin/init')
+        else:
+            return 1
+        return 0
 
 
 class RTCRead(unittest.TestCase):
@@ -357,7 +395,7 @@ class BootSelection(unittest.TestCase):
                 route = backend['one_shot_route'](before, target, 'developer', template, stock_run=stock_run)
                 command = ' '.join(route.values()) if stock_run else route
                 for setting in (f'setenv boot_partition boot{target}', f'setenv root_partition rootfs{target}',
-                                f'setenv mmc_root /dev/mmcblk0p{root}', 'run setargs_mmc', 'run boot_normal'):
+                                f'setenv mmc_root /dev/mmcblk0p{root}', 'run setargs_mmc'):
                     self.assertIn(setting, command)
                 self.assertNotIn('setenv init', command)
                 self.assertNotIn('setenv rdinit', command)
@@ -365,7 +403,10 @@ class BootSelection(unittest.TestCase):
                 self.assertIn(f'k2_dev_origin={normal}', command)
                 if stock_run:
                     self.assertNotIn('saveenv', command)
+                    self.assertNotIn('&&', command)
+                    self.assertEqual(route['boot_fastboot'], 'run k2_compat_load k2_compat_boot boot_normal')
                 else:
+                    self.assertIn('run boot_normal', command)
                     self.assertLess(command.index('saveenv'), command.index('setenv boot_partition'))
                 self.assertEqual(self.values, before)
             compatibility = backend['one_shot_route'](before, target, 'compatibility-k2-plus',
@@ -394,7 +435,9 @@ reset() { :; }
                    init='/init', rdinit='/rdinit', fail_variable=failure)
         if stock_run:
             env.update(route)
-            shell += 'run k2_compat_load k2_compat_boot'
+            runner = StockCommands(env, failure)
+            return SimpleNamespace(returncode=runner.execute(route['boot_fastboot']),
+                                   stdout='\n'.join(runner.events), stderr='')
         else:
             shell += route
         return subprocess.run(['/bin/sh', '-c', shell], env=env, text=True, capture_output=True)
@@ -421,6 +464,18 @@ reset() { :; }
                 result = self.run_developer_handler('A', 'B', stock_run, variable)
                 self.assertNotIn('LOADED', result.stdout)
                 self.assertNotIn('STARTUP', result.stdout)
+
+    def test_stock_handler_stops_before_loading_when_marker_assignment_fails(self):
+        result = self.run_developer_handler('A', 'B', True, 'marker')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('LOADED', result.stdout)
+        self.assertNotIn('STARTUP', result.stdout)
+
+    def test_stock_parser_keeps_shell_operators_as_setenv_arguments(self):
+        runner = StockCommands({'boot_normal': 'bootm 43000000'})
+        runner.execute('setenv boot_partition bootB && run boot_normal')
+        self.assertEqual(runner.values['boot_partition'], 'bootB && run boot_normal')
+        self.assertEqual(runner.events, [])
 
     def test_developer_boot_rejects_unqualified_mmc_templates(self):
         self.values['boot_fastboot'] = 'fastboot'
@@ -462,6 +517,28 @@ reset() { :; }
                 'setenv nand_root /dev/mmcblk0p7; setenv rootfstype ext4; '
                 'setenv init /sbin/init; setenv rdinit /init; run setargs_nand; '
                 'setenv bootargs ${bootargs} rw rootwait k2_dev_origin=A; bootm 43000000')
+            self.values.update(intent['armed'])
+            restore(intent, 'A', command=self.command, config='/fixture/config', runtime=self.runtime)
+        self.assertEqual(self.values, before)
+
+    def test_recorded_mmc_handler_with_shell_operators_can_still_be_restored(self):
+        template = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text().strip()
+        self.values.update(boot_fastboot='fastboot', setargs_nand=template)
+        before = self.values.copy()
+        restore = backend['restore_developer_intent']
+        flag = Mock()
+        flag.read_text.return_value = '0x0'
+        with patch.dict(restore.__globals__, boot_device_identity=lambda _: 'fixture', RTC_FLAG=flag):
+            intent = backend['developer_intent'](
+                dict(mode='developer', slot='B', stock_run=True,
+                     environment_sha256=backend['environment_digest'](before)),
+                before, template, '/fixture/config')
+            intent['armed'] = {
+                'boot_fastboot': 'run k2_compat_load k2_compat_boot',
+                'k2_compat_load': 'setenv boot_partition bootB && setenv root_partition rootfsB && '
+                                  'setenv mmc_root /dev/mmcblk0p7 && run setargs_mmc',
+                'k2_compat_boot': 'setenv bootargs ${bootargs} k2_dev_origin=A && run boot_normal',
+            }
             self.values.update(intent['armed'])
             restore(intent, 'A', command=self.command, config='/fixture/config', runtime=self.runtime)
         self.assertEqual(self.values, before)
