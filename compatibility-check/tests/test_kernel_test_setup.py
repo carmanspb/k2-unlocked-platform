@@ -236,12 +236,12 @@ class KernelTestSetup(unittest.TestCase):
         self.assertIn('Touchscreen input verified (Not run)', report)
         self.assertIn('Inactive slot restored and verified.', report)
 
-        self.assertNotIn('UDISK', report)
+        self.assertIn('– Printer storage (UDISK) (Unverified)', report)
 
         for outcome, status, reason, line in (
-                ('passed', 'passed', 'shared-kernel-startup-confirmed', 'PASS: Printer storage (UDISK)'),
+                ('passed', 'passed', 'shared-kernel-startup-confirmed', '✓ Printer storage (UDISK) (Passed)'),
                 ('failed', 'inconclusive', 'udisk-not-verified',
-                 'FAIL: Printer storage (UDISK) could not be accessed.')):
+                 'X Printer storage (UDISK) (Failed)')):
             result = {'status': status, 'reason': reason, 'checks': {'udisk': outcome},
                       'udisk_mount': 'mounted-read-only-journal-recovery-required'}
             report = []

@@ -88,7 +88,8 @@ promote a successful trial.
    verifies the inactive kernel/rootfs pair.
 2. Before changing the handler, it saves the developer intent, including the
    original environment digest and the exact fields needed for restoration.
-3. It saves `boot_fastboot=run k2_compat_load k2_compat_boot` and the two helpers,
+3. It saves the two helpers and sets
+   `boot_fastboot=run k2_compat_load k2_compat_boot boot_normal`,
    then arms the legacy RTC interface with `bootloader` and verifies `0x5f`.
    The saved default selectors remain unchanged.
 4. On the requested boot, the bootloader consumes the RTC request and invokes
@@ -99,6 +100,11 @@ promote a successful trial.
    It does not save these candidate selectors or override init/filesystem type.
 6. The boot image supplies `/sbin/init`, just as it does during permanent startup.
    After startup, the appropriate cleanup path verifies and restores the handler.
+
+The stock parser separates commands with semicolons; it does not interpret
+`&&` as command chaining. The first helper prepares the candidate selectors and
+MMC arguments. The second only adds the trial marker. The outer `run` stops
+when either helper fails, so `boot_normal` runs only after both succeed.
 
 After the request is consumed, the next normal boot follows the saved default,
 even if the trial failed before userspace could clean up the handler. The handler

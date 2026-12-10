@@ -123,7 +123,10 @@ class Installer(unittest.TestCase):
                 self.assertIn('boot' + target, route['k2_compat_load'])
                 self.assertIn(f'mmc_root /dev/mmcblk0p{root}', route['k2_compat_load'])
                 self.assertIn('run setargs_mmc', route['k2_compat_load'])
-                self.assertIn('run boot_normal', route['k2_compat_boot'])
+                self.assertEqual(route['boot_fastboot'], 'run k2_compat_load k2_compat_boot boot_normal')
+                self.assertEqual(route['k2_compat_boot'],
+                                 f'setenv bootargs ${{bootargs}} k2_dev_origin={origin}')
+                self.assertNotIn('&&', ' '.join(route.values()))
                 self.assertIn(f'k2_dev_origin={origin}', route['k2_compat_boot'])
                 self.assertEqual(BOOT['selected'](dict(stock, **route)), origin)
                 with self.assertRaisesRegex(ValueError, 'inactive slot'):

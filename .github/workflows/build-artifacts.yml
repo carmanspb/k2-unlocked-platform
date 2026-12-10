@@ -6,6 +6,14 @@ on:
         description: Optional Platform version for a release draft build
         type: string
         default: ''
+      kernel-version:
+        description: Verified kernel version selected by release preparation
+        type: string
+        default: ''
+      compatibility-version:
+        description: Verified Compatibility Check version selected by release preparation
+        type: string
+        default: ''
       source-sha:
         description: Verified canonical source commit selected by release preparation
         type: string
@@ -67,8 +75,8 @@ jobs:
           APPROVED_MAJOR: ${{ inputs.approved-major-version }}
           STABLE_BASELINE: ${{ steps.semantic.outputs.previous-version }}
           CALCULATED_VERSION: ${{ steps.semantic.outputs.version }}
-          KERNEL_VERSION: ${{ steps.semantic.outputs.kernel-version }}
-          COMPATIBILITY_VERSION: ${{ steps.semantic.outputs.compatibility-version }}
+          KERNEL_VERSION: ${{ inputs.kernel-version || steps.semantic.outputs.kernel-version }}
+          COMPATIBILITY_VERSION: ${{ inputs.compatibility-version || steps.semantic.outputs.compatibility-version }}
         run: |
           version=$(python3 .github/scripts/select-build-version.py)
           echo "K2_PLATFORM_RELEASE_VERSION=$version" >> "$GITHUB_ENV"
