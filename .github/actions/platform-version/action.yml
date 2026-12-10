@@ -42,7 +42,7 @@ runs:
   steps:
     - name: Calculate semantic version
       id: semantic
-      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@486696ffef81419c6288ca9058a8d704ba4056c1
+      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@17e3ffeb848b8d771da87409afa08d4b258e0188
       with:
         include-drafts: ${{ inputs.include-drafts }}
         change-path: "kernel platform shared compatibility-check :(exclude)compatibility-check/developer/** :(exclude)**/*.md :(exclude)**/tests/** :(exclude)**/test_*.py :(exclude)kernel/VERSION"
@@ -58,9 +58,11 @@ runs:
         python3 - <<'PYCODE'
         import hashlib, json, os, re, subprocess
         repo = os.environ['GITHUB_REPOSITORY']
-        records = json.loads(subprocess.check_output(['gh', 'api', '--paginate', '--slurp',
-                                                     f'repos/{repo}/releases?per_page=100']))
-        matches = [record for page in records for record in page if record['tag_name'] == os.environ['ANCHOR_TAG']]
+        lines = subprocess.check_output(['gh', 'api', '--paginate',
+                                         f'repos/{repo}/releases?per_page=100',
+                                         '--jq', '.[] | @json'], text=True)
+        matches = [record for line in lines.splitlines()
+                   if (record := json.loads(line))['tag_name'] == os.environ['ANCHOR_TAG']]
         if len(matches) != 1:
             raise ValueError('Expected one original Platform prerelease')
         assets = [asset for asset in matches[0]['assets'] if asset['name'] == 'distribution-assets.json']
@@ -84,7 +86,7 @@ runs:
         PYCODE
     - name: Calculate kernel version
       id: kernel
-      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@486696ffef81419c6288ca9058a8d704ba4056c1
+      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@17e3ffeb848b8d771da87409afa08d4b258e0188
       with:
         tag-prefix: kernel-v
         bootstrap-version: ${{ steps.anchor.outputs.kernel_version }}
@@ -94,7 +96,7 @@ runs:
         change-path: 'kernel shared/build_identity.py shared/build_cache.py shared/boot_image.py shared/baseline.py platform/build/build-kernel.sh compatibility-check/support/prepare-diagnostic.py :(exclude)**/*.md :(exclude)**/tests/** :(exclude)kernel/VERSION'
     - name: Calculate Compatibility Check version
       id: compatibility
-      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@486696ffef81419c6288ca9058a8d704ba4056c1
+      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@17e3ffeb848b8d771da87409afa08d4b258e0188
       with:
         tag-prefix: compatibility-v
         bootstrap-version: ${{ steps.anchor.outputs.compatibility_version }}
