@@ -12,7 +12,7 @@ inputs:
 outputs:
   previous-version:
     description: Stable baseline without the v prefix, empty before migration
-    value: ${{ steps.baseline.outputs.version }}
+    value: ${{ steps.semantic.outputs.previous-version }}
   version:
     description: Calculated semantic base version, empty before migration
     value: ${{ steps.semantic.outputs.version }}
@@ -37,29 +37,26 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Find the stable baseline
-      id: baseline
-      shell: bash
-      run: |
-        tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' HEAD 2>/dev/null || true)
-        echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
     - name: Calculate semantic version
-      if: steps.baseline.outputs.version != ''
       id: semantic
-      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@11abcf0a8af4f7b381c7b2f2102df57a463f4018
+      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@6f9e2e3cd5e15febaf55da0c0c103ed3adf9b854
       with:
         change-path: "kernel platform shared compatibility-check :(exclude)compatibility-check/developer/** :(exclude)**/*.md :(exclude)**/tests/** :(exclude)**/test_*.py :(exclude)kernel/VERSION"
     - name: Calculate kernel version
       id: kernel
-      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@11abcf0a8af4f7b381c7b2f2102df57a463f4018
+      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@6f9e2e3cd5e15febaf55da0c0c103ed3adf9b854
       with:
         tag-prefix: kernel-v
+        fallback-prefix: ${{ inputs.initial-kernel-version != '' && 'v' || '' }}
+        fallback-version: ${{ inputs.initial-kernel-version }}
         change-path: 'kernel shared/build_identity.py shared/build_cache.py shared/boot_image.py shared/baseline.py platform/build/build-kernel.sh compatibility-check/support/prepare-diagnostic.py :(exclude)**/*.md :(exclude)**/tests/** :(exclude)kernel/VERSION'
     - name: Calculate Compatibility Check version
       id: compatibility
-      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@11abcf0a8af4f7b381c7b2f2102df57a463f4018
+      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@6f9e2e3cd5e15febaf55da0c0c103ed3adf9b854
       with:
         tag-prefix: compatibility-v
+        fallback-prefix: ${{ inputs.initial-compatibility-version != '' && 'v' || '' }}
+        fallback-version: ${{ inputs.initial-compatibility-version }}
         change-path: 'kernel compatibility-check shared platform/build/build-diagnostics.sh platform/build/build-kernel.sh platform/update/boot-selection :(exclude)compatibility-check/developer/** :(exclude)**/*.md :(exclude)**/tests/** :(exclude)kernel/VERSION'
 
     - name: Select component versions
