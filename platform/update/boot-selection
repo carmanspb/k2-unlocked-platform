@@ -8,6 +8,7 @@ from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
+import re
 import os
 import os
 from pathlib import Path
@@ -215,6 +216,25 @@ def environment_digest(values):
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
+def validate_stock_route(route):
+    """Accept only the command subset used by the qualified stock handlers."""
+    require(isinstance(route, dict) and route.keys() == {'boot_fastboot', *STOCK_RUN_KEYS},
+            "Unsupported stock boot handler fields")
+    commands = {'setenv': 3, 'run': 2, 'sunxi_flash': 4, 'bootm': 2}
+    for value in route.values():
+        require(isinstance(value, str) and 0 < len(value) < 1024 and
+                all(32 <= ord(char) < 127 for char in value),
+                "Unsupported stock boot handler text")
+        literal = re.sub(r'\$\{[A-Za-z_][A-Za-z0-9_]*\}', '', value)
+        require(not any(char in literal for char in ('&', '|', '<', '>', '`', chr(92),
+                                                     chr(34), chr(39), '#', '$')),
+                "Unsupported syntax in stock boot handler")
+        for segment in value.split(';'):
+            words = segment.split()
+            require(words and len(words) >= commands.get(words[0], 1024),
+                    "Unsupported command in stock boot handler")
+
+
 def arm_one_shot(slot, mode, qualified_template, save_intent, *, command=run,
                  config=CONFIG, runtime="/run", flag=RTC_FLAG, stock_run=False, expected_environment=None):
     """Persist recovery intent before changing the shared boot environment."""
@@ -222,6 +242,8 @@ def arm_one_shot(slot, mode, qualified_template, save_intent, *, command=run,
     require(expected_environment is None or before == expected_environment,
             "Boot environment changed before arming")
     route = one_shot_route(before, slot, mode, qualified_template, stock_run=stock_run)
+    if stock_run:
+        validate_stock_route(route)
     changes = route if stock_run else {"boot_fastboot": route}
     require((selected(before) == slot) == (mode == "maintenance"),
             "Persistent selection does not match the one-time boot phase")

@@ -57,6 +57,45 @@ class StockCommands:
         return 0
 
 
+class StockSyntax(unittest.TestCase):
+    def routes(self):
+        template = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text().strip()
+        for default, target in (('A', 'B'), ('B', 'A')):
+            values = dict(bootcmd=backend['BOOT_COMMAND'], boot_normal=backend['NORMAL_ROUTE'],
+                          boot_partition='boot' + default, root_partition='rootfs' + default,
+                          boot_fastboot='fastboot', setargs_mmc=backend['MMC_BOOT_TEMPLATE'],
+                          setargs_nand=template)
+            for mode in ('developer', 'compatibility-k2-plus', 'compatibility-k2-pro'):
+                yield backend['one_shot_route'](values, target, mode, template, stock_run=True)
+
+    def test_generated_firmware_and_compatibility_handlers_use_supported_syntax(self):
+        for route in self.routes():
+            backend['validate_stock_route'](route)
+
+    def test_unsupported_syntax_is_rejected(self):
+        route = next(self.routes())
+        for bad in ('setenv x y && run boot_normal', 'run first || run second',
+                    'if run first; then bootm 43000000; fi', 'run first | run second',
+                    'bootm 43000000 > output', 'setenv x $(run other)', 'setenv x `run other`',
+                    'setenv x "quoted"', 'setenv x ${unclosed', 'run first\nrun second',
+                    'echo unexpected', 'run', 'setenv x', 'run ' + 'x' * 1024):
+            with self.subTest(command=bad), self.assertRaises(ValueError):
+                backend['validate_stock_route'](dict(route, k2_compat_boot=bad))
+
+    def test_invalid_route_cannot_write_a_journal_environment_or_rtc_flag(self):
+        arm = backend['arm_one_shot']
+        route = dict(next(self.routes()), k2_compat_boot='setenv bootargs value && run boot_normal')
+        save, commit, flag = Mock(), Mock(), Mock()
+        before = {'fixture': 'unchanged'}
+        with patch.dict(arm.__globals__, environment=Mock(return_value=before), commit=commit,
+                        one_shot_route=Mock(return_value=route)):
+            with self.assertRaisesRegex(ValueError, 'Unsupported syntax'):
+                arm('B', 'developer', 'unused', save, stock_run=True, flag=flag)
+        save.assert_not_called()
+        commit.assert_not_called()
+        flag.write_text.assert_not_called()
+
+
 class RTCRead(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
