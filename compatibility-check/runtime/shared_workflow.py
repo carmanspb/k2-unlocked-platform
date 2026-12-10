@@ -291,12 +291,6 @@ def show_report_checks(result, restored, emphasize, output):
     markers = {'passed': ('✓', 'Passed'), 'failed': ('X', 'Failed'), 'unknown': ('–', 'Unverified')}
     for key, label in labels.items():
         outcome = checks.get(key, 'unknown')
-        if key == 'udisk':
-            if outcome == 'passed':
-                output('  ' + emphasize(f'PASS: {label}', outcome))
-            elif outcome == 'failed':
-                output('  ' + emphasize(f'FAIL: {label} could not be accessed.', outcome))
-            continue
         mark, description = markers[outcome]
         line_status = 'inconclusive' if outcome == 'unknown' else outcome
         if key == 'boot' and outcome == 'unknown' and result['reason'] in (

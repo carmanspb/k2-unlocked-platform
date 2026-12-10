@@ -8,6 +8,7 @@ from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
+import re
 import os
 import os
 from pathlib import Path
@@ -148,13 +149,17 @@ def developer_one_shot_route(values, slot, *, stock_run):
     require(values.get("setargs_mmc", "").split() == MMC_BOOT_TEMPLATE.split(),
             "Unqualified MMC boot argument template")
     root = "/dev/mmcblk0p" + {"A": "6", "B": "7"}[slot]
-    setup = (f"setenv boot_partition boot{slot} && setenv root_partition rootfs{slot} && "
-             f"setenv mmc_root {root} && run setargs_mmc")
-    boot = f"setenv bootargs ${{bootargs}} k2_dev_origin={normal} && run boot_normal"
+    commands = (f"setenv boot_partition boot{slot}", f"setenv root_partition rootfs{slot}",
+                f"setenv mmc_root {root}", "run setargs_mmc")
+    marker = f"setenv bootargs ${{bootargs}} k2_dev_origin={normal}"
     if stock_run:
         require(not any(key in values for key in STOCK_RUN_KEYS), "Temporary handler is already installed")
-        return {"boot_fastboot": "run k2_compat_load k2_compat_boot",
-                "k2_compat_load": setup, "k2_compat_boot": boot}
+        # Stock U-Boot splits semicolons but treats shell operators as arguments.
+        # Multi-variable run stops on failure before dispatching boot_normal.
+        return {"boot_fastboot": "run k2_compat_load k2_compat_boot boot_normal",
+                "k2_compat_load": "; ".join(commands), "k2_compat_boot": marker}
+    setup = " && ".join(commands)
+    boot = marker + " && run boot_normal"
     # Save only the restored fastboot handler, before changing any trial selectors.
     return ("if setenv boot_fastboot fastboot; then if saveenv; then "
             f"if {setup}; then {boot}; fi; fi; fi; reset")
@@ -211,6 +216,25 @@ def environment_digest(values):
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
+def validate_stock_route(route):
+    """Accept only the command subset used by the qualified stock handlers."""
+    require(isinstance(route, dict) and route.keys() == {'boot_fastboot', *STOCK_RUN_KEYS},
+            "Unsupported stock boot handler fields")
+    commands = {'setenv': 3, 'run': 2, 'sunxi_flash': 4, 'bootm': 2}
+    for value in route.values():
+        require(isinstance(value, str) and 0 < len(value) < 1024 and
+                all(32 <= ord(char) < 127 for char in value),
+                "Unsupported stock boot handler text")
+        literal = re.sub(r'\$\{[A-Za-z_][A-Za-z0-9_]*\}', '', value)
+        require(not any(char in literal for char in ('&', '|', '<', '>', '`', chr(92),
+                                                     chr(34), chr(39), '#', '$')),
+                "Unsupported syntax in stock boot handler")
+        for segment in value.split(';'):
+            words = segment.split()
+            require(words and len(words) >= commands.get(words[0], 1024),
+                    "Unsupported command in stock boot handler")
+
+
 def arm_one_shot(slot, mode, qualified_template, save_intent, *, command=run,
                  config=CONFIG, runtime="/run", flag=RTC_FLAG, stock_run=False, expected_environment=None):
     """Persist recovery intent before changing the shared boot environment."""
@@ -218,6 +242,8 @@ def arm_one_shot(slot, mode, qualified_template, save_intent, *, command=run,
     require(expected_environment is None or before == expected_environment,
             "Boot environment changed before arming")
     route = one_shot_route(before, slot, mode, qualified_template, stock_run=stock_run)
+    if stock_run:
+        validate_stock_route(route)
     changes = route if stock_run else {"boot_fastboot": route}
     require((selected(before) == slot) == (mode == "maintenance"),
             "Persistent selection does not match the one-time boot phase")
