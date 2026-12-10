@@ -36,7 +36,8 @@ def developer_files(package, startup_report=False):
         'k2-bootsplash': 'splash_mode=developer\ndeveloper_jobs=k2-network,k2-dev-wifi,dropbear\n',
         'k2-data-layout': 'rc_need=k2-trial-storage\nlayout_applications=""\nweb_selection=false\n',
         'k2-network': 'rc_need=k2-trial-storage\nssh_enabled=true\n',
-        'networking': 'rc_need=k2-network\nrc_want=k2-dev-wifi\ncfgfile=/run/k2-unlocked/interfaces\n',
+        'networking': 'rc_after="k2-network k2-dev-wifi"\ncfgfile=/run/k2-unlocked/interfaces\n'
+                      'start_pre() { /usr/libexec/k2-unlocked/network-ready "$cfgfile"; }\n',
     }
     for name, settings in config.items():
         path = f'etc/conf.d/{name}'
@@ -76,6 +77,10 @@ def developer_files(package, startup_report=False):
 
 def copy_base_archive(base, target, names, files, startup_report):
     with tarfile.open(base) as archive:
+        ready = next((item for item in archive.getmembers()
+                      if item.name == 'usr/libexec/k2-unlocked/network-ready'), None)
+        if ready is None or not ready.isfile() or not ready.mode & 0o111:
+            raise ValueError('Platform archive is missing the executable network startup guard')
         excluded = firmware_only_paths() | {
             f'etc/conf.d/{SPLASH}', f'etc/init.d/{SPLASH}', f'etc/runlevels/boot/{SPLASH}',
             f'usr/sbin/{SPLASH}', SPLASH_ASSET, 'etc/init.d/dropbear',

@@ -233,6 +233,18 @@ class AlpineBuild(unittest.TestCase):
                 runpy.run_path(str(ROOT / 'platform/build/build-linux-base.py'), run_name='__main__')
             self.assertIn(source, layer.call_args.args[-1])
 
+    def test_linux_base_installs_and_tracks_network_startup_guard(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            self.configure_base_fixture(target)
+            source = ROOT / 'platform/rootfs/profiles/system/network/k2-network-ready'
+            guard = target / 'usr/libexec/k2-unlocked/network-ready'
+            self.assertEqual(guard.read_bytes(), source.read_bytes())
+            self.assertEqual(guard.stat().st_mode & 0o777, 0o755)
+            with patch('derive_rootfs.build_layer') as layer:
+                runpy.run_path(str(ROOT / 'platform/build/build-linux-base.py'), run_name='__main__')
+            self.assertIn(source, layer.call_args.args[-1])
+
     def test_linux_base_keeps_supplicant_profile_saves_private(self):
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary)

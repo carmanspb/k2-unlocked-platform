@@ -1,0 +1,13 @@
+#!/bin/sh
+# A startup gate only: never start, stop, or reconfigure an interface.
+profile=${1:-/run/k2-unlocked/interfaces}
+fail() { printf 'Network startup stopped: %s\n' "$1" >&2; exit 1; }
+[ -f "$profile" ] && [ ! -L "$profile" ] && [ -s "$profile" ] || fail 'prepared profile is missing or invalid'
+case "$(/bin/busybox stat -c '%u:%a' "$profile")" in
+    0:600|0:640|0:644) ;;
+    *) fail 'prepared profile must be root-owned and not writable by other users' ;;
+esac
+/sbin/rc-service --quiet k2-network status >/dev/null 2>&1 || fail 'k2-network preparation has not succeeded'
+interfaces=$(/sbin/ifquery -i "$profile" --list -a) || fail 'prepared profile could not be parsed'
+[ -n "$interfaces" ] || fail 'prepared profile has no automatic interfaces'
+exit 0
