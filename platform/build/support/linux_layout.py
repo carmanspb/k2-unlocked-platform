@@ -3,6 +3,20 @@
 # Source: https://github.com/carmanspb/k2-unlocked-platform
 """Configure shared Linux boot, networking, and SSH filesystem defaults."""
 
+from pathlib import Path
+
+WIFI_READY_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/network/k2-wifi-ready'
+
+
+def configure_wifi_readiness(target):
+    hook = target / 'etc/network/if-pre-up.d/k2-wifi-ready'
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    if hook.is_symlink():
+        raise ValueError('Unsafe Wi-Fi readiness hook path')
+    hook.write_bytes(WIFI_READY_HOOK.read_bytes())
+    hook.chmod(0o755)
+
+
 def enable_services(target, levels):
     for level, services in levels.items():
         folder = target / 'etc/runlevels' / level
@@ -102,6 +116,7 @@ def verify_timezone(target):
 
 def configure_linux(target):
     configure_wifi_executor(target)
+    configure_wifi_readiness(target)
     configure_sysctl(target)
     configure_logging(target)
     configure_timezone(target)
