@@ -221,6 +221,18 @@ class AlpineBuild(unittest.TestCase):
         self.assertFalse((target / 'usr/libexec/k2-unlocked/trial-storage').exists())
         return default_site, platform
 
+    def test_linux_base_installs_and_tracks_wifi_readiness_hook(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            self.configure_base_fixture(target)
+            hook = target / 'etc/network/if-pre-up.d/k2-wifi-ready'
+            source = ROOT / 'platform/rootfs/profiles/system/network/k2-wifi-ready'
+            self.assertEqual(hook.read_bytes(), source.read_bytes())
+            self.assertEqual(hook.stat().st_mode & 0o777, 0o755)
+            with patch('derive_rootfs.build_layer') as layer:
+                runpy.run_path(str(ROOT / 'platform/build/build-linux-base.py'), run_name='__main__')
+            self.assertIn(source, layer.call_args.args[-1])
+
     def test_linux_base_keeps_supplicant_profile_saves_private(self):
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary)
