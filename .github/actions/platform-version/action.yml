@@ -1,6 +1,9 @@
 name: Calculate Platform version
 description: Resolve the stable ancestor and compute the semantic version for this checkout
 inputs:
+  include-drafts:
+    description: Read verified prerelease drafts in release preparation
+    default: 'false'
   initial-kernel-version:
     description: Repository-selected initial kernel version before a stable tag exists
     required: false
@@ -12,7 +15,7 @@ inputs:
 outputs:
   previous-version:
     description: Stable baseline without the v prefix, empty before migration
-    value: ${{ steps.baseline.outputs.version }}
+    value: ${{ steps.semantic.outputs.previous-version }}
   version:
     description: Calculated semantic base version, empty before migration
     value: ${{ steps.semantic.outputs.version }}
@@ -37,29 +40,69 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Find the stable baseline
-      id: baseline
-      shell: bash
-      run: |
-        tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' HEAD 2>/dev/null || true)
-        echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
     - name: Calculate semantic version
-      if: steps.baseline.outputs.version != ''
       id: semantic
-      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@11abcf0a8af4f7b381c7b2f2102df57a463f4018
+      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@17e3ffeb848b8d771da87409afa08d4b258e0188
       with:
+        include-drafts: ${{ inputs.include-drafts }}
         change-path: "kernel platform shared compatibility-check :(exclude)compatibility-check/developer/** :(exclude)**/*.md :(exclude)**/tests/** :(exclude)**/test_*.py :(exclude)kernel/VERSION"
+    - name: Recover original internal versions from the first Platform prerelease
+      id: anchor
+      if: inputs.include-drafts == 'true' && steps.semantic.outputs.baseline-kind == 'prerelease'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ANCHOR_TAG: ${{ steps.semantic.outputs.anchor-tag }}
+        ANCHOR_SOURCE: ${{ steps.semantic.outputs.previous-sha }}
+      run: |
+        python3 - <<'PYCODE'
+        import hashlib, json, os, re, subprocess
+        repo = os.environ['GITHUB_REPOSITORY']
+        lines = subprocess.check_output(['gh', 'api', '--paginate',
+                                         f'repos/{repo}/releases?per_page=100',
+                                         '--jq', '.[] | @json'], text=True)
+        matches = [record for line in lines.splitlines()
+                   if (record := json.loads(line))['tag_name'] == os.environ['ANCHOR_TAG']]
+        if len(matches) != 1:
+            raise ValueError('Expected one original Platform prerelease')
+        assets = [asset for asset in matches[0]['assets'] if asset['name'] == 'distribution-assets.json']
+        if len(assets) != 1:
+            raise ValueError('Original Platform prerelease lacks its distribution manifest')
+        asset, = assets
+        if not 0 < asset['size'] <= 4 * 1024 * 1024:
+            raise ValueError('Invalid distribution manifest size')
+        data = subprocess.check_output(['gh', 'api', '-H', 'Accept: application/octet-stream',
+                                        f"repos/{repo}/releases/assets/{asset['id']}"])
+        if len(data) != asset['size'] or asset.get('digest') != 'sha256:' + hashlib.sha256(data).hexdigest():
+            raise ValueError('Distribution manifest checksum differs')
+        manifest = json.loads(data)
+        if manifest['source_revision'] != os.environ['ANCHOR_SOURCE'] or 'v' + manifest['platform_version'] != os.environ['ANCHOR_TAG']:
+            raise ValueError('Distribution manifest identifies another release')
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+            for name in ('kernel_version', 'compatibility_version'):
+                if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', manifest[name]):
+                    raise ValueError('Expected numeric internal component version')
+                out.write(f'{name}={manifest[name]}\n')
+        PYCODE
     - name: Calculate kernel version
       id: kernel
-      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@11abcf0a8af4f7b381c7b2f2102df57a463f4018
+      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@17e3ffeb848b8d771da87409afa08d4b258e0188
       with:
         tag-prefix: kernel-v
+        bootstrap-version: ${{ steps.anchor.outputs.kernel_version }}
+        bootstrap-source: ${{ steps.anchor.outputs.kernel_version != '' && steps.semantic.outputs.previous-sha || '' }}
+        fallback-prefix: ${{ inputs.initial-kernel-version != '' && 'v' || '' }}
+        fallback-version: ${{ inputs.initial-kernel-version }}
         change-path: 'kernel shared/build_identity.py shared/build_cache.py shared/boot_image.py shared/baseline.py platform/build/build-kernel.sh compatibility-check/support/prepare-diagnostic.py :(exclude)**/*.md :(exclude)**/tests/** :(exclude)kernel/VERSION'
     - name: Calculate Compatibility Check version
       id: compatibility
-      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@11abcf0a8af4f7b381c7b2f2102df57a463f4018
+      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@17e3ffeb848b8d771da87409afa08d4b258e0188
       with:
         tag-prefix: compatibility-v
+        bootstrap-version: ${{ steps.anchor.outputs.compatibility_version }}
+        bootstrap-source: ${{ steps.anchor.outputs.compatibility_version != '' && steps.semantic.outputs.previous-sha || '' }}
+        fallback-prefix: ${{ inputs.initial-compatibility-version != '' && 'v' || '' }}
+        fallback-version: ${{ inputs.initial-compatibility-version }}
         change-path: 'kernel compatibility-check shared platform/build/build-diagnostics.sh platform/build/build-kernel.sh platform/update/boot-selection :(exclude)compatibility-check/developer/** :(exclude)**/*.md :(exclude)**/tests/** :(exclude)kernel/VERSION'
 
     - name: Select component versions

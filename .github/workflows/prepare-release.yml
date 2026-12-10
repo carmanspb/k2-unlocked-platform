@@ -13,7 +13,7 @@ on:
         type: boolean
         default: false
       initial-version:
-        description: Initial major.minor.patch during migration before a stable baseline exists
+        description: Initial major.minor.patch before the first release
         type: string
       approved-major-version:
         description: Exact new major version selected by the owner, such as 2.0.0
@@ -40,6 +40,8 @@ jobs:
       release-required: ${{ steps.baseline.outputs.release-required }}
       approved-major-version: ${{ inputs.approved-major-version || steps.plan.outputs.planned-version }}
       source-sha: ${{ steps.source.outputs.source-sha }}
+      kernel-version: ${{ steps.semantic.outputs.kernel-version }}
+      compatibility-version: ${{ steps.semantic.outputs.compatibility-version }}
     steps:
       - name: Verify canonical release source
         id: source
@@ -69,6 +71,7 @@ jobs:
         id: semantic
         uses: ./.github/actions/platform-version
         with:
+          include-drafts: 'true'
           initial-kernel-version: ${{ vars.K2_INITIAL_KERNEL_VERSION }}
           initial-compatibility-version: ${{ vars.K2_INITIAL_COMPATIBILITY_VERSION }}
       - name: Check out shared baseline source verification tools
@@ -140,6 +143,8 @@ jobs:
       source-sha: ${{ needs.version.outputs.source-sha }}
       approved-major-version: ${{ needs.version.outputs.approved-major-version }}
       release-version: ${{ needs.version.outputs.version }}
+      kernel-version: ${{ needs.version.outputs.kernel-version }}
+      compatibility-version: ${{ needs.version.outputs.compatibility-version }}
       extended-validation: true
 
   reuse:

@@ -7,7 +7,7 @@ describes how those versions appear on the printer.
 
 The calculated kernel version supplies the K2 suffix in
 `LINUX_VERSION-k2unlocked-KERNEL_VERSION`. Platform CI calculates its next
-version from the stable ancestor tags and Conventional Commits using the
+version from the first reachable prerelease until the first stable release, then from the stable ancestor tags, and Conventional Commits using the
 shared Git Semantic Version action. The release workflow accepts the calculated
 base with an optional candidate suffix such as `-beta.2`. To change the
 major version, the owner must select the exact new major, such as `2.0.0`.
@@ -22,8 +22,7 @@ resumes from that baseline.
 
 During migration, set repository variables `K2_INITIAL_PLATFORM_VERSION`,
 `K2_INITIAL_KERNEL_VERSION`, and `K2_INITIAL_COMPATIBILITY_VERSION` to the owner-selected numeric versions. You can override it with `initial-version`
-for one preparation run. The default applies only before a stable baseline
-exists. Ordinary builds can use the most recent reachable
+for one preparation run. The default applies only before the first release. Preparation recovers the original kernel and Compatibility Check versions from the first Platform prerelease manifest. Ordinary builds can use the most recent reachable
 Platform tag during this period. Firmware release versions belong to the
 main K2 Unlocked project.
 
