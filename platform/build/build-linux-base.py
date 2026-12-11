@@ -8,7 +8,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'support'))
 from derive_rootfs import build_layer
-from linux_layout import NETWORK_READY_HOOK, VIDEO_DEVICE_HOOK, WIFI_READY_HOOK, configure_linux, verify_timezone
+from linux_layout import NETWORK_READY_HOOK, SERIAL_DEVICE_HOOK, VIDEO_DEVICE_HOOK, WIFI_READY_HOOK, configure_linux, verify_timezone
 
 LAYOUT = Path(__file__).resolve().parent / 'support/linux_layout.py'
 
@@ -20,4 +20,4 @@ def configure(target, _args):
 
 
 if __name__ == '__main__':
-    build_layer(__doc__, 'alpine', 'k2-alpine', 'linux-base', 'k2-linux-base', configure, (LAYOUT, WIFI_READY_HOOK, NETWORK_READY_HOOK, VIDEO_DEVICE_HOOK))
+    build_layer(__doc__, 'alpine', 'k2-alpine', 'linux-base', 'k2-linux-base', configure, (LAYOUT, WIFI_READY_HOOK, NETWORK_READY_HOOK, SERIAL_DEVICE_HOOK, VIDEO_DEVICE_HOOK))
