@@ -178,6 +178,8 @@ class AlpineBuild(unittest.TestCase):
                     'chronyd', 'killprocs', 'mount-ro', 'localmount')
         for name in services:
             (target / 'etc/init.d' / name).write_text('packaged service\n')
+        (target / 'etc/mdev.conf').write_text(
+            'ttyACM[0-9]+\troot:dialout 0660 @ln -sf $MDEV modem\n')
         zone = target / 'usr/share/zoneinfo/Etc/UTC'
         zone.parent.mkdir(parents=True, exist_ok=True)
         zone.write_bytes(b'TZif' + bytes(40))
@@ -207,6 +209,9 @@ class AlpineBuild(unittest.TestCase):
         linux_base = runpy.run_path(str(ROOT / 'platform/build/build-linux-base.py'))
         platform = runpy.run_path(str(ROOT / 'platform/build/build-platform.py'))
         linux_base['configure'](target, None)
+        self.assertIn('*/usr/libexec/k2-unlocked/serial-device',
+                      (target / 'etc/mdev.conf').read_text())
+        self.assertTrue((target / 'usr/libexec/k2-unlocked/serial-device').stat().st_mode & 0o111)
         for name in ('k2-minimal-storage', 'k2-minimal-ssh', 'dropbear'):
             self.assertFalse(os.path.lexists(target / 'etc/runlevels/default' / name))
         for name in ('k2-minimal-storage', 'k2-minimal-ssh'):
