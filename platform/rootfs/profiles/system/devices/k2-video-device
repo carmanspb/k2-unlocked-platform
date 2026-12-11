@@ -1,0 +1,32 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+# Rebuild the chamber-camera link on video-device add and remove.
+set -eu
+exec 9>/run/k2-video-device.lock
+flock -x 9
+
+rm -f /dev/k2-chamber-camera
+matches=0
+selected=
+for video in /sys/class/video4linux/video[0-9]*; do
+    [ -e "$video" ] || continue
+    name=${video##*/}
+    [ "${ACTION:-}" != remove ] || [ "$name" != "${MDEV:-}" ] || continue
+    [ -c "/dev/$name" ] || continue
+    [ "$(cat "$video/index" 2>/dev/null)" = 0 ] || continue
+    parent=$(readlink -f "$video/device") || continue
+    while [ "$parent" != /sys ] && [ "$parent" != / ]; do
+        [ ! -f "$parent/idVendor" ] || break
+        parent=${parent%/*}
+    done
+    [ -f "$parent/idVendor" ] || continue
+    [ "$(cat "$parent/idVendor")" = 1d6c ] || continue
+    [ "$(cat "$parent/idProduct")" = 0103 ] || continue
+    matches=$((matches + 1))
+    selected=$name
+done
+
+if [ "$matches" -eq 1 ]; then
+    ln -s "$selected" /dev/k2-chamber-camera
+fi
