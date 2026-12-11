@@ -128,6 +128,13 @@ does not require Ethernet to be connected for Wi-Fi to start. It is included
 in the Linux base build inputs so changes invalidate that layer's cached
 artifact.
 
+Normal firmware and Developer Boot use ordering rather than a hard dependency
+from Alpine networking to network preparation. Their `start_pre` hook runs
+`/usr/libexec/k2-unlocked/network-ready`, which requires successful preparation,
+a protected nonempty runtime profile, and a parseable automatic interface list.
+The check does not start services or configure interfaces. A failed check stops
+networking startup; it does not report an unprepared configuration as ready.
+
 Qualify network startup with Wi-Fi only, Ethernet only, and both connected.
 Also check an unavailable access point: startup must continue after the
 bounded wait, and Wi-Fi must recover when the access point returns.

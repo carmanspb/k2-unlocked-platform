@@ -4,6 +4,9 @@
 """Configure shared Linux boot, networking, and SSH filesystem defaults."""
 
 from pathlib import Path
+import re
+
+NETWORK_READY_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/network/k2-network-ready'
 
 WIFI_READY_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/network/k2-wifi-ready'
 
@@ -14,6 +17,20 @@ def configure_wifi_readiness(target):
     if hook.is_symlink():
         raise ValueError('Unsafe Wi-Fi readiness hook path')
     hook.write_bytes(WIFI_READY_HOOK.read_bytes())
+    hook.chmod(0o755)
+
+
+def configure_network_readiness(target):
+    service = target / 'etc/init.d/networking'
+    if service.is_symlink() or not service.is_file():
+        raise ValueError('Missing packaged networking service')
+    if re.search(r'(?m)^\s*start_pre\s*\(', service.read_text()):
+        raise ValueError('Packaged networking already defines a startup hook')
+    hook = target / 'usr/libexec/k2-unlocked/network-ready'
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    if hook.is_symlink():
+        raise ValueError('Unsafe network readiness hook path')
+    hook.write_bytes(NETWORK_READY_HOOK.read_bytes())
     hook.chmod(0o755)
 
 
@@ -117,6 +134,7 @@ def verify_timezone(target):
 def configure_linux(target):
     configure_wifi_executor(target)
     configure_wifi_readiness(target)
+    configure_network_readiness(target)
     configure_sysctl(target)
     configure_logging(target)
     configure_timezone(target)
