@@ -9,6 +9,25 @@ import re
 NETWORK_READY_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/network/k2-network-ready'
 
 WIFI_READY_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/network/k2-wifi-ready'
+VIDEO_DEVICE_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/devices/k2-video-device'
+
+
+def configure_video_devices(target):
+    config = target / 'etc/mdev.conf'
+    if config.is_symlink() or not config.is_file():
+        raise ValueError('Missing packaged mdev configuration')
+    source = config.read_text()
+    marker = 'video[0-9]+\troot:video 0660 >v4l/\n'
+    if source.count(marker) != 1:
+        raise ValueError('Unexpected packaged mdev video rule')
+    config.write_text(source.replace(marker,
+        '-video[0-9]+\troot:video 0660 */usr/libexec/k2-unlocked/video-device\n' + marker))
+    hook = target / 'usr/libexec/k2-unlocked/video-device'
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    if hook.is_symlink():
+        raise ValueError('Unsafe video device hook path')
+    hook.write_bytes(VIDEO_DEVICE_HOOK.read_bytes())
+    hook.chmod(0o755)
 
 
 def configure_wifi_readiness(target):
@@ -132,6 +151,7 @@ def verify_timezone(target):
 
 
 def configure_linux(target):
+    configure_video_devices(target)
     configure_wifi_executor(target)
     configure_wifi_readiness(target)
     configure_network_readiness(target)

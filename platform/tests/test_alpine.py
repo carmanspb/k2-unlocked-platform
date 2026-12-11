@@ -178,6 +178,7 @@ class AlpineBuild(unittest.TestCase):
                     'chronyd', 'killprocs', 'mount-ro', 'localmount')
         for name in services:
             (target / 'etc/init.d' / name).write_text('packaged service\n')
+        (target / 'etc/mdev.conf').write_text('video[0-9]+\troot:video 0660 >v4l/\n')
         zone = target / 'usr/share/zoneinfo/Etc/UTC'
         zone.parent.mkdir(parents=True, exist_ok=True)
         zone.write_bytes(b'TZif' + bytes(40))
@@ -188,8 +189,7 @@ class AlpineBuild(unittest.TestCase):
             'start() {\n'
             '\tif use_supplicant; then\n'
             '\t\t/sbin/wpa_supplicant $WPA_SUPPLICANT_OPTS\n'
-            '\tfi\n'
-            '}\n'
+            '\tfi\n}\n'
         )
         executor.chmod(0o755)
         (target / 'etc/passwd').write_text('root:x:0:0:root:/root:/bin/sh\nchrony:x:100:101:NTP:/dev/null:/bin/sh\n')
@@ -241,6 +241,20 @@ class AlpineBuild(unittest.TestCase):
             guard = target / 'usr/libexec/k2-unlocked/network-ready'
             self.assertEqual(guard.read_bytes(), source.read_bytes())
             self.assertEqual(guard.stat().st_mode & 0o777, 0o755)
+            with patch('derive_rootfs.build_layer') as layer:
+                runpy.run_path(str(ROOT / 'platform/build/build-linux-base.py'), run_name='__main__')
+            self.assertIn(source, layer.call_args.args[-1])
+
+    def test_linux_base_installs_and_tracks_chamber_camera_hook(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            self.configure_base_fixture(target)
+            source = ROOT / 'platform/rootfs/profiles/system/devices/k2-video-device'
+            hook = target / 'usr/libexec/k2-unlocked/video-device'
+            self.assertEqual(hook.read_bytes(), source.read_bytes())
+            self.assertEqual(hook.stat().st_mode & 0o777, 0o755)
+            self.assertIn('*/usr/libexec/k2-unlocked/video-device',
+                          (target / 'etc/mdev.conf').read_text())
             with patch('derive_rootfs.build_layer') as layer:
                 runpy.run_path(str(ROOT / 'platform/build/build-linux-base.py'), run_name='__main__')
             self.assertIn(source, layer.call_args.args[-1])
