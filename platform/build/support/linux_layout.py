@@ -9,6 +9,7 @@ import re
 NETWORK_READY_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/network/k2-network-ready'
 
 WIFI_READY_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/network/k2-wifi-ready'
+SERIAL_DEVICE_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/devices/k2-serial-device'
 
 
 def configure_wifi_readiness(target):
@@ -17,6 +18,24 @@ def configure_wifi_readiness(target):
     if hook.is_symlink():
         raise ValueError('Unsafe Wi-Fi readiness hook path')
     hook.write_bytes(WIFI_READY_HOOK.read_bytes())
+    hook.chmod(0o755)
+
+
+def configure_serial_devices(target):
+    config = target / 'etc/mdev.conf'
+    if config.is_symlink() or not config.is_file():
+        raise ValueError('Missing packaged mdev configuration')
+    source = config.read_text()
+    marker = 'ttyACM[0-9]+\troot:dialout 0660 @ln -sf $MDEV modem\n'
+    if source.count(marker) != 1:
+        raise ValueError('Unexpected packaged mdev serial rule')
+    config.write_text(source.replace(marker,
+        '-ttyACM[0-9]+\troot:dialout 0660 */usr/libexec/k2-unlocked/serial-device\n' + marker))
+    hook = target / 'usr/libexec/k2-unlocked/serial-device'
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    if hook.is_symlink():
+        raise ValueError('Unsafe serial device hook path')
+    hook.write_bytes(SERIAL_DEVICE_HOOK.read_bytes())
     hook.chmod(0o755)
 
 
@@ -132,6 +151,7 @@ def verify_timezone(target):
 
 
 def configure_linux(target):
+    configure_serial_devices(target)
     configure_wifi_executor(target)
     configure_wifi_readiness(target)
     configure_network_readiness(target)
