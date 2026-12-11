@@ -1,0 +1,24 @@
+#!/bin/sh
+# ifupdown-ng runs this after Wi-Fi pre-up executors and before DHCP.
+[ "${PHASE:-pre-up}" = pre-up ] || exit 0
+[ -n "${IFACE:-}" ] || exit 0
+[ -n "${IF_WIFI_CONFIG_PATH:-}${IF_WIFI_PSK:-}" ] || exit 0
+
+# Use uptime so a wall-clock correction cannot extend the wait.
+read -r uptime unused < /proc/uptime || exit 0
+deadline=$(( ${uptime%%.*} + 30 ))
+while :; do
+    read -r uptime unused < /proc/uptime || break
+    remaining=$(( deadline - ${uptime%%.*} ))
+    [ "$remaining" -gt 0 ] || break
+    if /bin/busybox timeout -s KILL "$remaining" /sbin/wpa_cli \
+        -p /run/wpa_supplicant -i "$IFACE" status 2>/dev/null \
+        | /bin/busybox grep -qx 'wpa_state=COMPLETED'; then
+        exit 0
+    fi
+    sleep 1
+done
+
+# Keep supplicant and the normal DHCP background retry path alive.
+printf '%s\n' 'Wi-Fi association is still pending; continuing with background DHCP retries.'
+exit 0

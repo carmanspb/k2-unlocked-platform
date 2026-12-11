@@ -3,6 +3,75 @@
 # Source: https://github.com/carmanspb/k2-unlocked-platform
 """Configure shared Linux boot, networking, and SSH filesystem defaults."""
 
+from pathlib import Path
+import re
+
+NETWORK_READY_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/network/k2-network-ready'
+
+WIFI_READY_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/network/k2-wifi-ready'
+VIDEO_DEVICE_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/devices/k2-video-device'
+SERIAL_DEVICE_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/devices/k2-serial-device'
+
+
+def configure_video_devices(target):
+    config = target / 'etc/mdev.conf'
+    if config.is_symlink() or not config.is_file():
+        raise ValueError('Missing packaged mdev configuration')
+    source = config.read_text()
+    marker = 'video[0-9]+\troot:video 0660 >v4l/\n'
+    if source.count(marker) != 1:
+        raise ValueError('Unexpected packaged mdev video rule')
+    config.write_text(source.replace(marker,
+        '-video[0-9]+\troot:video 0660 */usr/libexec/k2-unlocked/video-device\n' + marker))
+    hook = target / 'usr/libexec/k2-unlocked/video-device'
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    if hook.is_symlink():
+        raise ValueError('Unsafe video device hook path')
+    hook.write_bytes(VIDEO_DEVICE_HOOK.read_bytes())
+    hook.chmod(0o755)
+
+
+def configure_wifi_readiness(target):
+    hook = target / 'etc/network/if-pre-up.d/k2-wifi-ready'
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    if hook.is_symlink():
+        raise ValueError('Unsafe Wi-Fi readiness hook path')
+    hook.write_bytes(WIFI_READY_HOOK.read_bytes())
+    hook.chmod(0o755)
+
+
+def configure_serial_devices(target):
+    config = target / 'etc/mdev.conf'
+    if config.is_symlink() or not config.is_file():
+        raise ValueError('Missing packaged mdev configuration')
+    source = config.read_text()
+    marker = 'ttyACM[0-9]+\troot:dialout 0660 @ln -sf $MDEV modem\n'
+    if source.count(marker) != 1:
+        raise ValueError('Unexpected packaged mdev serial rule')
+    config.write_text(source.replace(marker,
+        '-ttyACM[0-9]+\troot:dialout 0660 */usr/libexec/k2-unlocked/serial-device\n' + marker))
+    hook = target / 'usr/libexec/k2-unlocked/serial-device'
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    if hook.is_symlink():
+        raise ValueError('Unsafe serial device hook path')
+    hook.write_bytes(SERIAL_DEVICE_HOOK.read_bytes())
+    hook.chmod(0o755)
+
+
+def configure_network_readiness(target):
+    service = target / 'etc/init.d/networking'
+    if service.is_symlink() or not service.is_file():
+        raise ValueError('Missing packaged networking service')
+    if re.search(r'(?m)^\s*start_pre\s*\(', service.read_text()):
+        raise ValueError('Packaged networking already defines a startup hook')
+    hook = target / 'usr/libexec/k2-unlocked/network-ready'
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    if hook.is_symlink():
+        raise ValueError('Unsafe network readiness hook path')
+    hook.write_bytes(NETWORK_READY_HOOK.read_bytes())
+    hook.chmod(0o755)
+
+
 def enable_services(target, levels):
     for level, services in levels.items():
         folder = target / 'etc/runlevels' / level
@@ -101,7 +170,11 @@ def verify_timezone(target):
 
 
 def configure_linux(target):
+    configure_video_devices(target)
+    configure_serial_devices(target)
     configure_wifi_executor(target)
+    configure_wifi_readiness(target)
+    configure_network_readiness(target)
     configure_sysctl(target)
     configure_logging(target)
     configure_timezone(target)

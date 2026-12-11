@@ -110,6 +110,35 @@ Each stage writes `rootfs.tar` and `manifest.json` under
 | `linux-base/` | Alpine with packaged OpenRC boot and networking services |
 | `platform/` | Linux base with board configuration and boot utilities for firmware assembly |
 
+## Network startup
+
+Linux base installs `k2-wifi-ready` under `/etc/network/if-pre-up.d/`.
+The pinned ifupdown-ng version runs these hooks after its Wi-Fi pre-up
+executor starts `wpa_supplicant`, before its DHCP executor runs.
+
+For an interface configured with `wifi-config-path` or `wifi-psk`, the hook
+waits up to 30 seconds for `wpa_state=COMPLETED`. Status queries are bounded
+by the remaining wait, and the deadline uses uptime rather than the wall
+clock. If association is still pending, startup continues and the normal
+supplicant and DHCP background retries remain active. No credentials or
+access-point details are printed.
+
+Ethernet bypasses this wait and keeps its packaged DHCP behavior. The hook
+does not require Ethernet to be connected for Wi-Fi to start. It is included
+in the Linux base build inputs so changes invalidate that layer's cached
+artifact.
+
+Normal firmware and Developer Boot use ordering rather than a hard dependency
+from Alpine networking to network preparation. Their `start_pre` hook runs
+`/usr/libexec/k2-unlocked/network-ready`, which requires successful preparation,
+a protected nonempty runtime profile, and a parseable automatic interface list.
+The check does not start services or configure interfaces. A failed check stops
+networking startup; it does not report an unprepared configuration as ready.
+
+Qualify network startup with Wi-Fi only, Ethernet only, and both connected.
+Also check an unavailable access point: startup must continue after the
+bounded wait, and Wi-Fi must recover when the access point returns.
+
 ## Build Developer Boot
 
 Build Developer Boot locally when you need a printer trial. The builder

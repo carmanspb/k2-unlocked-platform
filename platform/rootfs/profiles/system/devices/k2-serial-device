@@ -1,0 +1,58 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+# mdev invokes this on ttyACM add and remove. Rebuild links from live sysfs.
+set -eu
+exec 9>/run/k2-serial-device.lock
+flock -x 9
+
+links=/dev/serial/by-id
+mkdir -p "$links"
+rm -f /dev/k2-cartographer
+for link in "$links"/usb-Cartographer_*; do
+    [ ! -L "$link" ] || rm -f "$link"
+done
+
+matches=0
+selected=
+for tty in /sys/class/tty/ttyACM[0-9]*; do
+    [ -e "$tty" ] || continue
+    name=${tty##*/}
+    [ "${ACTION:-}" != remove ] || [ "$name" != "${MDEV:-}" ] || continue
+    [ -c "/dev/$name" ] || continue
+    node=$(readlink -f "$tty/device") || continue
+    parent=$node
+    while [ "$parent" != /sys ] && [ "$parent" != / ]; do
+        [ ! -f "$parent/idVendor" ] || break
+        parent=${parent%/*}
+    done
+    [ -f "$parent/idVendor" ] || continue
+    interface_dir=$node
+    while [ "$interface_dir" != "$parent" ] && [ ! -f "$interface_dir/bInterfaceNumber" ]; do
+        interface_dir=${interface_dir%/*}
+    done
+    [ -f "$interface_dir/bInterfaceNumber" ] || continue
+    interface=$(cat "$interface_dir/bInterfaceNumber")
+    product=$(cat "$parent/product" 2>/dev/null || true)
+    manufacturer=$(cat "$parent/manufacturer" 2>/dev/null || true)
+    case "$manufacturer $product" in
+        *[Kk]atapult*) continue ;;
+    esac
+    case "$manufacturer $product" in
+        *[Cc]artographer*) ;;
+        *) continue ;;
+    esac
+    serial=$(cat "$parent/serial" 2>/dev/null || true)
+    [ -n "$serial" ] || continue
+    safe=$(printf '%s' "$serial" | tr -c 'A-Za-z0-9._-' '_')
+    suffix=if${interface}
+    ln -s "../../$name" "$links/usb-Cartographer_${safe}-${suffix}"
+    matches=$((matches + 1))
+    selected=$name
+done
+
+# Fail closed when more than one probe matches. The printer config must not
+# silently bind to an arbitrary MCU.
+if [ "$matches" -eq 1 ]; then
+    ln -s "$selected" /dev/k2-cartographer
+fi
