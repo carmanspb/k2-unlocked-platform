@@ -337,6 +337,19 @@ def verify_install_origin(layout, boot, *, once):
         require(boot['RTC_FLAG'].read_text().strip() == '0x0', 'Legacy RTC arming interface is not clear')
 
 
+def prepare_radio_inputs(stock, manifest):
+    developer = manifest.get('profile') == 'minimal-linux'
+    target = (stock_wifi.staged_profile(UDISK) if developer else stock_wifi.staged_radio(UDISK))
+    existing = (target,) if developer else (target, target.with_name('radio'))
+    if any(os.path.lexists(path) for path in existing):
+        return target, {}
+    print('Preparing Wi-Fi firmware and settings...', flush=True)
+    seeds = wifi_radio(stock)
+    if developer:
+        seeds.update(stock_wifi.connection_profile(seeds['country'].strip()))
+    return target, seeds
+
+
 def install(directory, digest, boot, config, template, *, once):
     stock = baseline.Stock()
     values, layout = ready(stock, boot, config, template)
@@ -351,11 +364,7 @@ def install(directory, digest, boot, config, template, *, once):
     candidates, manifest = payloads(directory, digest, normal, layout['model'])
     receipt, record = installation_files.prepare(UDISK, directory, manifest, target)
     check_passed('Firmware images verified')
-    staged_radio = stock_wifi.staged_radio(UDISK)
-    seeds = {}
-    if not any(os.path.lexists(path) for path in (staged_radio, staged_radio.with_name('radio'))):
-        print('Preparing Wi-Fi firmware and settings...', flush=True)
-        seeds = wifi_radio(stock)
+    staged_radio, seeds = prepare_radio_inputs(stock, manifest)
     print(f'Installing into slot {target}; running and default slot {normal}.', flush=True)
     for name, source, size, expected in candidates:
         print(f'Firmware image: {source.name} ({size / (1024 * 1024):,.1f} MiB) -> {name}', flush=True)

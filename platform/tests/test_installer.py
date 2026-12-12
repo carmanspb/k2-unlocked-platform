@@ -23,6 +23,42 @@ TEMPLATE = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text(
 
 
 class Installer(unittest.TestCase):
+    def test_developer_boot_stages_connection_settings_even_with_installed_radio(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            prepare = runpy.run_path(str(TOOLS / 'k2-install.py'))['prepare_radio_inputs']
+        namespace = prepare.__globals__
+        wifi = namespace['stock_wifi']
+        with tempfile.TemporaryDirectory() as directory:
+            udisk = Path(directory)
+            radio = wifi.staged_radio(udisk).with_name('radio')
+            radio.mkdir(parents=True)
+            original = radio / 'country'
+            original.write_bytes(b'US\n')
+            settings = {'interfaces': b'auto wlan0\n', 'wpa_supplicant.conf': b'private-fixture'}
+            with (patch.dict(namespace, UDISK=udisk, wifi_radio=Mock(return_value={'country': b'US\n'})),
+                  patch.object(wifi, 'connection_profile', return_value=settings) as connection):
+                target, seeds = prepare(Mock(), {'profile': 'minimal-linux'})
+            self.assertEqual(target, wifi.staged_profile(udisk))
+            self.assertEqual(seeds, dict(country=b'US\n', **settings))
+            connection.assert_called_once_with(b'US')
+            self.assertEqual(original.read_bytes(), b'US\n')
+
+    def test_normal_firmware_reuses_installed_radio_without_copying_connections(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            prepare = runpy.run_path(str(TOOLS / 'k2-install.py'))['prepare_radio_inputs']
+        namespace = prepare.__globals__
+        wifi = namespace['stock_wifi']
+        with tempfile.TemporaryDirectory() as directory:
+            udisk = Path(directory)
+            wifi.staged_radio(udisk).with_name('radio').mkdir(parents=True)
+            loader = Mock(side_effect=AssertionError('Unexpected stock credential read'))
+            with (patch.dict(namespace, UDISK=udisk, wifi_radio=loader),
+                  patch.object(wifi, 'connection_profile', side_effect=AssertionError('Unexpected connection copy'))):
+                target, seeds = prepare(Mock(), {})
+            self.assertEqual(target, wifi.staged_radio(udisk))
+            self.assertEqual(seeds, {})
+            loader.assert_not_called()
+
     def test_stock_wifi_stages_radio_without_an_active_connection(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             wifi_radio = runpy.run_path(str(TOOLS / 'k2-install.py'))['wifi_radio']
