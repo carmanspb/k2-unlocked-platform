@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+from PIL import Image
 
 from rootfs_layers import ROOT, digest
 from rootfs_tree import RUNTIME_PREFIX
@@ -28,6 +29,9 @@ BOOT_SOURCES = (
     ROOT / 'shared/pair_transaction.py',
 )
 FIRMWARE_ONLY_HELPERS = ('boot-selection', 'provision-settings')
+EARLY_SPLASH = ROOT / 'platform/rootfs/profiles/system/native/early-splash.c'
+EARLY_SPLASH_SERVICE = ROOT / 'platform/rootfs/profiles/system/openrc/k2-early-splash'
+SPLASH_GIF = ROOT / 'platform/rootfs/profiles/system/assets/boot-splash.gif'
 
 
 def firmware_only_paths():
@@ -43,6 +47,7 @@ def source_inputs():
     return (
         Path(__file__).resolve(), *BOOT_SOURCES, *SWITCH_SOURCES,
         ROOT / 'platform/rootfs/profiles/system/native/state-check.c',
+        EARLY_SPLASH, EARLY_SPLASH_SERVICE, SPLASH_GIF,
         *(ROOT / 'platform/update' / name for name in FIRMWARE_ONLY_HELPERS),
     )
 
@@ -93,6 +98,10 @@ def configure_platform(target):
         '# Activate board firmware, calibration and identity before explicit module load.\n'
         'blacklist brcmfmac\n')
     (target / 'etc/k2-unlocked/no-authorized-keys').mkdir(mode=0o555, exist_ok=True)
+    service = target / 'etc/init.d/k2-early-splash'
+    service.write_bytes(EARLY_SPLASH_SERVICE.read_bytes())
+    service.chmod(0o755)
+    enable_services(target, {'sysinit': ('k2-early-splash',)})
     enable_services(target, {'default': ('chronyd',)})
     nginx_temp = target / 'etc/nginx/http.d/00-k2-scratch.conf'
     nginx_temp.write_text(''.join(
@@ -119,6 +128,17 @@ def configure_platform(target):
     (target / 'etc/k2-unlocked/defaults').mkdir(mode=0o755)
 
 
+def write_early_splash_frame(target):
+    with Image.open(SPLASH_GIF) as animation:
+        if animation.size != (800, 480):
+            raise ValueError('Unexpected boot splash animation')
+        animation.seek(0)
+        frame = animation.convert('RGB').tobytes()
+    artwork = target / 'usr/share/k2-unlocked/early-splash.rgb'
+    artwork.parent.mkdir(parents=True, exist_ok=True)
+    artwork.write_bytes(frame)
+
+
 def install_helpers(target, compiler):
     executable = shutil.which(str(compiler))
     if executable is None:
@@ -139,6 +159,14 @@ def install_helpers(target, compiler):
     data = helper.read_bytes()
     if len(data) < 52 or data[:6] != b'\x7fELF\x01\x01' or struct.unpack_from('<H', data, 18)[0] != 40:
         raise ValueError('Storage checker must be an ARM32 executable')
+    early = destination / 'early-splash'
+    subprocess.run([executable, '-static', '-O2', '-std=c11', '-Wall', '-Wextra', '-Werror',
+                    '-ffile-prefix-map=' + str(ROOT) + '=.', str(EARLY_SPLASH), '-o', str(early)],
+                   check=True, timeout=120)
+    data = early.read_bytes()
+    if len(data) < 52 or data[:6] != b'\x7fELF\x01\x01' or struct.unpack_from('<H', data, 18)[0] != 40:
+        raise ValueError('Early splash must be an ARM32 executable')
+    write_early_splash_frame(target)
     for name in FIRMWARE_ONLY_HELPERS:
         shutil.copyfile(ROOT / 'platform/update' / name, destination / name)
         (destination / name).chmod(0o644 if name.endswith('.py') else 0o755)

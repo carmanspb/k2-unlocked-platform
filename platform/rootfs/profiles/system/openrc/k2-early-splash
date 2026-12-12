@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+
+description="Draw the first K2 Unlocked boot frame"
+command=/usr/libexec/k2-unlocked/early-splash
+
+depend() {
+    need devfs
+    before mdev hwdrivers
+}
+
+start_pre() {
+    if [ -e /sys/class/graphics/fbcon/cursor_blink ]; then
+        printf '0\n' > /sys/class/graphics/fbcon/cursor_blink || :
+    fi
+    if [ -c /dev/tty0 ]; then
+        printf '\033[?25l' > /dev/tty0 || :
+    fi
+}

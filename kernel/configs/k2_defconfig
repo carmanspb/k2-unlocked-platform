@@ -151,6 +151,8 @@ CONFIG_DRM_SUN4I=y
 CONFIG_DRM_PANEL_SITRONIX_ST7701=y
 CONFIG_DRM_PANEL_SIMPLE=y
 CONFIG_FB=y
+# The touchscreen is owned by graphical renderers; the serial console remains available.
+# CONFIG_FRAMEBUFFER_CONSOLE is not set
 CONFIG_BACKLIGHT_CLASS_DEVICE=y
 CONFIG_BACKLIGHT_PWM=y
 CONFIG_SOUND=y
