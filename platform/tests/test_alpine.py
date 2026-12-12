@@ -16,6 +16,7 @@ import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
 MDEV_FIXTURE = ('video[0-9]+\troot:video 0660 >v4l/\n'
@@ -24,11 +25,27 @@ spec = importlib.util.spec_from_file_location('alpine_build', ROOT / 'platform/b
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
 from linux_layout import configure_logging, configure_wifi_executor, configure_timezone, verify_timezone
+from platform_services import write_early_splash_frame
 from rootfs_layers import publish_rootfs, read_rootfs
 from rootfs_tree import package_ownership
 
 
 class AlpineBuild(unittest.TestCase):
+    def test_early_splash_uses_centered_first_animation_frame(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            write_early_splash_frame(target)
+            data = (target / 'usr/share/k2-unlocked/early-splash.rgb').read_bytes()
+            self.assertEqual(len(data), 800 * 480 * 3)
+            with Image.open(ROOT / 'platform/rootfs/profiles/system/assets/boot-splash.gif') as gif:
+                gif.seek(0)
+                self.assertEqual(data, gif.convert('RGB').tobytes())
+            def brightness(x):
+                pixel = data[(388 * 800 + x) * 3:(388 * 800 + x) * 3 + 3]
+                return sum(pixel)
+            self.assertGreater(brightness(400), brightness(200))
+            self.assertGreater(brightness(400), brightness(600))
+
     def test_lock_has_required_runtime_and_no_privileged_or_application_packages(self):
         lock = build.read_lock(build.LOCK)
         names = {item['name'] for item in lock['packages']}
@@ -368,7 +385,12 @@ class AlpineBuild(unittest.TestCase):
             manifest = platform['configure'](target, argparse.Namespace(cc='unused'))
         self.assertEqual(release.read_text(), 'ID=alpine\nVERSION_ID=3.24.4\nK2_PLATFORM_VERSION="0.1.0-alpha.2"\n')
         self.assertNotIn('platform_services_sha256', manifest)
-        self.assertEqual(list((target / 'etc/init.d').glob('k2-*')), [])
+        self.assertEqual([path.name for path in (target / 'etc/init.d').glob('k2-*')],
+                         ['k2-early-splash'])
+        self.assertTrue((target / 'etc/runlevels/sysinit/k2-early-splash').is_symlink())
+        early_service = (target / 'etc/init.d/k2-early-splash').read_text()
+        self.assertIn('need devfs', early_service)
+        self.assertIn('before mdev hwdrivers', early_service)
         for level in ('boot', 'default'):
             self.assertEqual(list((target / 'etc/runlevels' / level).glob('k2-*')), [])
         for name in ('k2-minimal-storage', 'k2-minimal-ssh'):
@@ -429,6 +451,7 @@ class AlpineBuild(unittest.TestCase):
         self.assertFalse(any((target / 'etc/k2-unlocked/defaults').iterdir()))
         self.assertFalse((target / 'usr/sbin/k2-bootsplash').exists())
         self.assertFalse((target / 'usr/share/k2-unlocked/boot-splash.gif').exists())
+        self.assertTrue((target / 'etc/runlevels/sysinit/k2-early-splash').is_symlink())
         self.assertTrue((target / 'etc/runlevels/sysinit/mdev').is_symlink())
         self.assertEqual((target / 'etc/k2-unlocked/image-profile').read_text(), 'system\n')
         for folder in ('usr/lib/k2-unlocked/klipper', 'usr/lib/k2-unlocked/moonraker',

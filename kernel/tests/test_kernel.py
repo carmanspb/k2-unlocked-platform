@@ -348,6 +348,7 @@ class SourceIntegration(unittest.TestCase):
         options = build.select_profile(args)
         identity = build.select_identity(args, options)
         config = (ROOT / 'kernel/configs/k2_defconfig').read_text()
+        self.assertIn('# CONFIG_FRAMEBUFFER_CONSOLE is not set', config)
         config += ('CONFIG_KEXEC_CORE=y\nCONFIG_EXTRA_FIRMWARE=""\n'
                    'CONFIG_K2_MODEL_RESTART=y\n')
         self.assertIsNone(build.validate_configuration(config, options, identity, None, None))
