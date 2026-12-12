@@ -109,6 +109,47 @@ See the [firmware assembly layout](https://github.com/carmanspb/k2-unlocked/blob
 for installed paths and [application service integration](application-service-integration.md) for
 application accounts and permissions.
 
+## Camera streaming performance
+
+Compare equal observation windows with the same camera format, resolution,
+frame rate, viewer count, and printer workload. Record those settings with the
+results. Check delivered video separately; driver frame counts alone do not
+prove that viewers receive usable frames.
+
+Run the [USB camera collector](../../kernel/validate/camera-usb-profile.py) on
+the printer while its chamber camera is streaming:
+
+```sh
+python3 camera-usb-profile.py --seconds 30
+```
+
+The collector reads CPU accounting, USB interrupt and submission counters, and
+UVC statistics. It requires Python 3 and an already mounted debugfs with readable
+UVC statistics. It does not mount filesystems, open video devices, capture images,
+or change services or settings. Its JSON output includes the running kernel and
+EHCI interrupt threshold, without printer serial numbers, network credentials,
+or account information. Save results outside Git.
+
+UVC `packets` counts decoder payloads, rather than physical USB packets.
+`empty` counts payloads containing no data beyond their UVC header. Header-only
+payloads can carry timing or frame-boundary information; their presence alone
+does not establish a protocol error. Compare their rate with USB submissions,
+interrupts, CPU softirq time, frame rate, and UVC error counters.
+
+Check the collector's CPU-accounting metadata before comparing CPU percentages.
+Without high-resolution IRQ or virtual CPU accounting, periodic USB activity can
+fall between scheduler ticks and be undercounted. Use independent sampling to
+check CPU cost when changing interrupt coalescing; a low `/proc/stat` softirq
+percentage does not prove that USB work disappeared. See the
+[Linux CPU-load accounting documentation](https://docs.kernel.org/admin-guide/cpu-load.html).
+
+Changing EHCI interrupt coalescing can affect other devices on that controller;
+the existing `ehci_hcd.log2_irq_thresh` boot parameter applies to every EHCI
+controller. A camera improvement must be checked alongside other attached USB
+devices, including Cartographer. Moving IRQ work to another CPU does not by
+itself demonstrate reduced total CPU cost. Kexec is a separate kernel handoff
+that interrupts services and can fail; the collector does not invoke it.
+
 ## Return and restoration
 
 Use the return procedure for the route under test. For the K2 kernel
