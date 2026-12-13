@@ -34,12 +34,20 @@ int main(void) {
     if (!display_format(&var, &fix)) return 1;
     uint8_t *source = calloc(1, FRAME_BYTES);
     uint8_t *target = calloc(1, WIDTH * HEIGHT * 4);
-    if (!source || !target) return 2;
+    uint8_t *bars = calloc(BAR_FRAMES, BAR_FRAME_BYTES);
+    if (!source || !target || !bars) return 2;
     source[0] = 11;
     source[1] = 22;
     source[2] = 33;
     draw_frame(target, source, &var, &fix);
     if (target[0] != 33 || target[1] != 22 || target[2] != 11 || target[3] != 0) return 3;
+    bars[BAR_FRAME_BYTES] = 44;
+    bars[BAR_FRAME_BYTES + 1] = 55;
+    bars[BAR_FRAME_BYTES + 2] = 66;
+    draw_bar(target, bars, 1, &var, &fix);
+    size_t bar_offset = (BAR_Y * WIDTH + BAR_X) * 4;
+    if (target[bar_offset] != 66 || target[bar_offset + 1] != 55 ||
+        target[bar_offset + 2] != 44) return 7;
 
     memset(target, 0, WIDTH * HEIGHT * 4);
     var.xres = HEIGHT;
@@ -53,10 +61,15 @@ int main(void) {
     draw_frame(target, source, &var, &fix);
     size_t offset = (HEIGHT - 1) * 4;
     if (target[offset] != 11 || target[offset + 1] != 22 || target[offset + 2] != 33) return 5;
+    draw_bar(target, bars, 1, &var, &fix);
+    bar_offset = (BAR_X * HEIGHT + (HEIGHT - 1 - BAR_Y)) * 4;
+    if (target[bar_offset] != 44 || target[bar_offset + 1] != 55 ||
+        target[bar_offset + 2] != 66) return 8;
     var.bits_per_pixel = 16;
     if (display_format(&var, &fix)) return 6;
     free(target);
     free(source);
+    free(bars);
     return 0;
 }
 '''

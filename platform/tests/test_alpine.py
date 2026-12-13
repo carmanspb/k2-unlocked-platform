@@ -37,9 +37,16 @@ class AlpineBuild(unittest.TestCase):
             write_early_splash_frame(target)
             data = (target / 'usr/share/k2-unlocked/early-splash.rgb').read_bytes()
             self.assertEqual(len(data), 800 * 480 * 3)
+            bars = (target / 'usr/share/k2-unlocked/early-splash-bar.rgb').read_bytes()
+            self.assertEqual(len(bars), 80 * 605 * 9 * 3)
             with Image.open(ROOT / 'platform/rootfs/profiles/system/assets/boot-splash.gif') as gif:
                 gif.seek(0)
                 self.assertEqual(data, gif.convert('RGB').tobytes())
+                for index in (0, 20, 40, 60, 79):
+                    gif.seek(index)
+                    expected = gif.convert('RGB').crop((97, 384, 702, 393)).tobytes()
+                    start = index * 605 * 9 * 3
+                    self.assertEqual(bars[start:start + len(expected)], expected)
             def brightness(x):
                 pixel = data[(388 * 800 + x) * 3:(388 * 800 + x) * 3 + 3]
                 return sum(pixel)
@@ -385,14 +392,20 @@ class AlpineBuild(unittest.TestCase):
             manifest = platform['configure'](target, argparse.Namespace(cc='unused'))
         self.assertEqual(release.read_text(), 'ID=alpine\nVERSION_ID=3.24.4\nK2_PLATFORM_VERSION="0.1.0-alpha.2"\n')
         self.assertNotIn('platform_services_sha256', manifest)
-        self.assertEqual([path.name for path in (target / 'etc/init.d').glob('k2-*')],
-                         ['k2-early-splash'])
+        self.assertEqual({path.name for path in (target / 'etc/init.d').glob('k2-*')},
+                         {'k2-early-splash', 'k2-early-splash-handoff'})
         self.assertTrue((target / 'etc/runlevels/sysinit/k2-early-splash').is_symlink())
+        self.assertTrue((target / 'etc/runlevels/boot/k2-early-splash-handoff').is_symlink())
         early_service = (target / 'etc/init.d/k2-early-splash').read_text()
+        handoff = (target / 'etc/init.d/k2-early-splash-handoff').read_text()
         self.assertIn('need devfs', early_service)
         self.assertIn('before mdev hwdrivers', early_service)
+        self.assertIn('command_background=true', early_service)
+        self.assertIn('before k2-bootsplash', handoff)
+        self.assertIn('/etc/init.d/k2-early-splash stop', handoff)
         for level in ('boot', 'default'):
-            self.assertEqual(list((target / 'etc/runlevels' / level).glob('k2-*')), [])
+            expected = {'k2-early-splash-handoff'} if level == 'boot' else set()
+            self.assertEqual({path.name for path in (target / 'etc/runlevels' / level).glob('k2-*')}, expected)
         for name in ('k2-minimal-storage', 'k2-minimal-ssh'):
             self.assertFalse(os.path.lexists(target / 'etc/runlevels/default' / name))
         self.assertFalse((target / 'etc/conf.d/networking').exists())
@@ -452,6 +465,7 @@ class AlpineBuild(unittest.TestCase):
         self.assertFalse((target / 'usr/sbin/k2-bootsplash').exists())
         self.assertFalse((target / 'usr/share/k2-unlocked/boot-splash.gif').exists())
         self.assertTrue((target / 'etc/runlevels/sysinit/k2-early-splash').is_symlink())
+        self.assertTrue((target / 'etc/runlevels/boot/k2-early-splash-handoff').is_symlink())
         self.assertTrue((target / 'etc/runlevels/sysinit/mdev').is_symlink())
         self.assertEqual((target / 'etc/k2-unlocked/image-profile').read_text(), 'system\n')
         for folder in ('usr/lib/k2-unlocked/klipper', 'usr/lib/k2-unlocked/moonraker',

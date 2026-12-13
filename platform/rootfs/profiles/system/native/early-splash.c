@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
 // Source: https://github.com/carmanspb/k2-unlocked-platform
-/* Paint one build-selected frame before the animated splash service starts.
+/* Animate the build-selected boot frame before the main splash service starts.
  * Pixel layout and rotation match Platform Services k2-bootsplash/framebuffer.go.
  */
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -21,6 +22,34 @@
 #define WIDTH 800U
 #define HEIGHT 480U
 #define FRAME_BYTES (WIDTH * HEIGHT * 3U)
+#define BAR_X 97U
+#define BAR_Y 384U
+#define BAR_WIDTH 605U
+#define BAR_HEIGHT 9U
+#define BAR_FRAMES 80U
+#define BAR_FRAME_BYTES (BAR_WIDTH * BAR_HEIGHT * 3U)
+
+static volatile sig_atomic_t running = 1;
+
+static void stop_animation(int signal_number) {
+    (void)signal_number;
+    running = 0;
+}
+
+static const uint8_t *map_asset(const char *path, size_t size) {
+    int file = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (file < 0) return MAP_FAILED;
+    struct stat st;
+    if (fstat(file, &st) || !S_ISREG(st.st_mode) || st.st_uid != 0 ||
+        st.st_size != (off_t)size) {
+        close(file);
+        errno = EINVAL;
+        return MAP_FAILED;
+    }
+    const uint8_t *data = mmap(NULL, size, PROT_READ, MAP_PRIVATE, file, 0);
+    close(file);
+    return data;
+}
 
 static int display_format(const struct fb_var_screeninfo *var, const struct fb_fix_screeninfo *fix) {
     int landscape = var->xres == WIDTH && var->yres == HEIGHT;
@@ -55,20 +84,41 @@ static void draw_frame(uint8_t *screen, const uint8_t *rgb,
     }
 }
 
+static void draw_bar(uint8_t *screen, const uint8_t *frames, unsigned index,
+                     const struct fb_var_screeninfo *var, const struct fb_fix_screeninfo *fix) {
+    int landscape = var->xres == WIDTH;
+    int bgr = var->red.offset == 16;
+    const uint8_t *bar = frames + index * BAR_FRAME_BYTES;
+    for (unsigned row = 0; row < BAR_HEIGHT; ++row) {
+        for (unsigned column = 0; column < BAR_WIDTH; ++column) {
+            unsigned sx = BAR_X + column, sy = BAR_Y + row;
+            unsigned x = landscape ? sx : HEIGHT - 1U - sy;
+            unsigned y = landscape ? sy : sx;
+            const uint8_t *source = bar + (row * BAR_WIDTH + column) * 3U;
+            uint8_t *target = screen + (size_t)(var->yoffset + y) * fix->line_length +
+                              (size_t)(var->xoffset + x) * 4U;
+            target[0] = bgr ? source[2] : source[0];
+            target[1] = source[1];
+            target[2] = bgr ? source[0] : source[2];
+            target[3] = 0;
+        }
+    }
+}
+
 static int paint(void) {
-    int asset = open("/usr/share/k2-unlocked/early-splash.rgb", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    if (asset < 0) return -1;
-    struct stat st;
-    if (fstat(asset, &st) || !S_ISREG(st.st_mode) || st.st_uid != 0 || st.st_size != FRAME_BYTES) {
-        close(asset);
-        errno = EINVAL;
+    const uint8_t *rgb = map_asset("/usr/share/k2-unlocked/early-splash.rgb", FRAME_BYTES);
+    if (rgb == MAP_FAILED) return -1;
+    const uint8_t *bars = map_asset("/usr/share/k2-unlocked/early-splash-bar.rgb",
+                                    BAR_FRAMES * BAR_FRAME_BYTES);
+    if (bars == MAP_FAILED) {
+        munmap((void *)rgb, FRAME_BYTES);
         return -1;
     }
-    const uint8_t *rgb = mmap(NULL, FRAME_BYTES, PROT_READ, MAP_PRIVATE, asset, 0);
-    close(asset);
-    if (rgb == MAP_FAILED) return -1;
 
     int fb = -1;
+    uint8_t *screen = MAP_FAILED;
+    size_t span = 0;
+    int result = -1;
     for (int attempt = 0; attempt < 20; ++attempt) {
         fb = open("/dev/fb0", O_RDWR | O_CLOEXEC | O_NOFOLLOW);
         if (fb >= 0 || errno != ENOENT) break;
@@ -85,24 +135,36 @@ static int paint(void) {
         errno = EINVAL;
         goto failure;
     }
-    size_t span = (size_t)(var.yoffset + var.yres - 1) * fix.line_length +
-                  (size_t)(var.xoffset + var.xres) * 4U;
+    span = (size_t)(var.yoffset + var.yres - 1) * fix.line_length +
+           (size_t)(var.xoffset + var.xres) * 4U;
     if (span > fix.smem_len) {
         errno = EINVAL;
         goto failure;
     }
-    uint8_t *screen = mmap(NULL, span, PROT_READ | PROT_WRITE, MAP_SHARED, fb, 0);
+    screen = mmap(NULL, span, PROT_READ | PROT_WRITE, MAP_SHARED, fb, 0);
     if (screen == MAP_FAILED) goto failure;
     draw_frame(screen, rgb, &var, &fix);
-    munmap(screen, span);
-    close(fb);
-    munmap((void *)rgb, FRAME_BYTES);
-    return 0;
+    struct sigaction action = {.sa_handler = stop_animation};
+    sigemptyset(&action.sa_mask);
+    if (sigaction(SIGTERM, &action, NULL) || sigaction(SIGINT, &action, NULL)) goto failure;
+    unsigned index = 1;
+    while (running) {
+        struct timespec delay = {.tv_sec = 0, .tv_nsec = 50000000};
+        nanosleep(&delay, NULL);
+        if (!running) break;
+        draw_bar(screen, bars, index, &var, &fix);
+        index = (index + 1U) % BAR_FRAMES;
+    }
+    result = 0;
 
 failure:
+    int saved_errno = errno;
+    if (screen != MAP_FAILED) munmap(screen, span);
     if (fb >= 0) close(fb);
+    munmap((void *)bars, BAR_FRAMES * BAR_FRAME_BYTES);
     munmap((void *)rgb, FRAME_BYTES);
-    return -1;
+    errno = saved_errno;
+    return result;
 }
 
 int main(void) {
