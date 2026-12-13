@@ -93,6 +93,29 @@ unsigned int command_count(int pro) {
             self.assertEqual(pack.call_args.args[-1], 'console=ttyS0,115200 rootwait init=/sbin/init')
             self.assertEqual((artifacts / 'fixture.img').read_bytes(), b'image')
 
+    def test_ehci_default_patch_preserves_override_and_is_repeatable(self):
+        support = load_script('apply-kernel-support')
+        original = (" */\n#define\tEHCI_TUNE_FLS\t\t1\t/* (medium) 512-frame schedule */\n\n"
+                    "/* Initial IRQ latency:  faster than hw default */\n"
+                    "static int log2_irq_thresh;\t\t// 0 to 6\n"
+                    "module_param (log2_irq_thresh, int, S_IRUGO);\n"
+                    'MODULE_PARM_DESC (log2_irq_thresh, "log2 IRQ latency, 1-64 microframes");\n\n')
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            target = source / 'drivers/usb/host/ehci-hcd.c'
+            target.parent.mkdir(parents=True)
+            target.write_text(original)
+            support.apply_ehci_threshold_patch(source)
+            patched = target.read_text()
+            support.apply_ehci_threshold_patch(source)
+            self.assertEqual(target.read_text(), patched)
+            self.assertIn('static int log2_irq_thresh = 3;', patched)
+            self.assertIn('module_param (log2_irq_thresh, int, S_IRUGO);', patched)
+            target.write_text(original.replace('static int log2_irq_thresh;',
+                                               'static int log2_irq_thresh = 2;'))
+            with self.assertRaisesRegex(ValueError, 'Unexpected EHCI source'):
+                support.apply_ehci_threshold_patch(source)
+
     def test_speed_cell_reads_first_word_of_full_chipid(self):
         value = ctypes.c_uint32()
         data = (ctypes.c_ubyte * 17)(0, 0x60, 0, 0, *([0xab] * 13))

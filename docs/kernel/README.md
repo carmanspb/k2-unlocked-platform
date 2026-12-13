@@ -57,6 +57,42 @@ image from one built with an early userspace. See
 [Known boot warnings and rationale](boot-warnings.md) for the retained `rdinit`,
 Goodix, GPIO, and firmware lookup messages and their limits.
 
+## USB interrupt coalescing
+
+EHCI executes USB transfers in hardware and notifies Linux when transfers
+complete. Interrupt coalescing batches these notifications; it does not set
+camera frame rate or USB bus speed. Fewer notifications reduce interrupt
+handling overhead, while longer delays can postpone buffer resubmission and
+request/response processing.
+
+The driver default is `log2_irq_thresh=3`. The interval is
+`2^log2_irq_thresh × 125 µs`, giving 1 ms. This default applies to every EHCI
+controller initialized by the driver. Devices handled by other host-controller
+drivers are outside this setting's scope.
+
+| Responsibility | Implementation |
+| --- | --- |
+| Default and explicit parameter override | `log2_irq_thresh` in Linux `drivers/usb/host/ehci-hcd.c` |
+| Source customization | [EHCI default patch](../../kernel/patches/6.18.66/0014-usb-ehci-default-one-ms-interrupt-threshold.patch) |
+| Patch application | `apply_ehci_threshold_patch()` in [kernel support](../../kernel/build/apply-kernel-support.py) |
+| Repeatable application and override regression | [Kernel tests](../../kernel/tests/test_kernel.py) |
+
+The default is compiled into the kernel. The shared image header does not
+supply an EHCI argument, and raw-kernel handoffs need no additional argument.
+An explicit `ehci_hcd.log2_irq_thresh=N` argument overrides the default at
+startup. Linux accepts values from 0 through 6; these represent 125 µs through
+8 ms. The sysfs parameter is read-only:
+
+```sh
+cat /sys/module/ehci_hcd/parameters/log2_irq_thresh
+```
+
+When updating Linux, check the parameter's initialization, range validation,
+and controller-register programming before rebasing the patch. Preserve the
+explicit override and verify that the image builder does not add a second
+configuration source. Use the [USB performance procedure](../development/kernel-validation.md#camera-streaming-performance)
+to evaluate CPU cost, transfer completion, and latency for attached devices.
+
 ## Kexec support
 
 The standard kernel enables `CONFIG_KEXEC` and ARM CPU hotplug so a running

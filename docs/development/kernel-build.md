@@ -71,7 +71,9 @@ before extraction. The builder applies the patch set under
   bootloader's arguments. Keep this image-specific entry so direct-root
   boot-once and permanent startup use the same init program. The stock MMC
   template supplies the selected root device and leaves filesystem detection
-  to Linux.
+  to Linux. The
+  [EHCI interrupt-coalescing default](../kernel/README.md#usb-interrupt-coalescing)
+  is applied by a driver source patch, independently of the image command line.
 - For a build with a maintenance initramfs, verify that its `/init` recognizes
   the compatibility flags, mounts the test root read-only, and hands off to
   `/sbin/init`. Without that initramfs, Linux mounts the test root directly.
