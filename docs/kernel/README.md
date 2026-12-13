@@ -60,23 +60,88 @@ Goodix, GPIO, and firmware lookup messages and their limits.
 
 ## Firmware-owned memory
 
-The board trees reserve `0x41900000` through `0x41ffffff` for the stock secure
-firmware and its shared memory. This memory remains in use after U-Boot hands
-control to Linux. PSCI CPU power-management calls enter that firmware.
-Linux and the kexec allocator must not reuse it as ordinary RAM.
+The K2 board definitions reserve `0x41900000` through `0x41ffffff` for the
+stock secure firmware and its shared memory. PSCI CPU power-management calls
+enter this firmware after Linux has started. Keep this region unavailable to
+Linux's page allocator and kexec when changing the kernel or device trees.
+A larger Linux-visible RAM total is not an improvement if firmware-owned
+memory has become allocatable.
 
-The ARM selector also copies the incoming FDT reservation table into the
-selected board tree, preserving bootloader-selected allocations such as display
-memory. Exact duplicate entries are skipped so repeated handoffs do not grow
-the table. The fixed secure-memory reservation remains present when no incoming
-FDT is available. Named `/reserved-memory` nodes and the FDT reservation table
-are separate mechanisms; checking only the named nodes misses these entries.
+Two reservation mechanisms must be preserved:
 
-The [shared-image audit](../development/kernel-build.md#verify-the-build)
-checks the fixed reservation in both board trees and emulates preservation of
-incoming reservations across model selection and repeated handoffs. On hardware,
-inspect the live `/sys/firmware/fdt` reservation table and Linux's reserved-memory
-accounting before qualifying a new boot path.
+- The fixed `/memreserve/` entry in each compiled board tree protects the
+  secure-firmware region, including boots without an incoming FDT.
+- The incoming FDT reservation table carries bootloader-selected allocations,
+  including display buffers. The ARM selector merges those entries into the
+  selected board tree and skips exact duplicates on repeated handoffs.
+
+Named `/reserved-memory` nodes are separate from the FDT reservation table.
+Inspect both when comparing kernels or troubleshooting memory corruption.
+Additional bootloader reservations must survive even when the compiled tree
+already reserves the secure-firmware region.
+
+### Implementation and Linux upgrades
+
+| Responsibility | Source |
+| --- | --- |
+| Fixed secure-firmware reservation | `/memreserve/` in [K2 Plus DTS](../../kernel/dts/k2-plus.dts) and [K2 Pro DTS](../../kernel/dts/k2-pro.dts) |
+| Incoming reservation merge and duplicate handling | `k2_copy_reservations()` and `k2_has_reservation()` in the [ARM selector](../../kernel/boot/k2-device-tree.h) |
+| Decompressor hook and workspace | [ARM selector patch](../../kernel/patches/6.18.66/0010-arm-select-embedded-k2-device-tree.patch), applied by the [support script](../../kernel/build/apply-kernel-support.py) |
+| Build and handoff verification | [Shared-image audit](../../kernel/tests/audit-shared-boot.py) |
+
+When rebasing onto a newer Linux version, retain the selector hook in the ARM
+decompressor and confirm that its libfdt build provides the reservation-reading
+and insertion APIs. Preserve the fixed reservation in both embedded trees and
+leave enough workspace to merge incoming entries before packing the selected
+tree. Check that kernel, tree, initramfs, and decompressor workspace placement
+also respect the firmware-memory layout. The [Linux upgrade checklist](../development/kernel-build.md#change-the-upstream-linux-version)
+covers the other build inputs and qualification steps.
+
+### Troubleshoot missing or conflicting reservations
+
+1. Match the running image to its manifest and matching modules. A release
+   string alone does not identify the compiled device trees.
+2. Run the [shared-image audit](../development/kernel-build.md#verify-the-build)
+   against that image and its compressed ELF. A failure here points to the
+   build inputs or selector; resolve it before another hardware trial.
+3. Read the live FDT reservation table on the printer. These commands inspect
+   state without changing boot settings or hardware:
+
+   ```sh
+   python3 - <<'PYCODE'
+   import struct
+   from pathlib import Path
+
+   tree = Path('/sys/firmware/fdt').read_bytes()
+   offset = struct.unpack_from('>I', tree, 16)[0]
+   while offset + 16 <= len(tree):
+       address, size = struct.unpack_from('>QQ', tree, offset)
+       offset += 16
+       if size == 0:
+           break
+       print('0x%08x..0x%08x (%d bytes)' % (address, address + size - 1, size))
+   PYCODE
+   dmesg | grep -iE 'reserved|psci|optee|memory:'
+   ```
+
+4. Check that the entries collectively cover the secure-firmware region and
+   retain the bootloader's other allocations. Overlapping entries may describe
+   the same protected memory. Compare coverage, not just entry counts or names;
+   `/proc/iomem` may not label every FDT reservation separately.
+
+| Symptom | Next check |
+| --- | --- |
+| Compiled trees are correct but the live table differs | Verify the image hash, selected model, incoming FDT, and decompressor hook. |
+| Reservations accumulate across handoffs | Inspect exact-pair duplicate handling in `k2_copy_reservations()`. |
+| PSCI works during startup but later calls hang | Verify firmware-memory protection first. An early version query does not establish runtime CPU-off support. |
+| Cold boot works but kexec stalls | Check the source kernel's reservations, CPU shutdown, candidate tree, and matching modules. Lost SSH alone does not locate the failure. |
+
+If the running kernel lacks firmware reservations, boot a corrected image
+through the normal bootloader before testing kexec. Restarting services cannot
+restore firmware memory that Linux may already have reused. Use the
+[hardware validation procedure](../development/kernel-validation.md) for CPU
+hotplug or handoff tests; the read-only checks above do not establish a safe
+handoff by themselves.
 
 ## Kexec support
 
