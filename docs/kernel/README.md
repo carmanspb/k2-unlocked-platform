@@ -59,15 +59,16 @@ Goodix, GPIO, and firmware lookup messages and their limits.
 
 ## USB interrupt coalescing
 
-The shared image command line supplies `ehci_hcd.log2_irq_thresh=3`: eight
+The EHCI driver defaults to `log2_irq_thresh=3`: eight
 125-microsecond intervals, or 1 ms. EHCI batches USB completion interrupts at
 this interval to reduce overhead from frequent camera transfers. The setting
 applies to both EHCI controllers. Camera resolution, format, and frame rate
 remain application settings.
 
 Read the active value with
-`cat /sys/module/ehci_hcd/parameters/log2_irq_thresh`. A raw `zImage` kexec
-handoff needs the same parameter in its supplied command line. Use the
+`cat /sys/module/ehci_hcd/parameters/log2_irq_thresh`. The default applies to packaged images and raw `zImage` kexec handoffs without
+additional boot arguments. The existing `ehci_hcd.log2_irq_thresh` parameter
+remains available as an explicit override. Use the
 [camera performance procedure](../development/kernel-validation.md#camera-streaming-performance)
 to check frame delivery, interrupt rates, CPU-accounting limits, and other
 attached USB devices for the exact candidate.

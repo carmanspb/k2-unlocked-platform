@@ -90,8 +90,7 @@ unsigned int command_count(int pro) {
             options = SimpleNamespace(shared=True, profile='fixture', minimal=False)
             with mock.patch.object(build.runpy, 'run_path', return_value=packer):
                 build.package_kernel(options, obj, artifacts, dtb, 'fixture', None)
-            self.assertEqual(pack.call_args.args[-1], 'console=ttyS0,115200 rootwait init=/sbin/init '
-                             'ehci_hcd.log2_irq_thresh=3')
+            self.assertEqual(pack.call_args.args[-1], 'console=ttyS0,115200 rootwait init=/sbin/init')
             self.assertEqual((artifacts / 'fixture.img').read_bytes(), b'image')
 
     def test_speed_cell_reads_first_word_of_full_chipid(self):
