@@ -130,6 +130,10 @@ def finish_base_bootstrap(proot, qemu, target, cache, packages, env):
                    input=script, env=env, check=True, timeout=30)
 
 
+def pinned_world(packages):
+    return {f'{name}={version}' for name, version in packages.items()}
+
+
 def configure_alpine(target, world=None):
     (target / 'etc/nginx/http.d/default.conf').unlink(missing_ok=True)
     shadow = target / 'etc/shadow'
@@ -160,8 +164,8 @@ def configure_alpine(target, world=None):
     (target / 'var/log/apk.log').unlink(missing_ok=True)
     if world is not None:
         # Installing explicit APK files creates checksum constraints for every
-        # dependency. Keep a normal runtime world file while the build lock still
-        # pins and checks the complete installed dependency closure.
+        # dependency. Replace them with exact version constraints for the whole
+        # shipped package set. User-installed packages can be added to world later.
         (target / 'etc/apk/world').write_text('\n'.join(sorted(world)) + '\n')
 
 def bootstrap_target(args, lock, output, cache):
@@ -174,7 +178,6 @@ def bootstrap_target(args, lock, output, cache):
     target.mkdir(parents=True)
     extract_base(base, target)
     expected_packages = installed_packages(target)
-    base_world = set((target / 'etc/apk/world').read_text().splitlines())
     expected_packages.update({item['name']: item['version'] for item in lock['packages']})
     env = dict(os.environ, PROOT_NO_SECCOMP='1', LC_ALL='C', TZ='UTC', SOURCE_DATE_EPOCH='0',
                OPENBLAS_NUM_THREADS='1')
@@ -188,7 +191,10 @@ def bootstrap_target(args, lock, output, cache):
         'add', '--force-non-repository', *('/packages/' + path.name for path in packages)])
     subprocess.run(command, env=env, check=True, timeout=600)
     finish_base_bootstrap(proot, qemu, target, cache, packages, env)
-    configure_alpine(target, base_world | set(lock['requested']))
+    # Keep the firmware's Alpine package set at its verified build versions.
+    # apk add can still install user packages, but apk upgrade cannot replace
+    # the base packages with newer versions from Alpine repositories.
+    configure_alpine(target, pinned_world(expected_packages))
     validate_target(target, expected_packages)
     return target, expected_packages, proot, qemu, env
 
