@@ -43,6 +43,46 @@ class Installer(unittest.TestCase):
             connection.assert_called_once_with(b'US')
             self.assertEqual(original.read_bytes(), b'US\n')
 
+    def test_developer_profile_is_journaled_before_publication_and_cleaned(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            stage = runpy.run_path(str(TOOLS / 'k2-install.py'))['stage_radio_inputs']
+        namespace = stage.__globals__
+        wifi, transaction = namespace['stock_wifi'], namespace['transaction']
+        for once in (True, False):
+            with self.subTest(once=once), tempfile.TemporaryDirectory() as directory:
+                udisk = Path(directory)
+                state = udisk / 'trial'
+                seeds = {'country': b'US\n', 'wpa_supplicant.conf': b'private-fixture'}
+                publish = wifi.publish_wifi_bundle
+                def checked_publish(root, target, data):
+                    self.assertEqual(transaction.load(state, 'wifi-profile.json'), wifi.fingerprints(data))
+                    publish(root, target, data)
+                with (patch.dict(namespace, UDISK=udisk, STATE=state),
+                      patch.object(wifi, 'publish_wifi_bundle', side_effect=checked_publish)):
+                    stage(wifi.staged_profile(udisk), seeds, once=once)
+                self.assertEqual(state.stat().st_mode & 0o777, 0o700)
+                cleanup = namespace['cleanup']
+                with (patch.dict(namespace, UDISK=udisk, STATE=state,
+                                 inventory=Mock(return_value=({}, {})))):
+                    cleanup({}, None, None)
+                self.assertFalse(wifi.staged_profile(udisk).exists())
+                self.assertFalse(state.exists())
+
+    def test_developer_install_refuses_an_untracked_staged_profile(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            prepare = runpy.run_path(str(TOOLS / 'k2-install.py'))['prepare_radio_inputs']
+        namespace = prepare.__globals__
+        wifi = namespace['stock_wifi']
+        with tempfile.TemporaryDirectory() as directory:
+            udisk = Path(directory)
+            old = {'country': b'US\n', 'wpa_supplicant.conf': b'old-fixture'}
+            wifi.publish_staged_profile(udisk, old)
+            with patch.dict(namespace, UDISK=udisk, wifi_radio=Mock()):
+                with self.assertRaisesRegex(ValueError, 'earlier Developer Boot Wi-Fi profile'):
+                    prepare(Mock(), {'profile': 'minimal-linux'})
+                namespace['wifi_radio'].assert_not_called()
+            self.assertEqual((wifi.staged_profile(udisk) / 'wpa_supplicant.conf').read_bytes(), old['wpa_supplicant.conf'])
+
     def test_normal_firmware_reuses_installed_radio_without_copying_connections(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             prepare = runpy.run_path(str(TOOLS / 'k2-install.py'))['prepare_radio_inputs']
