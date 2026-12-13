@@ -113,3 +113,19 @@ Device shutdown and reinitialization still need a separate hardware test,
 including both CPUs, storage, networking and peripherals. A compatibility-check
 pass or successful build does not establish that the handoff works. A failed
 handoff may require a power cycle to return through the normal bootloader.
+
+## Optional compressed swap
+
+The standard kernel ships zram, its zsmalloc allocator, and the LZ4 compressor
+as modules. LZ4 is the selected zram default compressor. Swap support remains
+built in, but the firmware does not load zram or create or enable swap at boot.
+There is no automatic eMMC swap file or zram writeback device.
+
+Unused modules occupy storage without allocating a zram pool or doing
+compression work. Existing built-in LZ4 decompression remains available for
+SquashFS. Enabling swap later requires an explicit userspace configuration;
+measure memory pressure and print timing before selecting a size or policy.
+
+The resolved build configuration and `modules.tar` contain the module support.
+The kernel builder rejects standard builds that accidentally make these
+backends built-in or omit them. Restricted diagnostic profiles are unchanged.

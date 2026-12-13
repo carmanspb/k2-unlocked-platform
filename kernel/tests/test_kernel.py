@@ -375,10 +375,29 @@ class SourceIntegration(unittest.TestCase):
         config += ('CONFIG_KEXEC_CORE=y\nCONFIG_EXTRA_FIRMWARE=""\n'
                    'CONFIG_K2_MODEL_RESTART=y\n')
         self.assertIsNone(build.validate_configuration(config, options, identity, None, None))
-        for symbol in ('KEXEC', 'KEXEC_CORE', 'HOTPLUG_CPU', 'AUTO_ZRELADDR', 'SYN_COOKIES', 'IPV6'):
+        for symbol in ('KEXEC', 'KEXEC_CORE', 'HOTPLUG_CPU', 'AUTO_ZRELADDR', 'SYN_COOKIES', 'IPV6', 'SWAP',
+                       'ZRAM_BACKEND_LZ4', 'ZRAM_DEF_COMP_LZ4'):
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, symbol):
                 build.validate_configuration(config.replace(f'CONFIG_{symbol}=y\n', ''),
                                              options, identity, None, None)
+
+    def test_standard_kernel_requires_optional_swap_backends_as_modules(self):
+        build = load_script('build-kernel')
+        args = SimpleNamespace(model='k2-plus', jobs=1, shared=True)
+        options = build.select_profile(args)
+        identity = build.select_identity(args, options)
+        config = (ROOT / 'kernel/configs/k2_defconfig').read_text()
+        config += ('CONFIG_KEXEC_CORE=y\nCONFIG_EXTRA_FIRMWARE=""\n'
+                   'CONFIG_K2_MODEL_RESTART=y\n')
+        self.assertIsNone(build.validate_configuration(config, options, identity, None, None))
+        for symbol in ('ZRAM', 'ZSMALLOC', 'LZ4_COMPRESS'):
+            for value in ('y', 'n'):
+                with self.subTest(symbol=symbol, value=value):
+                    changed = config.replace(f'CONFIG_{symbol}=m',
+                                             f'CONFIG_{symbol}={value}')
+                    with self.assertRaisesRegex(ValueError, symbol):
+                        build.validate_configuration(changed, options, identity,
+                                                     None, None)
 
     def test_diagnostic_initramfs_preserves_privacy_and_source_identity(self):
         build = load_script('build-kernel')
