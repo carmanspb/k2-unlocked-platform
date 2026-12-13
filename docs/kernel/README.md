@@ -63,8 +63,9 @@ Goodix, GPIO, and firmware lookup messages and their limits.
 The EHCI driver defaults to `log2_irq_thresh=3`: eight
 125-microsecond intervals, or 1 ms. EHCI batches USB completion interrupts at
 this interval to reduce overhead from frequent camera transfers. The setting
-applies to both EHCI controllers. Camera resolution, format, and frame rate
-remain application settings.
+applies to both EHCI controllers. The [EHCI source patch](../../kernel/patches/6.18.66/0014-usb-ehci-default-one-ms-interrupt-threshold.patch)
+sets this default during the kernel build. Camera resolution, format, and
+frame rate remain application settings.
 
 Read the active value with
 `cat /sys/module/ehci_hcd/parameters/log2_irq_thresh`. The default applies to
@@ -74,6 +75,7 @@ remains available as an explicit override. Use the
 [camera performance procedure](../development/kernel-validation.md#camera-streaming-performance)
 to check frame delivery, interrupt rates, CPU-accounting limits, and other
 attached USB devices for the exact candidate.
+
 ## Firmware-owned memory
 
 The K2 board definitions reserve `0x41900000` through `0x41ffffff` for the
