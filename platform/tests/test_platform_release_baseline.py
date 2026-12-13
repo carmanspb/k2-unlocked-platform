@@ -67,6 +67,38 @@ class PlatformReleaseBaseline(unittest.TestCase):
               patch.object(baseline, 'download', side_effect=self.download)):
             return baseline.select('1.2.3', channel, self.git('rev-parse', 'HEAD'), self.root / 'reused')
 
+    def test_kernel_baseline_uses_shipped_version_and_newest_matching_commit(self):
+        first = self.original
+        self.change('kernel/source.c', 'updated kernel')
+        second = self.git('rev-parse', 'HEAD')
+        self.git('tag', 'v1.2.3-beta.2')
+        records = []
+        for tag, commit, kernel in [
+            ('v1.2.3-alpha.1', first, '1.0.1'),
+            ('v1.2.3-beta.2', second, '1.1.0'),
+            ('v1.2.3-beta.1', first, '1.1.0'),
+        ]:
+            blob = json.dumps(dict(self.manifest, source_revision=commit,
+                                   platform_version=tag[1:], kernel_version=kernel)).encode()
+            records.append({'tag_name': tag, 'prerelease': True, 'draft': True,
+                            'target_commitish': commit, 'assets': [
+                                {'name': 'distribution-assets.json', 'size': len(blob), 'blob': blob}]})
+        with (patch.object(baseline, 'ROOT', self.root),
+              patch.object(baseline, 'releases', return_value=records),
+              patch.object(baseline, 'download', side_effect=lambda asset, path: path.write_bytes(asset['blob']))):
+            self.assertEqual(baseline.latest_kernel_baseline(second), ('1.1.0', second))
+            self.assertEqual(baseline.latest_kernel_baseline(first), ('1.1.0', first))
+
+    def test_kernel_version_change_prevents_reusing_platform_assets(self):
+        self.manifest['kernel_version'] = '1.1.0'
+        self.refresh()
+        with (patch.object(baseline, 'ROOT', self.root),
+              patch.object(baseline, 'releases', return_value=[self.record]),
+              patch.object(baseline, 'download', side_effect=self.download)):
+            self.assertEqual(baseline.select('1.2.3', 'alpha', self.original,
+                                             self.root / 'reused', '1.2.0'), '')
+            self.assertFalse((self.root / 'reused').exists())
+
     def test_docs_after_first_alpha_retain_version_and_all_original_bytes(self):
         self.change('docs/release.md', 'documentation')
         self.change('.github/workflows/build.yml', 'CI-only')

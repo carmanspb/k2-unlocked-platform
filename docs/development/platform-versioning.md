@@ -22,9 +22,16 @@ resumes from that baseline.
 
 During migration, set repository variables `K2_INITIAL_PLATFORM_VERSION`,
 `K2_INITIAL_KERNEL_VERSION`, and `K2_INITIAL_COMPATIBILITY_VERSION` to the owner-selected numeric versions. You can override it with `initial-version`
-for one preparation run. The default applies only before the first release. Preparation recovers the original kernel and Compatibility Check versions from the first Platform prerelease manifest. Ordinary builds can use the most recent reachable
-Platform tag during this period. Firmware release versions belong to the
-main K2 Unlocked project.
+for one preparation run. The default applies only before the first release. The kernel calculator uses
+the highest kernel version in verified Platform release manifests reachable from
+the selected source. When releases share a kernel version, it uses the newest
+source in that history to calculate subsequent changes. Compatibility Check
+keeps its independent version calculation. Firmware release versions belong
+to the main K2 Unlocked project.
+
+To correct a reused kernel version, set the Platform repository variable
+`K2_MINIMUM_KERNEL_VERSION` to the approved version. Once a Platform release
+records the new kernel version in its manifest, the variable can be removed.
 
 The module archive belongs to the exact kernel release used by firmware assembly.
 
