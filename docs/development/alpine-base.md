@@ -195,7 +195,7 @@ The ZIP contains `boot.img`, `rootfs.ext4`, `manifest.json`,
 `k2-install.py`, `k2-switch.py`, `k2-cleanup.py`, `README.md`, and the firmware license collection in
 `licenses/`. There is no external installer support directory.
 
-With physical trial authorization, unpack the reviewed package into the private
+Unpack the package into the private
 `/mnt/UDISK/k2-unlocked/installation/package` directory. From that directory, as
 root, run:
 
@@ -208,6 +208,10 @@ python3 k2-install.py --boot-once
 The installer requires the payload files to be owned by the invoking root user
 and have mode `0600`. It verifies their manifest hashes, replaces only the
 inactive slot, and requests one boot into that slot without changing the configured default.
+Ethernet-only installation does not require a Wi-Fi connection or radio.
+When stock Wi-Fi is associated, the installer captures that connection
+independently of installed radio firmware. See [Developer Boot Wi-Fi staging](../architecture/platform-storage.md#developer-boot-wi-fi-staging)
+for the private profile, runtime consumer, and cleanup contract.
 After reviewing the trial, use the [standalone slot switcher](../architecture/boot-lifecycle.md#manual-installation-and-slot-selection)
 to choose the default slot. The switcher leaves both slot images in place.
 After an interactive selection, choose **1. Reboot now** or **2. Reboot later**.
