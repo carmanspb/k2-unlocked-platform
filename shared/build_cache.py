@@ -23,7 +23,9 @@ def cached(item, cache, fetch):
     path = cache / name
     if path.is_symlink():
         raise ValueError('Cache input must not be a symlink')
-    if not path.exists() and fetch:
+    if path.is_file() and digest(path) == item['sha256']:
+        return path
+    if fetch and (not path.exists() or path.is_file()):
         temporary = None
         try:
             with tempfile.NamedTemporaryFile(dir=cache, prefix='.download-', delete=False) as output:
@@ -38,6 +40,6 @@ def cached(item, cache, fetch):
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
-    if not path.is_file() or digest(path) != item['sha256']:
+    else:
         raise ValueError('Missing or checksum-mismatched input: ' + name)
     return path

@@ -161,6 +161,12 @@ class AlpineBuild(unittest.TestCase):
             self.assertEqual(list(directory.iterdir()), [source])
             cached = build.cached(item, directory, True)
             self.assertEqual(cached.read_bytes(), source.read_bytes())
+            cached.write_bytes(b'same filename from the previous Alpine branch')
+            with self.assertRaisesRegex(ValueError, 'checksum'):
+                build.cached(dict(item, sha256='0' * 64), directory, True)
+            self.assertEqual(cached.read_bytes(), b'same filename from the previous Alpine branch')
+            self.assertEqual(build.cached(item, directory, True), cached)
+            self.assertEqual(cached.read_bytes(), source.read_bytes())
             source.unlink()
             self.assertEqual(build.cached(item, directory, False), cached)
 
