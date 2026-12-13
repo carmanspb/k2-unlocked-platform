@@ -68,6 +68,11 @@ class AlpineBuild(unittest.TestCase):
         self.assertTrue({'kexec-tools', 'musl', 'xz-libs', 'zlib', 'zstd-libs'} <= names)
         self.assertFalse({'sudo', 'busybox-suid', 'klipper', 'moonraker', 'systemd'} & names)
 
+    def test_shipped_packages_are_pinned_without_blocking_new_apps(self):
+        world = build.pinned_world({'musl': '1.2.6-r3', 'apk-tools': '3.0.11-r0'})
+        self.assertEqual(world, {'musl=1.2.6-r3', 'apk-tools=3.0.11-r0'})
+        self.assertNotIn('nano', world)
+
     def test_apk_runtime_probe_does_not_require_a_selected_system_timezone(self):
         # The APK stage has tzdata, but /etc time-zone selection belongs to Linux base.
         probe = build.PYTHON_PROBE.split('import numpy', 1)[0]
