@@ -166,16 +166,17 @@ promised migration without an explicit rule.
 
 ## Current code versus required implementation
 
-The existing Platform code provides useful building blocks, but follows an
-**inactive-slot fallback** assumption. It must be changed before it can satisfy
-the Creality-preserving overwrite design.
+The existing Platform code provides useful building blocks and already aims to
+write the **installed K2 Unlocked slot**, after selecting the opposite slot as
+the saved fallback. The gap is that the fallback is chosen by slot letter,
+not proven to be Creality, and the end-to-end transaction is incomplete.
 
 | Existing source | Current behavior | Work for this design |
 | --- | --- | --- |
-| [`boot-selection`](../../platform/update/boot-selection) | Reads paired selectors, promotes a pair with redundant-environment readback, and arms/reconciles RTC one-time routes. Its maintenance request currently requires the selected slot to equal the target. | Qualify a Creality default and K2 overwrite route; define journaled switch order and candidate one-time trial when the selected default is Creality. |
+| [`boot-selection`](../../platform/update/boot-selection) | Reads paired selectors, promotes a pair with redundant-environment readback, and arms/reconciles RTC one-time routes. Its maintenance request currently requires the selected slot to equal the target. | Keep its paired-selector and one-time machinery; prove the opposite pair is Creality before promotion and define journaled switch, trial, and recovery order. |
 | [`maintenance_storage.py`](../../platform/update/maintenance_storage.py) | Requires RAM root, validates partition map and unmounted targets, and refuses writing the selected fallback. | Retain these guards; bind the overwrite target to the identified installed K2 pair and the fallback to independently verified Creality. |
 | [`maintenance-bootstrap.py`](../../platform/update/maintenance-bootstrap.py) | Mounts UDISK with restricted options, authenticates a staged signed runner, and loads it into RAM. | Extend request and journal semantics for complete boot/rootfs backups and Creality-default state. |
-| [`maintenance_runtime.py`](../../platform/update/maintenance_runtime.py) | Exposes target writes, fallback selection, one-time trial and settings-backup checks to a transaction runner. Its fallback is simply the opposite letter. | Replace that assumption with verified firmware identities and a restore path from Creality. |
+| [`maintenance_runtime.py`](../../platform/update/maintenance_runtime.py) | Exposes target writes, fallback selection, one-time trial and settings-backup checks to a transaction runner. Its fallback is simply the opposite letter. | Verify the opposite pair is intact Creality, not merely the other letter; add a restore path runnable from Creality. |
 | [`update_boot.py`](../../platform/update/update_boot.py), [`update_report.py`](../../platform/update/update_report.py) | Journal/reconcile one-time requests and produce bounded failure reports. | Extend report stages to backup, kexec trial, restore and confirmation. |
 | [`first_install.py`](../../platform/update/first_install.py), [`stock_dispatch.py`](../../platform/update/stock_dispatch.py) | Guard stock-side first installation and its retry route. | Keep first installation separate; reuse only audited primitives. |
 | [Compatibility Check](../compatibility-check/README.md) | Boots a diagnostic kernel from stock by staging the inactive pair, then restores it. | Reuse applicable checks and result rules, not its inactive-slot staging or first-install workflow. |
@@ -185,9 +186,9 @@ The current `maintenance_main.py` imports `maintenance_transaction.py` and
 `maintenance_transaction.py`; those modules are not present on Platform
 `develop` at the review date. The executable platform transaction therefore
 cannot be described as complete. The existing report stages
-(`select-fallback`, `write-boot`, `write-rootfs`, `arm-trial`) show the
-intended earlier flow, but they do not implement the backup/restore contract
-above. Existing [distribution update guidance](https://github.com/carmanspb/k2-unlocked/blob/main/docs/distribution%20and%20updates/updates.md)
+(`select-fallback`, `write-boot`, `write-rootfs`, `arm-trial`) describe
+an installed-slot overwrite flow. They do not establish that the opposite
+slot is Creality or implement the boot/rootfs backup and restore contract above. Existing [distribution update guidance](https://github.com/carmanspb/k2-unlocked/blob/main/docs/distribution%20and%20updates/updates.md)
 also says to write the inactive slot; reconcile it with this design before
 shipping updates.
 
