@@ -112,6 +112,9 @@ The audit checks these properties of the build.
   Plus route. A recognized Pro identity or panel selects Pro when the
   other hint disagrees. A truncated embedded Pro tree leaves the default
   appended tree intact. Valid handoffs preserve the supplied boot arguments.
+- **Firmware memory.** Both compiled trees reserve the stock secure-firmware
+  region. The ARM selector preserves incoming firmware and display reservations,
+  and a repeated handoff leaves the reservation table unchanged.
 - **Artifact identity.** The compressed ELF matches the image. The
   manifest's boot settings and digests agree with the config, image,
   compressed kernel, and embedded trees.

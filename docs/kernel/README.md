@@ -28,8 +28,9 @@ Compare the image SHA-256 with the firmware assembly manifest to confirm its ide
 During ARM decompression, the kernel selects the Pro device tree when the
 incoming tree identifies K2 Pro or the boot arguments contain the matching
 Pro panel identifier. The Plus tree is the default. The selector preserves
-the bootloader's boot arguments and initial-RAM-filesystem addresses. The
-K2 kernel compatibility check verifies stock model and boot inputs before staging.
+the bootloader's boot arguments, initial-RAM-filesystem addresses, and memory
+reservation table. The K2 kernel compatibility check verifies stock model and
+boot inputs before staging.
 
 The active device tree also selects the restart policy. K2 Plus gives its
 watchdog first priority. K2 Pro gives firmware restart first priority.
@@ -56,6 +57,26 @@ Use the manifest's `boot_config.initramfs_source` to distinguish a direct-root
 image from one built with an early userspace. See
 [Known boot warnings and rationale](boot-warnings.md) for the retained `rdinit`,
 Goodix, GPIO, and firmware lookup messages and their limits.
+
+## Firmware-owned memory
+
+The board trees reserve `0x41900000` through `0x41ffffff` for the stock secure
+firmware and its shared memory. This memory remains in use after U-Boot hands
+control to Linux. PSCI CPU power-management calls enter that firmware.
+Linux and the kexec allocator must not reuse it as ordinary RAM.
+
+The ARM selector also copies the incoming FDT reservation table into the
+selected board tree, preserving bootloader-selected allocations such as display
+memory. Exact duplicate entries are skipped so repeated handoffs do not grow
+the table. The fixed secure-memory reservation remains present when no incoming
+FDT is available. Named `/reserved-memory` nodes and the FDT reservation table
+are separate mechanisms; checking only the named nodes misses these entries.
+
+The [shared-image audit](../development/kernel-build.md#verify-the-build)
+checks the fixed reservation in both board trees and emulates preservation of
+incoming reservations across model selection and repeated handoffs. On hardware,
+inspect the live `/sys/firmware/fdt` reservation table and Linux's reserved-memory
+accounting before qualifying a new boot path.
 
 ## Kexec support
 
