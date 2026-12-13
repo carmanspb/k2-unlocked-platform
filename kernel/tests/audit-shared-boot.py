@@ -98,6 +98,49 @@ def check_board(tree, model, panel, panel_supplies):
         supply(panel, prop, '/regulator-3v3')
 
 
+def memory_reservations(tree):
+    offset = struct.unpack_from('>I', tree, 16)[0]
+    entries = []
+    while offset + 16 <= len(tree):
+        address, size = struct.unpack_from('>QQ', tree, offset)
+        if size == 0:
+            return entries
+        entries.append((address, size))
+        offset += 16
+    raise ValueError('Truncated device-tree reservation table')
+
+
+def add_test_reservations(tree):
+    # Firmware code/data and a bootloader-selected display allocation.
+    entries = ((0x41900000, 0x200000), (0x41b00000, 0x100000),
+               (0x41c00000, 0x400000), (0x5c000000, 0x180000))
+    extra = b''.join(struct.pack('>QQ', *entry) for entry in entries)
+    offset = struct.unpack_from('>I', tree, 16)[0]
+    result = bytearray(tree[:offset] + extra + tree[offset:])
+    for field in (4, 8, 12):
+        value = struct.unpack_from('>I', tree, field)[0]
+        struct.pack_into('>I', result, field, value + len(extra))
+    return bytes(result)
+
+
+def emulate_selection(payload, incoming, end, passed, symbols):
+    machine = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+    machine.mem_map(0x40000000, 0x3000000)
+    machine.mem_write(LOAD, payload)
+    machine.mem_write(passed, incoming)
+    machine.reg_write(UC_ARM_REG_R4, LOAD | 1)
+    machine.reg_write(UC_ARM_REG_R7, 0x1029)
+    machine.reg_write(UC_ARM_REG_R8, passed)
+    stop = LOAD + symbols['dtb_check_done']
+    machine.emu_start(LOAD + symbols['restart'], stop, count=5000000)
+    address = machine.reg_read(UC_ARM_REG_R8)
+    if machine.reg_read(UC_ARM_REG_PC) != stop or address != LOAD + end:
+        raise ValueError('ARM selector did not hand off the appended tree')
+    size = int.from_bytes(machine.mem_read(address + 4, 4), 'big')
+    selected_bytes = bytes(machine.mem_read(address, size))
+    return selected_bytes
+
+
 def audit_selection_cases(tree, embedded, payload, end, prepare, passed, symbols, parse_tree):
     if tree.count(embedded) != 1:
         raise ValueError('Cannot isolate the embedded K2 Pro tree')
@@ -115,32 +158,26 @@ def audit_selection_cases(tree, embedded, payload, end, prepare, passed, symbols
     for label, incoming_tree, panel, expected, test_payload in cases:
         command = ('root=/dev/mmcblk0p7 rootfstype=squashfs init=/sbin/init '
                    'k2_compatibility=1 k2_compat_model=k2-plus k2_slot_log=1' + panel)
-        incoming = prepare['appended_slot_log_tree'](incoming_tree, command_line=command)
-        machine = Uc(UC_ARCH_ARM, UC_MODE_ARM)
-        machine.mem_map(0x40000000, 0x3000000)
-        machine.mem_write(LOAD, test_payload)
-        machine.mem_write(passed, incoming)
-        machine.reg_write(UC_ARM_REG_R4, LOAD | 1)
-        machine.reg_write(UC_ARM_REG_R7, 0x1029)
-        machine.reg_write(UC_ARM_REG_R8, passed)
-        stop = LOAD + symbols['dtb_check_done']
-        machine.emu_start(LOAD + symbols['restart'], stop, count=5000000)
-        address = machine.reg_read(UC_ARM_REG_R8)
-        if machine.reg_read(UC_ARM_REG_PC) != stop or address != LOAD + end:
-            raise ValueError('ARM selector did not hand off the appended tree')
-        size = int.from_bytes(machine.mem_read(address + 4, 4), 'big')
-        selected_bytes = bytes(machine.mem_read(address, size))
+        incoming = add_test_reservations(
+            prepare['appended_slot_log_tree'](incoming_tree, command_line=command))
+        selected_bytes = emulate_selection(test_payload, incoming, end, passed, symbols)
         if expected is None:
             if selected_bytes != malformed[end:]:
                 raise ValueError('Invalid Pro tree changed the default appended tree')
             print(f'{label}: selector left the appended tree unchanged')
             continue
+        missing = set(memory_reservations(incoming)) - set(memory_reservations(selected_bytes))
+        if missing:
+            raise ValueError(f'{label}: bootloader memory reservations were lost: {missing}')
         selected = properties(parse_tree(selected_bytes))
         if (expected.encode() not in selected[('/', 'compatible')].split(b'\0') or
                 selected.get(('/chosen', 'bootargs')) != command.encode() + b'\0' or
                 ('/', 'creality,k2pro-dtb') in selected):
             raise ValueError(f'Unexpected selection or boot arguments for {label}')
-        print(f'{label}: {expected} selected with boot arguments preserved')
+        repeated = emulate_selection(test_payload, selected_bytes, end, passed, symbols)
+        if memory_reservations(repeated) != memory_reservations(selected_bytes):
+            raise ValueError(f'{label}: repeated handoff changed the reservations')
+        print(f'{label}: {expected} selected with boot arguments and reservations preserved')
 
 
 def audit(image, compressed_elf):
@@ -168,6 +205,9 @@ def audit(image, compressed_elf):
     plus = properties(parse_tree(tree))
     embedded = plus['/', 'creality,k2pro-dtb']
     pro = properties(parse_tree(embedded))
+    for name, compiled in (('Plus', tree), ('Pro', embedded)):
+        if (0x41900000, 0x700000) not in memory_reservations(compiled):
+            raise ValueError(f'{name}: missing stock secure-firmware RAM reservation')
     check_board(plus, 'k2plus', '/panel', ('power-supply',))
     dsi = '/soc/dsi@5450000'
     if pro.get((dsi, 'status')) != b'okay\0':

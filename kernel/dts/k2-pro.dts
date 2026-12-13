@@ -2,6 +2,9 @@
 // K2 Pro hardware description.
 /dts-v1/;
 
+/* Stock secure firmware: shared memory, core and trusted applications. */
+/memreserve/ 0x41900000 0x00700000;
+
 / {
 	#address-cells = <0x1>;
 	#size-cells = <0x1>;
