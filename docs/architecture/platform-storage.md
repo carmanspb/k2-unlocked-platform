@@ -23,8 +23,10 @@ for service accounts.
 Developer Boot separates radio inputs from connection settings. Radio firmware
 already installed for the system does not identify which SSID or credentials
 to use. The installer derives the connection profile from stock firmware's
-current Wi-Fi association; credentials are provisioned on the printer rather
-than embedded in downloadable images.
+current Wi-Fi association when one exists. An absent radio or disconnected
+Wi-Fi leaves the Ethernet baseline in place without staging a connection
+profile. Credentials are provisioned on the printer rather than embedded in
+downloadable images.
 
 | Data | Location | Responsibility |
 | --- | --- | --- |
@@ -36,7 +38,7 @@ collects the connection separately from the normal radio bundle.
 `stage_radio_inputs()` saves the journal before publishing the profile.
 [Wi-Fi staging helpers](../../platform/slot-trial/stock_wifi.py) publish the
 complete bundle through a private temporary directory and atomic rename.
-Directories are root-owned with mode `0700`; profile files and the journal use
+Profile and journal directories are root-owned with mode `0700`; their files use
 `0600`.
 
 Before another installation, `ready()` runs cleanup for an existing installer

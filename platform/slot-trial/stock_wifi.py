@@ -93,9 +93,11 @@ def network_config(source, ssid, country):
             + ssid.hex().encode() + b'\n    psk=' + keys[0] + b'\n    key_mgmt=WPA-PSK\n}\n')
 
 
-def connection_profile(country):
+def connection_profile(country, *, required=True):
     associated = subprocess.run(['/usr/sbin/iw', 'dev', 'wlan0', 'link'], check=True,
                                 capture_output=True, timeout=5).stdout
+    if not required and associated.strip() == b'Not connected.':
+        return {}
     ssids = re.findall(rb'^\s*SSID: ([^\r\n]+)', associated, re.M)
     storage.require(associated.startswith(b'Connected to ') and len(ssids) == 1 and
                     1 <= len(ssids[0]) <= 32, 'Stock wlan0 is not associated to a supported network')

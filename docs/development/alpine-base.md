@@ -207,9 +207,9 @@ python3 k2-install.py --boot-once
 The installer requires the payload files to be owned by the invoking root user
 and have mode `0600`. It verifies their manifest hashes, replaces only the
 inactive slot, and requests one boot into that slot without changing the configured default.
-For Wi-Fi provisioning, start from stock firmware connected to the intended
-network. The installer captures that connection independently of installed radio
-firmware. See [Developer Boot Wi-Fi staging](../architecture/platform-storage.md#developer-boot-wi-fi-staging)
+Ethernet-only installation does not require a Wi-Fi connection or radio.
+When stock Wi-Fi is associated, the installer captures that connection
+independently of installed radio firmware. See [Developer Boot Wi-Fi staging](../architecture/platform-storage.md#developer-boot-wi-fi-staging)
 for the private profile, runtime consumer, and cleanup contract.
 After reviewing the trial, use the [standalone slot switcher](../architecture/boot-lifecycle.md#manual-installation-and-slot-selection)
 to choose the default slot. The switcher leaves both slot images in place.

@@ -348,8 +348,11 @@ def prepare_radio_inputs(stock, manifest):
         return target, {}
     print('Preparing Wi-Fi firmware and settings...', flush=True)
     seeds = wifi_radio(stock)
-    if developer:
-        seeds.update(stock_wifi.connection_profile(seeds['country'].strip()))
+    if developer and seeds:
+        connection = stock_wifi.connection_profile(seeds['country'].strip(), required=False)
+        if not connection:
+            return target, {}
+        seeds.update(connection)
     return target, seeds
 
 

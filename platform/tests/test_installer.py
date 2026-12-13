@@ -40,8 +40,38 @@ class Installer(unittest.TestCase):
                 target, seeds = prepare(Mock(), {'profile': 'minimal-linux'})
             self.assertEqual(target, wifi.staged_profile(udisk))
             self.assertEqual(seeds, dict(country=b'US\n', **settings))
-            connection.assert_called_once_with(b'US')
+            connection.assert_called_once_with(b'US', required=False)
             self.assertEqual(original.read_bytes(), b'US\n')
+
+    def test_developer_ethernet_only_install_does_not_stage_wifi(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            prepare = runpy.run_path(str(TOOLS / 'k2-install.py'))['prepare_radio_inputs']
+        namespace = prepare.__globals__
+        wifi = namespace['stock_wifi']
+        for radio in ({}, {'country': b'US\n'}):
+            with self.subTest(radio_present=bool(radio)), tempfile.TemporaryDirectory() as directory:
+                udisk = Path(directory)
+                with (patch.dict(namespace, UDISK=udisk, wifi_radio=Mock(return_value=radio)),
+                      patch.object(wifi, 'connection_profile', return_value={}) as connection):
+                    target, seeds = prepare(Mock(), {'profile': 'minimal-linux'})
+                self.assertEqual(target, wifi.staged_profile(udisk))
+                self.assertEqual(seeds, {})
+                if radio:
+                    connection.assert_called_once_with(b'US', required=False)
+                else:
+                    connection.assert_not_called()
+                self.assertFalse(target.exists())
+
+    def test_optional_disconnected_wifi_does_not_read_credentials(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            wifi = runpy.run_path(str(TOOLS / 'k2-install.py'))['stock_wifi']
+        config = Mock()
+        with (patch.object(wifi, 'STOCK_CONFIG', config),
+              patch.object(wifi.subprocess, 'run', return_value=Mock(stdout=b'Not connected.\n'))):
+            self.assertEqual(wifi.connection_profile(b'US', required=False), {})
+            config.stat.assert_not_called()
+            with self.assertRaisesRegex(ValueError, 'not associated'):
+                wifi.connection_profile(b'US')
 
     def test_developer_profile_is_journaled_before_publication_and_cleaned(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
