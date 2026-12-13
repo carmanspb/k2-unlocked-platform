@@ -207,10 +207,6 @@ python3 k2-install.py --boot-once
 The installer requires the payload files to be owned by the invoking root user
 and have mode `0600`. It verifies their manifest hashes, replaces only the
 inactive slot, and requests one boot into that slot without changing the configured default.
-Keep stock Wi-Fi connected when starting a Developer Boot trial. The installer
-prepares the full connection profile required by `k2-dev-wifi`, even when a
-normal firmware radio bundle is already installed. Printer Wi-Fi credentials
-are staged privately on the printer rather than embedded in the ZIP.
 After reviewing the trial, use the [standalone slot switcher](../architecture/boot-lifecycle.md#manual-installation-and-slot-selection)
 to choose the default slot. The switcher leaves both slot images in place.
 After an interactive selection, choose **1. Reboot now** or **2. Reboot later**.

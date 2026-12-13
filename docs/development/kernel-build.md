@@ -114,9 +114,6 @@ The audit checks these properties of the build.
   Plus route. A recognized Pro identity or panel selects Pro when the
   other hint disagrees. A truncated embedded Pro tree leaves the default
   appended tree intact. Valid handoffs preserve the supplied boot arguments.
-- **Firmware memory.** Both compiled trees reserve the stock secure-firmware
-  region. The ARM selector preserves incoming firmware and display reservations,
-  and a repeated handoff leaves the reservation table unchanged.
 - **Artifact identity.** The compressed ELF matches the image. The
   manifest's boot settings and digests agree with the config, image,
   compressed kernel, and embedded trees.
@@ -133,42 +130,6 @@ before qualifying the build on a printer. Use
 [Known boot warnings and rationale](../kernel/boot-warnings.md) to distinguish
 accepted fallback messages from initialization failures. A successful build or
 selector audit does not qualify hardware, permanent boot, or kexec handoff.
-
-## Change the upstream Linux version
-
-An upstream version change affects the source archive, patch contexts, board
-integration, configuration, and artifact validation. Keep the existing build
-and module artifacts available for rollback while preparing the new version.
-
-1. Update `VERSION` and `ARCHIVE_SHA256` in the
-   [kernel builder](../../kernel/build/build-kernel.py), and `LINUX_VERSION` in
-   the [support script](../../kernel/build/apply-kernel-support.py). Use a new
-   output directory; `--reuse` is for the same pinned source archive.
-2. Rebase the patch set into `kernel/patches/<linux-version>/`. Review upstream
-   changes to the driver interfaces used by `kernel/drivers/`, along with the
-   ARM decompressor, libfdt, clocks, regulators, and device-tree bindings.
-   Update the support script's source checks for the new upstream contexts.
-3. Preserve the [firmware-memory contract](../kernel/README.md#firmware-owned-memory)
-   when adapting board selection. Both compiled trees need the fixed
-   reservation; the selector must retain incoming reservations and boot inputs.
-4. Review version-specific guards in module packaging, image validators, and
-   test fixtures. Keep deliberate support for older formats covered by tests.
-   Resolve configuration changes with `olddefconfig`, then compare the result
-   with the required built-ins and boot settings in the build checklist above.
-5. Build and package a matching kernel and module archive. Modules from another
-   Linux release are not a substitute, even when the board configuration is
-   unchanged. Verify their digests and `/lib/modules/KERNEL_RELEASE/` metadata.
-6. Run the host suite and shared-image audit, then follow
-   [hardware validation](kernel-validation.md) for each boot route and model.
-   Qualify normal startup before a kexec trial. Preserve the saved recovery
-   target throughout those trials.
-
-For build failures, inspect the builder's source-version check, patch dry-run
-errors, resolved `kernel.config`, and artifact manifest first. For a build that
-passes offline checks but fails on the printer, use the
-[reservation troubleshooting procedure](../kernel/README.md#troubleshoot-missing-or-conflicting-reservations)
-and the [boot lifecycle reference](../architecture/boot-lifecycle.md) to separate
-image selection, early kernel startup, root mounting, and service startup.
 
 ## Kernel source map
 

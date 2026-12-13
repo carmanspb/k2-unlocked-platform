@@ -32,46 +32,6 @@ static int k2_copy_chosen(const void *incoming, int chosen, void *selected,
 	return value ? setprop(selected, "/chosen", name, (void *)value, len) : 0;
 }
 
-/* Keep firmware-owned RAM unavailable to Linux after replacing the FDT. */
-static int k2_has_reservation(const void *tree, uint64_t address, uint64_t size)
-{
-	uint64_t found_address, found_size;
-	int count = fdt_num_mem_rsv(tree), i;
-
-	if (count < 0)
-		return count;
-	for (i = 0; i < count; ++i) {
-		if (fdt_get_mem_rsv(tree, i, &found_address, &found_size))
-			return -FDT_ERR_BADLAYOUT;
-		if (found_address == address && found_size == size)
-			return 1;
-	}
-	return 0;
-}
-
-static int k2_copy_reservations(const void *incoming, void *selected)
-{
-	uint64_t address, size;
-	int count = fdt_num_mem_rsv(incoming), i, present, error;
-
-	if (count < 0)
-		return count;
-	for (i = 0; i < count; ++i) {
-		if (fdt_get_mem_rsv(incoming, i, &address, &size) ||
-		    address + size < address)
-			return -FDT_ERR_BADVALUE;
-		present = k2_has_reservation(selected, address, size);
-		if (present < 0)
-			return present;
-		if (!present) {
-			error = fdt_add_mem_rsv(selected, address, size);
-			if (error)
-				return error;
-		}
-	}
-	return 0;
-}
-
 static void k2_select_device_tree(const void *incoming, void *appended,
 				 int workspace)
 {
@@ -107,9 +67,6 @@ static void k2_select_device_tree(const void *incoming, void *appended,
 		return;
 	if (!use_pro)
 		fdt_delprop(selected, 0, embedded_name);
-
-	if (k2_copy_reservations(incoming, selected))
-		return;
 
 	chosen = fdt_path_offset(incoming, "/chosen");
 	if (chosen >= 0 &&
