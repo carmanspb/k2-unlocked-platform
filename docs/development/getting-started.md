@@ -5,8 +5,8 @@ produce Platform artifacts with an ordinary checkout, without access to a
 printer or release signing credentials.
 
 Platform is the operating-system layer of K2 Unlocked firmware. It builds
-the Linux kernel for K2 Plus and K2 Pro and an Alpine ARMv7 base with OpenRC,
-device support, and the dependencies applications need. The main K2
+the Linux kernel for K2 Plus and K2 Pro and an Alpine 3.25.0 ARMv7 base
+with OpenRC, device support, and the dependencies applications need. The main K2
 Unlocked repository combines these artifacts with applications and printer
 defaults. The K2 kernel compatibility check is a separate package that
 exercises the selected kernel from stock Creality firmware.

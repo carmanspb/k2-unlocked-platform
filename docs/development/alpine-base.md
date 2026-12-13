@@ -1,6 +1,7 @@
 # Build the Platform filesystem
 
-Build the ARMv7 base archive on a Linux development host. The final export
+Build the Alpine Linux 3.25.0 ARMv7 base archive on a Linux development host.
+The `v3.25` package lock selects the verified base and APKs. The final export
 contains prebuilt dependency environments for Klipper and Moonraker.
 Firmware assembly supplies the application files.
 
