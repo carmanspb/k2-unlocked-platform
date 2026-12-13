@@ -24,7 +24,8 @@ and modules, application files, and printer configuration defaults.
 The firmware pins every shipped Alpine package to the version used when the
 Platform image was built. `apk add <package>` remains available for extra
 applications from the configured Alpine repositories. A normal `apk upgrade`
-can update user-installed packages, but cannot replace the pinned base system.
+can update K2 feed packages and other user-installed packages, but cannot
+replace the pinned Alpine base system.
 Base system updates arrive through a new K2 Unlocked firmware image, where the
 package set is built and verified together.
 

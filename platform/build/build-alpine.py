@@ -165,7 +165,7 @@ def configure_alpine(target, world=None):
     if world is not None:
         # Installing explicit APK files creates checksum constraints for every
         # dependency. Replace them with exact version constraints for the whole
-        # shipped package set. User-installed packages can be added to world later.
+        # shipped package set. K2 feed and user packages can enter world later.
         (target / 'etc/apk/world').write_text('\n'.join(sorted(world)) + '\n')
 
 def bootstrap_target(args, lock, output, cache):
