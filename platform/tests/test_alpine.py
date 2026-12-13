@@ -16,6 +16,7 @@ import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import URLError
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -169,6 +170,20 @@ class AlpineBuild(unittest.TestCase):
             self.assertEqual(cached.read_bytes(), source.read_bytes())
             source.unlink()
             self.assertEqual(build.cached(item, directory, False), cached)
+
+    def test_cache_retries_interrupted_https_fetch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            source = directory / 'source.apk'
+            source.write_bytes(b'locked input')
+            item = dict(file='input.apk', sha256=build.digest(source), url=source.as_uri())
+            with source.open('rb') as response, patch(
+                    'shared.build_cache.urllib.request.urlopen',
+                    side_effect=[URLError('unexpected TLS EOF'), response]) as fetch, patch(
+                    'shared.build_cache.time.sleep') as pause:
+                self.assertEqual(build.cached(item, directory, True).read_bytes(), b'locked input')
+            self.assertEqual(fetch.call_count, 2)
+            pause.assert_called_once_with(1)
 
     def test_extract_accepts_target_links_but_refuses_traversal(self):
         with tempfile.TemporaryDirectory() as temporary:
