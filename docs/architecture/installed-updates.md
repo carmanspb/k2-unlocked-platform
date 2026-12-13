@@ -164,6 +164,40 @@ Platform update. Keep the old overlay in the UDISK backup until confirmation.
 Other user changes live on UDISK; arbitrary unmanaged rootfs edits are not
 promised migration without an explicit rule.
 
+## Current maintenance path: exact slot sequence and limits
+
+The Platform `develop` code currently expresses this **intended** sequence.
+It does not establish that an end-to-end updater is runnable, because its
+referenced transaction and manifest modules are absent.
+
+| Step | Current source and enforced condition | Consequence |
+| --- | --- | --- |
+| 1. Arm maintenance | `boot-selection.arm_one_shot(..., mode="maintenance")` requires the saved selected slot to equal the requested maintenance slot. `update_boot.py` journals and arms that one-time RTC route. | The maintenance target starts as the selected, installed K2 Unlocked slot. It is **not** the inactive slot. |
+| 2. Enter RAM | `maintenance-bootstrap.py` checks `k2_maintenance=1`, the root argument for that slot, the UDISK device and staged signed runner. `maintenance_storage.py` also requires an isolated RAM root. | The installed K2 rootfs can be unmounted before it is overwritten. |
+| 3. Select fallback | `maintenance_runtime.select_fallback()` computes the other letter (`A → B` or `B → A`) and calls `boot-selection.promote()`, which writes paired selectors and reads them back. | The saved default becomes the **opposite pair**. This code does not identify its contents as Creality or prove it boots. |
+| 4. Write target | `maintenance_storage._guard()` requires the write target to equal the installed slot, requires the fallback to be the opposite slot, checks partition geometry and unmounted/unused payload devices, and requires RAM maintenance arguments. `write_and_verify()` refuses a write to the selected fallback. | Boot and rootfs writes are directed at the installed K2 pair, while the opposite pair is protected from these writes. |
+| 5. Arm trial | `maintenance_runtime.arm_trial()` requires the target to remain the installed slot, and `UpdateBoot` journals a one-time trial request. | The proposed next boot tests the rewritten K2 pair while the opposite pair remains saved as default. |
+
+These guards are valuable, but they are **slot-role guards**, not firmware
+identity or recovery guarantees. The code currently relies on
+`opposite(installed_slot)` as its fallback rule. For this design, the
+fallback preflight must additionally prove that the opposite pair is the
+preserved Creality installation, verify both its boot and rootfs identities
+and the qualified normal boot route, and record that evidence before
+promotion or any K2 write. If the opposite pair is unknown, damaged, or
+another K2 Unlocked installation, stop before writing. The transaction must
+also make and verify a complete UDISK backup of the K2 pair and provide a
+restore operation executable from Creality. Paired-selector readback proves
+the environment change was saved; it does not prove the selected OS can boot.
+
+The current sources do **not** contain a complete installed-slot backup
+and restore transaction. `maintenance_main.py` imports
+`maintenance_transaction.py` and `update_manifest.py`, while
+`maintenance-bootstrap.py` expects the former in its signed runner; neither
+module exists on Platform `develop` at this review date. Consequently the
+steps above describe guards and interfaces visible in source, not a tested
+production update or an available power-loss rollback.
+
 ## Current code versus required implementation
 
 The existing Platform code provides useful building blocks and already aims to
