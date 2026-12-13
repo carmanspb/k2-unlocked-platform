@@ -28,8 +28,9 @@ Compare the image SHA-256 with the firmware assembly manifest to confirm its ide
 During ARM decompression, the kernel selects the Pro device tree when the
 incoming tree identifies K2 Pro or the boot arguments contain the matching
 Pro panel identifier. The Plus tree is the default. The selector preserves
-the bootloader's boot arguments and initial-RAM-filesystem addresses. The
-K2 kernel compatibility check verifies stock model and boot inputs before staging.
+the bootloader's boot arguments, initial-RAM-filesystem addresses, and memory
+reservation table. The K2 kernel compatibility check verifies stock model and
+boot inputs before staging.
 
 The active device tree also selects the restart policy. K2 Plus gives its
 watchdog first priority. K2 Pro gives firmware restart first priority.
@@ -57,6 +58,127 @@ image from one built with an early userspace. See
 [Known boot warnings and rationale](boot-warnings.md) for the retained `rdinit`,
 Goodix, GPIO, and firmware lookup messages and their limits.
 
+## USB interrupt coalescing
+
+EHCI executes USB transfers in hardware and notifies Linux when transfers
+complete. Interrupt coalescing batches these notifications; it does not set
+camera frame rate or USB bus speed. Fewer notifications reduce interrupt
+handling overhead, while longer delays can postpone buffer resubmission and
+request/response processing.
+
+The driver default is `log2_irq_thresh=3`. The interval is
+`2^log2_irq_thresh × 125 µs`, giving 1 ms. This default applies to every EHCI
+controller initialized by the driver. Devices handled by other host-controller
+drivers are outside this setting's scope.
+
+| Responsibility | Implementation |
+| --- | --- |
+| Default and explicit parameter override | `log2_irq_thresh` in Linux `drivers/usb/host/ehci-hcd.c` |
+| Source customization | [EHCI default patch](../../kernel/patches/6.18.66/0014-usb-ehci-default-one-ms-interrupt-threshold.patch) |
+| Patch application | `apply_ehci_threshold_patch()` in [kernel support](../../kernel/build/apply-kernel-support.py) |
+| Repeatable application and override regression | [Kernel tests](../../kernel/tests/test_kernel.py) |
+
+The default is compiled into the kernel. The shared image header does not
+supply an EHCI argument, and raw-kernel handoffs need no additional argument.
+An explicit `ehci_hcd.log2_irq_thresh=N` argument overrides the default at
+startup. Linux accepts values from 0 through 6; these represent 125 µs through
+8 ms. The sysfs parameter is read-only:
+
+```sh
+cat /sys/module/ehci_hcd/parameters/log2_irq_thresh
+```
+
+When updating Linux, check the parameter's initialization, range validation,
+and controller-register programming before rebasing the patch. Preserve the
+explicit override and verify that the image builder does not add a second
+configuration source. Use the [USB performance procedure](../development/kernel-validation.md#camera-streaming-performance)
+to evaluate CPU cost, transfer completion, and latency for attached devices.
+
+## Firmware-owned memory
+
+The K2 board definitions reserve `0x41900000` through `0x41ffffff` for the
+stock secure firmware and its shared memory. PSCI CPU power-management calls
+enter this firmware after Linux has started. Keep this region unavailable to
+Linux's page allocator and kexec when changing the kernel or device trees.
+A larger Linux-visible RAM total is not an improvement if firmware-owned
+memory has become allocatable.
+
+Two reservation mechanisms must be preserved:
+
+- The fixed `/memreserve/` entry in each compiled board tree protects the
+  secure-firmware region, including boots without an incoming FDT.
+- The incoming FDT reservation table carries bootloader-selected allocations,
+  including display buffers. The ARM selector merges those entries into the
+  selected board tree and skips exact duplicates on repeated handoffs.
+
+Named `/reserved-memory` nodes are separate from the FDT reservation table.
+Inspect both when comparing kernels or troubleshooting memory corruption.
+Additional bootloader reservations must survive even when the compiled tree
+already reserves the secure-firmware region.
+
+### Implementation and Linux upgrades
+
+| Responsibility | Source |
+| --- | --- |
+| Fixed secure-firmware reservation | `/memreserve/` in [K2 Plus DTS](../../kernel/dts/k2-plus.dts) and [K2 Pro DTS](../../kernel/dts/k2-pro.dts) |
+| Incoming reservation merge and duplicate handling | `k2_copy_reservations()` and `k2_has_reservation()` in the [ARM selector](../../kernel/boot/k2-device-tree.h) |
+| Decompressor hook and workspace | [ARM selector patch](../../kernel/patches/6.18.66/0010-arm-select-embedded-k2-device-tree.patch), applied by the [support script](../../kernel/build/apply-kernel-support.py) |
+| Build and handoff verification | [Shared-image audit](../../kernel/tests/audit-shared-boot.py) |
+
+When rebasing onto a newer Linux version, retain the selector hook in the ARM
+decompressor and confirm that its libfdt build provides the reservation-reading
+and insertion APIs. Preserve the fixed reservation in both embedded trees and
+leave enough workspace to merge incoming entries before packing the selected
+tree. Check that kernel, tree, initramfs, and decompressor workspace placement
+also respect the firmware-memory layout. The [Linux upgrade checklist](../development/kernel-build.md#change-the-upstream-linux-version)
+covers the other build inputs and qualification steps.
+
+### Troubleshoot missing or conflicting reservations
+
+1. Match the running image to its manifest and matching modules. A release
+   string alone does not identify the compiled device trees.
+2. Run the [shared-image audit](../development/kernel-build.md#verify-the-build)
+   against that image and its compressed ELF. A failure here points to the
+   build inputs or selector; resolve it before another hardware trial.
+3. Read the live FDT reservation table on the printer. These commands inspect
+   state without changing boot settings or hardware:
+
+   ```sh
+   python3 - <<'PYCODE'
+   import struct
+   from pathlib import Path
+
+   tree = Path('/sys/firmware/fdt').read_bytes()
+   offset = struct.unpack_from('>I', tree, 16)[0]
+   while offset + 16 <= len(tree):
+       address, size = struct.unpack_from('>QQ', tree, offset)
+       offset += 16
+       if size == 0:
+           break
+       print('0x%08x..0x%08x (%d bytes)' % (address, address + size - 1, size))
+   PYCODE
+   dmesg | grep -iE 'reserved|psci|optee|memory:'
+   ```
+
+4. Check that the entries collectively cover the secure-firmware region and
+   retain the bootloader's other allocations. Overlapping entries may describe
+   the same protected memory. Compare coverage, not just entry counts or names;
+   `/proc/iomem` may not label every FDT reservation separately.
+
+| Symptom | Next check |
+| --- | --- |
+| Compiled trees are correct but the live table differs | Verify the image hash, selected model, incoming FDT, and decompressor hook. |
+| Reservations accumulate across handoffs | Inspect exact-pair duplicate handling in `k2_copy_reservations()`. |
+| PSCI works during startup but later calls hang | Verify firmware-memory protection first. An early version query does not establish runtime CPU-off support. |
+| Cold boot works but kexec stalls | Check the source kernel's reservations, CPU shutdown, candidate tree, and matching modules. Lost SSH alone does not locate the failure. |
+
+If the running kernel lacks firmware reservations, boot a corrected image
+through the normal bootloader before testing kexec. Restarting services cannot
+restore firmware memory that Linux may already have reused. Use the
+[hardware validation procedure](../development/kernel-validation.md) for CPU
+hotplug or handoff tests; the read-only checks above do not establish a safe
+handoff by themselves.
+
 ## Kexec support
 
 The standard kernel enables `CONFIG_KEXEC` and ARM CPU hotplug so a running
@@ -77,3 +199,19 @@ Device shutdown and reinitialization still need a separate hardware test,
 including both CPUs, storage, networking and peripherals. A compatibility-check
 pass or successful build does not establish that the handoff works. A failed
 handoff may require a power cycle to return through the normal bootloader.
+
+## Optional compressed swap
+
+The standard kernel ships zram, its zsmalloc allocator, and the LZ4 compressor
+as modules. LZ4 is the selected zram default compressor. Swap support remains
+built in, but the firmware does not load zram or create or enable swap at boot.
+There is no automatic eMMC swap file or zram writeback device.
+
+Unused modules occupy storage without allocating a zram pool or doing
+compression work. Existing built-in LZ4 decompression remains available for
+SquashFS. Enabling swap later requires an explicit userspace configuration;
+measure memory pressure and print timing before selecting a size or policy.
+
+The resolved build configuration and `modules.tar` contain the module support.
+The kernel builder rejects standard builds that accidentally make these
+backends built-in or omit them. Restricted diagnostic profiles are unchanged.
