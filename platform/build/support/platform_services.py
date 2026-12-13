@@ -31,6 +31,7 @@ BOOT_SOURCES = (
 FIRMWARE_ONLY_HELPERS = ('boot-selection', 'provision-settings')
 EARLY_SPLASH = ROOT / 'platform/rootfs/profiles/system/native/early-splash.c'
 EARLY_SPLASH_SERVICE = ROOT / 'platform/rootfs/profiles/system/openrc/k2-early-splash'
+EARLY_SPLASH_HANDOFF = ROOT / 'platform/rootfs/profiles/system/openrc/k2-early-splash-handoff'
 SPLASH_GIF = ROOT / 'platform/rootfs/profiles/system/assets/boot-splash.gif'
 
 
@@ -47,7 +48,7 @@ def source_inputs():
     return (
         Path(__file__).resolve(), *BOOT_SOURCES, *SWITCH_SOURCES,
         ROOT / 'platform/rootfs/profiles/system/native/state-check.c',
-        EARLY_SPLASH, EARLY_SPLASH_SERVICE, SPLASH_GIF,
+        EARLY_SPLASH, EARLY_SPLASH_SERVICE, EARLY_SPLASH_HANDOFF, SPLASH_GIF,
         *(ROOT / 'platform/update' / name for name in FIRMWARE_ONLY_HELPERS),
     )
 
@@ -101,7 +102,11 @@ def configure_platform(target):
     service = target / 'etc/init.d/k2-early-splash'
     service.write_bytes(EARLY_SPLASH_SERVICE.read_bytes())
     service.chmod(0o755)
+    handoff = target / 'etc/init.d/k2-early-splash-handoff'
+    handoff.write_bytes(EARLY_SPLASH_HANDOFF.read_bytes())
+    handoff.chmod(0o755)
     enable_services(target, {'sysinit': ('k2-early-splash',)})
+    enable_services(target, {'boot': ('k2-early-splash-handoff',)})
     enable_services(target, {'default': ('chronyd',)})
     nginx_temp = target / 'etc/nginx/http.d/00-k2-scratch.conf'
     nginx_temp.write_text(''.join(
@@ -130,13 +135,18 @@ def configure_platform(target):
 
 def write_early_splash_frame(target):
     with Image.open(SPLASH_GIF) as animation:
-        if animation.size != (800, 480):
+        if animation.size != (800, 480) or animation.n_frames != 80:
             raise ValueError('Unexpected boot splash animation')
         animation.seek(0)
         frame = animation.convert('RGB').tobytes()
+        bar = bytearray()
+        for index in range(animation.n_frames):
+            animation.seek(index)
+            bar.extend(animation.convert('RGB').crop((97, 384, 702, 393)).tobytes())
     artwork = target / 'usr/share/k2-unlocked/early-splash.rgb'
     artwork.parent.mkdir(parents=True, exist_ok=True)
     artwork.write_bytes(frame)
+    (artwork.parent / 'early-splash-bar.rgb').write_bytes(bar)
 
 
 def install_helpers(target, compiler):

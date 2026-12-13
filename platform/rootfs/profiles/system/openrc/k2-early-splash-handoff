@@ -1,0 +1,17 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+
+description="Release the early splash before the animated splash starts"
+
+depend() {
+    after bootmisc hwdrivers
+    before k2-bootsplash
+}
+
+start() {
+    ebegin "Handing off the early splash"
+    /etc/init.d/k2-early-splash stop
+    eend $?
+}
