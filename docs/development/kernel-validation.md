@@ -1,10 +1,8 @@
 # Validate a kernel on hardware
 
-Maintainers use this checklist to qualify one exact image and recovery route.
-Obtain authorization for the physical trial before using the printer. This
-checklist covers the Compatibility Check and Developer Boot base-image
-validation. Validate full application readiness separately during distribution
-firmware trials.
+This guide qualifies a kernel and root filesystem pair for a particular boot
+route and hardware model. It covers the Compatibility Check and Developer Boot
+base image. Application readiness requires separate distribution-level validation.
 
 ## Host checks
 
@@ -18,7 +16,7 @@ results separately from physical tests.
 | --- | --- | --- |
 | Compatibility Check from stock | The exact shared kernel starts with the bundled read-only diagnostic filesystem and completes its checks; reporting verifies restoration of the inactive payloads | Installed Alpine startup, application readiness, permanent switching, or kexec handoff |
 | Developer Boot with `--boot-once` | The matching kernel/base rootfs starts through the temporary normal-path handler while the saved default stays selected | Earlier normal-bootloader initialization or a successful permanent selection/reboot |
-| Separately authorized permanent switch | The installed pair starts through the saved normal route and can switch back | Qualification of other models, board revisions, or untested devices |
+| Permanent slot switch | The installed pair starts through the saved normal route and can switch back | Qualification of other models, board revisions, or untested devices |
 
 See [Creality K2 Boot lifecycle and K2 Unlocked boot management](../architecture/boot-lifecycle.md)
 for the routes and cleanup owners. Keep host, emulated, and physical evidence
@@ -100,7 +98,7 @@ hardware or evidence alongside the affected check.
 | Networking | Verify Wi-Fi association, DHCP lease, DNS resolution, routing, and bounded bidirectional transfers over SSH. |
 | Ethernet | Record the controller, driver, and available link state. Test traffic only when a suitable peer is connected. |
 | Service management | Verify OpenRC dependencies and base-service status. Confirm that only intended base services started. |
-| Devices | Check enumeration of USB devices, the Cartographer serial interface, cameras, touchscreen and input devices, and the framebuffer. Leave printer controller ports closed. |
+| Devices | Check enumeration of USB devices, USB serial interfaces, cameras, touchscreen and input devices, and the framebuffer. Leave printer controller ports closed. |
 | System health | Record online CPU cores, frequency driver and governor, current clocks, visible memory and reservations, idle load, and available temperature and regulator readbacks. Check readings against board settings and review kernel logs for clock, regulator, and thermal errors. Software voltage readbacks do not establish physical electrical safety. |
 | Runtime storage | Verify RAM-backed temporary files and logs, check log limits and rotation, and look for unexpected persistent writes. |
 | Ports | Inventory listeners. Confirm that Klipper, Moonraker, camera, and Creality Bridge expose no application listeners. |
@@ -109,18 +107,78 @@ See the [firmware assembly layout](https://github.com/carmanspb/k2-unlocked/blob
 for installed paths and [application service integration](application-service-integration.md) for
 application accounts and permissions.
 
+## Camera streaming performance
+
+Use this procedure when changing USB interrupt coalescing, camera transfer
+handling, or IRQ placement. See [USB interrupt coalescing](../kernel/README.md#usb-interrupt-coalescing)
+for the configuration and source locations.
+
+### Prepare a comparison
+
+Use the same workload and observation duration for the baseline and candidate.
+Keep the camera format, resolution, frame rate, viewer count, and CPU affinity
+unchanged. Include both idle and streaming conditions. Identify the camera's
+USB controller and the other devices attached to it; controller-wide tuning
+changes their completion-notification latency as well.
+
+Record the kernel and module artifact identities with the measurements.
+Keep run results in the PR or release record and raw captures outside Git.
+
+### Collect counters
+
+The [USB camera collector](../../kernel/validate/camera-usb-profile.py) reads
+counters while another application owns the stream:
+
+```sh
+python3 camera-usb-profile.py --seconds 30
+```
+
+It requires Python 3, exactly one matching `CREALITY CAM` device
+(`1d6c:0103`), and an already mounted debugfs with one readable UVC statistics
+file for that device. The collector discovers the device's current bus and
+address rather than assuming a fixed USB path. It does not open the stream,
+mount filesystems, or change configuration. An unavailable or ambiguous input
+is an error; it is not a zero measurement.
+
+### Interpret the measurements
+
+| Measurement | Meaning and verification |
+| --- | --- |
+| EHCI IRQ rate | Completion-notification frequency. A reduction alone does not establish less CPU work. |
+| URB submission rate | Host transfer requests submitted to the camera. Compare with delivered video to distinguish batching from stalled transfers. |
+| Per-core busy and softirq percentages | CPU cost from tick counters. Check the output's accounting metadata; periodic work may be undercounted without IRQ-time or virtual CPU accounting. |
+| UVC frames and error counters | Driver-side progress and errors. Verify decoded frames, gaps, corruption, and viewing latency separately at the receiving application. |
+| UVC `packets` and `empty` | Decoder payloads and header-only payloads, not physical USB packet counts. Header-only payloads can carry timing or frame-boundary information. |
+
+Use independent CPU profiling when tick accounting cannot resolve periodic
+work. Compare total work across all cores as well as per-core distribution;
+moving IRQ work between cores can redistribute cost without reducing it.
+See [Linux CPU-load accounting](https://docs.kernel.org/admin-guide/cpu-load.html).
+
+### Evaluate a change
+
+A useful change reduces measured CPU cost while preserving delivered frame
+rate, acceptable viewing latency, and stable memory use. Check sustained
+streaming and repeated stream opens. Investigate frame gaps, increasing error
+counters, or stalled submissions before accepting lower interrupt rates.
+
+For other attached USB devices, evaluate their own protocol requirements:
+request/response latency and jitter, retransmissions, data continuity, and
+reconnect behavior. Use the actual controller topology to determine which
+devices are affected. Frame rate alone does not determine an appropriate
+controller-wide interrupt interval.
+
 ## Return and restoration
 
 Use the return procedure for the route under test. For the K2 kernel
 compatibility check, reporting restores the backed-up inactive payloads.
-For a separately authorized Developer Boot or assembled-firmware trial,
+For a Developer Boot or assembled-firmware trial,
 the newly installed inactive pair remains in place. Confirm the temporary
-request was consumed and the configured default did not change. If the
-owner accepts the trial, use [the slot switcher](../architecture/boot-lifecycle.md#manual-installation-and-slot-selection)
+request was consumed and the configured default did not change. After qualifying the one-time boot, use [the slot switcher](../architecture/boot-lifecycle.md#manual-installation-and-slot-selection)
 with `--slot A` or `--slot B` to select the tested slot. Then verify a normal
 reboot into that pair, persistence of the selection, and switching back to the
-other installed firmware. Obtain authorization for each physical route; do not
-infer permanent-boot qualification from the one-time report.
+other installed firmware. Qualify each boot route separately; a one-time report does not verify
+permanent boot.
 
 The restoration evidence below applies to the Compatibility Check.
 

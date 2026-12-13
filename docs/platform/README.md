@@ -2,7 +2,7 @@
 
 K2 Unlocked Platform builds the custom base filesystem that runs on top of
 the [K2 kernel](../kernel/README.md). It assembles an ARMv7 musl userspace
-from Alpine Linux 3.24.4.
+from Alpine Linux 3.25.0.
 
 ## What Platform adds on top of the kernel
 
@@ -18,6 +18,16 @@ from Alpine Linux 3.24.4.
 
 The main K2 Unlocked repository combines the base with the matching kernel
 and modules, application files, and printer configuration defaults.
+
+## Alpine packages on the printer
+
+The firmware pins every shipped Alpine package to the version used when the
+Platform image was built. `apk add <package>` remains available for extra
+applications from the configured Alpine repositories. A normal `apk upgrade`
+can update K2 feed packages and other user-installed packages, but cannot
+replace the pinned Alpine base system.
+Base system updates arrive through a new K2 Unlocked firmware image, where the
+package set is built and verified together.
 
 ## Runtime log storage
 

@@ -137,7 +137,7 @@ def build(args):
     env = dict(os.environ, PROOT_NO_SECCOMP='1', LC_ALL='C', TZ='UTC',
                PYTHONHASHSEED='0', SOURCE_DATE_EPOCH='315532800', OPENBLAS_NUM_THREADS='1')
     subprocess.run([*guest, '/sbin/apk', '--no-network', '--no-cache', '--repositories-file', '/dev/null',
-                    'add', *('/build-inputs/' + item['file'] for item in packages)],
+                    'add', '--force-non-repository', *('/build-inputs/' + item['file'] for item in packages)],
                    env=env, check=True, timeout=900)
     cross_cc, cross_sources = build_source_wheels(
         args, entries, guest, env, guest_root, output, wheels, build_inputs)
