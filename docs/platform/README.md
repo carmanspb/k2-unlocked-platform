@@ -2,7 +2,7 @@
 
 K2 Unlocked Platform builds the custom base filesystem that runs on top of
 the [K2 kernel](../kernel/README.md). It assembles an ARMv7 musl userspace
-from Alpine Linux 3.24.4.
+from Alpine Linux 3.25.0.
 
 ## What Platform adds on top of the kernel
 
