@@ -1,0 +1,97 @@
+{
+  "schema": 1,
+  "arch": "armv7",
+  "packages": [
+    {
+      "name": "gst-plugins-bad",
+      "version": "1.28.9-r0",
+      "license": "GPL-2.0-or-later LGPL-2.0-or-later",
+      "file": "gst-plugins-bad-1.28.9-r0.apk",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/community/armv7/gst-plugins-bad-1.28.9-r0.apk",
+      "sha256": "19be9539e22a72bb0ac32472aa018f7ca12a5005cbef5502658a6376da1c3069",
+      "files": [
+        "usr/lib/gstreamer-1.0/libgstv4l2codecs.so",
+        "usr/lib/gstreamer-1.0/libgstvideoparsersbad.so",
+        "usr/lib/libgstcodecparsers-1.0.so.0",
+        "usr/lib/libgstcodecparsers-1.0.so.0.2809.0",
+        "usr/lib/libgstcodecs-1.0.so.0",
+        "usr/lib/libgstcodecs-1.0.so.0.2809.0"
+      ]
+    },
+    {
+      "name": "gst-plugins-base",
+      "version": "1.28.9-r0",
+      "license": "GPL-2.0-or-later AND LGPL-2.0-or-later",
+      "file": "gst-plugins-base-1.28.9-r0.apk",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/gst-plugins-base-1.28.9-r0.apk",
+      "sha256": "b71483ab4a0d0084df1a6f8a87126deec290c661c2b03b43c7e9e87b2f197193",
+      "files": [
+        "usr/lib/gstreamer-1.0/libgstvideoconvertscale.so",
+        "usr/lib/gstreamer-1.0/libgstvideorate.so",
+        "usr/lib/libgstallocators-1.0.so.0",
+        "usr/lib/libgstallocators-1.0.so.0.2809.0",
+        "usr/lib/libgstaudio-1.0.so.0",
+        "usr/lib/libgstaudio-1.0.so.0.2809.0",
+        "usr/lib/libgstpbutils-1.0.so.0",
+        "usr/lib/libgstpbutils-1.0.so.0.2809.0",
+        "usr/lib/libgsttag-1.0.so.0",
+        "usr/lib/libgsttag-1.0.so.0.2809.0",
+        "usr/lib/libgstvideo-1.0.so.0",
+        "usr/lib/libgstvideo-1.0.so.0.2809.0"
+      ]
+    },
+    {
+      "name": "gst-plugins-good",
+      "version": "1.28.9-r0",
+      "license": "GPL-2.0-or-later LGPL-2.0-or-later",
+      "file": "gst-plugins-good-1.28.9-r0.apk",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/community/armv7/gst-plugins-good-1.28.9-r0.apk",
+      "sha256": "9b6234b5446523cd9936b24b9e1ee2ad1801789fa7267402f496434b183934a5",
+      "files": [
+        "usr/lib/gstreamer-1.0/libgstjpeg.so",
+        "usr/lib/gstreamer-1.0/libgstmultifile.so",
+        "usr/lib/gstreamer-1.0/libgstvideo4linux2.so"
+      ]
+    },
+    {
+      "name": "gstreamer-tools",
+      "version": "1.28.9-r1",
+      "license": "LGPL-2.0-or-later",
+      "file": "gstreamer-tools-1.28.9-r1.apk",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/gstreamer-tools-1.28.9-r1.apk",
+      "sha256": "0a2da0a082c4a887f1ff37a8fe5affdaafd3db62010f88bc9e424d411cc968e9",
+      "files": [
+        "usr/bin/gst-inspect-1.0",
+        "usr/bin/gst-launch-1.0"
+      ]
+    },
+    {
+      "name": "gstreamer",
+      "version": "1.28.9-r1",
+      "license": "LGPL-2.0-or-later",
+      "file": "gstreamer-1.28.9-r1.apk",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/gstreamer-1.28.9-r1.apk",
+      "sha256": "e04b8debfcb984a206a31cae56bb1cba3689c9e12cbd489863d72c915bcfeb07",
+      "files": [
+        "usr/lib/gstreamer-1.0/libgstcoreelements.so",
+        "usr/lib/libgstbase-1.0.so.0",
+        "usr/lib/libgstbase-1.0.so.0.2809.0",
+        "usr/lib/libgstreamer-1.0.so.0",
+        "usr/lib/libgstreamer-1.0.so.0.2809.0",
+        "usr/libexec/gstreamer-1.0/gst-plugin-scanner"
+      ]
+    },
+    {
+      "name": "libgudev",
+      "version": "238-r1",
+      "license": "LGPL-2.1-or-later",
+      "file": "libgudev-238-r1.apk",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/community/armv7/libgudev-238-r1.apk",
+      "sha256": "54d9c5175c5fe3e98c0a93378e61880cc551ea50823598144cebfabe79412c26",
+      "files": [
+        "usr/lib/libgudev-1.0.so.0",
+        "usr/lib/libgudev-1.0.so.0.3.0"
+      ]
+    }
+  ]
+}

@@ -403,7 +403,7 @@ class SourceIntegration(unittest.TestCase):
                    'CONFIG_K2_MODEL_RESTART=y\n')
         self.assertIsNone(build.validate_configuration(config, options, identity, None, None))
         for symbol in ('KEXEC', 'KEXEC_CORE', 'HOTPLUG_CPU', 'AUTO_ZRELADDR', 'SYN_COOKIES', 'IPV6', 'SWAP',
-                       'ZRAM_BACKEND_LZ4', 'ZRAM_DEF_COMP_LZ4'):
+                       'ZRAM_BACKEND_LZ4', 'ZRAM_DEF_COMP_LZ4', 'VIDEO_SUNXI'):
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, symbol):
                 build.validate_configuration(config.replace(f'CONFIG_{symbol}=y\n', ''),
                                              options, identity, None, None)
@@ -417,7 +417,7 @@ class SourceIntegration(unittest.TestCase):
         config += ('CONFIG_KEXEC_CORE=y\nCONFIG_EXTRA_FIRMWARE=""\n'
                    'CONFIG_K2_MODEL_RESTART=y\n')
         self.assertIsNone(build.validate_configuration(config, options, identity, None, None))
-        for symbol in ('ZRAM', 'ZSMALLOC', 'LZ4_COMPRESS'):
+        for symbol in ('ZRAM', 'ZSMALLOC', 'LZ4_COMPRESS', 'VIDEO_SUNXI_CEDRUS'):
             for value in ('y', 'n'):
                 with self.subTest(symbol=symbol, value=value):
                     changed = config.replace(f'CONFIG_{symbol}=m',

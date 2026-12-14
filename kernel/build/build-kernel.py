@@ -294,7 +294,8 @@ def validate_configuration(config, options, identity, minimal_profile, command_l
                         'CONFIG_CFG80211=m', 'CONFIG_BRCMFMAC=m', 'CONFIG_BRCMUTIL=m',
                         'CONFIG_SWAP=y', 'CONFIG_ZRAM=m', 'CONFIG_ZSMALLOC=m',
                         'CONFIG_ZRAM_BACKEND_LZ4=y', 'CONFIG_ZRAM_DEF_COMP_LZ4=y',
-                        'CONFIG_LZ4_COMPRESS=m'):
+                        'CONFIG_LZ4_COMPRESS=m', 'CONFIG_VIDEO_SUNXI=y',
+                        'CONFIG_VIDEO_SUNXI_CEDRUS=m'):
             if setting not in config.splitlines():
                 raise ValueError('Alpine platform kernel support missing: ' + setting)
     if profile in ('diagnostic', 'minimal-ssh'):

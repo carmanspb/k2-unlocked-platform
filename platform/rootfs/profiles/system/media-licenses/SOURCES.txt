@@ -1,0 +1,20 @@
+Selected GStreamer and libgudev runtime binaries are redistributed unchanged
+from the Alpine ARMv7 packages identified in media-runtime.json. These libraries
+use the GNU Lesser General Public License, version 2.1 or later. Applications
+load them dynamically; the Platform does not statically link these libraries.
+
+GStreamer source, including the selected base, good and bad plugins:
+https://gitlab.freedesktop.org/gstreamer/gstreamer/-/tree/1.28.9
+https://gstreamer.freedesktop.org/src/gstreamer/gstreamer-1.28.9.tar.xz
+https://gstreamer.freedesktop.org/src/gst-plugins-base/gst-plugins-base-1.28.9.tar.xz
+https://gstreamer.freedesktop.org/src/gst-plugins-good/gst-plugins-good-1.28.9.tar.xz
+https://gstreamer.freedesktop.org/src/gst-plugins-bad/gst-plugins-bad-1.28.9.tar.xz
+
+libgudev source:
+https://download.gnome.org/sources/libgudev/238/libgudev-238.tar.xz
+
+Alpine packaging recipes and distribution patches:
+https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.25-stable
+
+See LGPL-2.1.txt for the license. Retain these notices when redistributing the
+runtime. The accompanying runtime manifest records exact binary package hashes.
