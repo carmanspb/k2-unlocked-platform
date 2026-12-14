@@ -7,6 +7,7 @@ import re
 import tarfile
 
 RUNTIME_PREFIX = 'usr/lib/k2-unlocked'
+SFTP_SERVER = 'usr/lib/ssh/sftp-server'
 # Stable IDs for image updates and distribution permission setup.
 CONFIG_GROUP = 'k2-config'
 CONFIG_GID = 415
@@ -132,7 +133,7 @@ def validate_target(target, expected):
                 'sbin/modprobe', 'bin/findmnt', 'usr/bin/nano', 'usr/bin/curl', 'usr/bin/zip',
                 'usr/bin/unzip', 'usr/bin/less', 'usr/bin/wget', 'usr/sbin/nginx',
                 'usr/bin/ffmpeg', 'usr/sbin/iwgetid', 'usr/bin/taskset', 'usr/bin/openssl',
-                'etc/ssl/certs/ca-certificates.crt')
+                'etc/ssl/certs/ca-certificates.crt', SFTP_SERVER)
     for name in required:
         path = target / name
         if not (path.is_file() or path.is_symlink()):
