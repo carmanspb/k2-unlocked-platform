@@ -121,6 +121,12 @@ jobs:
         uses: ./.github/actions/platform-layer
         with:
           layer: platform
+      - name: Check runtime image contents
+        run: |
+          python3 platform/validate/runtime-archive.py \
+            platform/artifacts/*/alpine/rootfs.tar \
+            platform/artifacts/*/linux-base/rootfs.tar \
+            platform/artifacts/*/platform/rootfs.tar
       - name: Diagnostic userspace
         uses: ./.github/actions/platform-layer
         with:

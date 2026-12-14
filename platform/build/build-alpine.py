@@ -23,6 +23,8 @@ from rootfs_tree import (
     validate_target, venv_build_files, SFTP_SERVER,
 )
 
+from runtime_contents import unwanted_runtime_files, validate_runtime_archive
+
 LOCK = ROOT / 'platform/rootfs/profiles/system/alpine.lock.json'
 PYTHON_LOCK = ROOT / 'platform/rootfs/profiles/system/python-inputs.lock.json'
 PYTHON_PROBE = '''import ctypes,hashlib,io,json,sqlite3,ssl,struct,sys,sysconfig,threading,venv,zipfile
@@ -70,7 +72,7 @@ def source_inputs():
              ROOT / 'shared/build_identity.py', ROOT / 'shared/build_cache.py',
              LOCK, PYTHON_LOCK, PYTHON_LOCK.with_name('python-build-apks.lock.json')]
     paths.extend(Path(__file__).resolve().parent / 'support' / name for name in
-                 ('rootfs_layers.py', 'rootfs_tree.py', 'runtime_python.py'))
+                 ('rootfs_layers.py', 'rootfs_tree.py', 'runtime_python.py', 'runtime_contents.py'))
     return {path.relative_to(ROOT).as_posix(): digest(path) for path in paths}
 
 
@@ -267,12 +269,22 @@ def record_identity(record, mode, target):
         (target / 'etc/k2-unlocked/build.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
 
 
+def verify_exported_runtime(archive, lock, output, cache, proot, qemu, env):
+    with tempfile.TemporaryDirectory(prefix='runtime-check-', dir=output) as directory:
+        target = Path(directory) / 'target'
+        target.mkdir()
+        extract_base(archive, target)
+        verify_runtime(argparse.Namespace(wheelhouse=None), lock, output,
+                       target, cache, proot, qemu, env)
+
+
 def export_target(args, record, inputs, lock, output, target, runtime, runtime_dependencies, expected_packages):
     if source_inputs() != inputs:
         raise ValueError('Platform sources changed during the build')
     # Preserve headers in the build tree for the disposable wheel builder only.
     removed_headers = development_headers(target)
     removed_build_files = venv_build_files(target)
+    removed_runtime_files = unwanted_runtime_files(target)
     manifest = dict(schema=1, profile='k2-alpine', build_profile='alpine',
                     distribution='alpine', distribution_version=lock['version'], arch=lock['arch'],
                     package_lock_sha256=digest(args.lock), installable=False, hardware_qualified=False,
@@ -280,6 +292,7 @@ def export_target(args, record, inputs, lock, output, target, runtime, runtime_d
                     python=runtime, component_python=runtime_dependencies,
                     removed_development_headers=removed_headers,
                     removed_venv_build_files=removed_build_files,
+                    removed_runtime_files=removed_runtime_files,
                     packages=expected_packages,
                     contains_credentials=False, contains_printer_identity=False,
                     scope='Pinned Alpine packages and Python environments.')
@@ -288,7 +301,11 @@ def export_target(args, record, inputs, lock, output, target, runtime, runtime_d
         artifacts = artifact_root(args.artifacts_root) / 'alpine'
         with tempfile.TemporaryDirectory(prefix='alpine-export-', dir=output) as directory:
             archive = Path(directory) / 'rootfs.tar'
-            export_tar(target, archive, omit=removed_headers + removed_build_files)
+            export_tar(target, archive, omit=removed_headers + removed_build_files + removed_runtime_files)
+            validate_runtime_archive(archive)
+            verify_exported_runtime(archive, lock, output, args.cache.resolve(),
+                                    args.proot.resolve(), args.qemu.resolve(),
+                                    dict(os.environ, PROOT_NO_SECCOMP="1", OPENBLAS_NUM_THREADS="1"))
             publish_rootfs(archive, manifest, artifacts, release_version())
         print(f'Alpine rootfs: {artifacts}')
     else:
