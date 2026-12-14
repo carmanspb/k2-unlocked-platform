@@ -57,7 +57,7 @@ class AlpineBuild(unittest.TestCase):
     def test_lock_has_required_runtime_and_no_privileged_or_application_packages(self):
         lock = build.read_lock(build.LOCK)
         names = {item['name'] for item in lock['packages']}
-        self.assertTrue({'apk-tools', 'openrc', 'dropbear', 'dropbear-openrc',
+        self.assertTrue({'apk-tools', 'openrc', 'dropbear', 'dropbear-openrc', 'openssh-sftp-server',
                          'ifupdown-ng', 'wpa_supplicant', 'chrony', 'nano',
                          'zip', 'unzip', 'ca-certificates', 'python3', 'nginx', 'nginx-openrc',
                          'libsodium', 'tzdata', 'libjpeg-turbo', 'openblas', 'libgfortran',
@@ -92,6 +92,25 @@ class AlpineBuild(unittest.TestCase):
                        {'pointer_bytes': 8}, {'gil_disabled': 1}, {'zip_sqlite_threads_tls_checked': False}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 build.check_python_runtime(dict(info, **change), lock)
+
+    def test_sftp_runtime_checks_dropbear_path_and_helper_operations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            daemon = target / 'usr/sbin/dropbear'
+            daemon.parent.mkdir(parents=True)
+            daemon.write_bytes(b'/usr/lib/ssh/sftp-server\0')
+            with (patch.object(build, 'guest_command', side_effect=lambda *a: a[4]),
+                  patch.object(build.subprocess, 'check_output', return_value='open\nclose\nread\nwrite\n') as query):
+                build.verify_sftp_runtime(None, None, target, None, {})
+                self.assertEqual(query.call_args.args[0], ['/usr/lib/ssh/sftp-server', '-Q', 'requests'])
+                query.return_value = 'open\nclose\nread\n'
+                with self.assertRaisesRegex(ValueError, 'file-transfer operations'):
+                    build.verify_sftp_runtime(None, None, target, None, {})
+                query.reset_mock()
+                daemon.write_bytes(b'/wrong/path/sftp-server\0')
+                with self.assertRaisesRegex(ValueError, 'subsystem path'):
+                    build.verify_sftp_runtime(None, None, target, None, {})
+                query.assert_not_called()
 
     def test_runtime_rejects_unusable_kexec_before_media_probes(self):
         commands = []
