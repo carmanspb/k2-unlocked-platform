@@ -116,6 +116,33 @@ unsigned int command_count(int pro) {
             with self.assertRaisesRegex(ValueError, 'Unexpected EHCI source'):
                 support.apply_ehci_threshold_patch(source)
 
+    def test_cedrus_sram_patch_is_repeatable_and_rejects_unknown_source(self):
+        support = load_script('apply-kernel-support')
+        driver = ('\t}\n\n\tret = sunxi_sram_claim(dev->dev);\n'
+                  '\tif (ret) {\n\t\tdev_err(dev->dev, "Failed to claim SRAM\\n");\n'
+                  '\n\t\tgoto err_mem;\n')
+        binding = ('  - clocks\n  - clock-names\n  - resets\n  - allwinner,sram\n'
+                   '\nallOf:\n  - if:\n')
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            target = source / 'drivers/staging/media/sunxi/cedrus/cedrus_hw.c'
+            schema = source / ('Documentation/devicetree/bindings/media/'
+                               'allwinner,sun4i-a10-video-engine.yaml')
+            target.parent.mkdir(parents=True)
+            schema.parent.mkdir(parents=True)
+            target.write_text(driver)
+            schema.write_text(binding)
+            support.apply_cedrus_sram_patch(source)
+            patched = target.read_text(), schema.read_text()
+            self.assertIn('if (ret && ret != -ENOENT)', patched[0])
+            self.assertNotIn('  - allwinner,sram', patched[1])
+            support.apply_cedrus_sram_patch(source)
+            self.assertEqual((target.read_text(), schema.read_text()), patched)
+            target.write_text(driver.replace('if (ret)', 'if (ret < 0)'))
+            schema.write_text(binding)
+            with self.assertRaisesRegex(ValueError, 'Unexpected Cedrus source'):
+                support.apply_cedrus_sram_patch(source)
+
     def test_speed_cell_reads_first_word_of_full_chipid(self):
         value = ctypes.c_uint32()
         data = (ctypes.c_ubyte * 17)(0, 0x60, 0, 0, *([0xab] * 13))
