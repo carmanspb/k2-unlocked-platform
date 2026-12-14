@@ -20,7 +20,7 @@ from build_cache import cached
 from rootfs_layers import artifact_root, digest, release_version, publish_rootfs
 from rootfs_tree import (
     add_application_accounts, development_headers, export_tar, extract_base, installed_packages,
-    validate_target, venv_build_files,
+    validate_target, venv_build_files, SFTP_SERVER,
 )
 
 LOCK = ROOT / 'platform/rootfs/profiles/system/alpine.lock.json'
@@ -199,6 +199,17 @@ def bootstrap_target(args, lock, output, cache):
     return target, expected_packages, proot, qemu, env
 
 
+def verify_sftp_runtime(proot, qemu, target, cache, env):
+    server = '/' + SFTP_SERVER
+    if server.encode() + b'\0' not in (target / 'usr/sbin/dropbear').read_bytes():
+        raise ValueError('Dropbear SFTP subsystem path differs from the packaged helper')
+    requests = subprocess.check_output(guest_command(proot, qemu, target, cache,
+                                       [server, '-Q', 'requests']),
+                                       env=env, text=True, timeout=30)
+    if not {'open', 'close', 'read', 'write'} <= set(requests.splitlines()):
+        raise ValueError('Packaged SFTP helper lacks required file-transfer operations')
+
+
 def verify_runtime(args, lock, output, target, cache, proot, qemu, env):
     runtime = json.loads(subprocess.check_output(
         guest_command(proot, qemu, target, cache, ['/usr/bin/python3', '-B', '-c', PYTHON_PROBE]),
@@ -239,6 +250,7 @@ def verify_runtime(args, lock, output, target, cache, proot, qemu, env):
         env=env, timeout=60)
     if not (jpeg.startswith(b'\xff\xd8') and jpeg.endswith(b'\xff\xd9')):
         raise ValueError('FFmpeg did not produce a JPEG snapshot')
+    verify_sftp_runtime(proot, qemu, target, cache, env)
     return runtime, runtime_dependencies
 
 

@@ -1396,6 +1396,15 @@
     },
     {
       "arch": "armv7",
+      "file": "openssh-sftp-server-10.6_p2-r0.apk",
+      "license": "SSH-OpenSSH",
+      "name": "openssh-sftp-server",
+      "sha256": "12fdb4901ba0f372dfde93e7c29fd2cf7f21c27d24a70d715d705f95066d723c",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/openssh-sftp-server-10.6_p2-r0.apk",
+      "version": "10.6_p2-r0"
+    },
+    {
+      "arch": "armv7",
       "file": "openssl-3.5.10-r0.apk",
       "license": "Apache-2.0",
       "name": "openssl",
@@ -2198,6 +2207,7 @@
     "openrc",
     "dropbear",
     "dropbear-openrc",
+    "openssh-sftp-server",
     "ifupdown-ng",
     "ifupdown-ng-iproute2",
     "ifupdown-ng-wifi",
