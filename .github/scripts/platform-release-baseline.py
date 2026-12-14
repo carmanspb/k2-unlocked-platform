@@ -33,9 +33,10 @@ def github_json(endpoint):
 
 
 def releases():
-    pages = json.loads(subprocess.check_output(['gh', 'api', '--paginate', '--slurp',
-                                              f'repos/{REPOSITORY}/releases?per_page=100']))
-    return [record for page in pages for record in page]
+    lines = subprocess.check_output(['gh', 'api', '--paginate',
+                                     f'repos/{REPOSITORY}/releases?per_page=100',
+                                     '--jq', '.[] | @json'], text=True)
+    return [json.loads(line) for line in lines.splitlines()]
 
 
 def download(asset, destination):
@@ -91,7 +92,55 @@ def validate_manifest(manifest, tag):
     return expected
 
 
-def restore(record, current, destination):
+def latest_kernel_baseline(current):
+    """Read the highest shipped kernel identity on the selected source history."""
+    version_pattern = r'(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}'
+    best = None
+    for record in releases():
+        tag = record['tag_name']
+        if not re.fullmatch(r'v' + version_pattern + r'(?:-(?:alpha|beta)\.[1-9][0-9]*)?', tag):
+            continue
+        if record['draft'] and not record['prerelease']:
+            continue
+        assets = [asset for asset in record['assets'] if asset['name'] == 'distribution-assets.json']
+        if not assets:
+            continue
+        if len(assets) != 1 or not 0 < assets[0]['size'] <= 4 * 1024 * 1024:
+            raise ValueError('Expected one bounded Platform distribution manifest')
+        resolved = subprocess.run(['git', 'rev-parse', '--verify', 'refs/tags/' + tag + '^{commit}'],
+                                  cwd=ROOT, capture_output=True, text=True)
+        if not record['draft']:
+            resolved.check_returncode()
+        source = record['target_commitish'] if record['draft'] else resolved.stdout.strip()
+        if not SHA.fullmatch(source) or (resolved.returncode == 0 and resolved.stdout.strip() != source):
+            raise ValueError('Platform release does not identify an exact source')
+        ancestor = subprocess.run(['git', 'merge-base', '--is-ancestor', source, current], cwd=ROOT)
+        if ancestor.returncode == 1:
+            continue
+        # A draft from a branch absent from this checkout is outside its history.
+        if ancestor.returncode != 0 and record['draft']:
+            if subprocess.run(['git', 'cat-file', '-e', source + '^{commit}'], cwd=ROOT,
+                              capture_output=True).returncode:
+                continue
+        ancestor.check_returncode()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'distribution-assets.json'
+            download(assets[0], path)
+            manifest = json.loads(path.read_text())
+        version = manifest.get('kernel_version', '')
+        if (manifest.get('schema') != 1 or manifest.get('source_revision') != source
+                or manifest.get('platform_version') != tag[1:]
+                or not re.fullmatch(version_pattern, version)):
+            raise ValueError('Platform manifest does not match its kernel release identity')
+        key = tuple(map(int, version.split('.')))
+        if best is None or key > best[0] or (
+                key == best[0] and subprocess.run(
+                    ['git', 'merge-base', '--is-ancestor', best[2], source], cwd=ROOT).returncode == 0):
+            best = (key, version, source)
+    return best[1:] if best else ('', '')
+
+
+def restore(record, current, destination, kernel_version=""):
     assets = {asset['name']: asset for asset in record['assets']}
     if len(assets) != len(record['assets']) or 'distribution-assets.json' not in assets:
         raise ValueError('Prior Platform release has an ambiguous asset inventory')
@@ -100,6 +149,8 @@ def restore(record, current, destination):
         download(assets['distribution-assets.json'], folder / 'distribution-assets.json')
         manifest = json.loads((folder / 'distribution-assets.json').read_text())
         expected = validate_manifest(manifest, record['tag_name'])
+        if kernel_version and manifest.get('kernel_version') != kernel_version:
+            return False
         if not unchanged(manifest['source_revision'], current):
             return False
         inventory = PAYLOADS | set(COMPAT) | {'distribution-assets.json'}
@@ -119,7 +170,7 @@ def restore(record, current, destination):
     return True
 
 
-def select(base, channel, current, destination):
+def select(base, channel, current, destination, kernel_version=""):
     if not re.fullmatch(r'(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}', base):
         raise ValueError('Configure the initial Platform version or a stable baseline')
     suffix = '' if channel == 'stable' else rf'-{channel}\.([1-9][0-9]*)'
@@ -136,7 +187,7 @@ def select(base, channel, current, destination):
     if not matches:
         return ''
     _, record = max(matches, key=lambda row: row[0])
-    return record['tag_name'].removeprefix('v') if restore(record, current, destination) else ''
+    return record['tag_name'].removeprefix('v') if restore(record, current, destination, kernel_version) else ''
 
 
 def approved_plan(previous, current, destination):
@@ -173,21 +224,29 @@ def approved_plan(previous, current, destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--mode', choices=('reuse', 'plan'), default='reuse')
+    parser.add_argument('--mode', choices=('reuse', 'plan', 'kernel'), default='reuse')
+    parser.add_argument('--kernel-version', default='')
     parser.add_argument('--previous-version', default='')
     parser.add_argument('--base-version', default='')
-    parser.add_argument('--channel', choices=('alpha', 'beta', 'stable'), required=True)
+    parser.add_argument('--channel', choices=('alpha', 'beta', 'stable'), default='beta')
     parser.add_argument('--source-sha', required=True)
-    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--output', type=Path)
     args = parser.parse_args()
     if not SHA.fullmatch(args.source_sha):
         raise ValueError('Expected the canonical source SHA')
+    if args.mode == 'kernel':
+        version, source = latest_kernel_baseline(args.source_sha)
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            output.write(f'version={version}\nsource={source}\n')
+        return
+    if args.output is None:
+        parser.error('--output is required for Platform planning and reuse')
     if args.mode == 'plan':
         planned = approved_plan(args.previous_version, args.source_sha, args.output)
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             output.write('planned-version=' + planned + '\n')
         return
-    version = select(args.base_version, args.channel, args.source_sha, args.output)
+    version = select(args.base_version, args.channel, args.source_sha, args.output, args.kernel_version)
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         output.write('version=' + version + '\n')
         output.write('release-required=' + str(not bool(version)).lower() + '\n')

@@ -73,6 +73,7 @@ jobs:
         with:
           include-drafts: 'true'
           initial-kernel-version: ${{ vars.K2_INITIAL_KERNEL_VERSION }}
+          minimum-kernel-version: ${{ vars.K2_MINIMUM_KERNEL_VERSION }}
           initial-compatibility-version: ${{ vars.K2_INITIAL_COMPATIBILITY_VERSION }}
       - name: Check out shared baseline source verification tools
         uses: actions/checkout@v7.0.1
@@ -109,10 +110,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ steps.source.outputs.source-sha }}
           BASE_VERSION: ${{ steps.channel.outputs.base-version }}
+          KERNEL_VERSION: ${{ steps.semantic.outputs.kernel-version }}
           CHANNEL: ${{ inputs.channel }}
         run: |
           python3 .github/scripts/platform-release-baseline.py --base-version "$BASE_VERSION" \
-            --channel "$CHANNEL" --source-sha "$SOURCE_SHA" --output work/reused-release-assets
+            --channel "$CHANNEL" --source-sha "$SOURCE_SHA" --kernel-version "$KERNEL_VERSION" \
+            --output work/reused-release-assets
       - name: Preserve exact unchanged release assets for the read-only job
         if: steps.baseline.outputs.release-required == 'false'
         uses: actions/upload-artifact@v7.0.2

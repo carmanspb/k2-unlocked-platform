@@ -67,6 +67,7 @@ jobs:
         uses: ./.github/actions/platform-version
         with:
           initial-kernel-version: ${{ vars.K2_INITIAL_KERNEL_VERSION }}
+          minimum-kernel-version: ${{ vars.K2_MINIMUM_KERNEL_VERSION }}
           initial-compatibility-version: ${{ vars.K2_INITIAL_COMPATIBILITY_VERSION }}
       - name: Select Platform build version
         env:
