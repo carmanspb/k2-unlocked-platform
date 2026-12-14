@@ -109,7 +109,9 @@ manifest lists omitted paths under `removed_runtime_files`.
 `export_tar()` applies this policy to each derived filesystem layer. The Alpine
 builder extracts its filtered archive and repeats the ARM runtime probes
 before publishing it. The artifact-build
-workflow checks all three released layers, including restored cache artifacts:
+workflow checks all three released layers, including restored cache artifacts.
+The policy is part of each runtime layer's CI fingerprint, so changing its rules
+invalidates those cached archives:
 
 ```sh
 python3 platform/validate/runtime-archive.py \
