@@ -92,6 +92,39 @@ python3 platform/build/build-alpine.py \
 The Alpine stage checks package versions, Python imports and native libraries,
 the camera codec, nginx, and `taskset` in ARM emulation.
 
+## Runtime image contents
+
+The build target retains dependency headers and build inputs for the wheel
+builder. Exported images contain runtime programs, shared libraries, Python
+source and runtime bytecode, required data, package-management metadata, service
+configuration, and license notices.
+
+The shared [content policy](../../platform/build/support/runtime_contents.py)
+excludes dependency test and benchmark directories, standard-library tests,
+development headers, typing stubs, static/object libraries, debug symbols, and virtual-environment
+build leftovers. Public runtime modules such as `numpy.testing`, Python's
+`unittest`, and ordinary dependency bytecode remain available. The export
+manifest lists omitted paths under `removed_runtime_files`.
+
+`export_tar()` applies this policy to each derived filesystem layer. The Alpine
+builder extracts its filtered archive and repeats the ARM runtime probes
+before publishing it. The artifact-build
+workflow checks all three released layers, including restored cache artifacts.
+The policy is part of each runtime layer's CI fingerprint, so changing its rules
+invalidates those cached archives:
+
+```sh
+python3 platform/validate/runtime-archive.py \
+  platform/artifacts/<version>/platform/rootfs.tar
+```
+
+A rejected path identifies content to inspect in the owning dependency or
+export rule. Keep functional import, native-library, and application checks
+alongside the content check; a smaller archive alone does not establish a
+working runtime. Filtering does not rewrite Alpine packages or their inventory.
+An explicit APK reinstall or upgrade can restore the package's original files
+in the writable layer.
+
 ## Build the Platform archive
 
 Derive Linux base from the verified Alpine archive, then build Platform.

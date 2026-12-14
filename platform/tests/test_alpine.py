@@ -615,6 +615,25 @@ class AlpineBuild(unittest.TestCase):
                 self.assertEqual(tar.getmember(library.relative_to(target).as_posix()).mode, 0o644)
                 self.assertFalse(any(path.endswith(('ffi.h', 'compile.c', 'cache.pyc')) for path in tar.getnames()))
 
+    def test_runtime_probe_uses_the_exported_archive_without_reinstalling_wheels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / 'rootfs.tar'
+            with tarfile.open(archive, 'w') as output:
+                entry = tarfile.TarInfo('runtime-marker')
+                entry.size = 7
+                output.addfile(entry, io.BytesIO(b'fixture'))
+            observed = []
+            def probe(args, lock, output, target, cache, proot, qemu, env):
+                self.assertIsNone(args.wheelhouse)
+                self.assertEqual(lock, {'fixture': True})
+                self.assertEqual((target / 'runtime-marker').read_bytes(), b'fixture')
+                observed.append(target)
+            with patch.object(build, 'verify_runtime', side_effect=probe):
+                build.verify_exported_runtime(archive, {'fixture': True}, root, None, None, None, {})
+            self.assertEqual(len(observed), 1)
+            self.assertFalse(observed[0].exists())
+
     def test_export_preserves_packaged_service_ownership_without_host_ids(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)

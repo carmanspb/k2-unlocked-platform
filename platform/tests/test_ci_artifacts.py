@@ -44,6 +44,27 @@ class CandidateReuse(unittest.TestCase):
                 packer.write_text('# updated packer\n')
                 self.assertNotEqual(ci.fingerprint('kernel'), original)
 
+    def test_runtime_policy_change_invalidates_only_runtime_layer_fingerprints(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            policy = root / 'platform/build/support/runtime_contents.py'
+            policy.parent.mkdir(parents=True)
+            policy.write_text('# initial policy\n')
+            subprocess.run(['git', 'init', '-q', str(root)], check=True, capture_output=True)
+            subprocess.run(['git', '-C', str(root), 'add', str(policy.relative_to(root))],
+                           check=True, capture_output=True)
+            with (patch.object(ci, 'ROOT', root),
+                  patch.object(ci, 'parent_inputs', return_value={}),
+                  patch.object(ci, 'host_identity', return_value={'distribution': 'test'}),
+                  patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION='1.0.0')):
+                stages = ('kernel', 'alpine', 'linux-base', 'platform')
+                before = {stage: ci.fingerprint(stage) for stage in stages}
+                policy.write_text('# updated policy\n')
+                after = {stage: ci.fingerprint(stage) for stage in stages}
+            for stage in ('alpine', 'linux-base', 'platform'):
+                self.assertNotEqual(before[stage], after[stage], stage)
+            self.assertEqual(before['kernel'], after['kernel'])
+
     def test_uses_only_exact_candidate_inputs_and_preserves_provenance(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
