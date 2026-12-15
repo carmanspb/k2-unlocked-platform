@@ -1,0 +1,33 @@
+Keep the inactive mixer off LCD0 on D1/T113 at TCON TOP initialization.
+The active DE0 route remains LCD0. R40 and H6 retain their existing defaults.
+Based on the T113 routing issue documented by John Watts:
+https://lists.openwall.net/linux-kernel/2024/06/28/1237
+The original driver license and notices remain unchanged (GPL-2.0-or-later).
+
+--- a/drivers/gpu/drm/sun4i/sun8i_tcon_top.c
++++ b/drivers/gpu/drm/sun4i/sun8i_tcon_top.c
+@@ -121,6 +121,15 @@
+ 				    bit, 0, lock);
+ };
+ 
++/* T113/D1 cannot route both mixers to the same TCON output reliably. */
++static u32 sun8i_tcon_top_initial_route(struct device *dev)
++{
++	if (of_device_is_compatible(dev->of_node, "allwinner,sun20i-d1-tcon-top"))
++		return FIELD_PREP(TCON_TOP_PORT_DE1_MSK, 2);
++
++	return 0;
++}
++
+ static int sun8i_tcon_top_bind(struct device *dev, struct device *master,
+ 			       void *data)
+ {
+@@ -179,7 +188,7 @@
+ 	 * At least on H6, some registers have some bits set by default
+ 	 * which may cause issues. Clear them here.
+ 	 */
+-	writel(0, regs + TCON_TOP_PORT_SEL_REG);
++	writel(sun8i_tcon_top_initial_route(dev), regs + TCON_TOP_PORT_SEL_REG);
+ 	writel(0, regs + TCON_TOP_GATE_SRC_REG);
+ 
+ 	/*
