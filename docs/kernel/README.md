@@ -94,6 +94,33 @@ explicit override and verify that the image builder does not add a second
 configuration source. Use the [USB performance procedure](../development/kernel-validation.md#camera-streaming-performance)
 to evaluate CPU cost, transfer completion, and latency for attached devices.
 
+## Display mixer routing
+
+The D1/T113 TCON TOP block selects which display output receives each mixer.
+K2 uses DE0 for LCD0. During initialization, the kernel routes the unused DE1
+mixer to output 2, leaving DE0 on LCD0. This sets `TCON_TOP_PORT_SEL_REG` to
+`0x20` instead of routing both mixers to output 0.
+
+Routing both mixers to the same output can produce intermittent color tinting
+on T113, as described in the [upstream TCON routing discussion](https://lists.openwall.net/linux-kernel/2024/06/28/1237).
+The correction belongs in TCON TOP initialization, before the display starts.
+It does not change framebuffer colors, panel commands, or gamma tables.
+
+The [routing patch](../../kernel/patches/6.18.66/0015-drm-d1-separate-initial-mixer-routes.patch)
+selects this initial value for `allwinner,sun20i-d1-tcon-top`, used by both K2
+board trees. R40 and H6 retain their existing defaults. Both K2 models retain
+the DE0-to-LCD0 route and their own panel configuration. Physical qualification
+on one model does not establish color correctness on the other.
+
+When updating Linux, check initialization and later writes to
+`TCON_TOP_PORT_SEL_REG` in `drivers/gpu/drm/sun4i/sun8i_tcon_top.c`.
+Preserve distinct mixer routes through display enable and disable operations.
+The [routing regression test](../../kernel/tests/test_tcon_routes.py) checks the
+compiled initialization helper, unchanged defaults for other compatibles,
+repeatable patch application, and refusal of unexpected source context.
+Use the [display validation procedure](../development/kernel-validation.md#display-colors)
+to verify physical output across boots.
+
 ## Firmware-owned memory
 
 The K2 board definitions reserve `0x41900000` through `0x41ffffff` for the

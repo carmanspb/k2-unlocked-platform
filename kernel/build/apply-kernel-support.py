@@ -106,8 +106,19 @@ def stage_boot_device_tree_selection(source):
     shutil.copyfile(ROOT / 'kernel/boot/k2-device-tree.h', compressed / 'k2-device-tree.h')
 
 
+def apply_tcon_route_patch(source):
+    patch = PATCH_DIRECTORY / '0015-drm-d1-separate-initial-mixer-routes.patch'
+    command = ['patch', '--batch', '--force', '--fuzz=0', '-p1', '-d', str(source), '-i', str(patch)]
+    if subprocess.run(command + ['--dry-run', '--reverse'], capture_output=True).returncode == 0:
+        return
+    if subprocess.run(command + ['--dry-run'], capture_output=True).returncode:
+        raise ValueError('Unexpected TCON TOP source; routing correction not applied')
+    subprocess.run(command, check=True, capture_output=True)
+
+
 def apply_board_patches(source):
     apply_emac_clock_patch(source)
+    apply_tcon_route_patch(source)
     apply_ehci_threshold_patch(source)
     apply_cedrus_sram_patch(source)
     stage_boot_device_tree_selection(source)
