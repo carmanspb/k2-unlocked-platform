@@ -62,6 +62,48 @@ class Installer(unittest.TestCase):
                     connection.assert_not_called()
                 self.assertFalse(target.exists())
 
+    def test_developer_boot_uses_active_profile_from_stock_or_unlocked(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            prepare = runpy.run_path(str(TOOLS / 'k2-install.py'))['prepare_radio_inputs']
+        namespace = prepare.__globals__
+        wifi = namespace['stock_wifi']
+        for runtime_present, stock_present in ((False, True), (True, False), (True, True)):
+            with self.subTest(runtime=runtime_present, stock=stock_present), tempfile.TemporaryDirectory() as directory:
+                runtime, stock = Mock(spec=Path), Mock(spec=Path)
+                for config, present, key in ((runtime, runtime_present, b'a'), (stock, stock_present, b'b')):
+                    data = b'network={\nssid="Fixture"\npsk=' + key * 64 + b'\n}\n'
+                    config.is_file.return_value = present
+                    config.stat.return_value = Mock(st_mode=0o100600, st_uid=0, st_size=len(data))
+                    config.read_bytes.return_value = data
+                    if not present:
+                        config.stat.side_effect = FileNotFoundError('Fixture profile is absent')
+                associated = Mock(stdout=b'Connected to 02:00:00:00:00:01\n    SSID: Fixture\n')
+                with (patch.dict(namespace, UDISK=Path(directory),
+                                 wifi_radio=Mock(return_value={'country': b'US\n'})),
+                      patch.object(wifi, 'RUNTIME_CONFIG', runtime),
+                      patch.object(wifi, 'STOCK_CONFIG', stock),
+                      patch.object(wifi.subprocess, 'run', return_value=associated)):
+                    target, seeds = prepare(Mock(), {'profile': 'minimal-linux'})
+                self.assertEqual(target, wifi.staged_profile(Path(directory)))
+                self.assertIn(b'psk=' + (b'a' if runtime_present else b'b') * 64,
+                              seeds['wpa_supplicant.conf'])
+                selected, unused = (runtime, stock) if runtime_present else (stock, runtime)
+                selected.read_bytes.assert_called_once_with()
+                unused.read_bytes.assert_not_called()
+
+    def test_missing_active_wifi_profile_reports_unavailable_settings(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            wifi = runpy.run_path(str(TOOLS / 'k2-install.py'))['stock_wifi']
+        missing = Mock(spec=Path)
+        missing.is_file.return_value = False
+        associated = Mock(stdout=b'Connected to 02:00:00:00:00:01\n    SSID: Fixture\n')
+        with (patch.object(wifi, 'RUNTIME_CONFIG', missing),
+              patch.object(wifi, 'STOCK_CONFIG', missing),
+              patch.object(wifi.subprocess, 'run', return_value=associated)):
+            with self.assertRaisesRegex(ValueError, 'Active Wi-Fi settings are unavailable'):
+                wifi.connection_profile(b'US')
+        missing.stat.assert_not_called()
+
     def test_optional_disconnected_wifi_does_not_read_credentials(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             wifi = runpy.run_path(str(TOOLS / 'k2-install.py'))['stock_wifi']
@@ -135,7 +177,7 @@ class Installer(unittest.TestCase):
         namespace = wifi_radio.__globals__
         firmware = Path('/lib/firmware/fw_bcm43456c5_ag.bin')
         calibration = Path('/lib/firmware/nvram_ap6256.txt')
-        inputs = {namespace['STOCK_CONFIG']: b'country=US\n',
+        inputs = {namespace['stock_wifi'].STOCK_CONFIG: b'country=US\n',
                   firmware: b'firmware', calibration: b'# AP6256_NVRAM\nmacaddr=old\nboardrev=1\n'}
         stock = Mock()
         stock.read.side_effect = ['02:00:00:00:00:01', '']

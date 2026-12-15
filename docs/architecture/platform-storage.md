@@ -22,8 +22,11 @@ for service accounts.
 
 Developer Boot separates radio inputs from connection settings. Radio firmware
 already installed for the system does not identify which SSID or credentials
-to use. The installer derives the connection profile from stock firmware's
-current Wi-Fi association when one exists. An absent radio or disconnected
+to use. The installer derives the connection profile from the running firmware's
+current Wi-Fi association when one exists. Radio and connection preparation both
+prefer `/run/k2-unlocked/wpa_supplicant.conf`, falling back to stock firmware's
+`/etc/wifi/wpa_supplicant/wpa_supplicant.conf`. This supports installation from
+either Creality or K2 Unlocked. An absent radio or disconnected
 Wi-Fi leaves the Ethernet baseline in place without staging a connection
 profile. Credentials are provisioned on the printer rather than embedded in
 downloadable images.
@@ -48,9 +51,9 @@ cleanup fails. An untracked profile is refused before slot writes rather than
 reused as the next connection. These rules apply to both one-time and permanent
 Developer Boot installation.
 
-For connection failures, check stock association before provisioning, then
-inspect the staged profile's presence and permissions, the `k2-dev-wifi`
-service, and normal network startup. For cleanup failures, check the journal
+Before provisioning, check the active association and selected configuration.
+For connection failures, inspect the staged profile's presence and permissions,
+the `k2-dev-wifi` service, and normal network startup. For cleanup failures, check the journal
 and file metadata before removing anything. Keep credentials and raw profiles
 out of issue reports. The [installer tests](../../platform/tests/test_installer.py)
 cover publication ordering, cleanup, and refusal of untracked state.
