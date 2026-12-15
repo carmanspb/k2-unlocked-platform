@@ -60,6 +60,8 @@ SOURCES = {
                  'compatibility-check/runtime/stock-boot-template', 'shared/baseline.py', 'shared/stock_helpers.py',
                  'platform/update',
                  'platform/rootfs/profiles/system/native',
+                 'platform/rootfs/profiles/system/openrc',
+                 'platform/rootfs/profiles/system/assets',
                  'platform/build/build-platform.sh', DERIVE, TREE, CONTENT_POLICY, LINUX_LAYOUT, LAYERS, *PAIR),
     'diagnostic-userspace': ('platform/build/build-diagnostics.sh', 'compatibility-check/build/build-diagnostic-userspace.py',
                              'compatibility-check/runtime/diagnostic', 'compatibility-check/support', 'shared'),
