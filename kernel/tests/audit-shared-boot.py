@@ -73,6 +73,7 @@ def check_board(tree, model, panel, panel_supplies):
     compatible = tree['/', 'compatible'].split(b'\0')
     if expected_board not in compatible or other_board in compatible:
         raise ValueError(f'{model}: invalid board identity')
+    check_decoder(tree, model)
     emmc = '/soc/mmc@4022000'
     expect('/aliases', 'mmc0', emmc.encode() + b'\0')
     expect(emmc, 'status', b'okay\0')
@@ -96,6 +97,31 @@ def check_board(tree, model, panel, panel_supplies):
     expect(panel, 'compatible', expected_board + b'-panel\0')
     for prop in panel_supplies:
         supply(panel, prop, '/regulator-3v3')
+
+
+def check_decoder(tree, model):
+    node = '/soc/video-codec@1c0e000'
+    pool = '/reserved-memory/video-decoder-pool'
+    ccu = tree['/soc/clock-controller@2001000', 'phandle']
+    expected = {
+        (node, 'compatible'): b'allwinner,sun20i-d1-video-engine\0',
+        (node, 'reg'): struct.pack('>2I', 0x01c0e000, 0x2000),
+        (node, 'interrupts'): struct.pack('>3I', 0, 66, 4),
+        (node, 'clocks'): b''.join(ccu + struct.pack('>I', n) for n in (36, 35, 49)),
+        (node, 'clock-names'): b'ahb\0mod\0ram\0',
+        (node, 'resets'): ccu + struct.pack('>I', 5),
+        (node, 'memory-region'): tree[pool, 'phandle'],
+        (pool, 'compatible'): b'shared-dma-pool\0',
+        (pool, 'reusable'): b'',
+        (pool, 'size'): struct.pack('>I', 64 << 20),
+        (pool, 'alignment'): struct.pack('>I', 4 << 20),
+        (pool, 'alloc-ranges'): struct.pack('>2I', 0x40000000, 0x10000000),
+    }
+    for key, value in expected.items():
+        if tree.get(key) != value:
+            raise ValueError(f'{model}: decoder configuration mismatch: {key}')
+    if (pool, 'reg') in tree or (pool, 'linux,cma-default') in tree:
+        raise ValueError(f'{model}: decoder pool must be dynamic and separate from default CMA')
 
 
 def memory_reservations(tree):
