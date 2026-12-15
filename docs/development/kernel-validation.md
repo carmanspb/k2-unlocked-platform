@@ -107,6 +107,38 @@ See the [firmware assembly layout](https://github.com/carmanspb/k2-unlocked/blob
 for installed paths and [application service integration](application-service-integration.md) for
 application accounts and permissions.
 
+## Display colors
+
+Use this procedure after changes to the display controller, panel driver,
+device tree, clocks, reset sequence, or mixer routing. Arrange for someone at
+the printer to inspect the physical screen before starting the trial.
+
+1. Identify the exact running kernel and active panel profile. Compare the
+   candidate with the baseline using the same framebuffer format, test image,
+   and brightness.
+2. Save the framebuffer before drawing a test pattern. Show red, green, blue,
+   white, a mid-gray field, and stepped and smooth grayscale ramps. Inspect
+   the physical screen for tinted grays, missing channels, banding, and flicker.
+   Restore the original framebuffer afterward, or restart its owning interface.
+3. Compare the physical result with a decoded framebuffer capture. Correct
+   captured pixels with incorrect physical colors point to a fault after the
+   framebuffer, but do not identify the failing component by themselves.
+4. Inspect the normal touchscreen interface, including its white and gray
+   areas. Do not compensate for a pipeline fault by changing interface colors.
+5. Repeat warm boots and cold power cycles using the same candidate. Record
+   the boot route and physical observation for each boot. A normal first boot
+   does not exclude an intermittent initialization fault.
+
+For a TCON routing change, verify that initialization and later display
+activation preserve separate mixer outputs. See the
+[display routing reference](../kernel/README.md#display-mixer-routing).
+Keep register inspection bounded to documented addresses. Avoid broad register
+or regmap dumps: reads of unused or clock-gated hardware can stall the system.
+
+Separate physical observations from automated evidence. Device enumeration,
+framebuffer captures, and successful driver binding cannot establish correct
+panel colors. Record untested models and boot routes in the PR or release record.
+
 ## Camera streaming performance
 
 Use this procedure when changing USB interrupt coalescing, camera transfer
