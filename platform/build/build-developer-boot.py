@@ -190,7 +190,7 @@ def build(kernel, services_package, artifacts_root=None, overlay_compiler=None, 
     output = artifacts / 'developer-boot' / f'k2-linux-base-trial{variant}-{version}.zip'
     if output.exists() or output.is_symlink():
         raise ValueError('Developer boot ZIP already exists. Move it aside before rebuilding.')
-    rootfs, _ = read_rootfs(artifacts / 'platform', 'k2-base-system', version)
+    rootfs, platform = read_rootfs(artifacts / 'platform', 'k2-base-system', version)
     services_sha256 = service_digest(services_package)
     kernel_manifest = json.loads((kernel / 'manifest.json').read_text())
     release_builder = runpy.run_path(str(ROOT / 'compatibility-check/build/release-package.py'))

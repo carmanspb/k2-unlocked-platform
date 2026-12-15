@@ -98,11 +98,11 @@
     },
     "moonraker": {
       "apk_dependencies": {
-        "PyYAML": "6.0.3",
+        "PyYAML": "6.0.4",
         "ifaddr": "0.2.0",
-        "pillow": "12.2.0",
-        "tornado": "6.5.5",
-        "zeroconf": "0.147.2"
+        "pillow": "13.0.0",
+        "tornado": "6.6",
+        "zeroconf": "0.154.0"
       },
       "inputs": [
         {

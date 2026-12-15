@@ -34,3 +34,6 @@ For a first checkout, follow [Start developing Platform](getting-started.md).
 - [Networking and time](platform-networking.md)
 - [Python runtime](python-runtime.md)
 - [Repository protection](repository-protection.md)
+
+[Hardware H.264 decoding](hardware-video-decoding.md) covers Cedrus, runtime
+assembly, device discovery, and output and performance validation.

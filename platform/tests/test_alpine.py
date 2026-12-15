@@ -16,6 +16,8 @@ import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import URLError
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
 MDEV_FIXTURE = ('video[0-9]+\troot:video 0660 >v4l/\n'
@@ -24,15 +26,38 @@ spec = importlib.util.spec_from_file_location('alpine_build', ROOT / 'platform/b
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
 from linux_layout import configure_logging, configure_wifi_executor, configure_timezone, verify_timezone
+from platform_services import write_early_splash_frame
 from rootfs_layers import publish_rootfs, read_rootfs
 from rootfs_tree import package_ownership
 
 
 class AlpineBuild(unittest.TestCase):
+    def test_early_splash_uses_centered_first_animation_frame(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            write_early_splash_frame(target)
+            data = (target / 'usr/share/k2-unlocked/early-splash.rgb').read_bytes()
+            self.assertEqual(len(data), 800 * 480 * 3)
+            bars = (target / 'usr/share/k2-unlocked/early-splash-bar.rgb').read_bytes()
+            self.assertEqual(len(bars), 80 * 605 * 9 * 3)
+            with Image.open(ROOT / 'platform/rootfs/profiles/system/assets/boot-splash.gif') as gif:
+                gif.seek(0)
+                self.assertEqual(data, gif.convert('RGB').tobytes())
+                for index in (0, 20, 40, 60, 79):
+                    gif.seek(index)
+                    expected = gif.convert('RGB').crop((97, 384, 702, 393)).tobytes()
+                    start = index * 605 * 9 * 3
+                    self.assertEqual(bars[start:start + len(expected)], expected)
+            def brightness(x):
+                pixel = data[(388 * 800 + x) * 3:(388 * 800 + x) * 3 + 3]
+                return sum(pixel)
+            self.assertGreater(brightness(400), brightness(200))
+            self.assertGreater(brightness(400), brightness(600))
+
     def test_lock_has_required_runtime_and_no_privileged_or_application_packages(self):
         lock = build.read_lock(build.LOCK)
         names = {item['name'] for item in lock['packages']}
-        self.assertTrue({'apk-tools', 'openrc', 'dropbear', 'dropbear-openrc',
+        self.assertTrue({'apk-tools', 'openrc', 'dropbear', 'dropbear-openrc', 'openssh-sftp-server',
                          'ifupdown-ng', 'wpa_supplicant', 'chrony', 'nano',
                          'zip', 'unzip', 'ca-certificates', 'python3', 'nginx', 'nginx-openrc',
                          'libsodium', 'tzdata', 'libjpeg-turbo', 'openblas', 'libgfortran',
@@ -43,6 +68,11 @@ class AlpineBuild(unittest.TestCase):
         self.assertIn('dosfstools', lock['requested'])
         self.assertTrue({'kexec-tools', 'musl', 'xz-libs', 'zlib', 'zstd-libs'} <= names)
         self.assertFalse({'sudo', 'busybox-suid', 'klipper', 'moonraker', 'systemd'} & names)
+
+    def test_shipped_packages_are_pinned_without_blocking_new_apps(self):
+        world = build.pinned_world({'musl': '1.2.6-r3', 'apk-tools': '3.0.11-r0'})
+        self.assertEqual(world, {'musl=1.2.6-r3', 'apk-tools=3.0.11-r0'})
+        self.assertNotIn('nano', world)
 
     def test_apk_runtime_probe_does_not_require_a_selected_system_timezone(self):
         # The APK stage has tzdata, but /etc time-zone selection belongs to Linux base.
@@ -62,6 +92,25 @@ class AlpineBuild(unittest.TestCase):
                        {'pointer_bytes': 8}, {'gil_disabled': 1}, {'zip_sqlite_threads_tls_checked': False}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 build.check_python_runtime(dict(info, **change), lock)
+
+    def test_sftp_runtime_checks_dropbear_path_and_helper_operations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            daemon = target / 'usr/sbin/dropbear'
+            daemon.parent.mkdir(parents=True)
+            daemon.write_bytes(b'/usr/lib/ssh/sftp-server\0')
+            with (patch.object(build, 'guest_command', side_effect=lambda *a: a[4]),
+                  patch.object(build.subprocess, 'check_output', return_value='open\nclose\nread\nwrite\n') as query):
+                build.verify_sftp_runtime(None, None, target, None, {})
+                self.assertEqual(query.call_args.args[0], ['/usr/lib/ssh/sftp-server', '-Q', 'requests'])
+                query.return_value = 'open\nclose\nread\n'
+                with self.assertRaisesRegex(ValueError, 'file-transfer operations'):
+                    build.verify_sftp_runtime(None, None, target, None, {})
+                query.reset_mock()
+                daemon.write_bytes(b'/wrong/path/sftp-server\0')
+                with self.assertRaisesRegex(ValueError, 'subsystem path'):
+                    build.verify_sftp_runtime(None, None, target, None, {})
+                query.assert_not_called()
 
     def test_runtime_rejects_unusable_kexec_before_media_probes(self):
         commands = []
@@ -132,8 +181,28 @@ class AlpineBuild(unittest.TestCase):
             self.assertEqual(list(directory.iterdir()), [source])
             cached = build.cached(item, directory, True)
             self.assertEqual(cached.read_bytes(), source.read_bytes())
+            cached.write_bytes(b'same filename from the previous Alpine branch')
+            with self.assertRaisesRegex(ValueError, 'checksum'):
+                build.cached(dict(item, sha256='0' * 64), directory, True)
+            self.assertEqual(cached.read_bytes(), b'same filename from the previous Alpine branch')
+            self.assertEqual(build.cached(item, directory, True), cached)
+            self.assertEqual(cached.read_bytes(), source.read_bytes())
             source.unlink()
             self.assertEqual(build.cached(item, directory, False), cached)
+
+    def test_cache_retries_interrupted_https_fetch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            source = directory / 'source.apk'
+            source.write_bytes(b'locked input')
+            item = dict(file='input.apk', sha256=build.digest(source), url=source.as_uri())
+            with source.open('rb') as response, patch(
+                    'shared.build_cache.urllib.request.urlopen',
+                    side_effect=[URLError('unexpected TLS EOF'), response]) as fetch, patch(
+                    'shared.build_cache.time.sleep') as pause:
+                self.assertEqual(build.cached(item, directory, True).read_bytes(), b'locked input')
+            self.assertEqual(fetch.call_count, 2)
+            pause.assert_called_once_with(1)
 
     def test_extract_accepts_target_links_but_refuses_traversal(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -368,9 +437,20 @@ class AlpineBuild(unittest.TestCase):
             manifest = platform['configure'](target, argparse.Namespace(cc='unused'))
         self.assertEqual(release.read_text(), 'ID=alpine\nVERSION_ID=3.24.4\nK2_PLATFORM_VERSION="0.1.0-alpha.2"\n')
         self.assertNotIn('platform_services_sha256', manifest)
-        self.assertEqual(list((target / 'etc/init.d').glob('k2-*')), [])
+        self.assertEqual({path.name for path in (target / 'etc/init.d').glob('k2-*')},
+                         {'k2-early-splash', 'k2-early-splash-handoff'})
+        self.assertTrue((target / 'etc/runlevels/sysinit/k2-early-splash').is_symlink())
+        self.assertTrue((target / 'etc/runlevels/boot/k2-early-splash-handoff').is_symlink())
+        early_service = (target / 'etc/init.d/k2-early-splash').read_text()
+        handoff = (target / 'etc/init.d/k2-early-splash-handoff').read_text()
+        self.assertIn('need devfs', early_service)
+        self.assertIn('before mdev hwdrivers', early_service)
+        self.assertIn('command_background=true', early_service)
+        self.assertIn('before k2-bootsplash', handoff)
+        self.assertIn('/etc/init.d/k2-early-splash stop', handoff)
         for level in ('boot', 'default'):
-            self.assertEqual(list((target / 'etc/runlevels' / level).glob('k2-*')), [])
+            expected = {'k2-early-splash-handoff'} if level == 'boot' else set()
+            self.assertEqual({path.name for path in (target / 'etc/runlevels' / level).glob('k2-*')}, expected)
         for name in ('k2-minimal-storage', 'k2-minimal-ssh'):
             self.assertFalse(os.path.lexists(target / 'etc/runlevels/default' / name))
         self.assertFalse((target / 'etc/conf.d/networking').exists())
@@ -429,6 +509,8 @@ class AlpineBuild(unittest.TestCase):
         self.assertFalse(any((target / 'etc/k2-unlocked/defaults').iterdir()))
         self.assertFalse((target / 'usr/sbin/k2-bootsplash').exists())
         self.assertFalse((target / 'usr/share/k2-unlocked/boot-splash.gif').exists())
+        self.assertTrue((target / 'etc/runlevels/sysinit/k2-early-splash').is_symlink())
+        self.assertTrue((target / 'etc/runlevels/boot/k2-early-splash-handoff').is_symlink())
         self.assertTrue((target / 'etc/runlevels/sysinit/mdev').is_symlink())
         self.assertEqual((target / 'etc/k2-unlocked/image-profile').read_text(), 'system\n')
         for folder in ('usr/lib/k2-unlocked/klipper', 'usr/lib/k2-unlocked/moonraker',
@@ -532,6 +614,25 @@ class AlpineBuild(unittest.TestCase):
                     self.assertEqual(tar.getmember(path.relative_to(target).as_posix()).mode, 0o755)
                 self.assertEqual(tar.getmember(library.relative_to(target).as_posix()).mode, 0o644)
                 self.assertFalse(any(path.endswith(('ffi.h', 'compile.c', 'cache.pyc')) for path in tar.getnames()))
+
+    def test_runtime_probe_uses_the_exported_archive_without_reinstalling_wheels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / 'rootfs.tar'
+            with tarfile.open(archive, 'w') as output:
+                entry = tarfile.TarInfo('runtime-marker')
+                entry.size = 7
+                output.addfile(entry, io.BytesIO(b'fixture'))
+            observed = []
+            def probe(args, lock, output, target, cache, proot, qemu, env):
+                self.assertIsNone(args.wheelhouse)
+                self.assertEqual(lock, {'fixture': True})
+                self.assertEqual((target / 'runtime-marker').read_bytes(), b'fixture')
+                observed.append(target)
+            with patch.object(build, 'verify_runtime', side_effect=probe):
+                build.verify_exported_runtime(archive, {'fixture': True}, root, None, None, None, {})
+            self.assertEqual(len(observed), 1)
+            self.assertFalse(observed[0].exists())
 
     def test_export_preserves_packaged_service_ownership_without_host_ids(self):
         with tempfile.TemporaryDirectory() as temporary:

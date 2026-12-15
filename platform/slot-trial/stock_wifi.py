@@ -17,6 +17,7 @@ import pair_storage as storage
 import pair_transaction as transaction
 
 STOCK_CONFIG = Path('/etc/wifi/wpa_supplicant/wpa_supplicant.conf')
+RUNTIME_CONFIG = Path('/run/k2-unlocked/wpa_supplicant.conf')
 RADIO = ('country', 'expected_mac', 'brcmfmac43456-sdio.bin', 'brcmfmac43456-sdio.txt',
          'radio-country.get', 'radio-country.expected')
 RADIO_COUNTRY_REQUEST = struct.pack('<5I', 262, 12, 20, 0, 0) + b'country\0'
@@ -93,13 +94,30 @@ def network_config(source, ssid, country):
             + ssid.hex().encode() + b'\n    psk=' + keys[0] + b'\n    key_mgmt=WPA-PSK\n}\n')
 
 
-def files(radio, current):
-    transaction.state_directory(radio)
+def active_config():
+    """Prefer the running K2 Unlocked profile, falling back to stock firmware."""
+    return next((path for path in (RUNTIME_CONFIG, STOCK_CONFIG) if path.is_file()), None)
+
+
+def connection_profile(country, *, required=True):
     associated = subprocess.run(['/usr/sbin/iw', 'dev', 'wlan0', 'link'], check=True,
                                 capture_output=True, timeout=5).stdout
+    if not required and associated.strip() == b'Not connected.':
+        return {}
     ssids = re.findall(rb'^\s*SSID: ([^\r\n]+)', associated, re.M)
     storage.require(associated.startswith(b'Connected to ') and len(ssids) == 1 and
-                    1 <= len(ssids[0]) <= 32, 'Stock wlan0 is not associated to a supported network')
+                    1 <= len(ssids[0]) <= 32, 'wlan0 is not associated to a supported network')
+    profile = active_config()
+    storage.require(profile is not None, 'Active Wi-Fi settings are unavailable')
+    info = profile.stat()
+    storage.require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and 0 < info.st_size <= 65536,
+                    'Active Wi-Fi settings are unavailable')
+    return {'wpa_supplicant.conf': network_config(profile.read_bytes(), ssids[0], country),
+            'interfaces': INTERFACES}
+
+
+def files(radio, current):
+    transaction.state_directory(radio)
     seeds = {}
     for name in RADIO:
         path = radio / name
@@ -114,11 +132,7 @@ def files(radio, current):
                     'Wi-Fi radio input belongs to a different printer')
     country = seeds['country'].strip()
     storage.require(re.fullmatch(rb'00|[A-Z]{2}', country), 'Invalid qualified Wi-Fi country')
-    info = STOCK_CONFIG.stat()
-    storage.require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and 0 < info.st_size <= 65536,
-                    'Stock Wi-Fi settings are unavailable')
-    seeds['wpa_supplicant.conf'] = network_config(STOCK_CONFIG.read_bytes(), ssids[0], country)
-    seeds['interfaces'] = INTERFACES
+    seeds.update(connection_profile(country))
     return seeds
 
 

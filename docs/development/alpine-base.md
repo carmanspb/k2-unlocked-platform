@@ -1,6 +1,7 @@
 # Build the Platform filesystem
 
-Build the ARMv7 base archive on a Linux development host. The final export
+Build the Alpine Linux 3.25.0 ARMv7 base archive on a Linux development host.
+The `v3.25` package lock selects the verified base and APKs. The final export
 contains prebuilt dependency environments for Klipper and Moonraker.
 Firmware assembly supplies the application files.
 
@@ -90,6 +91,39 @@ python3 platform/build/build-alpine.py \
 
 The Alpine stage checks package versions, Python imports and native libraries,
 the camera codec, nginx, and `taskset` in ARM emulation.
+
+## Runtime image contents
+
+The build target retains dependency headers and build inputs for the wheel
+builder. Exported images contain runtime programs, shared libraries, Python
+source and runtime bytecode, required data, package-management metadata, service
+configuration, and license notices.
+
+The shared [content policy](../../platform/build/support/runtime_contents.py)
+excludes dependency test and benchmark directories, standard-library tests,
+development headers, typing stubs, static/object libraries, debug symbols, and virtual-environment
+build leftovers. Public runtime modules such as `numpy.testing`, Python's
+`unittest`, and ordinary dependency bytecode remain available. The export
+manifest lists omitted paths under `removed_runtime_files`.
+
+`export_tar()` applies this policy to each derived filesystem layer. The Alpine
+builder extracts its filtered archive and repeats the ARM runtime probes
+before publishing it. The artifact-build
+workflow checks all three released layers, including restored cache artifacts.
+The policy is part of each runtime layer's CI fingerprint, so changing its rules
+invalidates those cached archives:
+
+```sh
+python3 platform/validate/runtime-archive.py \
+  platform/artifacts/<version>/platform/rootfs.tar
+```
+
+A rejected path identifies content to inspect in the owning dependency or
+export rule. Keep functional import, native-library, and application checks
+alongside the content check; a smaller archive alone does not establish a
+working runtime. Filtering does not rewrite Alpine packages or their inventory.
+An explicit APK reinstall or upgrade can restore the package's original files
+in the writable layer.
 
 ## Build the Platform archive
 
@@ -194,7 +228,7 @@ The ZIP contains `boot.img`, `rootfs.ext4`, `manifest.json`,
 `k2-install.py`, `k2-switch.py`, `k2-cleanup.py`, `README.md`, and the firmware license collection in
 `licenses/`. There is no external installer support directory.
 
-With physical trial authorization, unpack the reviewed package into the private
+Unpack the package into the private
 `/mnt/UDISK/k2-unlocked/installation/package` directory. From that directory, as
 root, run:
 
@@ -207,6 +241,10 @@ python3 k2-install.py --boot-once
 The installer requires the payload files to be owned by the invoking root user
 and have mode `0600`. It verifies their manifest hashes, replaces only the
 inactive slot, and requests one boot into that slot without changing the configured default.
+Ethernet-only installation does not require a Wi-Fi connection or radio.
+When stock Wi-Fi is associated, the installer captures that connection
+independently of installed radio firmware. See [Developer Boot Wi-Fi staging](../architecture/platform-storage.md#developer-boot-wi-fi-staging)
+for the private profile, runtime consumer, and cleanup contract.
 After reviewing the trial, use the [standalone slot switcher](../architecture/boot-lifecycle.md#manual-installation-and-slot-selection)
 to choose the default slot. The switcher leaves both slot images in place.
 After an interactive selection, choose **1. Reboot now** or **2. Reboot later**.

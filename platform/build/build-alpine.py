@@ -17,13 +17,17 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(Path(__file__).resolve().parent / 'support'), str(ROOT / 'shared')]
 from build_cache import cached
+from media_runtime import install_runtime
 from rootfs_layers import artifact_root, digest, release_version, publish_rootfs
 from rootfs_tree import (
     add_application_accounts, development_headers, export_tar, extract_base, installed_packages,
-    validate_target, venv_build_files,
+    validate_target, venv_build_files, SFTP_SERVER,
 )
 
+from runtime_contents import unwanted_runtime_files, validate_runtime_archive
+
 LOCK = ROOT / 'platform/rootfs/profiles/system/alpine.lock.json'
+MEDIA_LOCK = ROOT / 'platform/rootfs/profiles/system/media-runtime.lock.json'
 PYTHON_LOCK = ROOT / 'platform/rootfs/profiles/system/python-inputs.lock.json'
 PYTHON_PROBE = '''import ctypes,hashlib,io,json,sqlite3,ssl,struct,sys,sysconfig,threading,venv,zipfile
 from zoneinfo import ZoneInfo
@@ -68,9 +72,10 @@ print(json.dumps({'version':'.'.join(map(str,sys.version_info[:3])),
 def source_inputs():
     paths = [Path(__file__).resolve(),
              ROOT / 'shared/build_identity.py', ROOT / 'shared/build_cache.py',
-             LOCK, PYTHON_LOCK, PYTHON_LOCK.with_name('python-build-apks.lock.json')]
+             LOCK, MEDIA_LOCK, PYTHON_LOCK, PYTHON_LOCK.with_name('python-build-apks.lock.json')]
     paths.extend(Path(__file__).resolve().parent / 'support' / name for name in
-                 ('rootfs_layers.py', 'rootfs_tree.py', 'runtime_python.py'))
+                 ('rootfs_layers.py', 'rootfs_tree.py', 'runtime_python.py', 'runtime_contents.py', 'media_runtime.py'))
+    paths.extend(sorted(MEDIA_LOCK.with_name('media-licenses').iterdir()))
     return {path.relative_to(ROOT).as_posix(): digest(path) for path in paths}
 
 
@@ -130,6 +135,10 @@ def finish_base_bootstrap(proot, qemu, target, cache, packages, env):
                    input=script, env=env, check=True, timeout=30)
 
 
+def pinned_world(packages):
+    return {f'{name}={version}' for name, version in packages.items()}
+
+
 def configure_alpine(target, world=None):
     (target / 'etc/nginx/http.d/default.conf').unlink(missing_ok=True)
     shadow = target / 'etc/shadow'
@@ -160,8 +169,8 @@ def configure_alpine(target, world=None):
     (target / 'var/log/apk.log').unlink(missing_ok=True)
     if world is not None:
         # Installing explicit APK files creates checksum constraints for every
-        # dependency. Keep a normal runtime world file while the build lock still
-        # pins and checks the complete installed dependency closure.
+        # dependency. Replace them with exact version constraints for the whole
+        # shipped package set. K2 feed and user packages can enter world later.
         (target / 'etc/apk/world').write_text('\n'.join(sorted(world)) + '\n')
 
 def bootstrap_target(args, lock, output, cache):
@@ -174,7 +183,6 @@ def bootstrap_target(args, lock, output, cache):
     target.mkdir(parents=True)
     extract_base(base, target)
     expected_packages = installed_packages(target)
-    base_world = set((target / 'etc/apk/world').read_text().splitlines())
     expected_packages.update({item['name']: item['version'] for item in lock['packages']})
     env = dict(os.environ, PROOT_NO_SECCOMP='1', LC_ALL='C', TZ='UTC', SOURCE_DATE_EPOCH='0',
                OPENBLAS_NUM_THREADS='1')
@@ -188,9 +196,31 @@ def bootstrap_target(args, lock, output, cache):
         'add', '--force-non-repository', *('/packages/' + path.name for path in packages)])
     subprocess.run(command, env=env, check=True, timeout=600)
     finish_base_bootstrap(proot, qemu, target, cache, packages, env)
-    configure_alpine(target, base_world | set(lock['requested']))
+    # Keep the firmware's Alpine package set at its verified build versions.
+    # apk add can still install user packages, but apk upgrade cannot replace
+    # the base packages with newer versions from Alpine repositories.
+    configure_alpine(target, pinned_world(expected_packages))
     validate_target(target, expected_packages)
     return target, expected_packages, proot, qemu, env
+
+
+def verify_sftp_runtime(proot, qemu, target, cache, env):
+    server = '/' + SFTP_SERVER
+    if server.encode() + b'\0' not in (target / 'usr/sbin/dropbear').read_bytes():
+        raise ValueError('Dropbear SFTP subsystem path differs from the packaged helper')
+    requests = subprocess.check_output(guest_command(proot, qemu, target, cache,
+                                       [server, '-Q', 'requests']),
+                                       env=env, text=True, timeout=30)
+    if not {'open', 'close', 'read', 'write'} <= set(requests.splitlines()):
+        raise ValueError('Packaged SFTP helper lacks required file-transfer operations')
+
+
+def verify_media_runtime(proot, qemu, target, cache, env):
+    for element in ('h264parse', 'jpegenc', 'v4l2codecs'):
+        subprocess.run(guest_command(proot, qemu, target, cache,
+                       ['/usr/bin/gst-inspect-1.0', element]),
+                       env=dict(env, GST_PAGER='cat', GST_INSPECT_NO_COLORS='1'),
+                       check=True, timeout=30, stdout=subprocess.DEVNULL)
 
 
 def verify_runtime(args, lock, output, target, cache, proot, qemu, env):
@@ -222,6 +252,7 @@ def verify_runtime(args, lock, output, target, cache, proot, qemu, env):
         '/bin/sh', '-ec', 'mount --help; blkid --help']), env=env, text=True, timeout=30)
     if '--no-canonicalize' not in usb_help or '--probe' not in usb_help:
         raise ValueError('Packaged USB mount/probe tools lack the required options')
+    verify_media_runtime(proot, qemu, target, cache, env)
     ffmpeg = ['/usr/bin/ffmpeg', '-hide_banner']
     decoders = subprocess.check_output(guest_command(proot, qemu, target, cache, [*ffmpeg, '-decoders']),
                                        env=env, text=True, timeout=60)
@@ -233,6 +264,7 @@ def verify_runtime(args, lock, output, target, cache, proot, qemu, env):
         env=env, timeout=60)
     if not (jpeg.startswith(b'\xff\xd8') and jpeg.endswith(b'\xff\xd9')):
         raise ValueError('FFmpeg did not produce a JPEG snapshot')
+    verify_sftp_runtime(proot, qemu, target, cache, env)
     return runtime, runtime_dependencies
 
 
@@ -249,12 +281,22 @@ def record_identity(record, mode, target):
         (target / 'etc/k2-unlocked/build.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
 
 
+def verify_exported_runtime(archive, lock, output, cache, proot, qemu, env):
+    with tempfile.TemporaryDirectory(prefix='runtime-check-', dir=output) as directory:
+        target = Path(directory) / 'target'
+        target.mkdir()
+        extract_base(archive, target)
+        verify_runtime(argparse.Namespace(wheelhouse=None), lock, output,
+                       target, cache, proot, qemu, env)
+
+
 def export_target(args, record, inputs, lock, output, target, runtime, runtime_dependencies, expected_packages):
     if source_inputs() != inputs:
         raise ValueError('Platform sources changed during the build')
     # Preserve headers in the build tree for the disposable wheel builder only.
     removed_headers = development_headers(target)
     removed_build_files = venv_build_files(target)
+    removed_runtime_files = unwanted_runtime_files(target)
     manifest = dict(schema=1, profile='k2-alpine', build_profile='alpine',
                     distribution='alpine', distribution_version=lock['version'], arch=lock['arch'],
                     package_lock_sha256=digest(args.lock), installable=False, hardware_qualified=False,
@@ -262,6 +304,7 @@ def export_target(args, record, inputs, lock, output, target, runtime, runtime_d
                     python=runtime, component_python=runtime_dependencies,
                     removed_development_headers=removed_headers,
                     removed_venv_build_files=removed_build_files,
+                    removed_runtime_files=removed_runtime_files,
                     packages=expected_packages,
                     contains_credentials=False, contains_printer_identity=False,
                     scope='Pinned Alpine packages and Python environments.')
@@ -270,7 +313,11 @@ def export_target(args, record, inputs, lock, output, target, runtime, runtime_d
         artifacts = artifact_root(args.artifacts_root) / 'alpine'
         with tempfile.TemporaryDirectory(prefix='alpine-export-', dir=output) as directory:
             archive = Path(directory) / 'rootfs.tar'
-            export_tar(target, archive, omit=removed_headers + removed_build_files)
+            export_tar(target, archive, omit=removed_headers + removed_build_files + removed_runtime_files)
+            validate_runtime_archive(archive)
+            verify_exported_runtime(archive, lock, output, args.cache.resolve(),
+                                    args.proot.resolve(), args.qemu.resolve(),
+                                    dict(os.environ, PROOT_NO_SECCOMP="1", OPENBLAS_NUM_THREADS="1"))
             publish_rootfs(archive, manifest, artifacts, release_version())
         print(f'Alpine rootfs: {artifacts}')
     else:
@@ -291,6 +338,7 @@ def build(args):
     cache = args.cache.resolve()
     cache.mkdir(parents=True, exist_ok=True)
     target, expected_packages, proot, qemu, env = bootstrap_target(args, lock, output, cache)
+    install_runtime(target, MEDIA_LOCK, cache, args.fetch)
     runtime, runtime_dependencies = verify_runtime(args, lock, output, target, cache, proot, qemu, env)
     record_identity(record, mode, target)
     export_target(args, record, inputs, lock, output, target, runtime, runtime_dependencies, expected_packages)

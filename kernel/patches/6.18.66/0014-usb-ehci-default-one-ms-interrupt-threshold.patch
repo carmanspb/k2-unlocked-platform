@@ -1,0 +1,16 @@
+Set the K2 kernel's EHCI interrupt threshold to eight microframes (1 ms).
+Keep the upstream module parameter available for explicit overrides.
+
+--- a/drivers/usb/host/ehci-hcd.c
++++ b/drivers/usb/host/ehci-hcd.c
+@@ -76,8 +76,8 @@
+  */
+ #define	EHCI_TUNE_FLS		1	/* (medium) 512-frame schedule */
+ 
+-/* Initial IRQ latency:  faster than hw default */
+-static int log2_irq_thresh;		// 0 to 6
++/* K2 default IRQ latency: eight microframes (1 ms). */
++static int log2_irq_thresh = 3;		// 0 to 6
+ module_param (log2_irq_thresh, int, S_IRUGO);
+ MODULE_PARM_DESC (log2_irq_thresh, "log2 IRQ latency, 1-64 microframes");
+ 

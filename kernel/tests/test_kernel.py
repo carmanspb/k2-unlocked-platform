@@ -93,6 +93,56 @@ unsigned int command_count(int pro) {
             self.assertEqual(pack.call_args.args[-1], 'console=ttyS0,115200 rootwait init=/sbin/init')
             self.assertEqual((artifacts / 'fixture.img').read_bytes(), b'image')
 
+    def test_ehci_default_patch_preserves_override_and_is_repeatable(self):
+        support = load_script('apply-kernel-support')
+        original = (" */\n#define\tEHCI_TUNE_FLS\t\t1\t/* (medium) 512-frame schedule */\n\n"
+                    "/* Initial IRQ latency:  faster than hw default */\n"
+                    "static int log2_irq_thresh;\t\t// 0 to 6\n"
+                    "module_param (log2_irq_thresh, int, S_IRUGO);\n"
+                    'MODULE_PARM_DESC (log2_irq_thresh, "log2 IRQ latency, 1-64 microframes");\n\n')
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            target = source / 'drivers/usb/host/ehci-hcd.c'
+            target.parent.mkdir(parents=True)
+            target.write_text(original)
+            support.apply_ehci_threshold_patch(source)
+            patched = target.read_text()
+            support.apply_ehci_threshold_patch(source)
+            self.assertEqual(target.read_text(), patched)
+            self.assertIn('static int log2_irq_thresh = 3;', patched)
+            self.assertIn('module_param (log2_irq_thresh, int, S_IRUGO);', patched)
+            target.write_text(original.replace('static int log2_irq_thresh;',
+                                               'static int log2_irq_thresh = 2;'))
+            with self.assertRaisesRegex(ValueError, 'Unexpected EHCI source'):
+                support.apply_ehci_threshold_patch(source)
+
+    def test_cedrus_sram_patch_is_repeatable_and_rejects_unknown_source(self):
+        support = load_script('apply-kernel-support')
+        driver = ('\t}\n\n\tret = sunxi_sram_claim(dev->dev);\n'
+                  '\tif (ret) {\n\t\tdev_err(dev->dev, "Failed to claim SRAM\\n");\n'
+                  '\n\t\tgoto err_mem;\n')
+        binding = ('  - clocks\n  - clock-names\n  - resets\n  - allwinner,sram\n'
+                   '\nallOf:\n  - if:\n')
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            target = source / 'drivers/staging/media/sunxi/cedrus/cedrus_hw.c'
+            schema = source / ('Documentation/devicetree/bindings/media/'
+                               'allwinner,sun4i-a10-video-engine.yaml')
+            target.parent.mkdir(parents=True)
+            schema.parent.mkdir(parents=True)
+            target.write_text(driver)
+            schema.write_text(binding)
+            support.apply_cedrus_sram_patch(source)
+            patched = target.read_text(), schema.read_text()
+            self.assertIn('if (ret && ret != -ENOENT)', patched[0])
+            self.assertNotIn('  - allwinner,sram', patched[1])
+            support.apply_cedrus_sram_patch(source)
+            self.assertEqual((target.read_text(), schema.read_text()), patched)
+            target.write_text(driver.replace('if (ret)', 'if (ret < 0)'))
+            schema.write_text(binding)
+            with self.assertRaisesRegex(ValueError, 'Unexpected Cedrus source'):
+                support.apply_cedrus_sram_patch(source)
+
     def test_speed_cell_reads_first_word_of_full_chipid(self):
         value = ctypes.c_uint32()
         data = (ctypes.c_ubyte * 17)(0, 0x60, 0, 0, *([0xab] * 13))
@@ -348,13 +398,33 @@ class SourceIntegration(unittest.TestCase):
         options = build.select_profile(args)
         identity = build.select_identity(args, options)
         config = (ROOT / 'kernel/configs/k2_defconfig').read_text()
+        self.assertIn('# CONFIG_FRAMEBUFFER_CONSOLE is not set', config)
         config += ('CONFIG_KEXEC_CORE=y\nCONFIG_EXTRA_FIRMWARE=""\n'
                    'CONFIG_K2_MODEL_RESTART=y\n')
         self.assertIsNone(build.validate_configuration(config, options, identity, None, None))
-        for symbol in ('KEXEC', 'KEXEC_CORE', 'HOTPLUG_CPU', 'AUTO_ZRELADDR', 'SYN_COOKIES', 'IPV6'):
+        for symbol in ('KEXEC', 'KEXEC_CORE', 'HOTPLUG_CPU', 'AUTO_ZRELADDR', 'SYN_COOKIES', 'IPV6', 'SWAP',
+                       'ZRAM_BACKEND_LZ4', 'ZRAM_DEF_COMP_LZ4', 'VIDEO_SUNXI'):
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, symbol):
                 build.validate_configuration(config.replace(f'CONFIG_{symbol}=y\n', ''),
                                              options, identity, None, None)
+
+    def test_standard_kernel_requires_optional_swap_backends_as_modules(self):
+        build = load_script('build-kernel')
+        args = SimpleNamespace(model='k2-plus', jobs=1, shared=True)
+        options = build.select_profile(args)
+        identity = build.select_identity(args, options)
+        config = (ROOT / 'kernel/configs/k2_defconfig').read_text()
+        config += ('CONFIG_KEXEC_CORE=y\nCONFIG_EXTRA_FIRMWARE=""\n'
+                   'CONFIG_K2_MODEL_RESTART=y\n')
+        self.assertIsNone(build.validate_configuration(config, options, identity, None, None))
+        for symbol in ('ZRAM', 'ZSMALLOC', 'LZ4_COMPRESS', 'VIDEO_SUNXI_CEDRUS'):
+            for value in ('y', 'n'):
+                with self.subTest(symbol=symbol, value=value):
+                    changed = config.replace(f'CONFIG_{symbol}=m',
+                                             f'CONFIG_{symbol}={value}')
+                    with self.assertRaisesRegex(ValueError, symbol):
+                        build.validate_configuration(changed, options, identity,
+                                                     None, None)
 
     def test_diagnostic_initramfs_preserves_privacy_and_source_identity(self):
         build = load_script('build-kernel')

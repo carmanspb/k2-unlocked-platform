@@ -35,6 +35,7 @@ PARENTS = {'linux-base': ('alpine',), 'platform': ('linux-base',),
            'compatibility-rootfs': ('kernel', 'diagnostic-userspace'),
            'compatibility-bundle': ('kernel', 'compatibility-rootfs')}
 TREE = 'platform/build/support/rootfs_tree.py'
+CONTENT_POLICY = 'platform/build/support/runtime_contents.py'
 DERIVE = 'platform/build/support/derive_rootfs.py'
 LAYERS = 'platform/build/support/rootfs_layers.py'
 IDENTITY = 'shared/build_identity.py'
@@ -45,18 +46,23 @@ SOURCES = {
                'compatibility-check/support/prepare-diagnostic.py', 'shared/baseline.py', 'shared/boot_image.py',
                'shared/build_cache.py', IDENTITY, 'platform/build/build-kernel.sh'),
     'alpine': ('platform/rootfs/profiles/system/alpine.lock.json',
+               'platform/rootfs/profiles/system/media-runtime.lock.json',
+               'platform/rootfs/profiles/system/media-licenses',
+               'platform/build/support/media_runtime.py',
                'platform/rootfs/profiles/system/python-inputs.lock.json',
                'platform/rootfs/profiles/system/python-build-apks.lock.json',
                'platform/build/build-alpine.py', 'platform/build/build-component-wheels.py',
-               'platform/build/support/runtime_python.py', TREE, LAYERS, IDENTITY,
+               'platform/build/support/runtime_python.py', TREE, CONTENT_POLICY, LAYERS, IDENTITY,
                'shared/build_cache.py', 'platform/build/build-alpine.sh'),
-    'linux-base': ('platform/build/build-linux-base.py', DERIVE, TREE, LINUX_LAYOUT, LAYERS),
+    'linux-base': ('platform/build/build-linux-base.py', DERIVE, TREE, CONTENT_POLICY, LINUX_LAYOUT, LAYERS),
     'platform': ('platform/build/build-platform.py', 'platform/build/support/platform_services.py',
                  'platform/build/support/installer_bundle.py', 'platform/slot-trial',
                  'compatibility-check/runtime/stock-boot-template', 'shared/baseline.py', 'shared/stock_helpers.py',
                  'platform/update',
                  'platform/rootfs/profiles/system/native',
-                 'platform/build/build-platform.sh', DERIVE, TREE, LINUX_LAYOUT, LAYERS, *PAIR),
+                 'platform/rootfs/profiles/system/openrc',
+                 'platform/rootfs/profiles/system/assets',
+                 'platform/build/build-platform.sh', DERIVE, TREE, CONTENT_POLICY, LINUX_LAYOUT, LAYERS, *PAIR),
     'diagnostic-userspace': ('platform/build/build-diagnostics.sh', 'compatibility-check/build/build-diagnostic-userspace.py',
                              'compatibility-check/runtime/diagnostic', 'compatibility-check/support', 'shared'),
     'compatibility-rootfs': ('compatibility-check/build/build-shared-trial-rootfs.py',

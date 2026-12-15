@@ -40,6 +40,28 @@ For model-specific firmware lookup and missing `clm_blob` / `txcap_blob`
 messages, see [Known boot warnings and rationale](../kernel/boot-warnings.md).
 Successful radio initialization is not proof of complete channel availability.
 
+## SSH file transfers
+
+Dropbear handles shell sessions and SFTP on the existing SSH port with the
+same accounts and authentication. The base image includes Alpine's
+`openssh-sftp-server` package at `/usr/lib/ssh/sftp-server`, matching Dropbear's
+compiled subsystem path. Dropbear starts the helper for an SFTP session; it
+has no separate OpenRC service or listening port and does not remain running
+when the session ends.
+
+Modern OpenSSH `scp` clients use SFTP by default. File-transfer clients can
+therefore use either SFTP or a normal modern `scp` command. The standalone
+helper does not add support for clients explicitly requesting the legacy SCP
+protocol with `scp -O`.
+
+The Alpine builder verifies the pinned package inventory, helper path, Dropbear
+subsystem path, and executable helper's supported transfer operations. When
+changing the SSH packages, validate an authenticated SFTP upload and download,
+compare their contents, and check that closing the client ends its helper
+process while Dropbear remains available for SSH. Missing subsystem errors
+usually indicate a helper-path mismatch or missing executable/library; inspect
+those before changing authentication or service startup.
+
 ## Inspect a running system
 
 Run these commands from a shell on the installed system. Substitute the

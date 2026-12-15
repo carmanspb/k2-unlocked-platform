@@ -6,7 +6,10 @@ import os
 import re
 import tarfile
 
+from runtime_contents import runtime_content_reason
+
 RUNTIME_PREFIX = 'usr/lib/k2-unlocked'
+SFTP_SERVER = 'usr/lib/ssh/sftp-server'
 # Stable IDs for image updates and distribution permission setup.
 CONFIG_GROUP = 'k2-config'
 CONFIG_GID = 415
@@ -132,7 +135,7 @@ def validate_target(target, expected):
                 'sbin/modprobe', 'bin/findmnt', 'usr/bin/nano', 'usr/bin/curl', 'usr/bin/zip',
                 'usr/bin/unzip', 'usr/bin/less', 'usr/bin/wget', 'usr/sbin/nginx',
                 'usr/bin/ffmpeg', 'usr/sbin/iwgetid', 'usr/bin/taskset', 'usr/bin/openssl',
-                'etc/ssl/certs/ca-certificates.crt')
+                'etc/ssl/certs/ca-certificates.crt', SFTP_SERVER)
     for name in required:
         path = target / name
         if not (path.is_file() or path.is_symlink()):
@@ -201,8 +204,6 @@ def export_tar(target, destination, omit=()):
     omitted = set(omit)
 
     def normalized(info):
-        if info.name in omitted:
-            return None
         info.uid, info.gid = owners.get(info.name, (0, 0))
         if info.name == RUNTIME_PREFIX or info.name.startswith(RUNTIME_PREFIX + '/'):
             if info.isdir():
@@ -215,7 +216,10 @@ def export_tar(target, destination, omit=()):
         return info
     with tarfile.open(destination, 'w', format=tarfile.PAX_FORMAT) as archive:
         for path in sorted(target.rglob('*')):
-            archive.add(path, arcname=path.relative_to(target).as_posix(),
+            name = path.relative_to(target).as_posix()
+            if name in omitted or runtime_content_reason(name):
+                continue
+            archive.add(path, arcname=name,
                         recursive=False, filter=normalized)
 
 

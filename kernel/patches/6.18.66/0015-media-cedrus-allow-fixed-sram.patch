@@ -1,0 +1,26 @@
+Allow Cedrus to use D1/R528/T113 hardware without a switchable SRAM section.
+Based on Samuel Holland's reviewed 2022 series:
+https://lkml.rescloud.iu.edu/hypermail/linux/kernel/2301.0/03974.html
+Original kernel source notices remain unchanged (GPL-2.0).
+
+--- a/drivers/staging/media/sunxi/cedrus/cedrus_hw.c
++++ b/drivers/staging/media/sunxi/cedrus/cedrus_hw.c
+@@ -274,7 +274,7 @@
+ 	}
+ 
+ 	ret = sunxi_sram_claim(dev->dev);
+-	if (ret) {
++	if (ret && ret != -ENOENT) {
+ 		dev_err(dev->dev, "Failed to claim SRAM\n");
+ 
+ 		goto err_mem;
+--- a/Documentation/devicetree/bindings/media/allwinner,sun4i-a10-video-engine.yaml
++++ b/Documentation/devicetree/bindings/media/allwinner,sun4i-a10-video-engine.yaml
+@@ -83,7 +83,6 @@
+   - clocks
+   - clock-names
+   - resets
+-  - allwinner,sram
+ 
+ allOf:
+   - if:
