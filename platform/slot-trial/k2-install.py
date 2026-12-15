@@ -30,7 +30,6 @@ import pair_transaction as transaction
 from stock_helpers import idle
 import stock_wifi
 import installation_files
-from stock_wifi import STOCK_CONFIG
 
 UDISK = Path('/mnt/UDISK')
 STATE = UDISK / '.k2-unlocked-minimal-trial'
@@ -188,8 +187,7 @@ def wifi_radio(stock):
         return {}
     iw = shutil.which('iw', path='/usr/sbin:/usr/bin:/sbin:/bin')
     require(iw is not None, 'Cannot inspect the Wi-Fi radio')
-    profile = next((path for path in (Path('/run/k2-unlocked/wpa_supplicant.conf'), STOCK_CONFIG)
-                    if path.is_file()), None)
+    profile = stock_wifi.active_config()
     config = read_private(profile, 65536) if profile else b''
     countries = re.findall(rb'^\s*country=([A-Z]{2}|00)\s*$', config, re.M)
     if not countries:
