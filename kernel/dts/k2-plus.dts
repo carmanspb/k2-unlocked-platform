@@ -152,6 +152,17 @@
 			};
 		};
 
+		video-codec@1c0e000 {
+			compatible = "allwinner,sun20i-d1-video-engine";
+			reg = <0x01c0e000 0x2000>;
+			interrupts = <0x0 0x42 0x4>;
+			/* CCU: CLK_BUS_VE, CLK_VE, CLK_MBUS_VE; RST_BUS_VE. */
+			clocks = <&n4 0x24>, <&n4 0x23>, <&n4 0x31>;
+			clock-names = "ahb", "mod", "ram";
+			resets = <&n4 0x5>;
+			memory-region = <&decoder_cma>;
+		};
+
 		n4: clock-controller@2001000 {
 			compatible = "allwinner,sun20i-d1-ccu";
 			reg = <0x2001000 0x1000>;
@@ -1123,6 +1134,15 @@
 		#address-cells = <0x1>;
 		#size-cells = <0x1>;
 		ranges;
+
+		/* Reusable decoder buffers, separate from the default display/USB CMA. */
+		decoder_cma: video-decoder-pool {
+			compatible = "shared-dma-pool";
+			reusable;
+			size = <0x04000000>;
+			alignment = <0x00400000>;
+			alloc-ranges = <0x40000000 0x10000000>;
+		};
 
 		dsp0ddr@42000000 {
 			reg = <0x42000000 0x100000>;

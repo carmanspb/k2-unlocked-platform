@@ -17,6 +17,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(Path(__file__).resolve().parent / 'support'), str(ROOT / 'shared')]
 from build_cache import cached
+from media_runtime import install_runtime
 from rootfs_layers import artifact_root, digest, release_version, publish_rootfs
 from rootfs_tree import (
     add_application_accounts, development_headers, export_tar, extract_base, installed_packages,
@@ -26,6 +27,7 @@ from rootfs_tree import (
 from runtime_contents import unwanted_runtime_files, validate_runtime_archive
 
 LOCK = ROOT / 'platform/rootfs/profiles/system/alpine.lock.json'
+MEDIA_LOCK = ROOT / 'platform/rootfs/profiles/system/media-runtime.lock.json'
 PYTHON_LOCK = ROOT / 'platform/rootfs/profiles/system/python-inputs.lock.json'
 PYTHON_PROBE = '''import ctypes,hashlib,io,json,sqlite3,ssl,struct,sys,sysconfig,threading,venv,zipfile
 from zoneinfo import ZoneInfo
@@ -70,9 +72,10 @@ print(json.dumps({'version':'.'.join(map(str,sys.version_info[:3])),
 def source_inputs():
     paths = [Path(__file__).resolve(),
              ROOT / 'shared/build_identity.py', ROOT / 'shared/build_cache.py',
-             LOCK, PYTHON_LOCK, PYTHON_LOCK.with_name('python-build-apks.lock.json')]
+             LOCK, MEDIA_LOCK, PYTHON_LOCK, PYTHON_LOCK.with_name('python-build-apks.lock.json')]
     paths.extend(Path(__file__).resolve().parent / 'support' / name for name in
-                 ('rootfs_layers.py', 'rootfs_tree.py', 'runtime_python.py', 'runtime_contents.py'))
+                 ('rootfs_layers.py', 'rootfs_tree.py', 'runtime_python.py', 'runtime_contents.py', 'media_runtime.py'))
+    paths.extend(sorted(MEDIA_LOCK.with_name('media-licenses').iterdir()))
     return {path.relative_to(ROOT).as_posix(): digest(path) for path in paths}
 
 
@@ -212,6 +215,14 @@ def verify_sftp_runtime(proot, qemu, target, cache, env):
         raise ValueError('Packaged SFTP helper lacks required file-transfer operations')
 
 
+def verify_media_runtime(proot, qemu, target, cache, env):
+    for element in ('h264parse', 'jpegenc', 'v4l2codecs'):
+        subprocess.run(guest_command(proot, qemu, target, cache,
+                       ['/usr/bin/gst-inspect-1.0', element]),
+                       env=dict(env, GST_PAGER='cat', GST_INSPECT_NO_COLORS='1'),
+                       check=True, timeout=30, stdout=subprocess.DEVNULL)
+
+
 def verify_runtime(args, lock, output, target, cache, proot, qemu, env):
     runtime = json.loads(subprocess.check_output(
         guest_command(proot, qemu, target, cache, ['/usr/bin/python3', '-B', '-c', PYTHON_PROBE]),
@@ -241,6 +252,7 @@ def verify_runtime(args, lock, output, target, cache, proot, qemu, env):
         '/bin/sh', '-ec', 'mount --help; blkid --help']), env=env, text=True, timeout=30)
     if '--no-canonicalize' not in usb_help or '--probe' not in usb_help:
         raise ValueError('Packaged USB mount/probe tools lack the required options')
+    verify_media_runtime(proot, qemu, target, cache, env)
     ffmpeg = ['/usr/bin/ffmpeg', '-hide_banner']
     decoders = subprocess.check_output(guest_command(proot, qemu, target, cache, [*ffmpeg, '-decoders']),
                                        env=env, text=True, timeout=60)
@@ -326,6 +338,7 @@ def build(args):
     cache = args.cache.resolve()
     cache.mkdir(parents=True, exist_ok=True)
     target, expected_packages, proot, qemu, env = bootstrap_target(args, lock, output, cache)
+    install_runtime(target, MEDIA_LOCK, cache, args.fetch)
     runtime, runtime_dependencies = verify_runtime(args, lock, output, target, cache, proot, qemu, env)
     record_identity(record, mode, target)
     export_target(args, record, inputs, lock, output, target, runtime, runtime_dependencies, expected_packages)
