@@ -414,7 +414,7 @@ static void vsu_chroma_422(__le32 *vsu, u32 in_w, u32 in_h, u32 hstep, u32 vstep
 
 static void vsu_chroma_rgb(__le32 *vsu, u32 in_w, u32 in_h, u32 hstep, u32 vstep)
 {
-	
+
 
 	/* RGB: the "chroma" path carries the same samples */
 	put(vsu, G2D_VSU_C_SIZE, G2D_SIZE(in_w, in_h));
