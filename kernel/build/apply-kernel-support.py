@@ -85,6 +85,16 @@ def apply_ehci_threshold_patch(source):
     subprocess.run(command, check=True, capture_output=True)
 
 
+def apply_ehci_controller_threshold_patch(source):
+    patch = PATCH_DIRECTORY / "0016-usb-ehci-controller-interrupt-threshold.patch"
+    command = ['patch', '--batch', '--force', '--fuzz=0', '-p1', '-d', str(source), '-i', str(patch)]
+    if subprocess.run(command + ['--dry-run', '--reverse'], capture_output=True).returncode == 0:
+        return
+    if subprocess.run(command + ['--dry-run'], capture_output=True).returncode:
+        raise ValueError('Unexpected EHCI source; controller threshold patch not applied')
+    subprocess.run(command, check=True, capture_output=True)
+
+
 def apply_cedrus_sram_patch(source):
     patch = PATCH_DIRECTORY / '0015-media-cedrus-allow-fixed-sram.patch'
     command = ['patch', '--batch', '--force', '--fuzz=0', '-p1', '-d', str(source), '-i', str(patch)]
@@ -120,6 +130,7 @@ def apply_board_patches(source):
     apply_emac_clock_patch(source)
     apply_tcon_route_patch(source)
     apply_ehci_threshold_patch(source)
+    apply_ehci_controller_threshold_patch(source)
     apply_cedrus_sram_patch(source)
     stage_boot_device_tree_selection(source)
     apply_rtc_epoch_patch(source)

@@ -66,33 +66,35 @@ camera frame rate or USB bus speed. Fewer notifications reduce interrupt
 handling overhead, while longer delays can postpone buffer resubmission and
 request/response processing.
 
-The driver default is `log2_irq_thresh=3`. The interval is
-`2^log2_irq_thresh × 125 µs`, giving 1 ms. This default applies to every EHCI
-controller initialized by the driver. Devices handled by other host-controller
-drivers are outside this setting's scope.
+The driver fallback is `log2_irq_thresh=3`, giving 1 ms. Both K2 Plus and
+K2 Pro device trees set `k2,log2-irq-threshold = <6>` on `usb@4101000`,
+selecting 8 ms for the camera controller. The external USB controller at
+`usb@4200000` has no override and retains the 1 ms fallback. Controller
+addresses describe the SoC hardware; USB bus numbers assigned at boot are
+not configuration identifiers.
+
+The interval is `2^N × 125 µs`. Valid exponents are 0 through 6, up to
+8 ms. A valid controller property takes precedence over the global
+`ehci_hcd.log2_irq_thresh` parameter. An invalid property leaves the fallback
+unchanged. The parameter is read-only after boot and reports the fallback,
+not each controller's selected value. Initialization logs report the selected
+interval per controller.
 
 | Responsibility | Implementation |
 | --- | --- |
-| Default and explicit parameter override | `log2_irq_thresh` in Linux `drivers/usb/host/ehci-hcd.c` |
-| Source customization | [EHCI default patch](../../kernel/patches/6.18.66/0014-usb-ehci-default-one-ms-interrupt-threshold.patch) |
-| Patch application | `apply_ehci_threshold_patch()` in [kernel support](../../kernel/build/apply-kernel-support.py) |
-| Repeatable application and override regression | [Kernel tests](../../kernel/tests/test_kernel.py) |
+| Global fallback | [EHCI default patch](../../kernel/patches/6.18.66/0014-usb-ehci-default-one-ms-interrupt-threshold.patch) |
+| Per-controller selection | [Controller threshold patch](../../kernel/patches/6.18.66/0016-usb-ehci-controller-interrupt-threshold.patch) |
+| Board settings | [Plus tree](../../kernel/dts/k2-plus.dts), [Pro tree](../../kernel/dts/k2-pro.dts) |
+| Isolation and model parity checks | [Controller tests](../../kernel/tests/test_ehci_controller.py) |
 
-The default is compiled into the kernel. The shared image header does not
-supply an EHCI argument, and raw-kernel handoffs need no additional argument.
-An explicit `ehci_hcd.log2_irq_thresh=N` argument overrides the default at
-startup. Linux accepts values from 0 through 6; these represent 125 µs through
-8 ms. The sysfs parameter is read-only:
+The image header needs no EHCI argument. When rebasing Linux, verify property
+precedence, range validation and controller-register programming. Use the
+[USB performance procedure](../development/kernel-validation.md#camera-streaming-performance)
+to check CPU cost, frame delivery and latency. Matching controller definitions
+does not replace physical validation of a model's connector wiring.
 
-```sh
-cat /sys/module/ehci_hcd/parameters/log2_irq_thresh
-```
-
-When updating Linux, check the parameter's initialization, range validation,
-and controller-register programming before rebasing the patch. Preserve the
-explicit override and verify that the image builder does not add a second
-configuration source. Use the [USB performance procedure](../development/kernel-validation.md#camera-streaming-performance)
-to evaluate CPU cost, transfer completion, and latency for attached devices.
+Normal builds include IRQ-time accounting so CPU statistics distinguish interrupt
+handling from other kernel work. Tracing and USB monitoring remain disabled.
 
 ## Display mixer routing
 
