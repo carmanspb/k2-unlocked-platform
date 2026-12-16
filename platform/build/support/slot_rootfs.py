@@ -13,6 +13,8 @@ MIB = 1024 * 1024
 SLOT_SIZE = 300 * MIB
 SAFETY_RESERVE = 16 * MIB
 MIN_WRITABLE = 32 * MIB
+WRITABLE_INODES = 16_384
+WRITABLE_JOURNAL_MIB = 4
 INIT_SOURCE = Path(__file__).with_name('slot-overlay-init.c')
 
 
@@ -40,13 +42,18 @@ def build_slot_rootfs(rootfs_tar, destination, compiler):
         subprocess.run([compiler, '-static', '-Os', '-Wall', '-Wextra', '-Werror',
                         INIT_SOURCE, '-o', slot / 'sbin/init'], check=True, timeout=120)
         writable_size = writable_capacity(slot, work)
-        make_ext4(upper, slot / 'writable.ext4', writable_size)
+        writable = slot / 'writable.ext4'
+        make_ext4(upper, writable, writable_size,
+                  ('-N', str(WRITABLE_INODES), '-J', f'size={WRITABLE_JOURNAL_MIB}'))
         image = work / 'rootfs.ext4'
         make_ext4(slot, image, SLOT_SIZE, ('-N', '128', '-J', 'size=4'))
         verify_capacity(image, writable_size)
         destination.hardlink_to(image)
         return {'layout': 'squashfs-overlay', 'compressed_bytes': base.stat().st_size,
-                'writable_image_bytes': writable_size}
+                'writable_image_bytes': writable_size,
+                'writable_fresh_free_bytes': ext4_free_bytes(writable),
+                'writable_inode_target': WRITABLE_INODES,
+                'writable_journal_bytes': WRITABLE_JOURNAL_MIB * MIB}
 
 
 def copy_build_identity(rootfs_tar, slot):

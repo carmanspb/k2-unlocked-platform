@@ -66,33 +66,35 @@ camera frame rate or USB bus speed. Fewer notifications reduce interrupt
 handling overhead, while longer delays can postpone buffer resubmission and
 request/response processing.
 
-The driver default is `log2_irq_thresh=3`. The interval is
-`2^log2_irq_thresh × 125 µs`, giving 1 ms. This default applies to every EHCI
-controller initialized by the driver. Devices handled by other host-controller
-drivers are outside this setting's scope.
+The driver fallback is `log2_irq_thresh=3`, giving 1 ms. Both K2 Plus and
+K2 Pro device trees set `k2,log2-irq-threshold = <6>` on `usb@4101000`,
+selecting 8 ms for the camera controller. The external USB controller at
+`usb@4200000` has no override and retains the 1 ms fallback. Controller
+addresses describe the SoC hardware; USB bus numbers assigned at boot are
+not configuration identifiers.
+
+The interval is `2^N × 125 µs`. Valid exponents are 0 through 6, up to
+8 ms. A valid controller property takes precedence over the global
+`ehci_hcd.log2_irq_thresh` parameter. An invalid property leaves the fallback
+unchanged. The parameter is read-only after boot and reports the fallback,
+not each controller's selected value. Initialization logs report the selected
+interval per controller.
 
 | Responsibility | Implementation |
 | --- | --- |
-| Default and explicit parameter override | `log2_irq_thresh` in Linux `drivers/usb/host/ehci-hcd.c` |
-| Source customization | [EHCI default patch](../../kernel/patches/6.18.66/0014-usb-ehci-default-one-ms-interrupt-threshold.patch) |
-| Patch application | `apply_ehci_threshold_patch()` in [kernel support](../../kernel/build/apply-kernel-support.py) |
-| Repeatable application and override regression | [Kernel tests](../../kernel/tests/test_kernel.py) |
+| Global fallback | [EHCI default patch](../../kernel/patches/6.18.66/0014-usb-ehci-default-one-ms-interrupt-threshold.patch) |
+| Per-controller selection | [Controller threshold patch](../../kernel/patches/6.18.66/0016-usb-ehci-controller-interrupt-threshold.patch) |
+| Board settings | [Plus tree](../../kernel/dts/k2-plus.dts), [Pro tree](../../kernel/dts/k2-pro.dts) |
+| Isolation and model parity checks | [Controller tests](../../kernel/tests/test_ehci_controller.py) |
 
-The default is compiled into the kernel. The shared image header does not
-supply an EHCI argument, and raw-kernel handoffs need no additional argument.
-An explicit `ehci_hcd.log2_irq_thresh=N` argument overrides the default at
-startup. Linux accepts values from 0 through 6; these represent 125 µs through
-8 ms. The sysfs parameter is read-only:
+The image header needs no EHCI argument. When rebasing Linux, verify property
+precedence, range validation and controller-register programming. Use the
+[USB performance procedure](../development/kernel-validation.md#camera-streaming-performance)
+to check CPU cost, frame delivery and latency. Matching controller definitions
+does not replace physical validation of a model's connector wiring.
 
-```sh
-cat /sys/module/ehci_hcd/parameters/log2_irq_thresh
-```
-
-When updating Linux, check the parameter's initialization, range validation,
-and controller-register programming before rebasing the patch. Preserve the
-explicit override and verify that the image builder does not add a second
-configuration source. Use the [USB performance procedure](../development/kernel-validation.md#camera-streaming-performance)
-to evaluate CPU cost, transfer completion, and latency for attached devices.
+Normal builds include IRQ-time accounting so CPU statistics distinguish interrupt
+handling from other kernel work. Tracing and USB monitoring remain disabled.
 
 ## Display mixer routing
 
@@ -242,3 +244,46 @@ measure memory pressure and print timing before selecting a size or policy.
 The resolved build configuration and `modules.tar` contain the module support.
 The kernel builder rejects standard builds that accidentally make these
 backends built-in or omit them. Restricted diagnostic profiles are unchanged.
+
+## Hardware camera-frame conversion
+
+The `k2-g2d` module exposes the T113 G2D mixer as a V4L2 memory-to-memory
+converter on both Plus and Pro. It accepts decoded NV12 frames and produces packed RGB24 buffers. RGB24
+input is also available for copy/scaler validation. The scaler also handles chroma
+reconstruction and optional resizing. Rotation and flip controls are omitted.
+No graphics server, compositor or userspace graphics library is required.
+
+Discover the device by its `k2-g2d` name in
+`/sys/class/video4linux/video*/name`; video node numbers depend on probe order.
+Use the standard V4L2 output/capture queues with MMAP or DMA-BUF buffers.
+Set input colorimetry and quantization explicitly: BT.601 and BT.709, with
+limited or full range, select different conversion coefficients. Set
+`V4L2_PIX_FMT_PRIV_MAGIC` when supplying extended single-planar color fields.
+Full-range input uses zero-based blender arithmetic so dark luma is not
+raised to the limited-range black value of 16. Respect the
+negotiated `bytesperline` and `sizeimage`; RGB24 output may contain row padding.
+The hardware limit is 2048 pixels per dimension. Loading the driver does not
+convert camera streams automatically; a consumer must submit decoded frames.
+
+Both device trees describe the dedicated block at `0x05410000`, its IRQ 89,
+G2D module/bus/MBUS clocks and exclusive G2D reset. The driver does not access
+framebuffer or display-controller registers. The engine clocks are disabled
+when no conversion client is open. The fixed SoC device does not expose sysfs
+unbind controls, so open video handles cannot outlive a manual driver detach.
+Completion runs in a threaded IRQ and retires the previous frame timeout before
+starting another job. Buffer allocations use existing DMA/CMA
+facilities; the driver adds no fixed memory reservation.
+
+The V4L2 frontend and mixer tables were adapted from
+[YuzukiHD's GPL-2.0-or-later G2D driver](https://github.com/YuzukiHD/linux-mainline/tree/19af183557d96c176fa37cbb3788a089c1129dfd/drivers/media/platform/sunxi/sun252i-g2d).
+The T113 backend uses its own register-command-queue controls and completion
+interrupt. The newer F101 control-register layout must not be used on T113. The T113
+register and resource reference is the
+[Allwinner vendor implementation](https://github.com/MYIR-ALLWINNER/myir-t1-kernel/tree/develop-yt113-L5.4.61/drivers/char/sunxi_g2d).
+
+For troubleshooting, check module loading, the platform device's driver link,
+DMA allocation errors and conversion timeout messages. A video node proves
+registration, not correct conversion. Validate primary colors, grayscale,
+RGB byte order, both color ranges, padded strides, repeated conversions and
+concurrent decoding before relying on the path. Compare CPU cost and buffer
+copying with software conversion using the same frame dimensions.

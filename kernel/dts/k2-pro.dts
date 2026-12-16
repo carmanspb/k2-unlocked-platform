@@ -162,6 +162,16 @@
 			memory-region = <&decoder_cma>;
 		};
 
+
+		g2d@5410000 {
+			compatible = "allwinner,sun8i-t113-g2d";
+			reg = <0x05410000 0x40000>;
+			interrupts = <0x0 0x59 0x4>;
+			clocks = <&n4 0x1f>, <&n4 0x20>, <&n4 0x35>;
+			clock-names = "mod", "bus", "mbus";
+			resets = <&n4 0x3>;
+		};
+
 		n4: clock-controller@2001000 {
 			compatible = "allwinner,sun20i-d1-ccu";
 			reg = <0x2001000 0x1000>;
@@ -618,6 +628,7 @@
 		usb@4101000 {
 			compatible = "allwinner,sun20i-d1-ehci", "generic-ehci";
 			reg = <0x4101000 0x100>;
+			k2,log2-irq-threshold = <6>;
 			interrupts = <0x0 0x1e 0x4>;
 			clocks = <&n4 0x63 &n4 0x65 &n4 0x61>;
 			resets = <&n4 0x2a &n4 0x2c>;

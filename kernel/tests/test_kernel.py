@@ -402,7 +402,7 @@ class SourceIntegration(unittest.TestCase):
         config += ('CONFIG_KEXEC_CORE=y\nCONFIG_EXTRA_FIRMWARE=""\n'
                    'CONFIG_K2_MODEL_RESTART=y\n')
         self.assertIsNone(build.validate_configuration(config, options, identity, None, None))
-        for symbol in ('KEXEC', 'KEXEC_CORE', 'HOTPLUG_CPU', 'AUTO_ZRELADDR', 'SYN_COOKIES', 'IPV6', 'SWAP',
+        for symbol in ('KEXEC', 'KEXEC_CORE', 'IRQ_TIME_ACCOUNTING', 'HOTPLUG_CPU', 'AUTO_ZRELADDR', 'SYN_COOKIES', 'IPV6', 'SWAP',
                        'ZRAM_BACKEND_LZ4', 'ZRAM_DEF_COMP_LZ4', 'VIDEO_SUNXI'):
             with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, symbol):
                 build.validate_configuration(config.replace(f'CONFIG_{symbol}=y\n', ''),

@@ -3,6 +3,7 @@
 # Source: https://github.com/carmanspb/k2-unlocked-platform
 """Test real dynamically sized ext4 containers and standalone installer output."""
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -95,6 +96,20 @@ class SlotPacker(unittest.TestCase):
             self.assertGreater(manifest['writable_image_bytes'], 128 * MIB)
             self.assertEqual(image.stat().st_size, 300 * MIB)
             verify_capacity(image, manifest['writable_image_bytes'])
+            subprocess.run(['debugfs', '-R', 'dump /writable.ext4 writable.ext4', image],
+                           cwd=root, check=True, capture_output=True)
+            writable = root / 'writable.ext4'
+            stats = subprocess.check_output(['debugfs', '-R', 'stats', writable],
+                                            stderr=subprocess.DEVNULL, text=True)
+            inode_count = int(re.search(r'Inode count:\s+(\d+)', stats)[1])
+            # mke2fs rounds the requested count to fit ext4 block groups.
+            self.assertGreaterEqual(inode_count, 16_384)
+            self.assertLess(inode_count, 16_512)
+            journal = subprocess.check_output(['debugfs', '-R', 'stat <8>', writable],
+                                              stderr=subprocess.DEVNULL, text=True)
+            self.assertRegex(journal, r'Size:\s+4194304\b')
+            self.assertEqual(manifest['writable_journal_bytes'], 4 * MIB)
+            self.assertGreater(manifest['writable_fresh_free_bytes'], manifest['writable_image_bytes'] - 12 * MIB)
             record = subprocess.check_output(['debugfs', '-R', 'cat /k2-build.json', image],
                                              stderr=subprocess.DEVNULL, text=True)
             self.assertEqual(record, identity.read_text())
