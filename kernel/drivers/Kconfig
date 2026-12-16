@@ -84,4 +84,13 @@ config K2_CPUFREQ
 	default y
 	depends on CPU_FREQ && NVMEM
 
+config K2_G2D
+	tristate "K2 T113 hardware YUV to RGB conversion"
+	depends on VIDEO_DEV && COMMON_CLK && RESET_CONTROLLER && OF
+	select VIDEOBUF2_DMA_CONTIG
+	select V4L2_MEM2MEM_DEV
+	help
+	  Expose the dedicated G2D mixer as a V4L2 memory-to-memory converter.
+	  No display server or graphics userspace is required.
+
 endif

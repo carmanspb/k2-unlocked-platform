@@ -244,3 +244,43 @@ measure memory pressure and print timing before selecting a size or policy.
 The resolved build configuration and `modules.tar` contain the module support.
 The kernel builder rejects standard builds that accidentally make these
 backends built-in or omit them. Restricted diagnostic profiles are unchanged.
+
+## Hardware camera-frame conversion
+
+The `k2-g2d` module exposes the T113 G2D mixer as a V4L2 memory-to-memory
+converter on both Plus and Pro. It accepts decoded NV12 frames and produces packed RGB24 buffers. RGB24
+input is also available for copy/scaler validation. The scaler also handles chroma
+reconstruction and optional resizing. Rotation and flip controls are omitted.
+No graphics server, compositor or userspace graphics library is required.
+
+Discover the device by its `k2-g2d` name in
+`/sys/class/video4linux/video*/name`; video node numbers depend on probe order.
+Use the standard V4L2 output/capture queues with MMAP or DMA-BUF buffers.
+Set input colorimetry and quantization explicitly: BT.601 and BT.709, with
+limited or full range, select different conversion coefficients. Set
+`V4L2_PIX_FMT_PRIV_MAGIC` when supplying extended single-planar color fields.
+Full-range input uses zero-based blender arithmetic so dark luma is not
+raised to the limited-range black value of 16. Respect the
+negotiated `bytesperline` and `sizeimage`; RGB24 output may contain row padding.
+The hardware limit is 2048 pixels per dimension. Loading the driver does not
+convert camera streams automatically; a consumer must submit decoded frames.
+
+Both device trees describe the dedicated block at `0x05410000`, its IRQ 89,
+G2D module/bus/MBUS clocks and exclusive G2D reset. The driver does not access
+framebuffer or display-controller registers. The engine clocks are disabled
+when no conversion client is open. Buffer allocations use existing DMA/CMA
+facilities; the driver adds no fixed memory reservation.
+
+The V4L2 frontend and mixer tables were adapted from
+[YuzukiHD's GPL-2.0-or-later G2D driver](https://github.com/YuzukiHD/linux-mainline/tree/19af183557d96c176fa37cbb3788a089c1129dfd/drivers/media/platform/sunxi/sun252i-g2d).
+The T113 backend uses its own register-command-queue controls and completion
+interrupt. The newer F101 control-register layout must not be used on T113. The T113
+register and resource reference is the
+[Allwinner vendor implementation](https://github.com/MYIR-ALLWINNER/myir-t1-kernel/tree/develop-yt113-L5.4.61/drivers/char/sunxi_g2d).
+
+For troubleshooting, check module loading, the platform device's driver link,
+DMA allocation errors and conversion timeout messages. A video node proves
+registration, not correct conversion. Validate primary colors, grayscale,
+RGB byte order, both color ranges, padded strides, repeated conversions and
+concurrent decoding before relying on the path. Compare CPU cost and buffer
+copying with software conversion using the same frame dimensions.
