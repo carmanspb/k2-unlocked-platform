@@ -1,0 +1,50 @@
+Allow a device-tree controller to select its IRQ threshold without changing
+other controllers. Invalid values retain the normal module-parameter default.
+
+--- a/drivers/usb/host/ehci-hcd.c
++++ b/drivers/usb/host/ehci-hcd.c
+@@ -27,6 +27,7 @@
+ #include <linux/dma-mapping.h>
+ #include <linux/debugfs.h>
+ #include <linux/platform_device.h>
++#include <linux/property.h>
+ #include <linux/slab.h>
+ 
+ #include <asm/byteorder.h>
+@@ -450,6 +451,25 @@
+ 		    ehci_readl(ehci, &ehci->regs->status));
+ }
+ 
++static u32 ehci_irq_threshold(struct ehci_hcd *ehci)
++{
++	struct device *dev = ehci_to_hcd(ehci)->self.controller;
++	u32 selected = log2_irq_thresh >= 0 && log2_irq_thresh <= 6 ?
++		log2_irq_thresh : 0;
++	u32 requested;
++
++	if (!device_property_read_u32(dev, "k2,log2-irq-threshold", &requested)) {
++		if (requested <= 6)
++			selected = requested;
++		else
++			ehci_warn(ehci, "invalid controller IRQ threshold %u; using default\n",
++				  requested);
++	}
++	ehci_info(ehci, "IRQ threshold %u microframes (%u us)\n",
++		  1U << selected, 125U << selected);
++	return 1U << (16 + selected);
++}
++
+ /* one-time init, only for memory state */
+ static int ehci_init(struct usb_hcd *hcd)
+ {
+@@ -529,9 +549,7 @@
+ 	hw->hw_alt_next = QTD_NEXT(ehci, ehci->async->dummy->qtd_dma);
+ 
+ 	/* clear interrupt enables, set irq latency */
+-	if (log2_irq_thresh < 0 || log2_irq_thresh > 6)
+-		log2_irq_thresh = 0;
+-	temp = 1 << (16 + log2_irq_thresh);
++	temp = ehci_irq_threshold(ehci);
+ 	if (HCC_PER_PORT_CHANGE_EVENT(hcc_params)) {
+ 		ehci->has_ppcd = 1;
+ 		ehci_dbg(ehci, "enable per-port change event\n");
