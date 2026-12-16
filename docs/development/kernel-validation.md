@@ -139,6 +139,43 @@ Separate physical observations from automated evidence. Device enumeration,
 framebuffer captures, and successful driver binding cannot establish correct
 panel colors. Record untested models and boot routes in the PR or release record.
 
+## Hardware frame conversion
+
+The converter is a separate V4L2 device, not a USB camera or the display.
+See the [conversion reference](../kernel/README.md#hardware-camera-frame-conversion)
+for formats, buffer ownership and resource selection.
+
+Build the synthetic test on a development host:
+
+```sh
+arm-linux-gnueabihf-gcc -O2 -static -Wall -Wextra -Werror \
+  kernel/validate/g2d-convert.c -o work/g2d-convert
+```
+
+In an authorized temporary boot, load `k2-g2d` and find the video node whose
+sysfs name is `k2-g2d`. Copy the test to a RAM workspace and run it against
+that node, substituting its actual device number:
+
+```sh
+/run/g2d-convert /dev/videoN 709
+/run/g2d-convert /dev/videoN 601
+K2_G2D_FULL=1 K2_G2D_GRAY=1 /run/g2d-convert /dev/videoN 709
+K2_G2D_FULL=1 K2_G2D_GRAY=1 K2_G2D_DARK=1 /run/g2d-convert /dev/videoN 709
+```
+
+The test refuses devices with another driver identity. It submits an 80×32
+NV12 pattern containing black, white and RGB primaries, checks output samples
+and exits with failure on a timeout, buffer error or unexpected pixel values.
+It does not open a camera, write the framebuffer or communicate with printer
+controllers. Keep logs outside Git.
+
+A successful module probe alone proves only driver registration. Before
+accepting camera integration, repeat conversions, verify full-range input and
+padded strides, exercise DMA-BUF import from the decoder, and compare CPU and
+memory under concurrent decoding. Confirm G2D clocks are disabled after the
+last client closes. Test Plus and Pro physically; matching device trees do
+not establish hardware results for an untested model.
+
 ## Camera streaming performance
 
 Use this procedure when changing USB interrupt coalescing, camera transfer
