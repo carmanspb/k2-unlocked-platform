@@ -119,4 +119,3 @@ int default_after_selection(void) { return log2_irq_thresh; }
             self.assertEqual(bodies[0], bodies[1], node)
         for tree in trees:
             self.assertIn('allwinner,sun20i-d1-tcon-top', tree)
-
