@@ -655,19 +655,21 @@ static irqreturn_t g2d_irq(int irq, void *data)
 
 	if (!READ_ONCE(dev->powered))
 		return IRQ_NONE;
+	spin_lock_irqsave(&dev->lock, flags);
 	status = readl(dev->regs + status_reg);
 	g2d_write(dev, status_reg, status); /* write 1 to clear */
-	if (!(status & BIT(0)))
+	if (!(status & BIT(0))) {
+		spin_unlock_irqrestore(&dev->lock, flags);
 		return IRQ_NONE;
-
-	spin_lock_irqsave(&dev->lock, flags);
+	}
 	ctx = dev->running;
 	dev->running = NULL;
 	spin_unlock_irqrestore(&dev->lock, flags);
 	if (!ctx)
 		return IRQ_HANDLED;
 
-	cancel_delayed_work(&dev->watchdog);
+	/* Threaded IRQ: retire the old timeout before allowing another job. */
+	cancel_delayed_work_sync(&dev->watchdog);
 	g2d_hw_recover(dev);
 	g2d_job_done(dev, ctx, VB2_BUF_STATE_DONE);
 	return IRQ_HANDLED;
@@ -1096,7 +1098,8 @@ static int g2d_resources(struct platform_device *pdev, struct g2d_dev *g2d)
 	if (!g2d->cl_cpu)
 		return -ENOMEM;
 
-	return devm_request_irq(dev, irq, g2d_irq, 0, G2D_NAME, g2d);
+	return devm_request_threaded_irq(dev, irq, NULL, g2d_irq,
+					 IRQF_ONESHOT, G2D_NAME, g2d);
 }
 
 static int g2d_register_video(struct g2d_dev *g2d)
@@ -1151,10 +1154,9 @@ static int g2d_probe(struct platform_device *pdev)
 	ret = g2d_power_on(g2d);
 	if (ret)
 		return dev_err_probe(g2d->dev, ret, "G2D power initialization\n");
-	ret = g2d_register_video(g2d);
-	/* Loading the module must not keep the conversion engine clocked. */
+	/* Power off before publishing the node, which permits client opens. */
 	g2d_power_off(g2d);
-	return ret;
+	return g2d_register_video(g2d);
 }
 
 static void g2d_remove(struct platform_device *pdev)
@@ -1180,6 +1182,8 @@ static struct platform_driver g2d_driver = {
 	.driver = {
 		.name = G2D_NAME,
 		.of_match_table = g2d_of_match,
+		/* Fixed SoC engine: never detach it underneath open video handles. */
+		.suppress_bind_attrs = true,
 	},
 };
 module_platform_driver(g2d_driver);

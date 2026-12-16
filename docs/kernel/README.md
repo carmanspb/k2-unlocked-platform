@@ -268,7 +268,10 @@ convert camera streams automatically; a consumer must submit decoded frames.
 Both device trees describe the dedicated block at `0x05410000`, its IRQ 89,
 G2D module/bus/MBUS clocks and exclusive G2D reset. The driver does not access
 framebuffer or display-controller registers. The engine clocks are disabled
-when no conversion client is open. Buffer allocations use existing DMA/CMA
+when no conversion client is open. The fixed SoC device does not expose sysfs
+unbind controls, so open video handles cannot outlive a manual driver detach.
+Completion runs in a threaded IRQ and retires the previous frame timeout before
+starting another job. Buffer allocations use existing DMA/CMA
 facilities; the driver adds no fixed memory reservation.
 
 The V4L2 frontend and mixer tables were adapted from

@@ -206,3 +206,18 @@ class G2D(unittest.TestCase):
         self.assertTrue(self.library.supported(nv12, 0))
         self.assertFalse(self.library.supported(nv12, 1))
         self.assertFalse(self.library.supported(int.from_bytes(b'NV21', 'little'), 0))
+
+    def test_completion_retires_timeout_before_starting_next_job(self):
+        source = DRIVER.read_text()
+        irq = function(source, 'g2d_irq')
+        self.assertLess(irq.index('cancel_delayed_work_sync'), irq.index('g2d_job_done'))
+        resources = function(source, 'g2d_resources')
+        self.assertIn('devm_request_threaded_irq(dev, irq, NULL, g2d_irq', resources)
+        self.assertIn('IRQF_ONESHOT', resources)
+
+    def test_fixed_engine_cannot_be_unbound_with_live_handles(self):
+        source = DRIVER.read_text()
+        driver = re.search(r'static struct platform_driver g2d_driver = \{.*?^\};',
+                           source, re.S | re.M).group()
+        self.assertIn('.suppress_bind_attrs = true', driver)
+        self.assertIn('.owner = THIS_MODULE', source)
