@@ -7,7 +7,7 @@ describes how those versions appear on the printer.
 
 The calculated kernel version supplies the K2 suffix in
 `LINUX_VERSION-k2unlocked-KERNEL_VERSION`. Platform CI calculates its next
-version from the first reachable prerelease until the first stable release, then from the stable ancestor tags, and Conventional Commits using the
+version from the latest reachable release (including alpha and beta), and Conventional Commits using the
 shared Git Semantic Version action. The release workflow accepts the calculated
 base with an optional candidate suffix such as `-beta.2`. To change the
 major version, the owner must select the exact new major, such as `2.0.0`.
