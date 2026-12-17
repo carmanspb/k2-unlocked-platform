@@ -7,8 +7,8 @@
 K2 Unlocked Platform provides dev tools and foundation for [K2 Unlocked firmware](https://github.com/carmanspb/k2-unlocked/) : customized Linux kernel, matching modules,
 kernel compatibility check and custom base filesystem for Creality K2 Plus And K2 Pro printers.
 
-The current Platform uses a customized Linux 6.18.66 kernel and an ARMv7 base
-built from Alpine Linux 3.25.0. The base includes boot tools, system services,
+The current Platform uses a [customized Linux 6.18.66 kernel](docs/features/kernel-features.md) and an ARMv7 base
+built from [Alpine Linux 3.25.0](docs/features/alpine-platform-features.md). The base includes boot tools, system services,
 native libraries, and prebuilt Python environments for Klipper and Moonraker.
 
 Platform artifacts are inputs to firmware assembly. The [main K2 Unlocked](https://github.com/carmanspb/k2-unlocked/) repository adds the printer applications,
