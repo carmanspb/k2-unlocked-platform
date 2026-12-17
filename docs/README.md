@@ -6,6 +6,9 @@ build and verify it.
 
 | Section | What you'll find |
 | --- | --- |
+| [Kernel features](features/kernel-features.md) | Kernel capabilities and their benefits. |
+| [Alpine base system features](features/alpine-platform-features.md) | Included tools, networking, service management, and application support. |
+| [Compatibility-check features](features/kernel-compatibility-check.md) | Test protections, hardware checks, reports, and limitations. |
 | [Kernel](kernel/README.md) | Supported kernel targets, board selection, boot image, and module layout. |
 | [K2 Unlocked Platform](platform/README.md) | Base filesystem, exported artifacts, and runtime responsibilities. |
 | [K2 kernel compatibility check](compatibility-check/README.md) | Release contents, trial lifecycle, and result meanings. |
