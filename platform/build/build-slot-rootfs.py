@@ -16,11 +16,12 @@ from slot_rootfs import build_slot_rootfs
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--rootfs-tar', type=Path, required=True)
+    parser.add_argument('--upper-tar', type=Path, help='Preinstalled overlay archive with upper/ and work/')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--cc', required=True, help='ARM Linux musl cross compiler')
     args = parser.parse_args()
     try:
-        print(json.dumps(build_slot_rootfs(args.rootfs_tar, args.output, args.cc)))
+        print(json.dumps(build_slot_rootfs(args.rootfs_tar, args.output, args.cc, args.upper_tar)))
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f'Slot image build failed: {error}\n')
 

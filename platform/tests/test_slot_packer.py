@@ -93,6 +93,9 @@ class SlotPacker(unittest.TestCase):
             compiler.chmod(0o700)
             image = root / 'rootfs.ext4'
             manifest = build_slot_rootfs(tar, image, compiler)
+            self.assertTrue(manifest['writable_preallocated'])
+            self.assertGreaterEqual(manifest['outer_free_bytes'], 8 * MIB)
+            self.assertLess(manifest['outer_free_bytes'], 10 * MIB)
             self.assertGreater(manifest['writable_image_bytes'], 128 * MIB)
             self.assertEqual(image.stat().st_size, 300 * MIB)
             verify_capacity(image, manifest['writable_image_bytes'])
@@ -116,6 +119,39 @@ class SlotPacker(unittest.TestCase):
             licenses = root / 'licenses'
             export_licenses(tar, licenses)
             self.assertEqual((licenses / 'fixture/LICENSE').read_text(), 'fixture license')
+            subprocess.run(['debugfs', '-w', '-R', 'punch /writable.ext4 2048 2048', image],
+                           check=True, capture_output=True)
+            with self.assertRaisesRegex(ValueError, 'Hole'):
+                verify_capacity(image, manifest['writable_image_bytes'])
+
+    @unittest.skipUnless(all(shutil.which(tool) for tool in ('sqfstar', 'mke2fs', 'e2fsck', 'debugfs')),
+                         'filesystem tools')
+    def test_preinstalled_overlay_preserves_apk_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'fixture'
+            source.write_bytes(b'payload')
+            base = root / 'base.tar'
+            with tarfile.open(base, 'w') as archive:
+                archive.add(source, arcname='platform')
+            upper = root / 'layer'
+            (upper / 'work').mkdir(parents=True, mode=0o700)
+            (upper / 'upper').mkdir()
+            source.rename(upper / 'upper/app')
+            overlay = root / 'overlay.tar'
+            with tarfile.open(overlay, 'w') as archive:
+                archive.add(upper, arcname='.')
+            compiler = root / 'cc'
+            compiler.write_text('#!/bin/sh\nif [ "$1" = -dumpmachine ]; then echo arm-linux-musleabihf; exit; fi\n'
+                                'while [ "$1" != -o ]; do shift; done\nprintf init > "$2"\n')
+            compiler.chmod(0o700)
+            image = root / 'slot'
+            build_slot_rootfs(base, image, compiler, overlay)
+            subprocess.run(['debugfs', '-R', 'dump /writable.ext4 inner', image],
+                           cwd=root, check=True, capture_output=True)
+            data = subprocess.check_output(['debugfs', '-R', 'cat /upper/app', root / 'inner'],
+                                           stderr=subprocess.DEVNULL)
+            self.assertEqual(data, b'payload')
 
 
     @unittest.skipUnless(all(shutil.which(tool) for tool in ('mke2fs', 'e2fsck')), 'filesystem tools')

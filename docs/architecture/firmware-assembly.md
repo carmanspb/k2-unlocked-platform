@@ -42,10 +42,10 @@ package. See the [build command and prerequisites](../development/alpine-base.md
 
 The payload is a 300 MiB ext4 slot image. It contains a read-only,
 Zstd-compressed SquashFS base and a dynamically sized ext4 writable image.
-The packer measures the outer ext4 free space, reserves room for metadata
-and full allocation of the writable image, and rejects an image that cannot
-fit safely when the writable layer fills. The logical writable size is not
-additional physical space.
+The packer measures space after compression on every build, allows 64 KiB
+for extent metadata and rounds the remaining capacity down to whole MiB
+after reserving 8 MiB. It allocates every writable block inside the outer
+filesystem and checks extent coverage, free space and byte-for-byte readback.
 At boot, the slot's `/sbin/init` mounts both images, starts Alpine from
 their merged OverlayFS root, and leaves the ext4 container mounted at
 `/.k2-slot`. The shared kernel must provide built-in loop, Zstd SquashFS,
@@ -67,11 +67,11 @@ df -k /
 
 The writable image size is a logical size within the outer ext4 container. Use the available space
 reported for the merged root to assess how much room APK installs have.
-Future K2 component APKs can be preinstalled into the compressed base so
-APK records their ownership and versions. Updates will replace files through
-the writable overlay. An independently signed K2 APK repository and its
-public signing key are future distribution work, not prerequisites for the
-current installer.
+For signed APK builds, pass the platform tree as `--rootfs-tar` and a
+numeric-owner tar with `upper/` and an empty private `work/` as `--upper-tar`.
+The distribution places installed K2 files and APK state in the upper layer.
+The packer requires at least 32 MiB free after seeding it. Developer Boot
+omits the overlay archive and starts with an empty upper directory.
 
 Verify the exact assembled payload through the firmware install and reboot
 flow before release. A Developer Boot run exercises the slot layout and
