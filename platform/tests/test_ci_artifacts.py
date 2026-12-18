@@ -133,6 +133,37 @@ class CandidateReuse(unittest.TestCase):
             self.assertEqual(ci.build_identity(), {'source_revision': None, 'build_label': 'exported'})
 
 
+class ParallelLayers(unittest.TestCase):
+    def test_round_trip_preserves_verified_receipts_and_file_modes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inputs = root / 'inputs'
+            with (patch.object(ci, 'ROOT', root),
+                  patch.object(ci, 'location', side_effect=lambda stage: root / 'outputs' / stage),
+                  patch.object(ci, 'outputs', side_effect=lambda stage: [ci.location(stage) / 'payload']),
+                  patch.object(ci, 'fingerprint', side_effect=lambda stage: stage)):
+                for group, stages in ci.PARALLEL_LAYERS.items():
+                    for stage in stages:
+                        payload, = ci.outputs(stage)
+                        payload.parent.mkdir(parents=True)
+                        payload.write_text(stage)
+                        payload.chmod(0o755)
+                        ci.write_json(ci.receipt(stage), {'input_sha256': stage, 'files': {
+                            payload.relative_to(root).as_posix(): ci.digest(payload),
+                        }})
+                    ci.archive_layers(inputs / f'platform-layer-inputs-{group}/layers.tar', stages)
+                    for stage in stages:
+                        payload, = ci.outputs(stage)
+                        payload.unlink()
+                        ci.receipt(stage).unlink()
+                ci.restore_layers(inputs)
+                payload, = ci.outputs('diagnostic-userspace')
+                self.assertEqual(payload.stat().st_mode & 0o777, 0o755)
+                payload.write_text('changed payload')
+                with self.assertRaisesRegex(ValueError, 'provenance verification'):
+                    ci.verify_layer('diagnostic-userspace')
+
+
 class StageFingerprints(unittest.TestCase):
     def test_release_version_override_only_changes_final_rootfs_key(self):
         with patch.multiple(ci, git=lambda *_: '', host_identity=lambda: {}, parent_inputs=lambda _: {}):
