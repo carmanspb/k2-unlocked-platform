@@ -44,15 +44,14 @@ permissions:
   contents: read
   actions: read
 jobs:
-  build:
-    name: Build and verify artifacts
+  versions:
+    name: Resolve build versions
     runs-on: ubuntu-26.04
-    timeout-minutes: 120
-    env:
-      K2_FORCE_STAGE: ${{ inputs.rebuild-stage }}
-      K2_FORCE_REBUILD: ${{ inputs.force-rebuild }}
-      K2_PLATFORM_RELEASE_REQUIRED: ${{ inputs.release-required }}
-      K2_CANDIDATE_CHANNEL: ${{ inputs.prepare-release-assets && 'release' || 'development' }}
+    timeout-minutes: 10
+    outputs:
+      platform: ${{ steps.build-versions.outputs.platform }}
+      kernel: ${{ steps.build-versions.outputs.kernel }}
+      compatibility: ${{ steps.build-versions.outputs.compatibility }}
     steps:
       - name: Validate selected source commit
         env:
@@ -71,6 +70,7 @@ jobs:
           minimum-kernel-version: ${{ vars.K2_MINIMUM_KERNEL_VERSION }}
           initial-compatibility-version: ${{ vars.K2_INITIAL_COMPATIBILITY_VERSION }}
       - name: Select Platform build version
+        id: build-versions
         env:
           REQUESTED_VERSION: ${{ inputs.release-version }}
           K2_INITIAL_PLATFORM_VERSION: ${{ vars.K2_INITIAL_PLATFORM_VERSION }}
@@ -81,14 +81,38 @@ jobs:
           COMPATIBILITY_VERSION: ${{ inputs.compatibility-version || steps.semantic.outputs.compatibility-version }}
         run: |
           version=$(python3 .github/scripts/select-build-version.py)
-          echo "K2_PLATFORM_RELEASE_VERSION=$version" >> "$GITHUB_ENV"
-          echo "K2_KERNEL_VERSION=$KERNEL_VERSION" >> "$GITHUB_ENV"
-          echo "K2_COMPATIBILITY_VERSION=$COMPATIBILITY_VERSION" >> "$GITHUB_ENV"
+          echo "platform=$version" >> "$GITHUB_OUTPUT"
+          echo "kernel=$KERNEL_VERSION" >> "$GITHUB_OUTPUT"
+          echo "compatibility=$COMPATIBILITY_VERSION" >> "$GITHUB_OUTPUT"
+  layers:
+    name: Build Platform inputs (${{ matrix.group }})
+    needs: versions
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [kernel, runtime, diagnostic, tests]
+    env:
+      K2_FORCE_STAGE: ${{ inputs.rebuild-stage }}
+      K2_FORCE_REBUILD: ${{ inputs.force-rebuild }}
+      K2_PLATFORM_RELEASE_REQUIRED: ${{ inputs.release-required }}
+      K2_CANDIDATE_CHANNEL: ${{ inputs.prepare-release-assets && 'release' || 'development' }}
+      K2_PLATFORM_RELEASE_VERSION: ${{ needs.versions.outputs.platform }}
+      K2_KERNEL_VERSION: ${{ needs.versions.outputs.kernel }}
+      K2_COMPATIBILITY_VERSION: ${{ needs.versions.outputs.compatibility }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.source-sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
       - name: Verify Platform
+        if: matrix.group == 'tests'
         uses: ./.github/actions/platform-tests
         timeout-minutes: 10
       - name: Cache pinned downloads
-        if: ${{ !inputs.force-rebuild }}
+        if: matrix.group != 'tests' && !inputs.force-rebuild
         uses: actions/cache@v6.1.0
         with:
           path: |
@@ -98,40 +122,96 @@ jobs:
             work/ci/downloads/python-inputs
             work/ci/downloads/*.tar.xz
             work/ci/downloads/pip
-          key: platform-downloads-ubuntu26-${{ hashFiles('kernel/build/**', 'platform/rootfs/profiles/system/*.lock.json', 'platform/build/build-platform.sh') }}
-          restore-keys: platform-downloads-ubuntu26-
+          key: platform-downloads-ubuntu26-${{ matrix.group }}-${{ hashFiles('kernel/build/**', 'platform/rootfs/profiles/system/*.lock.json', 'platform/build/build-platform.sh') }}
+          restore-keys: |
+            platform-downloads-ubuntu26-${{ matrix.group }}-
+            platform-downloads-ubuntu26-
       - name: Kernel
+        if: matrix.group == 'kernel'
         uses: ./.github/actions/platform-layer
         with:
           layer: kernel
       - name: Alpine wheelhouse
-        if: ${{ !inputs.force-rebuild }}
+        if: matrix.group == 'runtime' && !inputs.force-rebuild
         uses: actions/cache@v6.1.0
         with:
           path: work/ci/downloads/wheelhouse
           key: platform-armv7-wheels-ubuntu26-${{ hashFiles('platform/rootfs/profiles/system/*.lock.json', 'platform/build/build-component-wheels.py', 'platform/build/support/runtime_python.py', 'platform/build/build-alpine.sh') }}
+      - name: Install runtime image tools
+        if: matrix.group == 'runtime'
+        run: |
+          source platform/build/host-tools.sh
+          ensure_packages python3-pil
       - name: Alpine
+        if: matrix.group == 'runtime'
         uses: ./.github/actions/platform-layer
         with:
           layer: alpine
       - name: Linux base
+        if: matrix.group == 'runtime'
         uses: ./.github/actions/platform-layer
         with:
           layer: linux-base
       - name: Platform
+        if: matrix.group == 'runtime'
         uses: ./.github/actions/platform-layer
         with:
           layer: platform
       - name: Check runtime image contents
+        if: matrix.group == 'runtime'
         run: |
           python3 platform/validate/runtime-archive.py \
             platform/artifacts/*/alpine/rootfs.tar \
             platform/artifacts/*/linux-base/rootfs.tar \
             platform/artifacts/*/platform/rootfs.tar
       - name: Diagnostic userspace
+        if: matrix.group == 'diagnostic'
         uses: ./.github/actions/platform-layer
         with:
           layer: diagnostic-userspace
+      - name: Archive verified layer outputs
+        if: matrix.group != 'tests'
+        env:
+          GROUP: ${{ matrix.group }}
+        run: python3 platform/build/build-artifacts.py archive-layers work/ci/layers.tar "$GROUP"
+      - uses: actions/upload-artifact@v7.0.2
+        if: matrix.group != 'tests'
+        with:
+          name: platform-layer-inputs-${{ matrix.group }}
+          path: work/ci/layers.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  build:
+    name: Build and verify artifacts
+    needs: [versions, layers]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    env:
+      K2_FORCE_STAGE: ${{ inputs.rebuild-stage }}
+      K2_FORCE_REBUILD: ${{ inputs.force-rebuild }}
+      K2_PLATFORM_RELEASE_REQUIRED: ${{ inputs.release-required }}
+      K2_CANDIDATE_CHANNEL: ${{ inputs.prepare-release-assets && 'release' || 'development' }}
+      K2_PLATFORM_RELEASE_VERSION: ${{ needs.versions.outputs.platform }}
+      K2_KERNEL_VERSION: ${{ needs.versions.outputs.kernel }}
+      K2_COMPATIBILITY_VERSION: ${{ needs.versions.outputs.compatibility }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.source-sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: platform-layer-inputs-*
+          path: work/ci/layers
+      - name: Restore and verify parallel layer outputs
+        run: |
+          python3 platform/build/build-artifacts.py restore-layers work/ci/layers
+      - name: Install compatibility image tools
+        run: |
+          source platform/build/host-tools.sh
+          ensure_packages squashfs-tools gcc-arm-linux-gnueabihf libc6-dev-armhf-cross python3-pil
       - name: Compatibility rootfs
         uses: ./.github/actions/platform-layer
         with:
