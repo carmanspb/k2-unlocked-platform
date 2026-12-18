@@ -255,7 +255,13 @@ def booted_slot():
     slots = {'/dev/mmcblk0p6': 'A', '/dev/mmcblk0p7': 'B'}
     require(len(roots) == 1 and roots[0] in slots, 'Unknown booted root slot')
     device = Path(roots[0]).stat()
-    require(stat.S_ISBLK(device.st_mode) and device.st_rdev == Path('/').stat().st_dev,
+    root = Path('/')
+    outer = Path('/.k2-slot')
+    if outer.is_mount() and not outer.is_symlink():
+        require((outer / 'base.squashfs').is_file() and (outer / 'writable.ext4').is_file(),
+                'Unrecognized outer slot')
+        root = outer
+    require(stat.S_ISBLK(device.st_mode) and device.st_rdev == root.stat().st_dev,
             'Boot arguments disagree with the root mount')
     return slots[roots[0]]
 

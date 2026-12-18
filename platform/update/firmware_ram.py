@@ -1,0 +1,215 @@
+"""Install a verified K2 image from the standalone RAM root."""
+from contextlib import contextmanager
+import glob
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import stat
+import subprocess
+import zipfile
+
+import pair_storage
+from pair_storage import require
+import pair_transaction as transaction
+from maintenance_screen import show
+from maintenance_storage import MaintenanceStorage
+
+STAGE = Path('/mnt/UDISK/.k2-firmware-update')
+BOOT = runpy.run_path(str(Path(__file__).with_name('boot-selection')))
+SIZES = {'boot.img': 16 << 20, 'rootfs.ext4': 300 << 20}
+
+
+class Inventory:
+    def paths(self, pattern):
+        return [Path(name) for name in glob.glob(pattern)]
+
+    def read(self, name, limit=4096):
+        with open(name, 'rb') as stream:
+            data = stream.read(limit + 1)
+        require(len(data) <= limit, 'Oversized inventory')
+        return data.decode().strip()
+
+
+def source_slot(arguments, digest):
+    words = arguments.split()
+    roots = [word for word in words if word.startswith('root=')]
+    slots = {'root=/dev/mmcblk0p6': 'A', 'root=/dev/mmcblk0p7': 'B'}
+    require(len(roots) == 1 and roots[0] in slots and words.count('k2_maintenance=1') == 1
+            and [w for w in words if w.startswith('k2_archive=')] == ['k2_archive=' + digest],
+            'Missing or ambiguous update origin')
+    return slots[roots[0]]
+
+
+def extract(stage, target):
+    archive = stage / 'firmware.zip'
+    descriptor = transaction.source_open(archive, archive.lstat().st_size, target['sha256'])
+    with os.fdopen(descriptor, 'rb') as stream, zipfile.ZipFile(stream) as package:
+        for name, size in SIZES.items():
+            require(package.namelist().count(name) == 1 and package.getinfo(name).file_size == size,
+                    'Unexpected firmware member')
+            path = stage / name
+            with package.open(name) as source, path.open('xb') as output:
+                os.fchmod(output.fileno(), 0o600)
+                shutil.copyfileobj(source, output, 128 << 10)
+                output.flush()
+                os.fsync(output.fileno())
+            os.close(transaction.source_open(path, size, target['files'][name]))
+    pair_storage.sync_directory(stage)
+
+
+@contextmanager
+def inspect_root(slot):
+    minor = pair_storage.PAYLOADS['rootfs' + slot][0]
+    device = Path('/dev/mmcblk0p' + str(minor))
+    info = device.lstat()
+    require(stat.S_ISBLK(info.st_mode) and info.st_rdev == os.makedev(179, minor), 'Wrong root device')
+    with device.open('rb') as stream:
+        squash = stream.read(4) == b'hsqs'
+    mount = Path('/run/inspect')
+    mount.mkdir(exist_ok=True)
+    options = 'ro,nosuid,nodev,noexec' + ('' if squash else ',noload')
+    subprocess.run(['/bin/mount', '-t', 'squashfs' if squash else 'ext4', '-o', options, device, mount],
+                   check=True)
+    try:
+        yield mount
+    finally:
+        subprocess.run(['/bin/busybox', 'umount', mount], check=True)
+
+
+def inspect_and_backup(slot, fallback, stage):
+    with inspect_root(fallback) as root:
+        for name in ('usr/bin/keybox', 'usr/bin/get_sn_mac.sh'):
+            path = root / name
+            require(path.resolve() == path and path.is_file(), 'Creality fallback not identified')
+        require(not (root / 'base.squashfs').exists(), 'Ambiguous stock root')
+    with inspect_root(slot) as root:
+        for name in ('base.squashfs', 'writable.ext4'):
+            require(stat.S_ISREG((root / name).lstat().st_mode), 'Expected a K2 overlay slot')
+        source = root / 'writable.ext4'
+        require(shutil.disk_usage(stage).free > source.stat().st_size + sum(SIZES.values()) + (32 << 20),
+                'Insufficient backup space')
+        backup = stage / 'previous-writable.ext4'
+        with source.open('rb') as incoming, backup.open('xb') as output:
+            os.fchmod(output.fileno(), 0o600)
+            shutil.copyfileobj(incoming, output, 128 << 10)
+            output.flush()
+            os.fsync(output.fileno())
+            incoming.seek(0)
+            checksum = hashlib.file_digest(incoming, 'sha256').hexdigest()
+        os.close(transaction.source_open(backup, source.stat().st_size, checksum))
+        pair_storage.sync_directory(stage)
+
+
+class TrialFlag:
+    """Share the existing board checks and one-shot journal with boot cleanup."""
+    def read_text(self):
+        return BOOT['read_rtc_flag']()
+
+    def bank(self):
+        device = BOOT['RTC_FLAG'].parent
+        BOOT['rtc_nvmem_flag'](device)
+        paths = [p / 'nvmem' for p in device.glob('nvmem*') if p.name[5:].isdigit()]
+        require(len(paths) == 1, 'Ambiguous RTC provider')
+        return paths[0]
+
+    def check(self):
+        require(self.read_text() == '0x0', 'RTC request already armed')
+        path = BOOT['RTC_FLAG']
+        if not os.path.lexists(path):
+            path = self.bank()
+        os.close(os.open(path, os.O_WRONLY | os.O_NOFOLLOW))
+
+    def write_text(self, value):
+        require(value == 'bootloader\n', 'Unexpected boot request')
+        self.check()
+        if os.path.lexists(BOOT['RTC_FLAG']):
+            BOOT['RTC_FLAG'].write_text(value)
+            return
+        fd = os.open(self.bank(), os.O_WRONLY | os.O_NOFOLLOW)
+        try:
+            require(os.pwrite(fd, (0x5f).to_bytes(4, 'little'), BOOT['RTC_FLAG_OFFSET']) == 4,
+                    'Incomplete RTC write')
+        finally:
+            os.close(fd)
+
+
+def defaults():
+    BOOT['verify_devices']()
+    env = BOOT['environment']()
+    require(env.get('boot_fastboot') == BOOT['STOCK_FASTBOOT'], 'Temporary boot route present')
+    return BOOT['selected'](env)
+
+
+def arm_trial(slot):
+    state = BOOT['DEVELOPER_STATE']
+    env = BOOT['environment']()
+    def journal(intent):
+        record = BOOT['developer_intent'](intent, env, '', BOOT['CONFIG'])
+        transaction.save(state, 'boot-intent.json', record)
+    BOOT['arm_one_shot'](slot, 'developer', '', journal, stock_run=True, expected_environment=env,
+                         flag=TrialFlag())
+
+
+def install(storage, stage, target, slot, original, select, trial):
+    fallback = 'B' if slot == 'A' else 'A'
+    payloads = {name: {'size': size, 'sha256': target['files'][name]} for name, size in SIZES.items()}
+    storage.check_targets(slot, fallback, payloads)
+    require(storage.default_slot() == original, 'Boot selection changed')
+    transaction.save(stage, 'pending.json', {'slot': slot, 'default': original,
+                                            'assembly': target['assembly'], 'kernel': target['kernel']})
+    select(fallback)
+    require(storage.default_slot() == fallback, 'Creality fallback did not verify')
+    for name in ('rootfs.ext4', 'boot.img'):
+        show('writing')
+        storage.write_and_verify(slot, name, stage / name, payloads[name])
+    show('verifying')
+    require(storage.default_slot() == fallback, 'Fallback changed after readback')
+    transaction.save(stage, 'verified.json', {'assembly': target['assembly']})
+    trial(slot)
+
+
+def main():
+    require(os.getpid() == 1 or os.getppid() == 1, 'Expected installer init')
+    system = Inventory()
+    target = json.loads(Path('/target.json').read_bytes())
+    slot = source_slot(system.read('/proc/cmdline'), target['sha256'])
+    fallback = 'B' if slot == 'A' else 'A'
+    require(os.uname().release == target['kernel'], 'Unexpected candidate kernel')
+    compatible = Path('/proc/device-tree/compatible').read_bytes().split(b'\0')
+    models = [name for name, tag in [('k2-plus', b'creality,k2plus'), ('k2-pro', b'creality,k2pro')]
+              if tag in compatible]
+    require(len(models) == 1 and models[0] in target['models'], 'Unsupported model')
+    display = Path('/dev/fb0').stat()
+    require(stat.S_ISCHR(display.st_mode) and display.st_rdev == os.makedev(29, 0), 'Display unavailable')
+    require(STAGE.stat().st_dev == os.makedev(179, 14), 'Expected UDISK')
+    transaction.state_directory(STAGE)
+    state = BOOT['DEVELOPER_STATE']
+    state.mkdir(mode=0o700, exist_ok=True)
+    transaction.state_directory(state)
+    require(not os.path.lexists(state / 'boot-intent.json'), 'Pending trial')
+    original = defaults()
+    TrialFlag().check()
+    storage = MaintenanceStorage(system, {}, slot, defaults)
+    storage.expected_partitions = storage.inventory()
+    labels = pair_storage.validate_partition_map(storage.expected_partitions)
+    require(labels.get('UDISK') == 'mmcblk0p14', 'Wrong UDISK partition')
+    storage.check_targets(slot, fallback, {name: {'size': size} for name, size in SIZES.items()})
+    env = dict(BOOT['environment'](), boot_partition='boot' + fallback, root_partition='rootfs' + fallback)
+    route = BOOT['one_shot_route'](env, slot, 'developer', '', stock_run=True)
+    BOOT['validate_stock_route'](route)
+    BOOT['boot_device_identity'](BOOT['CONFIG'])
+    inspect_and_backup(slot, fallback, STAGE)
+    extract(STAGE, target)
+    install(storage, STAGE, target, slot, original, BOOT['promote'], arm_trial)
+
+
+if __name__ == '__main__':
+    show('checking')
+    try:
+        main()
+    except Exception:
+        show('failed', reason='preflight')
+        raise

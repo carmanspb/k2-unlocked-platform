@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+umask 077
+halt_update() {
+    echo 'K2 update stopped. Keep the staged files for recovery.' >/dev/console
+    /bin/busybox sync
+    while :; do sleep 60; done
+}
+trap halt_update EXIT
+[ "$$" = 1 ]
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /run
+mount -t tmpfs tmpfs /tmp
+/bin/busybox mkdir -p /run/lock /var/lock
+attempt=0
+while [ ! -b /dev/mmcblk0p14 ]; do
+    attempt=$((attempt+1))
+    [ "$attempt" -lt 20 ]
+    sleep 1
+done
+[ "$(cat /sys/class/block/mmcblk0p14/dev)" = 179:14 ]
+/bin/busybox grep -qx PARTNAME=UDISK /sys/class/block/mmcblk0p14/uevent
+mount -t ext4 -o rw,nosuid,nodev,noexec /dev/mmcblk0p14 /mnt/UDISK
+/usr/bin/python3 -EBs /installer/firmware_ram.py
+/bin/busybox sync
+/bin/busybox umount /mnt/UDISK
+/sbin/reboot -f

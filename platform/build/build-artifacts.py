@@ -291,7 +291,7 @@ def archive_distribution_tools(destination, revision):
     subprocess.run([
         'git', 'archive', '--format=tar', '--output', str(destination.absolute()), revision,
         'platform/build/build-slot-rootfs.py', 'platform/build/support',
-        'platform/slot-trial', 'platform/update/boot-selection',
+        'platform/slot-trial', 'platform/update', 'compatibility-check/support/prepare-diagnostic.py',
         'compatibility-check/runtime/stock-boot-template', 'shared',
     ], cwd=ROOT, check=True)
 
