@@ -69,7 +69,9 @@ request/response processing.
 The driver fallback is `log2_irq_thresh=3`, giving 1 ms. Both K2 Plus and
 K2 Pro device trees set `k2,log2-irq-threshold = <6>` on `usb@4101000`,
 selecting 8 ms for the camera controller. The external USB controller at
-`usb@4200000` has no override and retains the 1 ms fallback. Controller
+`usb@4200000` explicitly selects `<0>`, restoring upstream’s 125 µs interval
+for accessories such as Cartographer. This overrides the 1 ms fallback without
+changing the camera’s 8 ms interval. Controller
 addresses describe the SoC hardware; USB bus numbers assigned at boot are
 not configuration identifiers.
 
