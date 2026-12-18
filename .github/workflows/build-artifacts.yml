@@ -137,6 +137,11 @@ jobs:
         with:
           path: work/ci/downloads/wheelhouse
           key: platform-armv7-wheels-ubuntu26-${{ hashFiles('platform/rootfs/profiles/system/*.lock.json', 'platform/build/build-component-wheels.py', 'platform/build/support/runtime_python.py', 'platform/build/build-alpine.sh') }}
+      - name: Install runtime image tools
+        if: matrix.group == 'runtime'
+        run: |
+          source platform/build/host-tools.sh
+          ensure_packages python3-pil
       - name: Alpine
         if: matrix.group == 'runtime'
         uses: ./.github/actions/platform-layer
@@ -206,7 +211,7 @@ jobs:
       - name: Install compatibility image tools
         run: |
           source platform/build/host-tools.sh
-          ensure_packages squashfs-tools
+          ensure_packages squashfs-tools gcc-arm-linux-gnueabihf libc6-dev-armhf-cross python3-pil
       - name: Compatibility rootfs
         uses: ./.github/actions/platform-layer
         with:
