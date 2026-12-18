@@ -195,6 +195,11 @@ shared UDISK metadata does not determine a slot's identity.
 python3 /mnt/UDISK/.k2-unlocked/tools/k2-switch.py
 ```
 
+When Creality stock is running and is the default, and the other slot is
+identified as K2 Unlocked, choose **1 Boot K2 Unlocked once**. Confirm to reboot
+immediately using the existing one-time boot route. The following normal restart
+boots Creality again.
+
 For scripts, give the target explicitly.
 
 ```sh
