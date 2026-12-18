@@ -459,15 +459,12 @@ class Installer(unittest.TestCase):
                     'idle': history.idle, 'ready': history.ready, 'create_trial_state': history.stage,
                     'arm_boot_once': history.arm, 'stock_command': history.command,
                 }
+                outcome = self.assertRaisesRegex(ValueError, 'busy') if busy else nullcontext()
                 with (patch.dict(once.__globals__, installed_system=Mock(
                           side_effect=['Creality stock', 'K2 Unlocked 0.1.0'])),
                       patch('builtins.input', return_value=answer) as prompt, patch('builtins.print') as screen,
-                      patch.object(os, 'sync')):
-                    if busy:
-                        with self.assertRaisesRegex(ValueError, 'busy'):
-                            once(boot, 'config', TEMPLATE, tools, expected=snapshot)
-                    else:
-                        once(boot, 'config', TEMPLATE, tools, expected=snapshot)
+                      patch.object(os, 'sync'), outcome):
+                    once(boot, 'config', TEMPLATE, tools, expected=snapshot)
                 expected = [] if answer == 'n' else ['idle'] if busy else ['idle', 'ready', 'stage', 'arm', 'command']
                 self.assertEqual([call[0] for call in history.mock_calls], expected)
                 self.assertIn('K2 Unlocked once from slot B', prompt.call_args.args[0])
