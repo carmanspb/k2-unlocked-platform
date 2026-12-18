@@ -12,7 +12,7 @@ README_TEXT = (
     'Run `python3 k2-install.py` to choose a trial or permanent installation.\n'
     'After accepting the installed default and rebooting normally, run `python3 k2-cleanup.py` to remove installation files.\n'
     'Run `python3 k2-switch.py` to view the installed systems and choose the default boot slot.\n'
-    'The installer also places the switcher at `/mnt/UDISK/.k2-unlocked/tools/k2-switch.py`.\n'
+    'Full firmware restores the switcher at startup at `/mnt/UDISK/.k2-unlocked/tools/k2-switch.py`.\n'
 )
 MODULES = ('shared/baseline.py', 'shared/pair_storage.py', 'shared/pair_transaction.py',
            'shared/stock_helpers.py', 'platform/slot-trial/stock_wifi.py', 'platform/slot-trial/installation_files.py')
