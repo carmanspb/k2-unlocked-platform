@@ -344,6 +344,8 @@ class Installer(unittest.TestCase):
                                  [('boot' + inactive, running), ('rootfs' + inactive, running)])
                 self.assertEqual(boot['one_shot_route'].call_args.args[1], inactive)
                 self.assertEqual((history.arm if once else history.promote).call_args.args[0], inactive)
+                if not once:
+                    self.assertEqual(history.promote.call_args.kwargs['runtime'], root)
 
     def test_switch_targets_explicit_slot_or_opposite_of_configured_default(self):
         switch = runpy.run_path(str(TOOLS / 'k2-switch.py'))['switch']
@@ -358,14 +360,15 @@ class Installer(unittest.TestCase):
                          'require': BOOT['require'], 'stock_command': command}
                 with (patch.dict(switch.__globals__, installed_system=Mock(return_value='K2 Unlocked')),
                       patch('builtins.print') as screen):
-                    switch(boot, 'config', TEMPLATE, requested, tools)
+                    switch(boot, '/fixture/fw_env.config', TEMPLATE, requested, tools)
                 target = {'A': 'B', 'B': 'A'}[default] if requested == 'opposite' else requested
                 self.assertIn(f'slot {target} (K2 Unlocked)', screen.call_args.args[0])
                 if target == default:
                     boot['promote'].assert_not_called()
                     ready.assert_not_called()
                 else:
-                    boot['promote'].assert_called_once_with(target, command=command, config='config')
+                    boot['promote'].assert_called_once_with(
+                        target, command=command, config='/fixture/fw_env.config', runtime=Path('/fixture'))
                 command.assert_not_called()
 
 

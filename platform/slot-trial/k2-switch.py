@@ -211,7 +211,7 @@ def switch(boot, config, template, target, tools, *, expected=None):
     values, prepared_layout = tools['ready'](stock, boot, config, template)
     tools['require'](prepared_layout == layout and tools['inventory'](stock, boot, config) == (values, layout),
                      'Boot state changed before switching')
-    boot['promote'](target, command=tools['stock_command'], config=config)
+    boot['promote'](target, command=tools['stock_command'], config=config, runtime=Path(config).parent)
     print(f'Default firmware saved: {selection}. It will boot on the next restart.', flush=True)
 
 

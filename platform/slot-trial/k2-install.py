@@ -407,7 +407,7 @@ def install(directory, digest, boot, config, template, *, once):
     if once:
         arm_boot_once(boot, config, template, target, values)
     else:
-        boot['promote'](target, command=stock_command, config=config)
+        boot['promote'](target, command=stock_command, config=config, runtime=Path(config).parent)
     os.sync()
     print('Installation completed successfully.', flush=True)
     if once:
