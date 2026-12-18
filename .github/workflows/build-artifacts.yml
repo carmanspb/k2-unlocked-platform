@@ -52,6 +52,7 @@ jobs:
       K2_FORCE_STAGE: ${{ inputs.rebuild-stage }}
       K2_FORCE_REBUILD: ${{ inputs.force-rebuild }}
       K2_PLATFORM_RELEASE_REQUIRED: ${{ inputs.release-required }}
+      K2_CANDIDATE_CHANNEL: ${{ inputs.prepare-release-assets && 'release' || 'development' }}
     steps:
       - name: Validate selected source commit
         env:
