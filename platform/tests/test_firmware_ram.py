@@ -37,6 +37,21 @@ class FirmwareRAM(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     ram.source_slot(bad, 'hash')
 
+    def test_unsafe_zip_rejected_before_kernel_load(self):
+        archive = self.stage / 'firmware.zip'
+        archive.write_bytes(b'zip')
+        archive.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, 'Unsafe firmware ZIP'):
+            handoff.load(self.stage, archive, '')
+        archive.chmod(0o600)
+        with patch.object(os, 'geteuid', return_value=os.geteuid() + 1), self.assertRaisesRegex(ValueError, 'Unsafe'):
+            handoff.load(self.stage, archive, '')
+        with self.assertRaisesRegex(ValueError, 'Firmware ZIP changed'):
+            handoff.load(self.stage, archive, '')
+        os.link(archive, self.stage / 'other')
+        with self.assertRaisesRegex(ValueError, 'Unsafe firmware ZIP'):
+            handoff.load(self.stage, archive, '')
+
     def test_secure_memory(self):
         tree = bytearray(40)
         struct.pack_into('>I', tree, 16, 40)

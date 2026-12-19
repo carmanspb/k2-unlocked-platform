@@ -12,6 +12,7 @@ import time
 import zipfile
 
 import firmware_config
+import firmware_network
 import pair_storage
 from pair_storage import require
 import pair_transaction as transaction
@@ -266,6 +267,7 @@ def main():
     require(len(models) == 1 and models[0] in target['models'], 'Unsupported model')
     mount_udisk()
     log.start(STAGE.parent)
+    network = firmware_network.start(log)
     log.record(f'Checking display and boot settings for slot {slot}')
     display = Path('/dev/fb0').stat()
     require(stat.S_ISCHR(display.st_mode) and display.st_rdev == os.makedev(29, 0), 'Display unavailable')
@@ -290,6 +292,7 @@ def main():
     extract(STAGE, target)
     log.record('Payloads verified, preparing configuration backup')
     install(storage, STAGE, target, slot, original, BOOT['promote'], arm_trial)
+    firmware_network.stop(network, log)
 
 
 if __name__ == '__main__':
