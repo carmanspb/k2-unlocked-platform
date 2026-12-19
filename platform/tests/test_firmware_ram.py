@@ -1,4 +1,5 @@
 """Exercise update ordering without opening a block device or changing boot selection."""
+from contextlib import nullcontext
 import hashlib
 import os
 from pathlib import Path
@@ -41,6 +42,40 @@ class FirmwareRAM(unittest.TestCase):
             with self.assertRaises(ValueError):
                 handoff.verify_reservations(tree + struct.pack('>QQ', start, size) + bytes(16))
         handoff.verify_reservations(tree + struct.pack('>QQ', 0x41900000, 0x700000) + bytes(16))
+
+    def slot_roots(self):
+        stock, k2 = self.stage / 'stock', self.stage / 'k2'
+        (stock / 'usr/bin').mkdir(parents=True)
+        for name in ('keybox', 'get_sn_mac.sh'):
+            (stock / 'usr/bin' / name).touch()
+        k2.mkdir()
+        (k2 / 'base.squashfs').touch()
+        (k2 / 'writable.ext4').write_bytes(b'old overlay')
+        return stock, k2
+
+    def test_preflight_reserves_only_image_space_and_margin(self):
+        stock, k2 = self.slot_roots()
+        required = sum(ram.SIZES.values()) + (32 << 20)
+        for slot, fallback in [('A', 'B'), ('B', 'A')]:
+            roots = {slot: k2, fallback: stock}
+            with patch.object(ram, 'inspect_root', side_effect=lambda name: nullcontext(roots[name])), \
+                    patch.object(ram.shutil, 'disk_usage') as usage:
+                usage.return_value.free = required + 1
+                ram.check_installation(slot, fallback, self.stage)
+                self.assertFalse((self.stage / 'previous-writable.ext4').exists())
+                usage.return_value.free = required - 1
+                with self.assertRaisesRegex(ValueError, 'Insufficient'):
+                    ram.check_installation(slot, fallback, self.stage)
+
+    def test_preflight_checks_both_slot_identities(self):
+        stock, k2 = self.slot_roots()
+        with patch.object(ram, 'inspect_root', side_effect=lambda name: nullcontext(stock if name == 'A' else k2)):
+            with self.assertRaisesRegex(ValueError, 'Creality fallback'):
+                ram.check_installation('A', 'B', self.stage)
+            (k2 / 'writable.ext4').unlink()
+            (k2 / 'writable.ext4').symlink_to('base.squashfs')
+            with self.assertRaisesRegex(ValueError, 'K2 overlay'):
+                ram.check_installation('B', 'A', self.stage)
 
     def test_damaged_second_member_stops_before_selection(self):
         archive = self.stage / 'firmware.zip'
