@@ -310,8 +310,8 @@ class Installer(unittest.TestCase):
             verify(stock, values, 'k2-pro')
 
     def test_install_and_boot_once_write_inactive_pair_before_selection(self):
-        for (running, inactive), once, model in product((('A', 'B'), ('B', 'A')),
-                                                       (True, False), ('k2-plus', 'k2-pro')):
+        for (running, inactive), once, model, profile in product((('A', 'B'), ('B', 'A')),
+                                                       (True, False), ('k2-plus', 'k2-pro'), ('firmware', 'minimal-linux')):
             with self.subTest(running=running, once=once, model=model), tempfile.TemporaryDirectory() as directory:
                 with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
                     install = runpy.run_path(str(TOOLS / 'k2-install.py'))['install']
@@ -325,7 +325,7 @@ class Installer(unittest.TestCase):
                         'RTC_FLAG': Mock(read_text=Mock(return_value='0x0'))}
                 with (patch.dict(namespace, STATE=root / 'trial', UDISK=root,
                                  ready=Mock(return_value=(values, layout)), inventory=Mock(return_value=(values, layout)),
-                                 payloads=Mock(return_value=(candidates, {})), wifi_radio=Mock(return_value={}),
+                                 payloads=Mock(return_value=(candidates, {'profile': profile})), wifi_radio=Mock(return_value={}),
                                  transaction=Mock(write_payload=history.write), stock_command=history.reboot,
                                  deploy_slot_switcher=history.deploy, installation_files=Mock(prepare=Mock(return_value=(None, None)))),
                       patch.object(namespace['os'], 'sync')):
@@ -339,7 +339,8 @@ class Installer(unittest.TestCase):
                 else:
                     self.assertIn(f'Slot {inactive} is now the default boot slot.', output.getvalue())
                     self.assertIn('Rebooting into K2 Unlocked.', output.getvalue())
-                self.assertEqual([call[0] for call in history.mock_calls], ['write', 'write', 'deploy', 'arm' if once else 'promote', 'reboot'])
+                self.assertEqual([call[0] for call in history.mock_calls], ['write', 'write'] + (['deploy'] if profile == 'minimal-linux' else []) +
+                                 ['arm' if once else 'promote', 'reboot'])
                 self.assertEqual([call.args[:2] for call in history.write.call_args_list],
                                  [('boot' + inactive, running), ('rootfs' + inactive, running)])
                 self.assertEqual(boot['one_shot_route'].call_args.args[1], inactive)
@@ -496,7 +497,8 @@ class Installer(unittest.TestCase):
         identify = runpy.run_path(str(TOOLS / 'k2-switch.py'))['root_identity']
         tools = {'read_private': lambda path, limit: path.read_bytes(), 'stock_command': Mock()}
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory) / '.k2-slot'
+            root.mkdir()
             (root / 'base.squashfs').write_bytes(b'hsqs')
             (root / 'writable.ext4').write_bytes(bytes(1080) + b'\x53\xef')
             init = root / 'sbin/init'
@@ -507,6 +509,11 @@ class Installer(unittest.TestCase):
                 init.write_bytes(b'\x7fELF/base.squashfs\0/writable.ext4\0/.k2-slot/dev\0'
                                  b'lowerdir=/lower,upperdir=/writable/upper,workdir=/writable/work\0')
                 self.assertEqual(identify(root, tools, inspect_base=True), 'K2 Unlocked')
+                installed = identify.__globals__['installed_system']
+                with patch.dict(installed.__globals__, Path=lambda _: root.parent):
+                    self.assertEqual(installed('B', 'B', None, tools), 'Unknown')
+                    with patch.object(Path, 'is_mount', return_value=True):
+                        self.assertEqual(installed('B', 'B', None, tools), 'K2 Unlocked')
                 (root / 'writable.ext4').write_bytes(bytes(1082))
                 self.assertEqual(identify(root, tools, inspect_base=True), 'Unknown')
 

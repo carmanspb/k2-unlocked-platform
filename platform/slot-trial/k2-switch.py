@@ -136,7 +136,15 @@ def root_identity(root, tools, *, inspect_base=False):
 
 def installed_system(slot, running, stock, tools):
     if slot == running:
-        return root_identity(Path('/'), tools)
+        root = Path('/')
+        identity = root_identity(root, tools)
+        # Older CI images expose their slot layout beneath the running overlay.
+        outer = root / '.k2-slot'
+        if identity == 'Unknown' and not outer.is_symlink() and outer.is_mount():
+            base = slot_file(outer, 'base.squashfs')
+            if base:
+                return overlay_identity(outer, base, tools['read_private'])
+        return identity
     storage = tools['storage']
     minor, _ = storage.PAYLOADS['rootfs' + slot]
     name = f'mmcblk0p{minor}'
@@ -271,14 +279,49 @@ def offer_reboot(tools):
     tools['stock_command'](['reboot'])
 
 
+def firmware_selection(boot, config, tools, requested):
+    """Resolve stable firmware names under the boot lock. Never consume a trial or reboot."""
+    stock = tools['baseline'].Stock()
+    snapshot = tools['inventory'](stock, boot, config)
+    values, layout = snapshot
+    require = tools['require']
+    require(values.get('boot_fastboot') == boot['STOCK_FASTBOOT'] and
+            not any(key in values for key in boot['STOCK_RUN_KEYS']) and
+            not os.path.lexists(tools['STATE'] / 'boot-intent.json'),
+            'Resolve the one-time boot request first')
+    running = layout['running_slot']
+    identities = {}
+    for slot in ('A', 'B'):
+        name = installed_system(slot, running, stock, tools)
+        if is_unlocked(name):
+            identities[slot] = 'unlocked'
+        elif name == 'Creality stock':
+            identities[slot] = 'creality'
+    require(set(identities.values()) == {'unlocked', 'creality'},
+            'Expected one K2 Unlocked slot and one Creality slot')
+    default = layout['normal_slot']
+    if requested and requested != identities[default]:
+        target = next(slot for slot, name in identities.items() if name == requested)
+        tools['idle']()
+        require(tools['inventory'](stock, boot, config) == snapshot,
+                'Boot state changed before switching')
+        boot['promote'](target, command=tools['stock_command'], config=config)
+        _, confirmed = tools['inventory'](stock, boot, config)
+        require(confirmed == dict(layout, normal_slot=target), 'Boot selection was not confirmed')
+        default = target
+    return {'id': identities[default], 'running': identities[running]}
+
+
 def main():
     parser = argparse.ArgumentParser(description='Choose the default boot slot for the system already installed there.')
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--slot', type=str.upper, choices=('A', 'B'), help='Make slot A or B the default')
     selection.add_argument('--opposite', action='store_true', help='Make the opposite of the current default the new default')
+    selection.add_argument('--firmware', choices=('get', 'unlocked', 'creality'),
+                           help='Read or save the default firmware as JSON without rebooting')
     args = parser.parse_args()
     target = args.slot or ('opposite' if args.opposite else None)
-    if target is None:
+    if not args.firmware and target is None:
         if not sys.stdin.isatty():
             parser.print_help()
             return
@@ -286,6 +329,11 @@ def main():
     try:
         tools = installer_tools()
         with tools['boot_session']() as (boot, config, template):
+            if args.firmware:
+                requested = None if args.firmware == 'get' else args.firmware
+                with tools['installation_files'].update_guard(tools['UDISK']):
+                    print(json.dumps(firmware_selection(boot, config, tools, requested)))
+                return
             if target:
                 switch(boot, config, template, target, tools)
             else:

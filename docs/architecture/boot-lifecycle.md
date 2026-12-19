@@ -185,7 +185,11 @@ For installation, the running slot must also be the configured default.
 If you are still running a one-time trial, either select the running slot
 and reboot, or reboot back to the existing default before installing.
 
-The package includes `k2-switch.py`. The installer places a copy on UDISK
+K2 System calls `/usr/bin/k2-switch --firmware get` to read the default and running firmware.
+The same interface accepts `unlocked` or `creality` to save a verified default without a reboot.
+It requires a recognized pair and a clear boot route. A change also requires an idle printer.
+
+The package includes `k2-switch.py`. Full firmware restores a copy on UDISK at startup. Developer Boot uses the installer copy
 so you can use it from either system. Run it in a terminal to view both slots
 and choose which one boots by default. Press Enter to cancel. The list marks
 the running and default slots and shows `Unknown` when an installed system

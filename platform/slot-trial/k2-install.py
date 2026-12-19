@@ -401,7 +401,9 @@ def install(directory, digest, boot, config, template, *, once):
         transaction.write_payload(name, normal, source, size, expected,
                                   progress=lambda message: print(message, flush=True))
     require(inventory(stock, boot, config, for_write=True) == (values, layout), 'Boot state changed before selection')
-    deploy_slot_switcher()
+    # Full firmware restores both shared tools from its trusted root at startup.
+    if manifest.get('profile') != 'firmware':
+        deploy_slot_switcher()
     installation_files.installed(receipt, record)
     stage_radio_inputs(staged_radio, seeds, once=once)
     if once:

@@ -11,7 +11,7 @@ from PIL import Image
 from rootfs_layers import ROOT, digest
 from rootfs_tree import RUNTIME_PREFIX
 from linux_layout import enable_services
-from installer_bundle import MODULES, switch_source
+from installer_bundle import MODULES, cleanup_source, switch_source
 
 BOOT_ENV_CONFIG = b'/dev/mmcblk0p2 0x0 0x20000\n/dev/mmcblk0p3 0x0 0x20000\n'
 
@@ -186,6 +186,9 @@ def install_helpers(target, compiler):
     switcher = target / 'usr/bin/k2-switch'
     switcher.write_text('#!/usr/bin/python3\n' + switch_source())
     switcher.chmod(0o755)
+    cleanup = destination / 'k2-cleanup.py'
+    cleanup.write_text(cleanup_source())
+    cleanup.chmod(0o644)
     (target / 'etc/k2-unlocked/fw_env.config').write_bytes(BOOT_ENV_CONFIG)
     return {'target': machine, 'version': version, 'driver_sha256': digest(Path(executable).resolve())}
 
