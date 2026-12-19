@@ -139,9 +139,13 @@ installer digest before reading that script into private RAM.
 The handoff uses the running board's device tree and checks its secure memory
 reservations. The installer boots with a standalone RAM root. It reads the
 original slot from the kernel command line, verifies both slot identities
-and backs up the old writable layer on UDISK. It unmounts both slots before
-selecting Creality as the fallback. The installer writes and reads back the
-original K2 root filesystem first and its boot image last.
+and unmounts both slots. After staging the ZIP, the installer needs more
+than 348 MiB free on UDISK for the extracted images and a 32 MiB margin.
+
+The installer selects Creality as the fallback and verifies that selection.
+It writes and reads back the K2 root filesystem first and its boot image
+last. This replaces the writable layer without saving a copy. Extra packages
+and local changes in that layer are lost. Data stored on UDISK remains.
 
 The trial reuses the MMC one-shot route and device-bound boot journal.
 K2 System checks the new boot before restoring the previous default.

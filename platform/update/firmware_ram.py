@@ -1,7 +1,6 @@
 """Install a verified K2 image from the standalone RAM root."""
 from contextlib import contextmanager
 import glob
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -79,7 +78,7 @@ def inspect_root(slot):
         subprocess.run(['/bin/busybox', 'umount', mount], check=True)
 
 
-def inspect_and_backup(slot, fallback, stage):
+def check_installation(slot, fallback, stage):
     with inspect_root(fallback) as root:
         for name in ('usr/bin/keybox', 'usr/bin/get_sn_mac.sh'):
             path = root / name
@@ -88,19 +87,8 @@ def inspect_and_backup(slot, fallback, stage):
     with inspect_root(slot) as root:
         for name in ('base.squashfs', 'writable.ext4'):
             require(stat.S_ISREG((root / name).lstat().st_mode), 'Expected a K2 overlay slot')
-        source = root / 'writable.ext4'
-        require(shutil.disk_usage(stage).free > source.stat().st_size + sum(SIZES.values()) + (32 << 20),
-                'Insufficient backup space')
-        backup = stage / 'previous-writable.ext4'
-        with source.open('rb') as incoming, backup.open('xb') as output:
-            os.fchmod(output.fileno(), 0o600)
-            shutil.copyfileobj(incoming, output, 128 << 10)
-            output.flush()
-            os.fsync(output.fileno())
-            incoming.seek(0)
-            checksum = hashlib.file_digest(incoming, 'sha256').hexdigest()
-        os.close(transaction.source_open(backup, source.stat().st_size, checksum))
-        pair_storage.sync_directory(stage)
+    require(shutil.disk_usage(stage).free > sum(SIZES.values()) + (32 << 20),
+            'Insufficient space to extract firmware')
 
 
 class TrialFlag:
@@ -201,7 +189,7 @@ def main():
     route = BOOT['one_shot_route'](env, slot, 'developer', '', stock_run=True)
     BOOT['validate_stock_route'](route)
     BOOT['boot_device_identity'](BOOT['CONFIG'])
-    inspect_and_backup(slot, fallback, STAGE)
+    check_installation(slot, fallback, STAGE)
     extract(STAGE, target)
     install(storage, STAGE, target, slot, original, BOOT['promote'], arm_trial)
 
