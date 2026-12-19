@@ -168,3 +168,17 @@ The trial reuses the MMC one-shot route and device-bound boot journal.
 K2 System checks the new boot before restoring the previous default.
 If a write fails, use Creality for recovery and keep the staged files.
 Do not delete the boot journal or assume the previous K2 image is bootable.
+
+### Sharing the firmware upgrade log
+
+After recovery, share `/mnt/UDISK/K2-upgrade.log` with support. The RAM updater
+records elapsed time since kernel startup, boot slot choices, backup and
+write checkpoints, and the location and type of any failure. It omits
+exception messages, credentials, configuration contents and device identifiers.
+
+The handoff starts a fresh log before loading the kernel. The RAM updater
+continues it after verifying UDISK. If the log contains only the first line,
+the RAM updater may have stopped before reaching UDISK. Cleanup and APK
+updates leave this file in place. The next full firmware upgrade replaces
+it. The final trial entry records a one-time boot request. Verify the saved
+default after startup separately.

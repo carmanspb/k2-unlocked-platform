@@ -143,8 +143,19 @@ class FirmwareRAM(unittest.TestCase):
             storage = Mock()
             storage.default_slot.return_value = fallback
             storage.write_and_verify.side_effect = lambda dest, name, *_: actions.append((dest, name))
-            ram.install(storage, folder, self.target, slot, fallback,
-                        lambda arg: actions.append(('fallback', arg)), lambda arg: actions.append(('trial', arg)))
+            handoff.start_upgrade_log(self.stage)
+            with patch.object(ram, 'log', ram.UpdateLog()) as log:
+                log.start(self.stage)
+                try:
+                    ram.install(storage, folder, self.target, slot, fallback,
+                                lambda arg: actions.append(('fallback', arg)), lambda arg: actions.append(('trial', arg)))
+                finally:
+                    log.close()
+            data = (self.stage / 'K2-upgrade.log').read_text()
+            self.assertEqual(data.count('Starting firmware upgrade'), 1)
+            self.assertIn(f'One-time boot armed for {slot}', data)
+            self.assertNotIn(f'One-time boot armed for {fallback}', data)
+            self.assertLess(data.index('boot.img readback verified'), data.index('Configuration reset complete'))
             self.assertEqual(actions, [('backup', self.stage), ('fallback', fallback), (slot, 'rootfs.ext4'),
                                        (slot, 'boot.img'), ('reset', self.stage), ('trial', slot)])
             self.assertTrue((folder / 'verified.json').exists())
@@ -244,3 +255,59 @@ class FirmwareUDISK(unittest.TestCase):
         with self.assertRaises(ValueError):
             ram.mount_udisk()
         self.state.assert_not_called()
+
+
+class UpdateLogTests(unittest.TestCase):
+    def test_support_log_survives_cleanup_and_excludes_exception_data(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stage = root / '.k2-firmware-update'
+            stage.mkdir()
+            path = root / 'K2-upgrade.log'
+            path.write_text('previous upgrade')
+            handoff.start_upgrade_log(root)
+            log = ram.UpdateLog()
+            log.start(root)
+            log.record('Writing boot.img')
+            try:
+                raise OSError(5, 'secret', 'private.cfg')
+            except OSError as error:
+                log.failure(error)
+            log.close()
+            stage.rmdir()
+            self.assertEqual(list(root.iterdir()), [path])
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            data = path.read_text()
+            self.assertNotIn('previous upgrade', data)
+            self.assertIn('Starting firmware upgrade', data)
+            self.assertIn('Writing boot.img', data)
+            self.assertIn('errno=5', data)
+            self.assertNotIn('private.cfg', data)
+            self.assertNotIn('secret', data)
+
+    def test_unavailable_log_does_not_block_recovery(self):
+        log = ram.UpdateLog()
+        with tempfile.TemporaryDirectory() as temp:
+            log.start(Path(temp) / 'missing')
+            log.record('Starting')
+            with patch.object(os, 'fsync', side_effect=OSError('full')):
+                log.start(Path(temp))
+                log.record('Stopping')
+            self.assertIsNone(log.stream)
+
+    def test_log_does_not_follow_existing_links(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            protected = root / 'settings'
+            protected.write_text('keep')
+            protected.chmod(0o600)
+            path = root / 'K2-upgrade.log'
+            for make in (path.symlink_to, path.hardlink_to):
+                make(protected)
+                log = ram.UpdateLog()
+                log.start(root)
+                self.assertIsNone(log.stream)
+                handoff.start_upgrade_log(root)
+                self.assertFalse(path.is_symlink())
+                self.assertEqual(protected.read_text(), 'keep')
+                path.unlink()

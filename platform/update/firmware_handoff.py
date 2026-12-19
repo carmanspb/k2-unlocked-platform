@@ -43,12 +43,35 @@ def verify_reservations(tree):
     require(covered >= 0x42000000, 'Unprotected secure firmware RAM')
 
 
+def start_upgrade_log(mount):
+    # Replace the previous entry atomically, without opening an existing link.
+    try:
+        temp = mount / ('.k2-upgrade-' + os.urandom(8).hex())
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            with os.fdopen(fd, 'w', encoding='ascii') as stream:
+                print(time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime()),
+                      'Starting firmware upgrade', file=stream, flush=True)
+                os.fsync(stream.fileno())
+            temp.replace(mount / 'K2-upgrade.log')
+            directory = os.open(mount, os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            temp.unlink(missing_ok=True)
+    except OSError:
+        pass  # A log failure must not block recovery.
+
+
 def load(directory, archive, digest):
     with archive.open('rb') as stream:
         require(hashlib.file_digest(stream, 'sha256').hexdigest() == digest, 'Firmware ZIP changed')
         with zipfile.ZipFile(stream) as package:
             require(package.getinfo('boot.img').file_size == 16 << 20, 'Wrong boot size')
             (directory / 'zImage').write_bytes(kernel_image(package.read('boot.img')))
+    start_upgrade_log(archive.parent.parent)
     args = Path('/proc/cmdline').read_text().split()
     roots = [arg for arg in args if arg.startswith('root=')]
     require(roots in (['root=/dev/mmcblk0p6'], ['root=/dev/mmcblk0p7']), 'Ambiguous source slot')

@@ -8,6 +8,7 @@ import runpy
 import shutil
 import stat
 import subprocess
+import time
 import zipfile
 
 import firmware_config
@@ -22,6 +23,58 @@ BLOCK = Path('/sys/class/block')
 STAGE = Path('/mnt/UDISK/.k2-firmware-update')
 BOOT = runpy.run_path(str(Path(__file__).with_name('boot-selection')))
 SIZES = {'boot.img': 16 << 20, 'rootfs.ext4': 300 << 20}
+
+
+class UpdateLog:
+    """Keep a short, durable support log independent of the disposable stage."""
+
+    def __init__(self):
+        self.stream = None
+
+    def start(self, mount):
+        try:
+            path = mount / 'K2-upgrade.log'
+            flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+            fd = os.open(path, flags, 0o600)
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+                os.close(fd)
+                return
+            self.stream = os.fdopen(fd, 'a', encoding='ascii')
+            self.record('RAM updater started, UDISK verified')
+            pair_storage.sync_directory(mount)
+        except OSError:
+            pass  # Logging must never interrupt a write or recovery.
+
+    def record(self, event):
+        if self.stream is None:
+            return
+        try:
+            print(f'{time.monotonic():.2f}s {event}', file=self.stream, flush=True)
+            os.fsync(self.stream.fileno())
+        except OSError:
+            self.close()
+
+    def failure(self, error):
+        # No exception text, command lines, device identifiers or configuration values.
+        trace = error.__traceback__
+        while trace and trace.tb_next:
+            trace = trace.tb_next
+        line = trace.tb_lineno if trace else 0
+        where = Path(trace.tb_frame.f_code.co_filename).name if trace else 'unknown'
+        self.record(f'Stopped: {type(error).__name__} at {where}:{line}, errno={getattr(error, "errno", None)}')
+
+    def close(self):
+        if self.stream is not None:
+            try:
+                self.stream.close()
+            except OSError:
+                pass
+            self.stream = None
+
+
+log = UpdateLog()
 
 
 class Inventory:
@@ -180,18 +233,24 @@ def install(storage, stage, target, slot, original, select, trial):
     storage.check_targets(slot, fallback, payloads)
     require(storage.default_slot() == original, 'Boot selection changed')
     saved = firmware_config.backup(stage.parent)
+    log.record('Configuration backup verified')
     transaction.save(stage, 'pending.json', {'slot': slot, 'default': original,
                                             'assembly': target['assembly'], 'kernel': target['kernel']})
     select(fallback)
+    log.record('Checking Creality selection')
     require(storage.default_slot() == fallback, 'Creality fallback did not verify')
     for name in ('rootfs.ext4', 'boot.img'):
         show('writing')
+        log.record(f'Writing {name}')
         storage.write_and_verify(slot, name, stage / name, payloads[name])
+        log.record(f'{name} readback verified')
     show('verifying')
     require(storage.default_slot() == fallback, 'Fallback changed after readback')
     firmware_config.reset(stage.parent, saved)
+    log.record('Configuration reset complete')
     transaction.save(stage, 'verified.json', {'assembly': target['assembly']})
     trial(slot)
+    log.record(f'One-time boot armed for {slot}, awaiting confirmation')
 
 
 def main():
@@ -205,14 +264,17 @@ def main():
     models = [name for name, tag in [('k2-plus', b'creality,k2plus'), ('k2-pro', b'creality,k2pro')]
               if tag in compatible]
     require(len(models) == 1 and models[0] in target['models'], 'Unsupported model')
+    mount_udisk()
+    log.start(STAGE.parent)
+    log.record(f'Checking display and boot settings for slot {slot}')
     display = Path('/dev/fb0').stat()
     require(stat.S_ISCHR(display.st_mode) and display.st_rdev == os.makedev(29, 0), 'Display unavailable')
-    mount_udisk()
     state = BOOT['DEVELOPER_STATE']
     state.mkdir(mode=0o700, exist_ok=True)
     transaction.state_directory(state)
     require(not os.path.lexists(state / 'boot-intent.json'), 'Pending trial')
     original = defaults()
+    log.record(f'Original default {original}, recovery slot {fallback}')
     TrialFlag().check()
     storage = MaintenanceStorage(system, {}, slot, defaults)
     storage.expected_partitions = storage.inventory()
@@ -224,7 +286,9 @@ def main():
     BOOT['validate_stock_route'](route)
     BOOT['boot_device_identity'](BOOT['CONFIG'])
     check_installation(slot, fallback, STAGE)
+    log.record('Both slots identified, extracting firmware')
     extract(STAGE, target)
+    log.record('Payloads verified, preparing configuration backup')
     install(storage, STAGE, target, slot, original, BOOT['promote'], arm_trial)
 
 
@@ -232,6 +296,9 @@ if __name__ == '__main__':
     show('checking')
     try:
         main()
-    except Exception:
+    except Exception as error:
+        log.failure(error)
         show('failed', reason='preflight')
         raise
+    finally:
+        log.close()
