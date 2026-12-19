@@ -3,6 +3,7 @@ from contextlib import nullcontext
 import hashlib
 import os
 from pathlib import Path
+import stat
 import struct
 import sys
 import tempfile
@@ -139,3 +140,80 @@ class FirmwareRAM(unittest.TestCase):
                         rtc_nvmem_flag=lambda device: '0x0'):
             with self.assertRaises(ValueError):
                 ram.TrialFlag().check()
+
+
+class FirmwareUDISK(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        block = Path(work.name)
+        disk = block / 'mmcblk0'
+        self.node = Mock()
+        self.node.name = 'mmcblk0p14'
+        self.node.lstat.return_value.st_mode = stat.S_IFBLK
+        self.partition = disk / self.node.name
+        self.partition.mkdir(parents=True)
+        (block / self.node.name).symlink_to(self.partition)
+        (disk / 'dev').write_text('179:0')
+        (self.partition / 'partition').write_text('14')
+        (self.partition / 'uevent').write_text('DEVTYPE=partition\nPARTNAME=UDISK\n')
+        self.stage = Mock()
+        self.stage.parent.is_symlink.return_value = False
+        self.enterContext(patch.multiple(ram, BLOCK=block, UDISK=self.node, STAGE=self.stage))
+        self.mount = self.enterContext(patch.object(ram.subprocess, 'run'))
+        self.state = self.enterContext(patch.object(ram.transaction, 'state_directory'))
+        self.configure_device(259, 6)
+
+    def configure_device(self, major, minor):
+        (self.partition / 'dev').write_text(f'{major}:{minor}\n')
+        device = os.makedev(major, minor)
+        self.node.lstat.return_value.st_rdev = device
+        self.stage.parent.is_mount.side_effect = [False, True]
+        self.stage.parent.stat.return_value.st_dev = device
+        self.stage.lstat.return_value.st_dev = device
+
+    def test_mount_uses_kernel_assigned_number(self):
+        for major, minor in ((259, 6), (179, 14)):
+            self.configure_device(major, minor)
+            ram.mount_udisk()
+            self.mount.assert_called_once_with(['/bin/mount', '-t', 'ext4', '-o', 'rw,nosuid,nodev,noexec',
+                                                self.node, self.stage.parent], check=True)
+            self.state.assert_called_once_with(self.stage)
+            self.mount.reset_mock()
+            self.state.reset_mock()
+
+    def test_wrong_partition_identity_stops_before_mount(self):
+        for field, value in [('dev', '179:14'), ('partition', '13'), ('uevent', 'PARTNAME=rootfsB'),
+                             ('uevent', 'PARTNAME=UDISK\nPARTNAME=other'), ('../dev', '179:8')]:
+            path = self.partition / field
+            previous = path.read_text()
+            path.write_text(value)
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                ram.mount_udisk()
+            path.write_text(previous)
+        self.node.lstat.return_value.st_mode = stat.S_IFLNK
+        with self.assertRaises(ValueError):
+            ram.mount_udisk()
+        self.mount.assert_not_called()
+
+    def test_wrong_parent_rejected_even_with_matching_name(self):
+        wrong = self.partition.parents[1] / 'mmcblk1' / self.node.name
+        wrong.parent.mkdir()
+        self.partition.rename(wrong)
+        entry = ram.BLOCK / self.node.name
+        entry.unlink()
+        entry.symlink_to(wrong)
+        with self.assertRaises(ValueError):
+            ram.mount_udisk()
+        self.mount.assert_not_called()
+
+    def test_wrong_mount_or_stage_stops_before_use(self):
+        for target in (self.stage.parent.stat, self.stage.lstat):
+            self.configure_device(259, 6)
+            target.return_value.st_dev = os.makedev(179, 14)
+            with self.assertRaises(ValueError):
+                ram.mount_udisk()
+        self.stage.parent.is_mount.side_effect = [False, False]
+        with self.assertRaises(ValueError):
+            ram.mount_udisk()
+        self.state.assert_not_called()

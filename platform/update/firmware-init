@@ -21,9 +21,6 @@ while [ ! -b /dev/mmcblk0p14 ]; do
     [ "$attempt" -lt 20 ]
     sleep 1
 done
-[ "$(cat /sys/class/block/mmcblk0p14/dev)" = 179:14 ]
-/bin/busybox grep -qx PARTNAME=UDISK /sys/class/block/mmcblk0p14/uevent
-mount -t ext4 -o rw,nosuid,nodev,noexec /dev/mmcblk0p14 /mnt/UDISK
 /usr/bin/python3 -EBs /installer/firmware_ram.py
 /bin/busybox sync
 /bin/busybox umount /mnt/UDISK

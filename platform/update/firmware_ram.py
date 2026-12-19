@@ -16,6 +16,8 @@ import pair_transaction as transaction
 from maintenance_screen import show
 from maintenance_storage import MaintenanceStorage
 
+UDISK = Path('/dev/mmcblk0p14')
+BLOCK = Path('/sys/class/block')
 STAGE = Path('/mnt/UDISK/.k2-firmware-update')
 BOOT = runpy.run_path(str(Path(__file__).with_name('boot-selection')))
 SIZES = {'boot.img': 16 << 20, 'rootfs.ext4': 300 << 20}
@@ -30,6 +32,36 @@ class Inventory:
             data = stream.read(limit + 1)
         require(len(data) <= limit, 'Oversized inventory')
         return data.decode().strip()
+
+
+def udisk_device():
+    # Linux can allocate extended device numbers beyond the first MMC minors.
+    disk = BLOCK / 'mmcblk0'
+    partition = BLOCK / UDISK.name
+    require((disk / 'dev').read_text().strip() == '179:0' and
+            partition.resolve(strict=True) == disk.resolve(strict=True) / UDISK.name and
+            (partition / 'partition').read_text().strip() == '14', 'Wrong UDISK partition')
+    labels = [line for line in (partition / 'uevent').read_text().splitlines() if line.startswith('PARTNAME=')]
+    require(labels == ['PARTNAME=UDISK'], 'Wrong UDISK label')
+    info = UDISK.lstat()
+    require(stat.S_ISBLK(info.st_mode) and (partition / 'dev').read_text().strip() ==
+            f'{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}', 'Wrong UDISK device')
+    return info.st_rdev
+
+
+def verify_udisk_mount(expected):
+    mount = STAGE.parent
+    require(not mount.is_symlink() and mount.is_mount() and mount.stat().st_dev == expected and
+            STAGE.lstat().st_dev == expected, 'Expected the firmware stage on UDISK')
+    transaction.state_directory(STAGE)
+
+
+def mount_udisk():
+    expected = udisk_device()
+    mount = STAGE.parent
+    require(not mount.is_symlink() and not mount.is_mount(), 'UDISK mountpoint already in use')
+    subprocess.run(['/bin/mount', '-t', 'ext4', '-o', 'rw,nosuid,nodev,noexec', UDISK, mount], check=True)
+    verify_udisk_mount(expected)
 
 
 def source_slot(arguments, digest):
@@ -172,8 +204,7 @@ def main():
     require(len(models) == 1 and models[0] in target['models'], 'Unsupported model')
     display = Path('/dev/fb0').stat()
     require(stat.S_ISCHR(display.st_mode) and display.st_rdev == os.makedev(29, 0), 'Display unavailable')
-    require(STAGE.stat().st_dev == os.makedev(179, 14), 'Expected UDISK')
-    transaction.state_directory(STAGE)
+    mount_udisk()
     state = BOOT['DEVELOPER_STATE']
     state.mkdir(mode=0o700, exist_ok=True)
     transaction.state_directory(state)
