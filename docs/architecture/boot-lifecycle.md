@@ -159,9 +159,10 @@ Do not work around those checks by editing the environment manually.
 RTC reads prefer the stock `flag` attribute. Only an absent attribute permits
 the qualified K2 Plus/Pro NVMEM fallback: a unique provider below the validated
 RTC device, a 32-byte bank, and word 6 at byte offset 24. Failed reads, unknown
-values, ambiguous providers, and unqualified hardware stop cleanup. The fallback
-is read-only. Arming another trial and the maintenance preflight still require
-the legacy interface.
+values, ambiguous providers, and unqualified hardware stop cleanup. Cleanup only reads this flag. The standalone firmware RAM installer can arm
+a trial on mainline Linux after validating the same RTC mapping. It writes
+only the four-byte boot request at offset 24 and checks the readback.
+Other installers still require the legacy interface.
 
 Developer startup writes `/run/k2-boot-once.json` when its confirmation path
 runs. The report checks the root device, effective init, filesystem autodetection,
