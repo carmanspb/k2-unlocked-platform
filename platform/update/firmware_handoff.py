@@ -2,6 +2,7 @@
 import hashlib
 import os
 from pathlib import Path
+import stat
 import struct
 import subprocess
 import time
@@ -66,7 +67,12 @@ def start_upgrade_log(mount):
 
 
 def load(directory, archive, digest):
-    with archive.open('rb') as stream:
+    fd = os.open(archive, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(fd)
+        # Mirror pair_transaction.source_open before entering the RAM installer.
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1
+                and stat.S_IMODE(info.st_mode) == 0o600, 'Unsafe firmware ZIP')
         require(hashlib.file_digest(stream, 'sha256').hexdigest() == digest, 'Firmware ZIP changed')
         with zipfile.ZipFile(stream) as package:
             require(package.getinfo('boot.img').file_size == 16 << 20, 'Wrong boot size')

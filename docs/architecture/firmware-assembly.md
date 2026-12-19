@@ -138,6 +138,9 @@ the firmware ZIP digest, kernel release, models and image checksums. Its
 first archive entry is the handoff script. K2 System verifies the signed
 installer digest before reading that script into private RAM.
 
+The handoff rejects a staged ZIP unless it is a regular file owned by root
+with mode `0600` and one link. It checks the digest on the same file descriptor.
+
 The handoff uses the running board's device tree and checks its secure memory
 reservations. The installer boots with a standalone RAM root. It reads the
 original slot from the kernel command line, verifies both slot identities
@@ -168,6 +171,20 @@ The trial reuses the MMC one-shot route and device-bound boot journal.
 K2 System checks the new boot before restoring the previous default.
 If a write fails, use Creality for recovery and keep the staged files.
 Do not delete the boot journal or assume the previous K2 image is bootable.
+
+### SSH during a full firmware update
+
+Once the RAM updater verifies UDISK, it tries to reconnect to saved Wi-Fi
+in the background. This requires a target image with `k2-network -maintenance`,
+the printer's existing SSH credentials and host key, a saved Wi-Fi profile,
+and a DHCP lease. The updater starts Dropbear with the usual root login
+and forwarding restrictions. It never creates a password or host key.
+
+The install continues offline if setup fails. The upgrade log records
+the failed step without network details or command output. On success,
+the updater closes SSH sessions before unmounting UDISK. If the installer
+stops on an error, SSH remains available for diagnosis if the connection
+succeeded. The updater does not open a connection before UDISK verification.
 
 ### Sharing the firmware upgrade log
 
