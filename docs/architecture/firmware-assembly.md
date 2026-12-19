@@ -53,8 +53,10 @@ OverlayFS, and devtmpfs support.
 
 APK installs and other root filesystem writes persist in the slot's writable
 layer across reboots. Replacing the entire slot image also replaces that
-layer. Printer settings, calibration, and application state persist on UDISK
-under the [Platform storage layout](platform-storage.md).
+layer. The [Platform storage layout](platform-storage.md) keeps printer
+settings, calibration and application state on UDISK. A full touchscreen
+firmware installation archives and resets the active configuration as
+described below.
 
 After booting the assembled firmware, measure the compressed image and
 writable capacity on the running system:
@@ -140,12 +142,27 @@ The handoff uses the running board's device tree and checks its secure memory
 reservations. The installer boots with a standalone RAM root. It reads the
 original slot from the kernel command line, verifies both slot identities
 and unmounts both slots. After staging the ZIP, the installer needs more
-than 348 MiB free on UDISK for the extracted images and a 32 MiB margin.
+than 348 MiB free on UDISK plus room for the configuration archive. This
+leaves a 32 MiB margin after extraction and backup.
+
+Before switching the boot default or writing a slot, the installer archives
+`/mnt/UDISK/.k2-unlocked/printer_data/config` into
+`config/backups/config-firmware-<UTC>-<random>.tar.gz`. The archive contains
+printer and service settings, including calibration files and touchscreen
+preferences. The installer excludes prior backups, `.tk` keys and both
+`moonraker.secrets` and `.moonraker.secrets`. It verifies the archive contents
+and syncs the file and directory before proceeding.
 
 The installer selects Creality as the fallback and verifies that selection.
 It writes and reads back the K2 root filesystem first and its boot image
 last. This replaces the writable layer without saving a copy. Extra packages
-and local changes in that layer are lost. Data stored on UDISK remains.
+and local changes in that layer are lost.
+
+After both images pass readback, the installer rechecks the archive and
+the live file list. It clears only the files it archived so the next boot
+can seed new defaults and run setup. It leaves existing backups, excluded
+secrets and other UDISK data in place. If a reset stops partway through,
+recover settings from the verified archive. No automatic restore runs.
 
 The trial reuses the MMC one-shot route and device-bound boot journal.
 K2 System checks the new boot before restoring the previous default.
