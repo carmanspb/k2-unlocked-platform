@@ -26,6 +26,7 @@ class FirmwareRAM(unittest.TestCase):
         display = patch.object(ram, 'show')
         display.start()
         self.addCleanup(display.stop)
+        self.config = self.enterContext(patch.object(ram, 'firmware_config'))
 
     def test_slot_origin(self):
         for slot, minor in [('A', 6), ('B', 7)]:
@@ -96,6 +97,28 @@ class FirmwareRAM(unittest.TestCase):
         with self.assertRaises(ValueError):
             ram.install(storage, self.stage, self.target, 'B', 'B', Mock(), Mock())
         storage.write_and_verify.assert_not_called()
+        self.config.reset.assert_not_called()
+
+    def test_failed_backup_prevents_slot_changes(self):
+        storage, select, trial = Mock(), Mock(), Mock()
+        storage.default_slot.return_value = 'B'
+        self.config.backup.side_effect = OSError('full')
+        with self.assertRaises(OSError):
+            ram.install(storage, self.stage, self.target, 'B', 'B', select, trial)
+        select.assert_not_called()
+        storage.write_and_verify.assert_not_called()
+        self.config.reset.assert_not_called()
+        trial.assert_not_called()
+
+    def test_failed_reset_never_arms_trial(self):
+        storage, trial = Mock(), Mock()
+        storage.default_slot.side_effect = ['B', 'A', 'A']
+        self.config.reset.side_effect = ValueError('backup changed')
+        with self.assertRaises(ValueError):
+            ram.install(storage, self.stage, self.target, 'B', 'B', Mock(), trial)
+        self.assertEqual(storage.write_and_verify.call_count, 2)
+        self.assertFalse((self.stage / 'verified.json').exists())
+        trial.assert_not_called()
 
     def test_write_failure_leaves_stock_selected(self):
         storage = Mock()
@@ -106,6 +129,7 @@ class FirmwareRAM(unittest.TestCase):
         with self.assertRaises(OSError):
             ram.install(storage, self.stage, self.target, 'B', 'B', select, trial)
         select.assert_called_once_with('A')
+        self.config.reset.assert_not_called()
         trial.assert_not_called()
         self.assertFalse((self.stage / 'verified.json').exists())
 
@@ -114,12 +138,15 @@ class FirmwareRAM(unittest.TestCase):
             folder = self.stage / slot
             folder.mkdir(mode=0o700)
             actions = []
+            self.config.backup.side_effect = lambda path: actions.append(('backup', path))
+            self.config.reset.side_effect = lambda path, saved: actions.append(('reset', path))
             storage = Mock()
             storage.default_slot.return_value = fallback
             storage.write_and_verify.side_effect = lambda dest, name, *_: actions.append((dest, name))
             ram.install(storage, folder, self.target, slot, fallback,
                         lambda arg: actions.append(('fallback', arg)), lambda arg: actions.append(('trial', arg)))
-            self.assertEqual(actions, [('fallback', fallback), (slot, 'rootfs.ext4'), (slot, 'boot.img'), ('trial', slot)])
+            self.assertEqual(actions, [('backup', self.stage), ('fallback', fallback), (slot, 'rootfs.ext4'),
+                                       (slot, 'boot.img'), ('reset', self.stage), ('trial', slot)])
             self.assertTrue((folder / 'verified.json').exists())
 
     def test_trial_flag_updates_only_the_qualified_word(self):

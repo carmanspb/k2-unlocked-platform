@@ -10,6 +10,7 @@ import stat
 import subprocess
 import zipfile
 
+import firmware_config
 import pair_storage
 from pair_storage import require
 import pair_transaction as transaction
@@ -178,6 +179,7 @@ def install(storage, stage, target, slot, original, select, trial):
     payloads = {name: {'size': size, 'sha256': target['files'][name]} for name, size in SIZES.items()}
     storage.check_targets(slot, fallback, payloads)
     require(storage.default_slot() == original, 'Boot selection changed')
+    saved = firmware_config.backup(stage.parent)
     transaction.save(stage, 'pending.json', {'slot': slot, 'default': original,
                                             'assembly': target['assembly'], 'kernel': target['kernel']})
     select(fallback)
@@ -187,6 +189,7 @@ def install(storage, stage, target, slot, original, select, trial):
         storage.write_and_verify(slot, name, stage / name, payloads[name])
     show('verifying')
     require(storage.default_slot() == fallback, 'Fallback changed after readback')
+    firmware_config.reset(stage.parent, saved)
     transaction.save(stage, 'verified.json', {'assembly': target['assembly']})
     trial(slot)
 
