@@ -127,3 +127,23 @@ Keep signing keys with the distribution release process.
 
 See the [developer quickstart](../development/getting-started.md) for the
 host-only build and artifact checks.
+
+## Touchscreen firmware installer
+
+The [RAM image builder](../../platform/update/pack-firmware-ram.py) packages
+a minimal ARM runtime from the target root filesystem. The installer carries
+the firmware ZIP digest, kernel release, models and image checksums. Its
+first archive entry is the handoff script. K2 System verifies the signed
+installer digest before reading that script into private RAM.
+
+The handoff uses the running board's device tree and checks its secure memory
+reservations. The installer boots with a standalone RAM root. It reads the
+original slot from the kernel command line, verifies both slot identities
+and backs up the old writable layer on UDISK. It unmounts both slots before
+selecting Creality as the fallback. The installer writes and reads back the
+original K2 root filesystem first and its boot image last.
+
+The trial reuses the MMC one-shot route and device-bound boot journal.
+K2 System checks the new boot before restoring the previous default.
+If a write fails, use Creality for recovery and keep the staged files.
+Do not delete the boot journal or assume the previous K2 image is bootable.
