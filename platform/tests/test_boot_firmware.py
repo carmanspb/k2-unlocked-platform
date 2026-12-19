@@ -34,15 +34,20 @@ class BootFirmware(unittest.TestCase):
     def snapshot(self, *_):
         return self.values.copy(), self.layout.copy()
 
-    def run_command(self, selection):
+    def run_command(self, selection, *, tty=True):
         output = io.StringIO()
         with (patch.dict(self.main.__globals__, installer_tools=lambda: self.tools,
                          installed_system=lambda slot, *_: self.slots[slot],
                          offer_reboot=Mock(side_effect=AssertionError('unexpected reboot'))),
               patch.object(sys, 'argv', ['k2-switch', '--firmware', selection]),
-              patch.object(sys.stdin, 'isatty', return_value=True), redirect_stdout(output)):
+              patch.object(sys.stdin, 'isatty', return_value=tty), redirect_stdout(output)):
             self.main()
         return json.loads(output.getvalue())
+
+    def test_unversioned_overlay_and_noninteractive_get(self):
+        self.slots['B'] = 'K2 Unlocked'
+        self.assertEqual(self.run_command('get', tty=False), {'id': 'unlocked', 'running': 'unlocked'})
+        self.boot['promote'].assert_not_called()
 
     def test_set_readback_and_no_reboot(self):
         self.boot['promote'].side_effect = lambda slot, **kw: self.layout.update(normal_slot=slot)

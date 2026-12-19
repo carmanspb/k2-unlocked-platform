@@ -354,17 +354,29 @@ def prepare_radio_inputs(stock, manifest):
     return target, seeds
 
 
+def create_trial_state():
+    STATE.mkdir(mode=0o700)
+    storage.sync_directory(STATE)
+    storage.sync_directory(UDISK)
+
+
 def stage_radio_inputs(target, seeds, *, once):
     profile = bool(seeds) and target == stock_wifi.staged_profile(UDISK)
     if once or profile:
-        STATE.mkdir(mode=0o700)
-        storage.sync_directory(STATE)
-        storage.sync_directory(UDISK)
+        create_trial_state()
     if not seeds:
         return
     if profile:
         transaction.save(STATE, 'wifi-profile.json', stock_wifi.fingerprints(seeds))
     stock_wifi.publish_wifi_bundle(UDISK, target, seeds)
+
+
+def arm_boot_once(boot, config, template, target, values):
+    boot['arm_one_shot'](target, 'developer', template,
+                         lambda intent: transaction.save(STATE, 'boot-intent.json',
+                             boot['developer_intent'](intent, values, template, config)),
+                         command=stock_command, config=config, runtime=str(STATE),
+                         expected_environment=values, stock_run=True)
 
 
 def install(directory, digest, boot, config, template, *, once):
@@ -395,13 +407,9 @@ def install(directory, digest, boot, config, template, *, once):
     installation_files.installed(receipt, record)
     stage_radio_inputs(staged_radio, seeds, once=once)
     if once:
-        boot['arm_one_shot'](target, 'developer', template,
-                             lambda intent: transaction.save(STATE, 'boot-intent.json',
-                                 boot['developer_intent'](intent, values, template, config)),
-                             command=stock_command, config=config, runtime=str(STATE),
-                             expected_environment=values, stock_run=True)
+        arm_boot_once(boot, config, template, target, values)
     else:
-        boot['promote'](target, command=stock_command, config=config)
+        boot['promote'](target, command=stock_command, config=config, runtime=Path(config).parent)
     os.sync()
     print('Installation completed successfully.', flush=True)
     if once:
