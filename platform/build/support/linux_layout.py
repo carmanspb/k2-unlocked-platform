@@ -9,6 +9,7 @@ import re
 NETWORK_READY_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/network/k2-network-ready'
 
 WIFI_READY_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/network/k2-wifi-ready'
+ETHERNET_DHCP = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/network/k2-ethernet-dhcp'
 VIDEO_DEVICE_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/devices/k2-video-device'
 SERIAL_DEVICE_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/devices/k2-serial-device'
 
@@ -124,6 +125,32 @@ def configure_wifi_executor(target):
     executor.write_bytes(source.replace(launch, secured))
 
 
+def configure_ethernet_dhcp(target):
+    executor = target / 'usr/libexec/ifupdown-ng/dhcp'
+    if executor.is_symlink() or not executor.is_file():
+        raise ValueError('Missing packaged ifupdown-ng DHCP executor')
+    source = executor.read_text()
+    launch = '\t\t${MOCK} /sbin/udhcpc -b -R -p /var/run/udhcpc.$IFACE.pid -i $IFACE $optargs\n'
+    if source.count(launch) != 1:
+        raise ValueError('Unexpected packaged ifupdown-ng DHCP client launch')
+    worker = target / 'usr/libexec/k2-unlocked/ethernet-dhcp'
+    worker.parent.mkdir(parents=True, exist_ok=True)
+    if worker.is_symlink():
+        raise ValueError('Unsafe Ethernet DHCP worker path')
+    worker.write_bytes(ETHERNET_DHCP.read_bytes())
+    worker.chmod(0o755)
+    deferred = (
+        '\t\tif [ -z "$MOCK" ] && [ "$IFACE" = eth0 ] &&\n'
+        '\t\t   [ "$(cat /sys/class/net/eth0/carrier 2>/dev/null)" = 0 ]; then\n'
+        '\t\t\tstart-stop-daemon --start --background --make-pidfile \\\n'
+        '\t\t\t    --pidfile /var/run/udhcpc.eth0.pid \\\n'
+        '\t\t\t    --exec /usr/libexec/k2-unlocked/ethernet-dhcp -- $optargs\n'
+        '\t\t\treturn $?\n'
+        '\t\tfi\n'
+    )
+    executor.write_text(source.replace(launch, deferred + launch))
+
+
 def configure_logging(target):
     config = target / 'etc/nginx/nginx.conf'
     if config.is_symlink() or not config.is_file():
@@ -173,6 +200,7 @@ def configure_linux(target):
     configure_video_devices(target)
     configure_serial_devices(target)
     configure_wifi_executor(target)
+    configure_ethernet_dhcp(target)
     configure_wifi_readiness(target)
     configure_network_readiness(target)
     configure_sysctl(target)
