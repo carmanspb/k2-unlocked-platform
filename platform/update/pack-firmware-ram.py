@@ -45,8 +45,9 @@ def pack(rootfs, archive, output):
     entries.append(('dev/console', stat.S_IFCHR | 0o600, b'', 5, 1))
     entries.append(('init', stat.S_IFREG | 0o755, (HERE / 'firmware-init').read_bytes(), 0, 0))
     entries.append(('target.json', stat.S_IFREG | 0o600, json.dumps(info, sort_keys=True).encode(), 0, 0))
-    for path in [HERE / item for item in ('firmware_ram.py', 'maintenance_storage.py', 'maintenance_screen.py',
-                                          'boot-selection')] + [SHARED / 'pair_transaction.py', SHARED / 'pair_storage.py']:
+    for path in [HERE / item for item in ('firmware_ram.py', 'firmware_config.py', 'maintenance_storage.py',
+                                          'maintenance_screen.py', 'boot-selection')] + [
+            SHARED / 'pair_transaction.py', SHARED / 'pair_storage.py']:
         entries.append(('installer/' + path.name, stat.S_IFREG | 0o644, path.read_bytes(), 0, 0))
     # The installed launcher reads just this first member after signature verification.
     first = ('handoff.py', stat.S_IFREG | 0o600, (HERE / 'firmware_handoff.py').read_bytes(), 0, 0)
