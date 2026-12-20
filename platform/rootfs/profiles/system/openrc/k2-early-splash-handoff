@@ -12,6 +12,6 @@ depend() {
 
 start() {
     ebegin "Handing off the early splash"
-    /etc/init.d/k2-early-splash stop
+    /etc/init.d/k2-early-splash handoff
     eend $?
 }

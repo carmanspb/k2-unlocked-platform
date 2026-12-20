@@ -77,6 +77,20 @@ class AlpineBuild(unittest.TestCase):
             self.assertGreater(brightness(400), brightness(200))
             self.assertGreater(brightness(400), brightness(600))
 
+    def test_early_splash_does_not_start_after_handoff(self):
+        source = ROOT / 'platform/rootfs/profiles/system/openrc/k2-early-splash'
+        with tempfile.TemporaryDirectory() as temporary:
+            marker = Path(temporary) / 'handed-off'
+            script = source.read_text().replace('/run/k2-early-splash-handed-off', str(marker))
+            script += (
+                "\ndefault_start() { echo started; }\n"
+                "mark_service_inactive() { echo inactive; }\n"
+                "start\n"
+            )
+            self.assertEqual(subprocess.check_output(['sh', '-c', script], text=True), 'started\n')
+            marker.touch()
+            self.assertEqual(subprocess.check_output(['sh', '-c', script], text=True), 'inactive\n')
+
     def test_lock_has_required_runtime_and_no_privileged_or_application_packages(self):
         lock = build.read_lock(build.LOCK)
         names = {item['name'] for item in lock['packages']}
@@ -477,7 +491,7 @@ class AlpineBuild(unittest.TestCase):
         self.assertIn('before mdev hwdrivers', early_service)
         self.assertIn('command_background=true', early_service)
         self.assertIn('before k2-bootsplash', handoff)
-        self.assertIn('/etc/init.d/k2-early-splash stop', handoff)
+        self.assertIn('/etc/init.d/k2-early-splash handoff', handoff)
         for level in ('boot', 'default'):
             expected = {'k2-early-splash-handoff'} if level == 'boot' else set()
             self.assertEqual({path.name for path in (target / 'etc/runlevels' / level).glob('k2-*')}, expected)
