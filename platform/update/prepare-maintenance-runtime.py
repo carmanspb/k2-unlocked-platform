@@ -65,7 +65,33 @@ def runtime_copier(rootfs, output):
     return copy
 
 
-def prepare(rootfs, output):
+def firmware_network(rootfs, output, copy):
+    for name in ("sbin/ip", "sbin/modprobe", "sbin/wpa_supplicant", "usr/sbin/dropbear",
+                 "usr/bin/dropbearkey", "usr/sbin/iw", "usr/sbin/k2-network",
+                 "lib/firmware/regulatory.db", "lib/firmware/regulatory.db.p7s"):
+        copy(name)
+    modules, = (rootfs / "lib/modules").iterdir()
+    drivers = {"brcmutil.ko", "brcmfmac.ko", "cfg80211.ko", "brcmfmac-cyw.ko",
+               "brcmfmac-wcc.ko", "brcmfmac-bca.ko"}
+    for path in modules.rglob("*"):
+        if path.is_file() and (path.name.startswith("modules.") or path.name in drivers):
+            copy(path.relative_to(rootfs).as_posix())
+    for name in ("ls", "ps", "dmesg", "tail", "grep", "df", "uname", "head", "stat", "readlink",
+                 "free", "find", "wc", "awk", "sed", "sort", "cut", "udhcpc"):
+        (output / "bin" / name).symlink_to("busybox")
+    etc = output / "etc"
+    (etc / "passwd").write_text("root:x:0:0:root:/run:/bin/sh\n")
+    (etc / "shadow").write_text("root:!:0:0:99999:7:::\n")
+    (etc / "shadow").chmod(0o600)
+    (etc / "group").write_text("root:x:0:\n")
+    (etc / "shells").write_text("/bin/sh\n")
+    (etc / "k2-unlocked/no-authorized-keys").mkdir(mode=0o555)
+    lease = output / "bin/firmware-lease"
+    lease.write_bytes(Path(__file__).with_name(lease.name).read_bytes())
+    lease.chmod(0o755)
+
+
+def prepare(rootfs, output, *, firmware=False):
     rootfs = rootfs.resolve(strict=True)
     output.mkdir(mode=0o755)
     copy = runtime_copier(rootfs, output)
@@ -86,6 +112,8 @@ def prepare(rootfs, output):
                     continue
                 if not filename.endswith((".pyc", ".pyo", ".a")):
                     copy((Path(folder) / filename).relative_to(rootfs).as_posix())
+    if firmware and (rootfs / "usr/sbin/k2-network").is_file():
+        firmware_network(rootfs, output, copy)
     for name in APPLETS:
         target = output / name
         target.parent.mkdir(parents=True, exist_ok=True)
