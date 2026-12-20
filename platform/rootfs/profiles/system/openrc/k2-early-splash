@@ -7,6 +7,8 @@ description="Animate the early K2 Unlocked boot frame"
 command=/usr/libexec/k2-unlocked/early-splash
 command_background=true
 pidfile=/run/k2-early-splash.pid
+retry="TERM/2/KILL/1"
+extra_started_commands="handoff"
 
 depend() {
     need devfs
@@ -14,10 +16,26 @@ depend() {
 }
 
 start_pre() {
+    [ ! -e /run/k2-early-splash-handed-off ] || return 0
     if [ -e /sys/class/graphics/fbcon/cursor_blink ]; then
         printf '0\n' > /sys/class/graphics/fbcon/cursor_blink || :
     fi
     if [ -c /dev/tty0 ]; then
         printf '\033[?25l' > /dev/tty0 || :
     fi
+}
+
+start() {
+    if [ -e /run/k2-early-splash-handed-off ]; then
+        # OpenRC may revisit the stopped sysinit service in a later runlevel.
+        mark_service_inactive
+        return
+    fi
+    default_start
+}
+
+handoff() {
+    touch /run/k2-early-splash-handed-off &&
+        default_stop &&
+        mark_service_inactive
 }
