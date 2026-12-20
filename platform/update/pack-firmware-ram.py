@@ -37,7 +37,7 @@ def pack(rootfs, archive, output):
     info = firmware_info(archive)
     with tempfile.TemporaryDirectory() as work:
         runtime = Path(work) / 'runtime'
-        runpy.run_path(str(HERE / 'prepare-maintenance-runtime.py'))['prepare'](rootfs, runtime)
+        runpy.run_path(str(HERE / 'prepare-maintenance-runtime.py'))['prepare'](rootfs, runtime, firmware=True)
         required = {'bin/sh', 'bin/mount', 'usr/bin/python3', 'usr/bin/fw_printenv', 'usr/bin/fw_setenv'}
         entries = PACK['runtime_entries'](runtime, {}, required, True)
     entries.extend((name, stat.S_IFDIR | 0o755, b'', 0, 0)
@@ -45,8 +45,8 @@ def pack(rootfs, archive, output):
     entries.append(('dev/console', stat.S_IFCHR | 0o600, b'', 5, 1))
     entries.append(('init', stat.S_IFREG | 0o755, (HERE / 'firmware-init').read_bytes(), 0, 0))
     entries.append(('target.json', stat.S_IFREG | 0o600, json.dumps(info, sort_keys=True).encode(), 0, 0))
-    for path in [HERE / item for item in ('firmware_ram.py', 'firmware_config.py', 'maintenance_storage.py',
-                                          'maintenance_screen.py', 'boot-selection')] + [
+    for path in [HERE / item for item in ('firmware_ram.py', 'firmware_config.py', 'firmware_network.py',
+                                          'maintenance_storage.py', 'maintenance_screen.py', 'boot-selection')] + [
             SHARED / 'pair_transaction.py', SHARED / 'pair_storage.py']:
         entries.append(('installer/' + path.name, stat.S_IFREG | 0o644, path.read_bytes(), 0, 0))
     # The installed launcher reads just this first member after signature verification.
