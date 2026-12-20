@@ -32,6 +32,29 @@ from rootfs_tree import package_ownership
 
 
 class AlpineBuild(unittest.TestCase):
+    def test_ethernet_worker_waits_for_carrier_before_starting_dhcp(self):
+        source = ROOT / 'platform/rootfs/profiles/system/network/k2-ethernet-dhcp'
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            carrier = folder / 'carrier'
+            carrier.write_text('0\n')
+            sleep = folder / 'sleep'
+            sleep.write_text('#!/bin/sh\nprintf "1\\n" > "' + str(carrier) + '"\n')
+            sleep.chmod(0o755)
+            client = folder / 'udhcpc'
+            client.write_text('#!/bin/sh\ncat "' + str(carrier) + '"\nprintf "%s\\n" "$@"\n')
+            client.chmod(0o755)
+            script = source.read_text().replace('/sys/class/net/eth0/carrier', str(carrier))
+            script = script.replace('/sbin/udhcpc', str(client))
+            env = dict(os.environ, PATH=f'{folder}:{os.environ["PATH"]}')
+            result = subprocess.check_output(
+                ['sh', '-c', script, 'ethernet-dhcp', '-x', 'hostname:k2'], text=True, env=env
+            )
+            self.assertEqual(result.splitlines(), [
+                '1', '-f', '-S', '-R', '-p', '/var/run/udhcpc.eth0.pid', '-i', 'eth0',
+                '-x', 'hostname:k2',
+            ])
+
     def test_early_splash_uses_centered_first_animation_frame(self):
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary)
@@ -263,6 +286,10 @@ class AlpineBuild(unittest.TestCase):
             '\tfi\n}\n'
         )
         executor.chmod(0o755)
+        (executor.parent / 'dhcp').write_text(
+            '#!/bin/sh\n'
+            '\t\t${MOCK} /sbin/udhcpc -b -R -p /var/run/udhcpc.$IFACE.pid -i $IFACE $optargs\n'
+        )
         (target / 'etc/passwd').write_text('root:x:0:0:root:/root:/bin/sh\nchrony:x:100:101:NTP:/dev/null:/bin/sh\n')
         (target / 'etc/group').write_text('root:x:0:root\nchrony:x:101:chrony\n'
                                                'dialout:x:20:root\n'
