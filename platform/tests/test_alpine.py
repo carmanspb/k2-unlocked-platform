@@ -264,18 +264,7 @@ class AlpineBuild(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read_rootfs(folder, 'k2-alpine', version)
 
-    def configure_base_fixture(self, target):
-        for folder in ('etc/init.d', 'etc/network', 'etc/apk', 'etc/conf.d', 'etc/nginx/http.d', 'var/log'):
-            (target / folder).mkdir(parents=True)
-        services = ('devfs', 'dmesg', 'mdev', 'hwdrivers', 'modules', 'sysctl',
-                    'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd', 'networking',
-                    'chronyd', 'killprocs', 'mount-ro', 'localmount')
-        for name in services:
-            (target / 'etc/init.d' / name).write_text('packaged service\n')
-        (target / 'etc/mdev.conf').write_text(MDEV_FIXTURE)
-        zone = target / 'usr/share/zoneinfo/Etc/UTC'
-        zone.parent.mkdir(parents=True, exist_ok=True)
-        zone.write_bytes(b'TZif' + bytes(40))
+    def configure_network_executor_fixtures(self, target):
         executor = target / 'usr/libexec/ifupdown-ng/wifi'
         executor.parent.mkdir(parents=True)
         executor.write_text(
@@ -290,6 +279,20 @@ class AlpineBuild(unittest.TestCase):
             '#!/bin/sh\n'
             '\t\t${MOCK} /sbin/udhcpc -b -R -p /var/run/udhcpc.$IFACE.pid -i $IFACE $optargs\n'
         )
+
+    def configure_base_fixture(self, target):
+        for folder in ('etc/init.d', 'etc/network', 'etc/apk', 'etc/conf.d', 'etc/nginx/http.d', 'var/log'):
+            (target / folder).mkdir(parents=True)
+        services = ('devfs', 'dmesg', 'mdev', 'hwdrivers', 'modules', 'sysctl',
+                    'hostname', 'loopback', 'bootmisc', 'syslog', 'klogd', 'networking',
+                    'chronyd', 'killprocs', 'mount-ro', 'localmount')
+        for name in services:
+            (target / 'etc/init.d' / name).write_text('packaged service\n')
+        (target / 'etc/mdev.conf').write_text(MDEV_FIXTURE)
+        zone = target / 'usr/share/zoneinfo/Etc/UTC'
+        zone.parent.mkdir(parents=True, exist_ok=True)
+        zone.write_bytes(b'TZif' + bytes(40))
+        self.configure_network_executor_fixtures(target)
         (target / 'etc/passwd').write_text('root:x:0:0:root:/root:/bin/sh\nchrony:x:100:101:NTP:/dev/null:/bin/sh\n')
         (target / 'etc/group').write_text('root:x:0:root\nchrony:x:101:chrony\n'
                                                'dialout:x:20:root\n'
