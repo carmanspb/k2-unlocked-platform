@@ -58,7 +58,8 @@ def locations(udisk, create=False):
             os.fsync(backups)
             os.fsync(config)
         info = os.fstat(backups)
-        require((info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (os.geteuid(), CONFIG_GID, 0o750),
+        require((info.st_uid, info.st_gid) == (os.geteuid(), CONFIG_GID)
+                and stat.S_IMODE(info.st_mode) in (0o750, 0o3770),
                 'Unexpected configuration backup permissions')
         yield config, backups
 
