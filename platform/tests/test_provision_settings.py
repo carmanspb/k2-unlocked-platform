@@ -57,6 +57,19 @@ class ProvisionSettings(unittest.TestCase):
     def storage(self):
         provisioning.storage(self.udisk, self.image, self.runtime)
 
+    def test_backup_directory_upgrades_permissions_in_place(self):
+        provisioning.persistent_layout(self.udisk, self.base, self.accounts)
+        backups = self.config / 'backups'
+        backups.chmod(0o750)
+        archive = backups / 'config-firmware.tar.gz'
+        archive.write_bytes(b'earlier archive')
+
+        for _ in range(2):
+            provisioning.persistent_layout(self.udisk, self.base, self.accounts)
+
+        self.assertEqual(backups.stat().st_mode & 0o7777, 0o3770)
+        self.assertEqual(archive.read_bytes(), b'earlier archive')
+
     def test_developer_startup_creates_layout_without_deploying_defaults(self):
         (self.image / 'image-profile').write_text('system\n')
         (self.image / 'minimal-linux').write_text('minimal-linux\n')

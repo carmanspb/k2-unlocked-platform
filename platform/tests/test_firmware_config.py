@@ -29,13 +29,14 @@ class ConfigBackup(unittest.TestCase):
         self.enterContext(patch.multiple(cfg, MOONRAKER_UID=os.geteuid(), CONFIG_GID=self.config.stat().st_gid))
 
     def test_archives_all_active_files_and_keeps_secrets_and_older_backups(self):
-        self.backups.mkdir(mode=0o750)
-        self.backups.chmod(0o750)
+        self.backups.mkdir()
+        self.backups.chmod(0o3770)
         legacy = self.config.parent / 'backups'
         legacy.mkdir()
         keep = [self.services / 'Device.TK', self.config / '.moonraker.secrets',
                 self.config / 'moonraker.secrets', self.backups / 'old.tar.gz', legacy / 'legacy.tar.gz',
-                self.config.parent / 'state']
+                self.config.parent / 'state', self.backups / '.moonraker.conf.bkp',
+                self.backups / 'printer-20261201_120000.cfg']
         for path in keep:
             path.write_bytes(b'private')
         (self.config / 'moonraker.conf').write_bytes(b'moonraker')
