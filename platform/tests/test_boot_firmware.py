@@ -55,23 +55,28 @@ class BootFirmware(unittest.TestCase):
         self.assertEqual(self.run_command('get')['id'], 'creality')
         self.run_command('creality')
         self.boot['promote'].assert_called_once()
-        self.tools['idle'].assert_called_once()
+        self.tools['idle'].assert_not_called()
         self.tools['stock_command'].assert_not_called()
         self.assertEqual(self.run_command('unlocked')['id'], 'unlocked')
 
-    def test_ambiguous_slots_trial_busy_and_changed_state_block_writes(self):
+    def test_ambiguous_slots_trial_and_changed_state_block_writes(self):
         for identity in ('Unknown', 'K2 Unlocked 2.0.0'):
             with patch.dict(self.slots, A=identity), self.assertRaises(SystemExit):
                 self.run_command('creality')
         with patch.dict(self.values, trial='1'), self.assertRaises(SystemExit):
             self.run_command('creality')
-        self.tools['idle'].side_effect = ValueError('busy')
-        with self.assertRaises(SystemExit):
-            self.run_command('creality')
-        self.tools['idle'].side_effect = lambda: self.values.update(trial='1')
+        self.tools['inventory'].side_effect = [self.snapshot(),
+                                               (dict(self.values, trial='1'), self.layout.copy())]
         with self.assertRaises(SystemExit):
             self.run_command('creality')
         self.boot['promote'].assert_not_called()
+
+    def test_save_does_not_query_machine_readiness(self):
+        self.tools['idle'].side_effect = AssertionError('Machine readiness must not be queried')
+        self.boot['promote'].side_effect = lambda slot, **kw: self.layout.update(normal_slot=slot)
+        self.assertEqual(self.run_command('creality'), {'id': 'creality', 'running': 'unlocked'})
+        self.tools['idle'].assert_not_called()
+        self.tools['stock_command'].assert_not_called()
 
     def test_staged_update_blocks_switch(self):
         pending = self.tools['UDISK'] / '.k2-unlocked/update/pending'
