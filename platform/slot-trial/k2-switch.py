@@ -302,7 +302,6 @@ def firmware_selection(boot, config, tools, requested):
     default = layout['normal_slot']
     if requested and requested != identities[default]:
         target = next(slot for slot, name in identities.items() if name == requested)
-        tools['idle']()
         require(tools['inventory'](stock, boot, config) == snapshot,
                 'Boot state changed before switching')
         boot['promote'](target, command=tools['stock_command'], config=config)

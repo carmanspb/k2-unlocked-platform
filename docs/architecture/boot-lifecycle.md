@@ -187,7 +187,9 @@ and reboot, or reboot back to the existing default before installing.
 
 K2 System calls `/usr/bin/k2-switch --firmware get` to read the default and running firmware.
 The same interface accepts `unlocked` or `creality` to save a verified default without a reboot.
-It requires a recognized pair and a clear boot route. A change also requires an idle printer.
+It requires a recognized pair and a clear boot route. Saving through this interface does not
+query printer readiness, motion, heater targets, or calibration state; it only changes the next
+boot selection. Boot locks, staged-update checks, and selection readback still apply.
 
 The package includes `k2-switch.py`. Full firmware restores a copy on UDISK at startup. Developer Boot uses the installer copy
 so you can use it from either system. Run it in a terminal to view both slots
