@@ -595,6 +595,59 @@ class Installer(unittest.TestCase):
                     deploy()
             self.assertTrue(target.is_symlink())
 
+    def test_filament_guard_requires_explicit_unloaded_sensor(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            guard = runpy.run_path(str(TOOLS / 'k2-install.py'))['require_unloaded_filament']
+        for detected in (False, True, None, 0, 'false'):
+            status = {'webhooks': {'state': 'ready'},
+                      'filament_switch_sensor filament_sensor': {'filament_detected': detected}}
+            response = Mock(read=Mock(return_value=json.dumps({'result': {'status': status}}).encode()))
+            with (self.subTest(detected=detected),
+                  patch.object(guard.__globals__['urllib'].request, 'urlopen',
+                               return_value=nullcontext(response)) as query):
+                if detected is False:
+                    guard()
+                elif detected is True:
+                    with self.assertRaisesRegex(ValueError, 'Please unload.*same installation command again'):
+                        guard()
+                else:
+                    with self.assertRaisesRegex(ValueError, 'Cannot verify'):
+                        guard()
+            self.assertIn('filament_detected', query.call_args.args[0])
+            self.assertEqual(query.call_args.kwargs['timeout'], 5)
+
+    def test_filament_guard_stops_on_unavailable_or_invalid_status(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            guard = runpy.run_path(str(TOOLS / 'k2-install.py'))['require_unloaded_filament']
+        for data in (b'{}', b'not json', b'null', b'x' * (128 * 1024 + 1),
+                     json.dumps({'result': {'status': {'webhooks': {'state': 'shutdown'}}}}).encode()):
+            with self.subTest(data=data[:40]):
+                response = Mock(read=Mock(return_value=data))
+                with patch.object(guard.__globals__['urllib'].request, 'urlopen', return_value=nullcontext(response)):
+                    with self.assertRaisesRegex(ValueError, 'Cannot verify.*same installation command again'):
+                        guard()
+        with patch.object(guard.__globals__['urllib'].request, 'urlopen', side_effect=OSError('offline')):
+            with self.assertRaisesRegex(ValueError, 'Cannot verify'):
+                guard()
+
+    def test_both_install_modes_stop_before_changes_when_filament_is_loaded(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            execute = runpy.run_path(str(TOOLS / 'k2-install.py'))['execute']
+        for once, fail_at_start in product((True, False), (True, False)):
+            with self.subTest(once=once, fail_at_start=fail_at_start):
+                args = argparse.Namespace(clear_boot_once=False, boot_once=once, install=not once,
+                                          image=Path('.'), sha256=None)
+                session, installed = Mock(), Mock()
+                error = ValueError('Filament is loaded. Please unload')
+                eligibility = Mock(side_effect=error) if fail_at_start else Mock()
+                with patch.dict(execute.__globals__, eligibility=eligibility,
+                                require_unloaded_filament=Mock(side_effect=error),
+                                warning=Mock(return_value=True), boot_session=session, install=installed):
+                    with self.assertRaisesRegex(ValueError, 'Filament is loaded'):
+                        execute(args)
+                session.assert_not_called()
+                installed.assert_not_called()
+
     def test_install_readiness_does_not_depend_on_stock_moonraker(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             ready = runpy.run_path(str(TOOLS / 'k2-install.py'))['ready']
@@ -635,10 +688,13 @@ class Installer(unittest.TestCase):
             eligibility = runpy.run_path(str(TOOLS / 'k2-install.py'))['eligibility']
         namespace = eligibility.__globals__
         stock = Mock(read=Mock(return_value='root=/dev/mmcblk0p7'))
+        unloaded = Mock()
         for version in ('1.1.8.0', 'V1.1.8.0', '1.1.9.0', '2.0.0'):
+            unloaded.reset_mock()
             with self.subTest(version=version), patch.dict(namespace,
                     boot_session=lambda **_: nullcontext(('boot', 'config', TEMPLATE)),
-                    inventory=Mock(return_value=({'version': version}, {'model': 'k2-plus', 'running_slot': 'A'}))):
+                    inventory=Mock(return_value=({'version': version}, {'model': 'k2-plus', 'running_slot': 'A'})),
+                    require_unloaded_filament=unloaded):
                 with (patch.object(namespace['os'], 'geteuid', return_value=0),
                       patch.object(namespace['baseline'], 'Stock', return_value=stock)):
                     with redirect_stdout(io.StringIO()) as output:
@@ -647,6 +703,8 @@ class Installer(unittest.TestCase):
                         'Checking installation prerequisites...', '  ✓ Root access',
                         '  ✓ Running stock Creality firmware'])
                     self.assertIn(f'✓ Supported stock firmware version: {version}', output.getvalue())
+                    self.assertIn('✓ Filament is unloaded', output.getvalue())
+                    unloaded.assert_called_once_with()
 
     def test_installer_rejects_unknown_or_unsupported_stock_version(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
@@ -769,6 +827,7 @@ class Installer(unittest.TestCase):
                 args = argparse.Namespace(clear_boot_once=False, boot_once=False, install=False,
                                           image=Path('.'), sha256=None)
                 with (patch.dict(namespace, eligibility=Mock(), warning=Mock(return_value=accepted),
+                                 require_unloaded_filament=Mock(),
                                  boot_session=lambda: nullcontext(('boot', 'config', TEMPLATE)), install=installed,
                                  installation_files=Mock(locked=lambda _: nullcontext())),
                       patch('builtins.input', return_value=answer)):
@@ -806,6 +865,7 @@ class Installer(unittest.TestCase):
                     self.assertIn('Preparing the installation...', output.getvalue())
                     return nullcontext(('boot', 'config', TEMPLATE))
                 with redirect_stdout(output), patch.dict(namespace, eligibility=Mock(), warning=Mock(return_value=accepted),
+                                 require_unloaded_filament=Mock(),
                                 menu=Mock(side_effect=AssertionError('unexpected menu')),
                                 boot_session=session, install=installed,
                                 installation_files=Mock(locked=lambda _: nullcontext())):

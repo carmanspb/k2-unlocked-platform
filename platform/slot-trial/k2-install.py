@@ -17,6 +17,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import urllib.request
 
 sys.dont_write_bytecode = True
 
@@ -50,6 +51,27 @@ require = storage.require
 def check_passed(message):
     check = '\033[1;32m✓\033[0m' if sys.stdout.isatty() else '✓'
     print(f'  {check} {message}', flush=True)
+
+
+def require_unloaded_filament():
+    endpoint = ('http://127.0.0.1:7125/printer/objects/query?webhooks=state'
+                '&filament_switch_sensor%20filament_sensor=filament_detected')
+    unavailable = ('Cannot verify that filament is unloaded. Check that stock Creality firmware '
+                   'is ready and its filament sensor is working, then run the same installation command again.')
+    try:
+        with urllib.request.urlopen(endpoint, timeout=5) as response:
+            data = response.read(128 * 1024 + 1)
+        require(len(data) <= 128 * 1024, unavailable)
+        status = json.loads(data)['result']['status']
+        require(status['webhooks']['state'] == 'ready', unavailable)
+        detected = status['filament_switch_sensor filament_sensor']['filament_detected']
+        require(type(detected) is bool, unavailable)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ValueError(unavailable) from error
+    require(not detected,
+            'Filament is loaded. Please unload the filament using the stock Creality touchscreen '
+            'before proceeding, whether using CFS or an external spool. '
+            'After unloading finishes, turn off the heaters and run the same installation command again.')
 
 
 def menu():
@@ -573,6 +595,8 @@ def eligibility():
     require(normalized >= MINIMUM_STOCK_VERSION,
             f'Unsupported stock Creality firmware version: {version}')
     check_passed(f'Supported stock firmware version: {version}')
+    require_unloaded_filament()
+    check_passed('Filament is unloaded')
     print('Prerequisite checks passed.\n', flush=True)
     return layout['model']
 
@@ -588,6 +612,7 @@ def execute(args):
         if not warning(model):
             print('Installation canceled.')
             return
+        require_unloaded_filament()
         print('\nPreparing the installation...', flush=True)
     with boot_session() as (boot, config, template):
         if args.clear_boot_once:
