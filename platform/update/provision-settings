@@ -368,6 +368,11 @@ def validate_trial_state(platform, fresh, version, current, update, running_slot
         require(trial(), 'Firmware version changed outside a one-time trial boot')
         trial_handoff = update_handoff(handoff, current.decode('ascii').strip(), version.decode('ascii').strip(),
                                        running_slot, kernel)
+    elif current is None and exists(platform / 'reset-firmware-version'):
+        require(not exists(platform / 'update-handoff.json'), 'Unexpected handoff during firmware reset')
+        require(re.fullmatch(rb'[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}\n',
+                             regular(platform / 'reset-firmware-version', private=True)),
+                'Invalid reset firmware version')
     elif current is None:
         require(regular(fresh, private=True) == b'first-boot\n',
                 'Existing settings have no trusted first-boot or updater state')
@@ -448,6 +453,7 @@ def provision(udisk, image, runtime, compatible, accounts, running_slot=booted_s
         publish(system_record, (json.dumps(record, sort_keys=True) + '\n').encode())
     if update or current is None:
         publish(marker, version)
+    (platform / 'reset-firmware-version').unlink(missing_ok=True)
     if exists(fresh):
         fresh.unlink()
 
