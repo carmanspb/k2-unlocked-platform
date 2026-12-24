@@ -27,7 +27,7 @@ the kernel, matching modules, base filesystem, and kernel compatibility check
 for the Creality K2 Plus and K2 Pro.
 
 The current Platform uses a [customized Linux 6.18.66 kernel](docs/features/kernel-features.md)
-and an [Alpine Linux 3.25.0 ARMv7 base](docs/features/alpine-platform-features.md)
+and an [Alpine Linux 3.25.1 ARMv7 base](docs/features/alpine-platform-features.md)
 with boot tools, system services, native libraries, and prebuilt Python
 environments for Klipper and Moonraker. The firmware assembly adds the printer
 apps, web interfaces, application services, and printer configuration defaults.

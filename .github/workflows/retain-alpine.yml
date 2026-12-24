@@ -1,0 +1,32 @@
+name: Retain Alpine inputs
+on:
+  push:
+    branches: [develop]
+    paths:
+      - platform/rootfs/profiles/system/alpine.lock.json
+      - platform/rootfs/profiles/system/media-runtime.lock.json
+      - platform/rootfs/profiles/system/python-build-apks.lock.json
+      - .github/workflows/retain-alpine.yml
+      - .github/scripts/alpine-inputs.sh
+      - .github/scripts/alpine_inputs.py
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  retain:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Archive the verified Alpine inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/alpine-inputs.sh collect
+      - name: Verify the registry round trip against all three locks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/alpine-inputs.sh verify

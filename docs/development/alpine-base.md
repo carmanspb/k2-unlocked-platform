@@ -1,6 +1,6 @@
 # Build the Platform filesystem
 
-Build the Alpine Linux 3.25.0 ARMv7 base archive on a Linux development host.
+Build the Alpine Linux 3.25.1 ARMv7 base archive on a Linux development host.
 The `v3.25` package lock selects the verified base and APKs. The final export
 contains prebuilt dependency environments for Klipper and Moonraker.
 Firmware assembly supplies the application files.
@@ -43,6 +43,39 @@ test -x "$PROOT" && test -x "$QEMU_ARM" && test -x "$ARM_MUSL_CC"
 
 The compiler target should start with `arm` and end with
 `musleabihf`. Use fresh output directories for each build.
+
+## Retain Alpine inputs for repeatable builds
+
+When a change to the Alpine, media runtime or Python build APK lock reaches
+`develop`, [Retain Alpine inputs](../../.github/workflows/retain-alpine.yml)
+downloads the ARMv7 minirootfs and APKs, checks their SHA-256 values, and
+stores them in GitHub Container Registry. The workflow also runs when first
+added to `develop`. Check that its registry verification step passes before
+promoting the new pins. Keep the package private and retain the tags for
+supported builds.
+
+The tag identifies the locked filenames, cache locations and checksums.
+To find the snapshot for a checkout, run the following from the repository root.
+
+```sh
+key=$(python3 .github/scripts/alpine_inputs.py key)
+echo "ghcr.io/carmanspb/k2-unlocked-platform/alpine-inputs:$key"
+```
+
+Runtime builds restore these files to `work/ci/downloads/alpine` and
+`work/ci/downloads/wheel-apks`, including during a forced rebuild. The
+builder still creates fresh wheels and runtime layers on a forced rebuild.
+It checks every restored file against the checkout's locks. A missing or
+corrupt file in a pulled snapshot fails the build.
+
+If the registry is unavailable, check the workflow warnings. The builder
+can still use local files or fetch the exact versions from Alpine. If
+Alpine has removed a file, restore registry access or recover the original
+bytes from a trusted copy. Rerun the retention job while the pinned files
+are available. A checkout with changed pins needs its own snapshot.
+
+Review security updates separately. Upstream package removal alone no
+longer requires a Platform update once the snapshot is available.
 
 ## Build the APK-only target
 

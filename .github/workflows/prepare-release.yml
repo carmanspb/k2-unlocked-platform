@@ -26,6 +26,7 @@ on:
         type: string
 permissions:
   contents: read
+  packages: read
   actions: read
   pull-requests: read
 jobs:
