@@ -114,12 +114,15 @@ def build_source_wheels(args, entries, guest, env, guest_root, output, wheels, b
     return cross_cc, cross_sources
 
 
-def wheel_guest(args, guest_root, build_inputs, wheels):
+def wheel_guest(args, guest_root, build_inputs, wheels, *, installing=False):
     if args.bwrap:
         # binfmt_misc handles nested compiler processes without a ptrace supervisor.
+        # Without procfs, apk uses file-backed package hooks. QEMU cannot execute
+        # the BusyBox trigger through apk's sealed /proc/self/fd script here.
+        proc = [] if installing else ['--proc', '/proc']
         return [str(args.bwrap.resolve()), '--die-with-parent', '--unshare-all',
                 '--uid', '0', '--gid', '0', '--bind', str(guest_root), '/',
-                '--dev', '/dev', '--proc', '/proc', '--chdir', '/',
+                '--dev', '/dev', *proc, '--chdir', '/',
                 '--ro-bind', str(build_inputs), '/build-inputs',
                 '--bind', str(wheels), '/built-wheels', '--clearenv',
                 '--setenv', 'PATH', '/usr/bin:/bin:/usr/sbin:/sbin',
@@ -152,7 +155,8 @@ def build(args):
     guest = wheel_guest(args, guest_root, build_inputs, wheels)
     env = dict(os.environ, PROOT_NO_SECCOMP='1', LC_ALL='C', TZ='UTC',
                PYTHONHASHSEED='0', SOURCE_DATE_EPOCH='315532800', OPENBLAS_NUM_THREADS='1')
-    subprocess.run([*guest, '/sbin/apk', '--no-network', '--no-cache', '--repositories-file', '/dev/null',
+    installer = wheel_guest(args, guest_root, build_inputs, wheels, installing=True)
+    subprocess.run([*installer, '/sbin/apk', '--no-network', '--no-cache', '--repositories-file', '/dev/null',
                     'add', '--force-non-repository', *('/build-inputs/' + item['file'] for item in packages)],
                    env=env, check=True, timeout=900)
     cross_cc, cross_sources = build_source_wheels(
