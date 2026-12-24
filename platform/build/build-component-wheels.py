@@ -114,6 +114,24 @@ def build_source_wheels(args, entries, guest, env, guest_root, output, wheels, b
     return cross_cc, cross_sources
 
 
+def wheel_guest(args, guest_root, build_inputs, wheels):
+    if args.bwrap:
+        # binfmt_misc handles nested compiler processes without a ptrace supervisor.
+        return [str(args.bwrap.resolve()), '--die-with-parent', '--unshare-all',
+                '--uid', '0', '--gid', '0', '--bind', str(guest_root), '/',
+                '--dev', '/dev', '--proc', '/proc', '--chdir', '/',
+                '--ro-bind', str(build_inputs), '/build-inputs',
+                '--bind', str(wheels), '/built-wheels', '--clearenv',
+                '--setenv', 'PATH', '/usr/bin:/bin:/usr/sbin:/sbin',
+                '--setenv', 'HOME', '/root', '--setenv', 'LC_ALL', 'C',
+                '--setenv', 'TZ', 'UTC', '--setenv', 'PYTHONHASHSEED', '0',
+                '--setenv', 'SOURCE_DATE_EPOCH', '315532800',
+                '--setenv', 'OPENBLAS_NUM_THREADS', '1', '--']
+    return [str(args.proot.resolve()), '-0', '-r', str(guest_root), '-q', str(args.qemu.resolve()),
+             '-b', '/dev/null', '-b', '/dev/urandom', '-b', str(build_inputs) + ':/build-inputs',
+             '-b', str(wheels) + ':/built-wheels', '-w', '/']
+
+
 def build(args):
     base = args.base_target.resolve()
     if (not (base / 'lib/apk/db/installed').is_file() or
@@ -131,9 +149,7 @@ def build(args):
             for item in items:
                 cached({**item, 'file': item.get('file') or item['filename']}, cache, True)
     output, guest_root, build_inputs, wheels = stage_inputs(args, base, packages, entries)
-    guest = [str(args.proot.resolve()), '-0', '-r', str(guest_root), '-q', str(args.qemu.resolve()),
-             '-b', '/dev/null', '-b', '/dev/urandom', '-b', str(build_inputs) + ':/build-inputs',
-             '-b', str(wheels) + ':/built-wheels', '-w', '/']
+    guest = wheel_guest(args, guest_root, build_inputs, wheels)
     env = dict(os.environ, PROOT_NO_SECCOMP='1', LC_ALL='C', TZ='UTC',
                PYTHONHASHSEED='0', SOURCE_DATE_EPOCH='315532800', OPENBLAS_NUM_THREADS='1')
     subprocess.run([*guest, '/sbin/apk', '--no-network', '--no-cache', '--repositories-file', '/dev/null',
@@ -158,6 +174,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ('base-target', 'apk-cache', 'python-cache', 'output', 'proot', 'qemu'):
         parser.add_argument('--' + option, type=Path, required=True)
+    parser.add_argument('--bwrap', type=Path, help='Use Bubblewrap and registered ARM binfmt for wheel builds')
     parser.add_argument('--fetch', action='store_true', help='Download missing checksum-pinned wheel inputs')
     parser.add_argument('--cross-cc', type=Path, help='Optional ARM Linux musl compiler for CFFI and streaming-form-data')
     parser.add_argument('--host-python', default='python3', help='Python 3.14 with pip and setuptools for cross builds')
