@@ -42,6 +42,7 @@ on:
         default: ''
 permissions:
   contents: read
+  packages: read
   actions: read
 jobs:
   versions:
@@ -142,6 +143,11 @@ jobs:
         run: |
           source platform/build/host-tools.sh
           ensure_packages python3-pil
+      - name: Restore pinned Alpine sources even for clean builds
+        if: matrix.group == 'runtime'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/alpine-inputs.sh restore
       - name: Alpine
         if: matrix.group == 'runtime'
         uses: ./.github/actions/platform-layer

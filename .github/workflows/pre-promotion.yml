@@ -9,6 +9,7 @@ on:
         options: [none, kernel, alpine, linux-base, platform, diagnostic-userspace, compatibility-rootfs, compatibility-bundle]
 permissions:
   contents: read
+  packages: read
   actions: read
 jobs:
   candidate:
