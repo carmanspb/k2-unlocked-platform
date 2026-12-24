@@ -19,6 +19,10 @@ class ConfigBackup(unittest.TestCase):
         self.udisk = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.config = self.udisk / '.k2-unlocked/printer_data/config'
         self.services = self.config / 'k2-unlocked-services'
+        (self.udisk / '.k2-unlocked/system/platform').mkdir(parents=True)
+        marker = self.udisk / '.k2-unlocked/system/platform/applied-firmware-version'
+        marker.write_bytes(b'candidate-a\n')
+        marker.chmod(0o600)
         self.services.mkdir(parents=True)
         self.config.chmod(0o2770)
         self.backups = self.config / 'backups'

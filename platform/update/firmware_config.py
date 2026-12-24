@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import tarfile
@@ -39,8 +40,9 @@ def locations(udisk, create=False):
     with ExitStack() as stack:
         root = os.open(udisk, DIRECTORY)
         stack.callback(os.close, root)
-        config = root
-        for part in ('.k2-unlocked', 'printer_data', 'config'):
+        base = stack.enter_context(directory(root, '.k2-unlocked'))
+        config = base
+        for part in ('printer_data', 'config'):
             config = stack.enter_context(directory(config, part))
         info = os.fstat(config)
         require((info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (MOONRAKER_UID, CONFIG_GID, 0o2770),
@@ -61,7 +63,7 @@ def locations(udisk, create=False):
         require((info.st_uid, info.st_gid) == (os.geteuid(), CONFIG_GID)
                 and stat.S_IMODE(info.st_mode) in (0o750, 0o3770),
                 'Unexpected configuration backup permissions')
-        yield config, backups
+        yield config, backups, base
 
 
 def identity(info):
@@ -144,7 +146,7 @@ def backup(udisk):
     suffix = time.strftime('%Y%m%d-%H%M%S', time.gmtime()) + '-' + os.urandom(12).hex()
     temp = '.k2-backup-' + suffix
     name = 'config-firmware-' + suffix + '.tar.gz'
-    with locations(udisk, create=True) as (config, backups):
+    with locations(udisk, create=True) as (config, backups, _):
         fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600, dir_fd=backups)
         try:
             with os.fdopen(fd, 'w+b') as output:
@@ -165,10 +167,35 @@ def backup(udisk):
         return name, checksum, snapshot
 
 
+def prepare_reinstall(base):
+    # Move the private version record durably before removing any managed file.
+    with directory(base, 'system') as system, directory(system, 'platform') as platform:
+        names = os.listdir(platform)
+        require('update-handoff.json' not in names, 'Cannot reset during an updater handoff')
+        applied = 'applied-firmware-version'
+        pending = 'reset-firmware-version'
+        if applied not in names and pending not in names:
+            parent, marker = base, '.provisioning-new'
+        else:
+            parent, marker = platform, applied if applied in names else pending
+        info = os.stat(marker, dir_fd=parent, follow_symlinks=False)
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.geteuid()
+                and stat.S_IMODE(info.st_mode) == 0o600, 'Unsafe provisioning marker')
+        with regular(parent, marker, info) as source:
+            data = source.read(130)
+            if parent == base:
+                require(data == b'first-boot\n', 'Invalid first-boot state')
+            else:
+                require(re.fullmatch(rb'[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}\n', data), 'Invalid firmware version')
+        if marker == applied:
+            os.replace(applied, pending, src_dir_fd=platform, dst_dir_fd=platform)
+            os.fsync(platform)
+
+
 def reset(udisk, saved):
     # The RAM installer is the only writer. Recheck the complete tree after slot readback.
     name, checksum, snapshot = saved
-    with locations(udisk) as (config, backups):
+    with locations(udisk) as (config, backups, base):
         info = os.stat(name, dir_fd=backups, follow_symlinks=False)
         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.geteuid()
                 and info.st_gid == CONFIG_GID and stat.S_IMODE(info.st_mode) == 0o640,
@@ -178,6 +205,7 @@ def reset(udisk, saved):
         current = {path: identity(info) for _, _, path, info in entries(config)}
         require(current == {path: record[0] for path, record in snapshot.items()},
                 'Printer configuration changed')
+        prepare_reinstall(base)
         for parent, leaf, path, info in entries(config):
             if stat.S_ISREG(info.st_mode):
                 require(snapshot[path][0] == identity(info), 'Printer configuration changed during reset')
