@@ -1,0 +1,31 @@
+name: Clean ARM wheel build
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - .github/workflows/check-arm-wheels.yml
+      - platform/build/build-component-wheels.py
+      - platform/build/build-alpine.sh
+      - platform/rootfs/profiles/system/*lock.json
+permissions:
+  contents: read
+  packages: read
+jobs:
+  runtime:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore only pinned source files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/alpine-inputs.sh restore
+      - name: Build ARM wheels and validate the exported runtime without a wheel cache
+        env:
+          K2_PLATFORM_RELEASE_VERSION: 0.0.1
+        run: |
+          source platform/build/host-tools.sh
+          ensure_packages python3-pil
+          bash platform/build/build-alpine.sh
