@@ -48,4 +48,4 @@ Once restoration is verified and the report is saved, the tool removes downloade
 
 ## Risk remains
 
-These protections reduce risk, but recovery is not guaranteed. The check writes to printer storage and runs a kernel on real hardware; failures can cause data loss, prevent startup, or damage hardware. The [compatibility-check guide](../user-guide/kernel-compatibility.md) contains the risk notice, instructions, and recovery steps.
+These protections reduce risk, but recovery is not guaranteed. The check writes to printer storage and runs a kernel on real hardware; failures can cause data loss, prevent startup, or damage hardware. The [compatibility check guide](https://k2unlocked.org/kernel-compatibility.html) contains the risk notice, instructions, and recovery steps.

@@ -3,7 +3,7 @@
 Use this reference to understand what the check tells you before trying
 K2 Unlocked firmware. The check starts from loaded stock Creality firmware.
 For the steps to run it, see the
-[printer owner's guide](../user-guide/kernel-compatibility.md).
+[printer owner's guide](https://k2unlocked.org/kernel-compatibility.html).
 
 ## Release assets
 
@@ -75,7 +75,7 @@ a trial.
 > Follow the recovery guide if it does not return.
 
 Keep the original test folder until restoration is verified. See
-[Recover after the check](../user-guide/kernel-compatibility.md#recovery) if the printer fails
+[Recover after the check](https://k2unlocked.org/kernel-compatibility.html#recovery) if the printer fails
 to return or the report cannot finish.
 
 ## Result meanings
@@ -104,6 +104,6 @@ files stop bundle deletion rather than being removed. Older flat bundles are
 not removed automatically.
 
 After a passed check and confirmed restoration, you can remove the remaining
-test folder using [Remove the test folder](../user-guide/kernel-compatibility.md#remove-the-test-folder).
+test folder using [Remove the test folder](https://k2unlocked.org/kernel-compatibility.html#optional-remove-the-test-folder).
 Copy any reports you want to keep first. The shared parent folder and firmware
 installation files are outside compatibility-check cleanup.

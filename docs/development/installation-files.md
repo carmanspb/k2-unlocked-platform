@@ -2,8 +2,8 @@
 
 The manual A/B installer records its downloaded files so the owner can remove
 them after accepting the installation. Startup services do not delete these files.
-The distribution's [installation guide](https://github.com/carmanspb/k2-unlocked/blob/develop/docs/user-guide/install.md#remove-installation-files)
-provides the owner commands.
+The distribution's [installation guide](https://k2unlocked.org/install.html#remove-installation-files)
+provides the owner commands. The guide lives in [the website Markdown source](https://github.com/carmanspb/k2-unlocked/blob/main/site/content/get-k2-unlocked/02-install.md#remove-installation-files).
 
 ## File layout
 
