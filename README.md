@@ -1,26 +1,46 @@
-![K2 Unlocked](https://raw.githubusercontent.com/carmanspb/k2-unlocked/main/assets/banner.png)
+<p align="center">
+  <img src="https://raw.githubusercontent.com/carmanspb/k2-unlocked/main/assets/banner.png" alt="K2 Unlocked" width="830">
+</p>
 
+<p align="center">
+  <a href="https://github.com/carmanspb/k2-unlocked-platform/releases/latest"><img alt="Platform stable release" src="https://img.shields.io/github/v/release/carmanspb/k2-unlocked-platform?filter=%21%2A-%2A&amp;label=Stable&amp;color=238636"></a>
+  &ensp;
+  <a href="LICENSE"><img alt="License GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-0969DA?style=flat"></a>
+  &ensp;
+  <a href="https://github.com/sponsors/carmanspb"><img alt="Sponsor on GitHub" src="https://img.shields.io/badge/Sponsor%20Me!-white?style=social&amp;logo=github"></a>
+  &ensp;
+  <a href="https://ko-fi.com/k2unlocked"><img alt="Support K2 Unlocked on Ko-fi" src="https://img.shields.io/badge/Ko--fi-white?logo=kofi&amp;logoColor=F16061&amp;style=social"></a>
+</p>
 
+<h4 align="center">
+  <a href="https://k2unlocked.org/install.html"><strong>Get K2 Unlocked</strong></a> &middot;
+  <a href="https://k2unlocked.org/features/platform/index.html">Platform features</a> &middot;
+  <a href="https://k2unlocked.org/features/performance-comparisons/index.html">Performance</a> &middot;
+  <a href="https://k2unlocked.org/want-to-help.html">Contributing</a>
+</h4>
 
-<h1 align="center"> K2 Unlocked • Platform </h1>
+### K2 Unlocked Platform
 
-K2 Unlocked Platform provides dev tools and foundation for [K2 Unlocked firmware](https://github.com/carmanspb/k2-unlocked/) : customized Linux kernel, matching modules,
-kernel compatibility check and custom base filesystem for Creality K2 Plus And K2 Pro printers.
+K2 Unlocked Platform provides the Linux system and build tools for
+[K2 Unlocked firmware](https://github.com/carmanspb/k2-unlocked). It includes
+the kernel, matching modules, base filesystem, and kernel compatibility check
+for the Creality K2 Plus and K2 Pro.
 
-The current Platform uses a [customized Linux 6.18.66 kernel](docs/features/kernel-features.md) and an ARMv7 base
-built from [Alpine Linux 3.25.0](docs/features/alpine-platform-features.md). The base includes boot tools, system services,
-native libraries, and prebuilt Python environments for Klipper and Moonraker.
+The current Platform uses a [customized Linux 6.18.66 kernel](docs/features/kernel-features.md)
+and an [Alpine Linux 3.25.0 ARMv7 base](docs/features/alpine-platform-features.md)
+with boot tools, system services, native libraries, and prebuilt Python
+environments for Klipper and Moonraker. The firmware assembly adds the printer
+apps, web interfaces, application services, and printer configuration defaults.
 
-Platform artifacts are inputs to firmware assembly. The [main K2 Unlocked](https://github.com/carmanspb/k2-unlocked/) repository adds the printer applications,
-web interfaces, application service definitions, and printer configuration defaults to produce installable firmware.
+If you own a K2 printer, start with the
+[compatibility check](https://k2unlocked.org/kernel-compatibility.html).
+For website edits, see the
+[compatibility guide’s Markdown source](https://github.com/carmanspb/k2-unlocked/blob/main/site/content/get-k2-unlocked/01-kernel-compatibility.md).
 
-See [what Platform includes](docs/platform/README.md#what-platform-adds-on-top-of-the-kernel) for the base filesystem inventory.
-
-If you own a K2 printer, start with the [K2 kernel compatibility check guide](docs/user-guide/kernel-compatibility.md). Its SSH setup command downloads and verifies the compatibility check scripts
-and test images. The release's `rootfs.tar` is the filesystem tree used by
-the firmware assembler.
-If you build or maintain Platform, start with the [developer quickstart](docs/development/getting-started.md)
-or browse the [documentation index](docs/README.md).
+If you build or maintain Platform, see
+[what the base filesystem includes](docs/platform/README.md#what-platform-adds-on-top-of-the-kernel),
+the [developer quickstart](docs/development/getting-started.md), or the
+[documentation index](docs/README.md).
 
 ## Acknowledgments
 

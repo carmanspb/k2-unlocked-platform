@@ -148,7 +148,7 @@ The release includes these files.
   for the firmware assembler.
 - **Compatibility check** — `kernel-test.py`, `kernel-test.zip`, and
   `kernel-test.zip.sha256` implement the download and verification flow in
-  the [printer owner's guide](../user-guide/kernel-compatibility.md).
+  the [printer owner's guide](https://k2unlocked.org/kernel-compatibility.html).
   The ZIP includes the check scripts, matching boot image, test rootfs,
   and stock boot template.
 

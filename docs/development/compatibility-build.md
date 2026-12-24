@@ -141,7 +141,7 @@ example `work/compatibility-check/trial-rootfs`. With `--kernel` and no
 The Platform release draft attaches `kernel-test.py`, `kernel-test.zip`,
 and `kernel-test.zip.sha256` together. The ZIP includes the trial rootfs and supporting files. The
 launcher installs the verified ZIP contents under `bundle/`. The
-[printer owner's guide](../user-guide/kernel-compatibility.md) covers
+[printer owner's guide](https://k2unlocked.org/kernel-compatibility.html) covers
 running the published check.
 
 ## Compatibility test command-line reference
@@ -218,6 +218,6 @@ folders from older releases are retained because their ownership is unverified.
 Older flat bundles also remain outside automatic bundle deletion.
 
 The owner can remove the launcher and saved results using the
-[final cleanup command](../user-guide/kernel-compatibility.md#remove-the-test-folder)
+[final cleanup command](https://k2unlocked.org/kernel-compatibility.html#optional-remove-the-test-folder)
 after a passed check and confirmed restoration. That command removes only the
 `kernel-test` folder; the shared parent and firmware installation files remain.

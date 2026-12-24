@@ -12,7 +12,7 @@ build and verify it.
 | [Kernel](kernel/README.md) | Supported kernel targets, board selection, boot image, and module layout. |
 | [K2 Unlocked Platform](platform/README.md) | Base filesystem, exported artifacts, and runtime responsibilities. |
 | [K2 kernel compatibility check](compatibility-check/README.md) | Release contents, trial lifecycle, and result meanings. |
-| [Recovery](user-guide/kernel-compatibility.md#recovery) | How the normal boot route is preserved and where to find recovery procedures. |
+| [Compatibility check recovery](https://k2unlocked.org/kernel-compatibility.html#recovery) | What to do if stock firmware does not return. |
 | [User guides](user-guide/README.md) | Run the check or recover after it. |
 | [Architecture](development/README.md#architecture-references) | Boot lifecycle, storage, firmware assembly, and boot confirmation. |
 | [Development](development/README.md) | Build, assemble, validate, and prepare releases. |
