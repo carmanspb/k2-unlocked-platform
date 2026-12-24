@@ -109,6 +109,17 @@ python3 platform/build/build-component-wheels.py \
   --output work/component-wheels --proot "$PROOT" --qemu "$QEMU_ARM"
 ```
 
+On GitHub Actions, the wheel builder uses Bubblewrap and the host's registered
+QEMU ARM interpreter for the toolchain install and all compiler subprocesses.
+The disposable root has no network access. It mounts the verified inputs
+read-only and writes wheels to a separate directory. The APK bootstrap and
+final runtime checks still use PRoot.
+
+To reproduce this path on Ubuntu 26.04, install `bubblewrap` and
+`qemu-user-binfmt`. Check that `/proc/sys/fs/binfmt_misc/qemu-arm` is enabled
+and its flags include `F`. Add `--bwrap "$(command -v bwrap)"` to the command
+above. Without that option the local builder uses PRoot.
+
 The command builds source wheels inside the emulated Alpine target using
 its Python 3.14. See [Python runtime](python-runtime.md) for the optional
 cross-build path.
