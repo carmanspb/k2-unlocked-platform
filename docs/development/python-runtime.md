@@ -1,7 +1,7 @@
 # Python runtime
 
 Platform prebuilds the following Python environments when it builds the
-firmware base. Both use Python 3.14 on Alpine Linux 3.25.0 ARMv7 with musl.
+firmware base. Both use Python 3.14 on Alpine Linux 3.25.1 ARMv7 with musl.
 
 | Environment | Installed directory |
 | --- | --- |
