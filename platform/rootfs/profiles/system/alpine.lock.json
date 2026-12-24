@@ -1,9 +1,9 @@
 {
   "arch": "armv7",
   "base": {
-    "file": "alpine-minirootfs-3.25.0-armv7.tar.gz",
-    "sha256": "0bfc1d72e51e9549422457c6af82d9372bf9eb843da3750a81b74af71b05cc8f",
-    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/armv7/alpine-minirootfs-3.25.0-armv7.tar.gz"
+    "file": "alpine-minirootfs-3.25.1-armv7.tar.gz",
+    "sha256": "8613f913a130001b88e2477f6c032da5c170eb7854aff9a5f3e25c6225235469",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/armv7/alpine-minirootfs-3.25.1-armv7.tar.gz"
   },
   "branch": "v3.25",
   "distribution": "alpine",
@@ -37,12 +37,12 @@
     },
     {
       "arch": "armv7",
-      "file": "alpine-release-3.25.0-r0.apk",
+      "file": "alpine-release-3.25.1-r0.apk",
       "license": "MIT",
       "name": "alpine-release",
-      "sha256": "583a93d99a5b43c947bc26e814fe1a0ec6683139fabc1735c622aa03ebea4a47",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/alpine-release-3.25.0-r0.apk",
-      "version": "3.25.0-r0"
+      "sha256": "ea9a91046af850d98a9d934d2e8e9d620be6ff80d032c446638d86d294d16178",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/alpine-release-3.25.1-r0.apk",
+      "version": "3.25.1-r0"
     },
     {
       "arch": "armv7",
@@ -64,12 +64,12 @@
     },
     {
       "arch": "armv7",
-      "file": "apk-tools-3.0.12-r0.apk",
+      "file": "apk-tools-3.0.15-r0.apk",
       "license": "GPL-2.0-only",
       "name": "apk-tools",
-      "sha256": "f4d8fdd488deba3ef63166b6680cb2f3b71fd02fcbd1c58b4719e69d6cb9bb62",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/apk-tools-3.0.12-r0.apk",
-      "version": "3.0.12-r0"
+      "sha256": "d7e454298fe2d0cf2746b3fa2737addf932cc3b887619f310801bf618c1ef0f2",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/apk-tools-3.0.15-r0.apk",
+      "version": "3.0.15-r0"
     },
     {
       "arch": "armv7",
@@ -100,39 +100,39 @@
     },
     {
       "arch": "armv7",
-      "file": "busybox-1.38.0-r9.apk",
+      "file": "busybox-1.38.0-r13.apk",
       "license": "GPL-2.0-only",
       "name": "busybox",
-      "sha256": "6af0045ec856e3a60c439d6656997fdf5b2d4485fdb5bbb95be97a82ecaccd45",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/busybox-1.38.0-r9.apk",
-      "version": "1.38.0-r9"
+      "sha256": "bfe027dab867f1cbff9fb9b1f0e83c4696f67691e5a4694d01f61ff148961539",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/busybox-1.38.0-r13.apk",
+      "version": "1.38.0-r13"
     },
     {
       "arch": "armv7",
-      "file": "busybox-binsh-1.38.0-r9.apk",
+      "file": "busybox-binsh-1.38.0-r13.apk",
       "license": "GPL-2.0-only",
       "name": "busybox-binsh",
-      "sha256": "4c4456da86672f4eb64d7adbb2457f064439d55ca8e306ba0e56ab67d55c3446",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/busybox-binsh-1.38.0-r9.apk",
-      "version": "1.38.0-r9"
+      "sha256": "93ce71ea8b36ba97a097a8f21b17c13d755183d962aca95ff1bffd1a64cebc6f",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/busybox-binsh-1.38.0-r13.apk",
+      "version": "1.38.0-r13"
     },
     {
       "arch": "armv7",
-      "file": "busybox-mdev-openrc-1.38.0-r9.apk",
+      "file": "busybox-mdev-openrc-1.38.0-r13.apk",
       "license": "GPL-2.0-only",
       "name": "busybox-mdev-openrc",
-      "sha256": "3ab88a4eb522123b463f9762ad5c743b5b0a165cc96b44f58c1aca190b03164d",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/busybox-mdev-openrc-1.38.0-r9.apk",
-      "version": "1.38.0-r9"
+      "sha256": "b144f1d386faa9fd830d0701ad741c734169fc47504bb284d7d53dd1829cd992",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/busybox-mdev-openrc-1.38.0-r13.apk",
+      "version": "1.38.0-r13"
     },
     {
       "arch": "armv7",
-      "file": "busybox-openrc-1.38.0-r9.apk",
+      "file": "busybox-openrc-1.38.0-r13.apk",
       "license": "GPL-2.0-only",
       "name": "busybox-openrc",
-      "sha256": "a3bc46ce6a7eee7f48d524bb16ee35c70afc85e8b530b09ea7ecd4f8a4d232b6",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/busybox-openrc-1.38.0-r9.apk",
-      "version": "1.38.0-r9"
+      "sha256": "9fc60aa20e5f6cb548f12acb019a3c1ea3f6d08521e9da5a0aaeac8b9138f02d",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/busybox-openrc-1.38.0-r13.apk",
+      "version": "1.38.0-r13"
     },
     {
       "arch": "armv7",
@@ -199,12 +199,12 @@
     },
     {
       "arch": "armv7",
-      "file": "curl-8.23.0-r0.apk",
+      "file": "curl-8.24.0-r0.apk",
       "license": "curl",
       "name": "curl",
-      "sha256": "f58e7b3dd4d0950cabfa25bcb415fe8107c6df26d271ddaac1485b9dbefd4bf4",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/curl-8.23.0-r0.apk",
-      "version": "8.23.0-r0"
+      "sha256": "b2e8682666c7bf3b0a8503e5f32eb0fae980a02302d8b8e181bc05a96ae7f9d6",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/curl-8.24.0-r0.apk",
+      "version": "8.24.0-r0"
     },
     {
       "arch": "armv7",
@@ -226,21 +226,21 @@
     },
     {
       "arch": "armv7",
-      "file": "dropbear-2026.94-r0.apk",
+      "file": "dropbear-2026.95-r0.apk",
       "license": "MIT",
       "name": "dropbear",
-      "sha256": "561554e09928050b8dab91d38c83166ad343d10f419af5ca3977268d37e3e56d",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/dropbear-2026.94-r0.apk",
-      "version": "2026.94-r0"
+      "sha256": "c6c12a533c6f1f6966998f1d0754e5ab5fad5d8fdfba58d9187fcfb78dd855cb",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/dropbear-2026.95-r0.apk",
+      "version": "2026.95-r0"
     },
     {
       "arch": "armv7",
-      "file": "dropbear-openrc-2026.94-r0.apk",
+      "file": "dropbear-openrc-2026.95-r0.apk",
       "license": "MIT",
       "name": "dropbear-openrc",
-      "sha256": "fd5003c50287e9a0e30cb88470d21290af0abce8a4bebb87a6a4d19b4bcb20bb",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/dropbear-openrc-2026.94-r0.apk",
-      "version": "2026.94-r0"
+      "sha256": "6885b6b06d030e7b9a90d8090b3a14ce5f208fd96cc3f43b7894948cfab6818a",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/dropbear-openrc-2026.95-r0.apk",
+      "version": "2026.95-r0"
     },
     {
       "arch": "armv7",
@@ -262,12 +262,12 @@
     },
     {
       "arch": "armv7",
-      "file": "eudev-libs-3.2.15-r0.apk",
+      "file": "eudev-libs-3.2.15-r1.apk",
       "license": "GPL-2.0-or-later",
       "name": "eudev-libs",
-      "sha256": "fb6db875868dcaa97dabfb200cf27f34181b20c914793819720539b093c0b854",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/eudev-libs-3.2.15-r0.apk",
-      "version": "3.2.15-r0"
+      "sha256": "0691bf8103005b62e57b108eb3a37ba3e79a9dcdd6d79169c28e33397b3625b5",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/eudev-libs-3.2.15-r1.apk",
+      "version": "3.2.15-r1"
     },
     {
       "arch": "armv7",
@@ -541,12 +541,12 @@
     },
     {
       "arch": "armv7",
-      "file": "libapk-3.0.12-r0.apk",
+      "file": "libapk-3.0.15-r0.apk",
       "license": "GPL-2.0-only",
       "name": "libapk",
-      "sha256": "4472011a975aec4d0925265265cad27d82f697b7bf28040874e87e715ba11cbf",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/libapk-3.0.12-r0.apk",
-      "version": "3.0.12-r0"
+      "sha256": "74853c312fb91690c4b8883a02e95eac5121243cef2bbc22c21c4eb8e0bd84ac",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/libapk-3.0.15-r0.apk",
+      "version": "3.0.15-r0"
     },
     {
       "arch": "armv7",
@@ -631,12 +631,12 @@
     },
     {
       "arch": "armv7",
-      "file": "libcurl-8.23.0-r0.apk",
+      "file": "libcurl-8.24.0-r0.apk",
       "license": "curl",
       "name": "libcurl",
-      "sha256": "c006af9e28c4d8dfe318c09b6c18ce8762f30872aa8f6916913ee5f9c24bf123",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/libcurl-8.23.0-r0.apk",
-      "version": "8.23.0-r0"
+      "sha256": "41220be39faeeb6da907945279f54a850d6affb20e51091d049970d2ecef0b87",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/libcurl-8.24.0-r0.apk",
+      "version": "8.24.0-r0"
     },
     {
       "arch": "armv7",
@@ -1261,12 +1261,12 @@
     },
     {
       "arch": "armv7",
-      "file": "mdev-conf-4.11.1-r0.apk",
+      "file": "mdev-conf-4.11.2-r0.apk",
       "license": "MIT",
       "name": "mdev-conf",
-      "sha256": "5195dad498b5c819fa7ff4e380997ee9c93c478efb08cc36ff0d3a5056def801",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/mdev-conf-4.11.1-r0.apk",
-      "version": "4.11.1-r0"
+      "sha256": "a9c513b739f5ab6eedb36292df85c92a505818462139f2f8ed09d237f34f34a0",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/mdev-conf-4.11.2-r0.apk",
+      "version": "4.11.2-r0"
     },
     {
       "arch": "armv7",
@@ -1306,12 +1306,12 @@
     },
     {
       "arch": "armv7",
-      "file": "nano-9.3-r0.apk",
+      "file": "nano-9.4-r0.apk",
       "license": "GPL-3.0-or-later",
       "name": "nano",
-      "sha256": "b576ea96e55af44ac589c388dcf1cd79ea99e14bf8d75129222a9bf2b7275af5",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/nano-9.3-r0.apk",
-      "version": "9.3-r0"
+      "sha256": "f8eb510ca9ee82224018070925e0e03150fd4ebe81b8d4b700a0b81d3f57d886",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/nano-9.4-r0.apk",
+      "version": "9.4-r0"
     },
     {
       "arch": "armv7",
@@ -1909,12 +1909,12 @@
     },
     {
       "arch": "armv7",
-      "file": "sqlite-libs-3.54.1-r0.apk",
+      "file": "sqlite-libs-3.54.1-r1.apk",
       "license": "blessing",
       "name": "sqlite-libs",
-      "sha256": "f173442602255c72fb4bbec997b62c60126840057e6883c1b2efa9a5dd24d214",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/sqlite-libs-3.54.1-r0.apk",
-      "version": "3.54.1-r0"
+      "sha256": "650afe629e99e5b63ddefd117ab389eef7ed2ea295bc90c43106540e1cbc2e94",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/sqlite-libs-3.54.1-r1.apk",
+      "version": "3.54.1-r1"
     },
     {
       "arch": "armv7",
@@ -1927,12 +1927,12 @@
     },
     {
       "arch": "armv7",
-      "file": "ssl_client-1.38.0-r9.apk",
+      "file": "ssl_client-1.38.0-r13.apk",
       "license": "GPL-2.0-only",
       "name": "ssl_client",
-      "sha256": "280c34b71cb630ff1bdbd69016463d15f89ef05b9b1c79f019e274eefb23a117",
-      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/ssl_client-1.38.0-r9.apk",
-      "version": "1.38.0-r9"
+      "sha256": "abb35c876da63fed77edb15591c31c50543b850afe308965531ac29303b8a2b2",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/ssl_client-1.38.0-r13.apk",
+      "version": "1.38.0-r13"
     },
     {
       "arch": "armv7",
@@ -2257,5 +2257,5 @@
     "dosfstools"
   ],
   "schema": 1,
-  "version": "3.25.0"
+  "version": "3.25.1"
 }

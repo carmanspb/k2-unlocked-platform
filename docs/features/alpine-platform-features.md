@@ -1,6 +1,6 @@
 # K2 Unlocked base system features
 
-K2 Unlocked uses Alpine Linux 3.25.0 as its base operating system. It provides the networking, tools, libraries, and service management needed by the printer applications, without a desktop environment.
+K2 Unlocked uses Alpine Linux 3.25.1 as its base operating system. It provides the networking, tools, libraries, and service management needed by the printer applications, without a desktop environment.
 
 ## Package management
 
