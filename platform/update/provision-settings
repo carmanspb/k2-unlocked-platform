@@ -213,9 +213,25 @@ def verify_includes(files):
             require(path in files, f'Missing or unsupported bundled Klipper include: {path}')
 
 
+def backup_directory(path, editors):
+    if not exists(path):
+        directory(path, 0o3770, editors)
+        return
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        mode = stat.S_IMODE(info.st_mode)
+        require((info.st_uid, info.st_gid) == (ROOT_UID, editors) and mode in (0o750, 0o3770),
+                f'Unexpected directory ownership or mode: {path.name}')
+        if mode == 0o750:
+            os.fchmod(fd, 0o3770)
+    finally:
+        os.close(fd)
+
+
 def persistent_layout(udisk, base, accounts):
-    # Root owns the boundary. Only the config directory is writable by its
-    # intended editors; application databases and credentials have separate owners.
+    # Root owns the boundary. Application databases and credentials have
+    # separate owners from the shared configuration directories.
     base.chmod(0o711)
     data = base / 'printer_data'
     config = data / 'config'
@@ -223,7 +239,7 @@ def persistent_layout(udisk, base, accounts):
     editors = grp.getgrnam('k2-config').gr_gid
     directory(data, 0o755)
     directory(config, 0o2770, editors, editor)
-    directory(config / 'backups', 0o750, editors)
+    backup_directory(config / 'backups', editors)
     database = accounts['moonraker']
     directory(data / 'database', 0o700, database, database)
     directory(base / 'update', 0o700)
@@ -255,7 +271,13 @@ def booted_slot():
     slots = {'/dev/mmcblk0p6': 'A', '/dev/mmcblk0p7': 'B'}
     require(len(roots) == 1 and roots[0] in slots, 'Unknown booted root slot')
     device = Path(roots[0]).stat()
-    require(stat.S_ISBLK(device.st_mode) and device.st_rdev == Path('/').stat().st_dev,
+    root = Path('/')
+    outer = Path('/.k2-slot')
+    if outer.is_mount() and not outer.is_symlink():
+        require((outer / 'base.squashfs').is_file() and (outer / 'writable.ext4').is_file(),
+                'Unrecognized outer slot')
+        root = outer
+    require(stat.S_ISBLK(device.st_mode) and device.st_rdev == root.stat().st_dev,
             'Boot arguments disagree with the root mount')
     return slots[roots[0]]
 
@@ -346,6 +368,11 @@ def validate_trial_state(platform, fresh, version, current, update, running_slot
         require(trial(), 'Firmware version changed outside a one-time trial boot')
         trial_handoff = update_handoff(handoff, current.decode('ascii').strip(), version.decode('ascii').strip(),
                                        running_slot, kernel)
+    elif current is None and exists(platform / 'reset-firmware-version'):
+        require(not exists(platform / 'update-handoff.json'), 'Unexpected handoff during firmware reset')
+        require(re.fullmatch(rb'[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}\n',
+                             regular(platform / 'reset-firmware-version', private=True)),
+                'Invalid reset firmware version')
     elif current is None:
         require(regular(fresh, private=True) == b'first-boot\n',
                 'Existing settings have no trusted first-boot or updater state')
@@ -426,6 +453,7 @@ def provision(udisk, image, runtime, compatible, accounts, running_slot=booted_s
         publish(system_record, (json.dumps(record, sort_keys=True) + '\n').encode())
     if update or current is None:
         publish(marker, version)
+    (platform / 'reset-firmware-version').unlink(missing_ok=True)
     if exists(fresh):
         fresh.unlink()
 

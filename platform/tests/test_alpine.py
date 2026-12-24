@@ -32,6 +32,29 @@ from rootfs_tree import package_ownership
 
 
 class AlpineBuild(unittest.TestCase):
+    def test_ethernet_worker_waits_for_carrier_before_starting_dhcp(self):
+        source = ROOT / 'platform/rootfs/profiles/system/network/k2-ethernet-dhcp'
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            carrier = folder / 'carrier'
+            carrier.write_text('0\n')
+            sleep = folder / 'sleep'
+            sleep.write_text('#!/bin/sh\nprintf "1\\n" > "' + str(carrier) + '"\n')
+            sleep.chmod(0o755)
+            client = folder / 'udhcpc'
+            client.write_text('#!/bin/sh\ncat "' + str(carrier) + '"\nprintf "%s\\n" "$@"\n')
+            client.chmod(0o755)
+            script = source.read_text().replace('/sys/class/net/eth0/carrier', str(carrier))
+            script = script.replace('/sbin/udhcpc', str(client))
+            env = dict(os.environ, PATH=f'{folder}:{os.environ["PATH"]}')
+            result = subprocess.check_output(
+                ['sh', '-c', script, 'ethernet-dhcp', '-x', 'hostname:k2'], text=True, env=env
+            )
+            self.assertEqual(result.splitlines(), [
+                '1', '-f', '-S', '-R', '-p', '/var/run/udhcpc.eth0.pid', '-i', 'eth0',
+                '-x', 'hostname:k2',
+            ])
+
     def test_early_splash_uses_centered_first_animation_frame(self):
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary)
@@ -53,6 +76,20 @@ class AlpineBuild(unittest.TestCase):
                 return sum(pixel)
             self.assertGreater(brightness(400), brightness(200))
             self.assertGreater(brightness(400), brightness(600))
+
+    def test_early_splash_does_not_start_after_handoff(self):
+        source = ROOT / 'platform/rootfs/profiles/system/openrc/k2-early-splash'
+        with tempfile.TemporaryDirectory() as temporary:
+            marker = Path(temporary) / 'handed-off'
+            script = source.read_text().replace('/run/k2-early-splash-handed-off', str(marker))
+            script += (
+                "\ndefault_start() { echo started; }\n"
+                "mark_service_inactive() { echo inactive; }\n"
+                "start\n"
+            )
+            self.assertEqual(subprocess.check_output(['sh', '-c', script], text=True), 'started\n')
+            marker.touch()
+            self.assertEqual(subprocess.check_output(['sh', '-c', script], text=True), 'inactive\n')
 
     def test_lock_has_required_runtime_and_no_privileged_or_application_packages(self):
         lock = build.read_lock(build.LOCK)
@@ -241,6 +278,22 @@ class AlpineBuild(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read_rootfs(folder, 'k2-alpine', version)
 
+    def configure_network_executor_fixtures(self, target):
+        executor = target / 'usr/libexec/ifupdown-ng/wifi'
+        executor.parent.mkdir(parents=True)
+        executor.write_text(
+            '#!/bin/sh\n'
+            'start() {\n'
+            '\tif use_supplicant; then\n'
+            '\t\t/sbin/wpa_supplicant $WPA_SUPPLICANT_OPTS\n'
+            '\tfi\n}\n'
+        )
+        executor.chmod(0o755)
+        (executor.parent / 'dhcp').write_text(
+            '#!/bin/sh\n'
+            '\t\t${MOCK} /sbin/udhcpc -b -R -p /var/run/udhcpc.$IFACE.pid -i $IFACE $optargs\n'
+        )
+
     def configure_base_fixture(self, target):
         for folder in ('etc/init.d', 'etc/network', 'etc/apk', 'etc/conf.d', 'etc/nginx/http.d', 'var/log'):
             (target / folder).mkdir(parents=True)
@@ -253,16 +306,7 @@ class AlpineBuild(unittest.TestCase):
         zone = target / 'usr/share/zoneinfo/Etc/UTC'
         zone.parent.mkdir(parents=True, exist_ok=True)
         zone.write_bytes(b'TZif' + bytes(40))
-        executor = target / 'usr/libexec/ifupdown-ng/wifi'
-        executor.parent.mkdir(parents=True)
-        executor.write_text(
-            '#!/bin/sh\n'
-            'start() {\n'
-            '\tif use_supplicant; then\n'
-            '\t\t/sbin/wpa_supplicant $WPA_SUPPLICANT_OPTS\n'
-            '\tfi\n}\n'
-        )
-        executor.chmod(0o755)
+        self.configure_network_executor_fixtures(target)
         (target / 'etc/passwd').write_text('root:x:0:0:root:/root:/bin/sh\nchrony:x:100:101:NTP:/dev/null:/bin/sh\n')
         (target / 'etc/group').write_text('root:x:0:root\nchrony:x:101:chrony\n'
                                                'dialout:x:20:root\n'
@@ -447,7 +491,7 @@ class AlpineBuild(unittest.TestCase):
         self.assertIn('before mdev hwdrivers', early_service)
         self.assertIn('command_background=true', early_service)
         self.assertIn('before k2-bootsplash', handoff)
-        self.assertIn('/etc/init.d/k2-early-splash stop', handoff)
+        self.assertIn('/etc/init.d/k2-early-splash handoff', handoff)
         for level in ('boot', 'default'):
             expected = {'k2-early-splash-handoff'} if level == 'boot' else set()
             self.assertEqual({path.name for path in (target / 'etc/runlevels' / level).glob('k2-*')}, expected)

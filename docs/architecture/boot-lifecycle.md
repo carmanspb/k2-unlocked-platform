@@ -159,9 +159,10 @@ Do not work around those checks by editing the environment manually.
 RTC reads prefer the stock `flag` attribute. Only an absent attribute permits
 the qualified K2 Plus/Pro NVMEM fallback: a unique provider below the validated
 RTC device, a 32-byte bank, and word 6 at byte offset 24. Failed reads, unknown
-values, ambiguous providers, and unqualified hardware stop cleanup. The fallback
-is read-only. Arming another trial and the maintenance preflight still require
-the legacy interface.
+values, ambiguous providers, and unqualified hardware stop cleanup. Cleanup only reads this flag. The standalone firmware RAM installer can arm
+a trial on mainline Linux after validating the same RTC mapping. It writes
+only the four-byte boot request at offset 24 and checks the readback.
+Other installers still require the legacy interface.
 
 Developer startup writes `/run/k2-boot-once.json` when its confirmation path
 runs. The report checks the root device, effective init, filesystem autodetection,
@@ -184,7 +185,13 @@ For installation, the running slot must also be the configured default.
 If you are still running a one-time trial, either select the running slot
 and reboot, or reboot back to the existing default before installing.
 
-The package includes `k2-switch.py`. The installer places a copy on UDISK
+K2 System calls `/usr/bin/k2-switch --firmware get` to read the default and running firmware.
+The same interface accepts `unlocked` or `creality` to save a verified default without a reboot.
+It requires a recognized pair and a clear boot route. Saving through this interface does not
+query printer readiness, motion, heater targets, or calibration state; it only changes the next
+boot selection. Boot locks, staged-update checks, and selection readback still apply.
+
+The package includes `k2-switch.py`. Full firmware restores a copy on UDISK at startup. Developer Boot uses the installer copy
 so you can use it from either system. Run it in a terminal to view both slots
 and choose which one boots by default. Press Enter to cancel. The list marks
 the running and default slots and shows `Unknown` when an installed system
@@ -194,6 +201,11 @@ shared UDISK metadata does not determine a slot's identity.
 ```sh
 python3 /mnt/UDISK/.k2-unlocked/tools/k2-switch.py
 ```
+
+When Creality stock is running and is the default, and the other slot is
+identified as K2 Unlocked, choose **1 Boot K2 Unlocked once**. Confirm to reboot
+immediately using the existing one-time boot route. The following normal restart
+boots Creality again.
 
 For scripts, give the target explicitly.
 

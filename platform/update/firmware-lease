@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+[ "${interface:-}" = wlan0 ] || exit 1
+valid_ip() {
+    printf '%s\n' "$1" | /bin/awk -F '[.]' '
+        NR != 1 || NF != 4 {exit 1}
+        {for (i=1;i<=4;i++) if ($i !~ /^[0-9]+$/ || length($i)>3 || $i+0>255) exit 1}'
+}
+case "$1" in
+    bound|renew)
+        valid_ip "$ip" && valid_ip "$subnet" || exit 1
+        gateway=${router:-}
+        gateway=${gateway%% *}
+        [ -z "$gateway" ] || valid_ip "$gateway" || exit 1
+        /bin/busybox ifconfig wlan0 "$ip" netmask "$subnet" up
+        if [ -n "$gateway" ]; then
+            /sbin/ip route replace default via "$gateway" dev wlan0
+        fi
+        : >/run/k2-unlocked/lease-ready
+        ;;
+esac

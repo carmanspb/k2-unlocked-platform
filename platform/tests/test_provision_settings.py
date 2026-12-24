@@ -9,12 +9,16 @@ import json
 import tarfile
 import os
 from pathlib import Path
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
+with patch.object(sys, 'path', [str(ROOT / 'platform/update'), str(ROOT / 'shared'), *sys.path]):
+    import firmware_config
+
 loader = SourceFileLoader('provision_settings', str(ROOT / 'platform/update/provision-settings'))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 provisioning = importlib.util.module_from_spec(spec)
@@ -57,6 +61,19 @@ class ProvisionSettings(unittest.TestCase):
     def storage(self):
         provisioning.storage(self.udisk, self.image, self.runtime)
 
+    def test_backup_directory_upgrades_permissions_in_place(self):
+        provisioning.persistent_layout(self.udisk, self.base, self.accounts)
+        backups = self.config / 'backups'
+        backups.chmod(0o750)
+        archive = backups / 'config-firmware.tar.gz'
+        archive.write_bytes(b'earlier archive')
+
+        for _ in range(2):
+            provisioning.persistent_layout(self.udisk, self.base, self.accounts)
+
+        self.assertEqual(backups.stat().st_mode & 0o7777, 0o3770)
+        self.assertEqual(archive.read_bytes(), b'earlier archive')
+
     def test_developer_startup_creates_layout_without_deploying_defaults(self):
         (self.image / 'image-profile').write_text('system\n')
         (self.image / 'minimal-linux').write_text('minimal-linux\n')
@@ -97,6 +114,45 @@ class ProvisionSettings(unittest.TestCase):
         provisioning.provision(self.udisk, self.image, self.runtime,
                                lambda: b'creality,k2plus\0allwinner,sun8i-t113s\0', self.accounts,
                                running_slot=lambda: 'B', trial=lambda: trial)
+
+    def reset_config(self):
+        with patch.multiple(firmware_config, MOONRAKER_UID=os.getuid(), CONFIG_GID=os.getgid()):
+            firmware_config.reset(self.udisk, firmware_config.backup(self.udisk))
+
+    def check_reinstall(self, version):
+        self.deploy()
+        printer = self.config / 'printer.cfg'
+        printer.write_text('# customized\n')
+        self.reset_config()
+        self.assertFalse(printer.exists())
+        (self.image / 'firmware-version').write_text(version)
+        self.storage()
+        self.deploy(trial=False)
+        self.assertEqual(printer.read_text(), '[include macros.cfg]\n')
+        self.assertEqual((self.platform / 'applied-firmware-version').read_text(), version)
+        printer.write_text('# new customization\n')
+        self.deploy(trial=False)
+        self.assertEqual(printer.read_text(), '# new customization\n')
+
+    def test_ram_reinstall_same_version(self):
+        self.check_reinstall('candidate-a\n')
+
+    def test_ram_reinstall_new_version(self):
+        self.check_reinstall('candidate-b\n')
+
+    def test_ram_reset_rejects_invalid_version_before_deleting_settings(self):
+        self.deploy()
+        (self.platform / 'applied-firmware-version').write_bytes(b'')
+        with self.assertRaisesRegex(ValueError, 'Invalid firmware version'):
+            self.reset_config()
+        self.assertTrue((self.config / 'printer.cfg').exists())
+
+    def test_ram_reset_preserves_configuration_during_update(self):
+        self.stage_update()
+        with self.assertRaisesRegex(ValueError, 'handoff'):
+            self.reset_config()
+        self.assertTrue((self.config / 'printer.cfg').exists())
+        self.assertEqual((self.platform / 'applied-firmware-version').read_text(), 'candidate-a\n')
 
     def stage_update(self, slot='B'):
         self.deploy()

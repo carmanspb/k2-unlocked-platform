@@ -53,8 +53,10 @@ OverlayFS, and devtmpfs support.
 
 APK installs and other root filesystem writes persist in the slot's writable
 layer across reboots. Replacing the entire slot image also replaces that
-layer. Printer settings, calibration, and application state persist on UDISK
-under the [Platform storage layout](platform-storage.md).
+layer. The [Platform storage layout](platform-storage.md) keeps printer
+settings, calibration and application state on UDISK. A full touchscreen
+firmware installation archives and resets the active configuration as
+described below.
 
 After booting the assembled firmware, measure the compressed image and
 writable capacity on the running system:
@@ -127,3 +129,73 @@ Keep signing keys with the distribution release process.
 
 See the [developer quickstart](../development/getting-started.md) for the
 host-only build and artifact checks.
+
+## Touchscreen firmware installer
+
+The [RAM image builder](../../platform/update/pack-firmware-ram.py) packages
+a minimal ARM runtime from the target root filesystem. The installer carries
+the firmware ZIP digest, kernel release, models and image checksums. Its
+first archive entry is the handoff script. K2 System verifies the signed
+installer digest before reading that script into private RAM.
+
+The handoff rejects a staged ZIP unless it is a regular file owned by root
+with mode `0600` and one link. It checks the digest on the same file descriptor.
+
+The handoff uses the running board's device tree and checks its secure memory
+reservations. The installer boots with a standalone RAM root. It reads the
+original slot from the kernel command line, verifies both slot identities
+and unmounts both slots. After staging the ZIP, the installer needs more
+than 348 MiB free on UDISK plus room for the configuration archive. This
+leaves a 32 MiB margin after extraction and backup.
+
+Before switching the boot default or writing a slot, the installer archives
+`/mnt/UDISK/.k2-unlocked/printer_data/config` into
+`config/backups/config-firmware-<UTC>-<random>.tar.gz`. The archive contains
+printer and service settings, including calibration files and touchscreen
+preferences. The installer excludes prior backups, `.tk` keys and both
+`moonraker.secrets` and `.moonraker.secrets`. It verifies the archive contents
+and syncs the file and directory before proceeding.
+
+The installer selects Creality as the fallback and verifies that selection.
+It writes and reads back the K2 root filesystem first and its boot image
+last. This replaces the writable layer without saving a copy. Extra packages
+and local changes in that layer are lost.
+
+After both images pass readback, the installer rechecks the archive and
+the live file list. It clears only the files it archived so the next boot
+can seed new defaults and run setup. It leaves existing backups, excluded
+secrets and other UDISK data in place. If a reset stops partway through,
+recover settings from the verified archive. No automatic restore runs.
+
+The trial reuses the MMC one-shot route and device-bound boot journal.
+K2 System checks the new boot before restoring the previous default.
+If a write fails, use Creality for recovery and keep the staged files.
+Do not delete the boot journal or assume the previous K2 image is bootable.
+
+### SSH during a full firmware update
+
+Once the RAM updater verifies UDISK, it tries to reconnect to saved Wi-Fi
+in the background. This requires a target image with `k2-network -maintenance`,
+the printer's existing SSH credentials and host key, a saved Wi-Fi profile,
+and a DHCP lease. The updater starts Dropbear with the usual root login
+and forwarding restrictions. It never creates a password or host key.
+
+The install continues offline if setup fails. The upgrade log records
+the failed step without network details or command output. On success,
+the updater closes SSH sessions before unmounting UDISK. If the installer
+stops on an error, SSH remains available for diagnosis if the connection
+succeeded. The updater does not open a connection before UDISK verification.
+
+### Sharing the firmware upgrade log
+
+After recovery, share `/mnt/UDISK/K2-upgrade.log` with support. The RAM updater
+records elapsed time since kernel startup, boot slot choices, backup and
+write checkpoints, and the location and type of any failure. It omits
+exception messages, credentials, configuration contents and device identifiers.
+
+The handoff starts a fresh log before loading the kernel. The RAM updater
+continues it after verifying UDISK. If the log contains only the first line,
+the RAM updater may have stopped before reaching UDISK. Cleanup and APK
+updates leave this file in place. The next full firmware upgrade replaces
+it. The final trial entry records a one-time boot request. Verify the saved
+default after startup separately.

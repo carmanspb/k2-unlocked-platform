@@ -40,4 +40,4 @@ calibration and user data. Host or simulator success does not qualify hardware.
 
 ## Documentation
 
-Use `docs/architecture/` for system contracts and design, `docs/development/` for contributor procedures, and `docs/user-guide/` for owner-facing recovery instructions. Keep commands, prerequisites, safeguards and acceptance criteria in these guides. Put completed test results, progress and rollout status in the relevant PR or release record. Keep raw evidence and recovery backups private and outside Git.
+Use `docs/architecture/` for system contracts and design and `docs/development/` for contributor procedures. Owner-facing guides live in the [K2 Unlocked website source](https://github.com/carmanspb/k2-unlocked/tree/main/site/content). Keep commands, prerequisites, safeguards and acceptance criteria in these guides. Put completed test results, progress and rollout status in the relevant PR or release record. Keep raw evidence and recovery backups private and outside Git.

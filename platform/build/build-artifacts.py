@@ -273,6 +273,45 @@ def build_identity():
             'build_label': git('describe', '--match', 'v[0-9]*', '--tags', '--always', '--dirty')}
 
 
+PARALLEL_LAYERS = {
+    'kernel': ('kernel',),
+    'runtime': ('alpine', 'linux-base', 'platform'),
+    'diagnostic': ('diagnostic-userspace',),
+}
+
+
+def verify_layer(stage):
+    metadata = read_json(receipt(stage))
+    paths = outputs(stage)
+    checksums = {path.relative_to(ROOT).as_posix(): digest(path) for path in paths}
+    if metadata.get('input_sha256') != fingerprint(stage) or metadata.get('files') != checksums:
+        raise ValueError(f'{stage} artifact failed provenance verification')
+    return [receipt(stage), *paths]
+
+
+def archive_layers(destination, stages):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(destination, 'w', dereference=True) as archive:
+        for stage in stages:
+            for path in verify_layer(stage):
+                archive.add(path, arcname=path.relative_to(ROOT).as_posix(), recursive=False)
+
+
+def restore_layers(directory):
+    for group, stages in PARALLEL_LAYERS.items():
+        with tarfile.open(directory / f'platform-layer-inputs-{group}/layers.tar') as archive:
+            roots = [location(stage).relative_to(ROOT) for stage in stages]
+            members = archive.getmembers()
+            for member in members:
+                path = Path(member.name)
+                if not member.isfile() or '..' in path.parts or not any(path.is_relative_to(root) for root in roots):
+                    raise ValueError(f'Unexpected {group} layer archive member: {member.name}')
+            archive.extractall(ROOT, filter='data')
+        expected = [path.relative_to(ROOT).as_posix() for stage in stages for path in verify_layer(stage)]
+        if sorted(member.name for member in members) != sorted(expected):
+            raise ValueError(f'Unexpected file inventory in {group} layer archive')
+
+
 def bundle(destination):
     records = {}
     for stage in STAGES:
@@ -291,7 +330,7 @@ def archive_distribution_tools(destination, revision):
     subprocess.run([
         'git', 'archive', '--format=tar', '--output', str(destination.absolute()), revision,
         'platform/build/build-slot-rootfs.py', 'platform/build/support',
-        'platform/slot-trial', 'platform/update/boot-selection',
+        'platform/slot-trial', 'platform/update', 'compatibility-check/support/prepare-diagnostic.py',
         'compatibility-check/runtime/stock-boot-template', 'shared',
     ], cwd=ROOT, check=True)
 
@@ -399,7 +438,7 @@ def verify_extended():
                         '[ "$((0x2 & 2))" -eq 2 ] && [ "$((0x600000 & 0x600000))" -eq 6291456 ]'],
                        cwd=ROOT, check=True)
 
-def main():
+def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
     for name in ('cache', 'ensure', 'restore-release'):
@@ -408,6 +447,10 @@ def main():
         if name == 'ensure':
             command.add_argument('--force', action='store_true')
     commands.add_parser('bundle').add_argument('destination', type=Path)
+    archive = commands.add_parser('archive-layers')
+    archive.add_argument('destination', type=Path)
+    archive.add_argument('group', choices=PARALLEL_LAYERS)
+    commands.add_parser('restore-layers').add_argument('directory', type=Path)
     commands.add_parser('all')
     commands.add_parser('verify-extended')
     commands.add_parser('identity')
@@ -416,7 +459,11 @@ def main():
     assets = commands.add_parser('release-assets')
     assets.add_argument('source', type=Path)
     assets.add_argument('destination', type=Path)
-    args = parser.parse_args()
+    return parser.parse_args(), parser
+
+
+def main():
+    args, parser = parse_args()
     if args.command == 'cache':
         key = fingerprint(args.stage)
         print(f'key=platform-{args.stage}-{key}')
@@ -434,6 +481,10 @@ def main():
     elif args.command == 'all':
         for stage in STAGES:
             ensure(stage)
+    elif args.command == 'archive-layers':
+        archive_layers(args.destination, PARALLEL_LAYERS[args.group])
+    elif args.command == 'restore-layers':
+        restore_layers(args.directory)
     elif args.command == 'bundle':
         bundle(args.destination)
     elif args.command == 'resolve-services':

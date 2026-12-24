@@ -80,6 +80,8 @@ int default_after_selection(void) { return log2_irq_thresh; }
     def test_controller_override_does_not_change_other_controllers(self):
         self.assertEqual(self.library.select_threshold(3, 1, 6), 64 << 16)
         self.assertEqual(self.library.default_after_selection(), 3)
+        self.assertEqual(self.library.select_threshold(3, 1, 0), 1 << 16)
+        self.assertEqual(self.library.default_after_selection(), 3)
         self.assertEqual(self.library.select_threshold(3, 0, 0), 8 << 16)
 
     def test_every_supported_interval_reaches_the_register_field(self):
@@ -110,7 +112,7 @@ int default_after_selection(void) { return log2_irq_thresh; }
             camera = re.search(r'usb@4101000\s*\{(.*?)\};', tree, re.S).group(1)
             external = re.search(r'usb@4200000\s*\{(.*?)\};', tree, re.S).group(1)
             self.assertIn('k2,log2-irq-threshold = <6>;', camera)
-            self.assertNotIn('k2,log2-irq-threshold', external)
+            self.assertIn('k2,log2-irq-threshold = <0>;', external)
 
     def test_recent_decoder_and_display_nodes_match_on_both_models(self):
         trees = [(ROOT / 'kernel/dts' / name).read_text() for name in ('k2-plus.dts', 'k2-pro.dts')]

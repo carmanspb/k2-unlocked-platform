@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+
+# ifupdown-ng has already brought eth0 up. The worker holds the DHCP pidfile
+# while waiting and retains its PID when it becomes the lease client.
+while IFS= read -r carrier < /sys/class/net/eth0/carrier; do
+    if [ "$carrier" = 1 ]; then
+        exec /sbin/udhcpc -f -S -R -p /var/run/udhcpc.eth0.pid -i eth0 "$@"
+    fi
+    sleep 1
+done
+exit 1

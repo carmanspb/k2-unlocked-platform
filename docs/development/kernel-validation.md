@@ -27,7 +27,7 @@ separate; record actual run results in the PR or release record.
 1. Confirm the printer model and record the boot image and root filesystem
    hashes, kernel release, and matching module archive hash.
 2. Verify the printer is idle and heater targets are zero. Read the
-   [recovery procedure](../user-guide/kernel-compatibility.md#recovery) and arrange physical
+   [recovery procedure](https://k2unlocked.org/kernel-compatibility.html#recovery) and arrange physical
    access to power.
 3. Identify the running slot, saved default, and inactive target from the
    printer's own labels and boot settings. The running slot must match the
@@ -57,7 +57,7 @@ model the release supports.
 
 Start the K2 kernel compatibility check from a root SSH session on the
 printer while stock Creality firmware is running. Follow the
-[compatibility procedure](../user-guide/kernel-compatibility.md) and record
+[compatibility procedure](https://k2unlocked.org/kernel-compatibility.html) and record
 its result, return to stock, and verified restoration. Its
 result covers the checks in that bundle. The Platform base-image checks
 below apply when the candidate includes the Alpine base.

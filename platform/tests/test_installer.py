@@ -310,8 +310,8 @@ class Installer(unittest.TestCase):
             verify(stock, values, 'k2-pro')
 
     def test_install_and_boot_once_write_inactive_pair_before_selection(self):
-        for (running, inactive), once, model in product((('A', 'B'), ('B', 'A')),
-                                                       (True, False), ('k2-plus', 'k2-pro')):
+        for (running, inactive), once, model, profile in product((('A', 'B'), ('B', 'A')),
+                                                       (True, False), ('k2-plus', 'k2-pro'), ('firmware', 'minimal-linux')):
             with self.subTest(running=running, once=once, model=model), tempfile.TemporaryDirectory() as directory:
                 with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
                     install = runpy.run_path(str(TOOLS / 'k2-install.py'))['install']
@@ -325,7 +325,7 @@ class Installer(unittest.TestCase):
                         'RTC_FLAG': Mock(read_text=Mock(return_value='0x0'))}
                 with (patch.dict(namespace, STATE=root / 'trial', UDISK=root,
                                  ready=Mock(return_value=(values, layout)), inventory=Mock(return_value=(values, layout)),
-                                 payloads=Mock(return_value=(candidates, {})), wifi_radio=Mock(return_value={}),
+                                 payloads=Mock(return_value=(candidates, {'profile': profile})), wifi_radio=Mock(return_value={}),
                                  transaction=Mock(write_payload=history.write), stock_command=history.reboot,
                                  deploy_slot_switcher=history.deploy, installation_files=Mock(prepare=Mock(return_value=(None, None)))),
                       patch.object(namespace['os'], 'sync')):
@@ -339,11 +339,14 @@ class Installer(unittest.TestCase):
                 else:
                     self.assertIn(f'Slot {inactive} is now the default boot slot.', output.getvalue())
                     self.assertIn('Rebooting into K2 Unlocked.', output.getvalue())
-                self.assertEqual([call[0] for call in history.mock_calls], ['write', 'write', 'deploy', 'arm' if once else 'promote', 'reboot'])
+                self.assertEqual([call[0] for call in history.mock_calls], ['write', 'write'] + (['deploy'] if profile == 'minimal-linux' else []) +
+                                 ['arm' if once else 'promote', 'reboot'])
                 self.assertEqual([call.args[:2] for call in history.write.call_args_list],
                                  [('boot' + inactive, running), ('rootfs' + inactive, running)])
                 self.assertEqual(boot['one_shot_route'].call_args.args[1], inactive)
                 self.assertEqual((history.arm if once else history.promote).call_args.args[0], inactive)
+                if not once:
+                    self.assertEqual(history.promote.call_args.kwargs['runtime'], root)
 
     def test_switch_targets_explicit_slot_or_opposite_of_configured_default(self):
         switch = runpy.run_path(str(TOOLS / 'k2-switch.py'))['switch']
@@ -356,13 +359,17 @@ class Installer(unittest.TestCase):
                 command = Mock()
                 tools = {'baseline': Mock(), 'inventory': inventory, 'ready': ready,
                          'require': BOOT['require'], 'stock_command': command}
-                switch(boot, 'config', TEMPLATE, requested, tools)
+                with (patch.dict(switch.__globals__, installed_system=Mock(return_value='K2 Unlocked')),
+                      patch('builtins.print') as screen):
+                    switch(boot, '/fixture/fw_env.config', TEMPLATE, requested, tools)
                 target = {'A': 'B', 'B': 'A'}[default] if requested == 'opposite' else requested
+                self.assertIn(f'slot {target} (K2 Unlocked)', screen.call_args.args[0])
                 if target == default:
                     boot['promote'].assert_not_called()
                     ready.assert_not_called()
                 else:
-                    boot['promote'].assert_called_once_with(target, command=command, config='config')
+                    boot['promote'].assert_called_once_with(
+                        target, command=command, config='/fixture/fw_env.config', runtime=Path('/fixture'))
                 command.assert_not_called()
 
 
@@ -424,6 +431,92 @@ class Installer(unittest.TestCase):
             self.assertTrue(screen.call_args_list[1].args[0].endswith('Running'))
             self.assertIn('Enter to cancel', prompt.call_args.args[0])
 
+    def test_one_time_menu_requires_creality_default_and_identified_k2(self):
+        choose = runpy.run_path(str(TOOLS / 'k2-switch.py'))['choose_slot']
+        for inactive, expected in (('K2 Unlocked', 'once'), ('Unknown', None)):
+            layout = {'running_slot': 'A', 'normal_slot': 'A'}
+            snapshot = ({}, layout)
+            tools = {'baseline': Mock(), 'inventory': Mock(return_value=snapshot)}
+            with (patch.dict(choose.__globals__, installed_system=Mock(
+                      side_effect=['Creality stock', inactive])),
+                  patch('builtins.input', return_value='1'), patch('builtins.print')):
+                if expected:
+                    self.assertEqual(choose({}, 'config', tools), (expected, snapshot))
+                else:
+                    with self.assertRaises(ValueError):
+                        choose({}, 'config', tools)
+
+    def test_one_time_boot_checks_readiness_and_never_promotes(self):
+        once = runpy.run_path(str(TOOLS / 'k2-switch.py'))['boot_unlocked_once']
+        snapshot = ({'boot_fastboot': 'fastboot'}, {'running_slot': 'A', 'normal_slot': 'A'})
+        with tempfile.TemporaryDirectory() as directory:
+            for answer, busy in (('n', False), ('y', True), ('y', False)):
+                history = Mock()
+                history.idle.side_effect = ValueError('Printer is busy') if busy else None
+                boot = {'one_shot_route': Mock(), 'promote': Mock()}
+                history.ready.return_value = snapshot
+                tools = {
+                    'baseline': Mock(), 'inventory': Mock(return_value=snapshot),
+                    'installation_files': Mock(update_guard=lambda _: nullcontext()),
+                    'UDISK': Path(directory), 'STATE': Path(directory) / 'trial',
+                    'require': BOOT['require'], 'verify_install_origin': Mock(),
+                    'idle': history.idle, 'ready': history.ready, 'create_trial_state': history.stage,
+                    'arm_boot_once': history.arm, 'stock_command': history.command,
+                }
+                outcome = self.assertRaisesRegex(ValueError, 'busy') if busy else nullcontext()
+                with (patch.dict(once.__globals__, installed_system=Mock(
+                          side_effect=['Creality stock', 'K2 Unlocked 0.1.0'])),
+                      patch('builtins.input', return_value=answer) as prompt, patch('builtins.print') as screen,
+                      patch.object(os, 'sync'), outcome):
+                    once(boot, 'config', TEMPLATE, tools, expected=snapshot)
+                expected = [] if answer == 'n' else ['idle'] if busy else ['idle', 'ready', 'stage', 'arm', 'command']
+                self.assertEqual([call[0] for call in history.mock_calls], expected)
+                self.assertIn('K2 Unlocked once from slot B', prompt.call_args.args[0])
+                self.assertIn('slot A (Creality stock)', prompt.call_args.args[0])
+                if expected[-1:] == ['command']:
+                    self.assertIn('K2 Unlocked once from slot B', screen.call_args.args[0])
+                    self.assertIn('slot A (Creality stock)', screen.call_args.args[0])
+                    history.arm.assert_called_once_with(boot, 'config', TEMPLATE, 'B', snapshot[0])
+                    history.command.assert_called_once_with(['reboot'])
+                boot['promote'].assert_not_called()
+
+    def test_slot_identity_uses_local_os_release_build_record(self):
+        identify = runpy.run_path(str(TOOLS / 'k2-switch.py'))['root_identity']
+        tools = {'read_private': lambda path, limit: path.read_bytes()}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            release = root / 'usr/lib/os-release'
+            release.parent.mkdir(parents=True)
+            release.write_text('K2_PLATFORM_VERSION="0.1.0"\n')
+            self.assertEqual(identify(root, tools), 'Unknown')
+            with release.open('a') as stream:
+                stream.write(f'BUILD_ID="{"a" * 40}"\n')
+            self.assertEqual(identify(root, tools), 'K2 Unlocked 0.1.0')
+
+    def test_legacy_overlay_identity_when_stock_cannot_mount_squashfs(self):
+        identify = runpy.run_path(str(TOOLS / 'k2-switch.py'))['root_identity']
+        tools = {'read_private': lambda path, limit: path.read_bytes(), 'stock_command': Mock()}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / '.k2-slot'
+            root.mkdir()
+            (root / 'base.squashfs').write_bytes(b'hsqs')
+            (root / 'writable.ext4').write_bytes(bytes(1080) + b'\x53\xef')
+            init = root / 'sbin/init'
+            init.parent.mkdir()
+            with patch.dict(identify.__globals__, mounted_root=lambda *_: nullcontext(None)):
+                init.write_bytes(b'\x7fELF')
+                self.assertEqual(identify(root, tools, inspect_base=True), 'Unknown')
+                init.write_bytes(b'\x7fELF/base.squashfs\0/writable.ext4\0/.k2-slot/dev\0'
+                                 b'lowerdir=/lower,upperdir=/writable/upper,workdir=/writable/work\0')
+                self.assertEqual(identify(root, tools, inspect_base=True), 'K2 Unlocked')
+                installed = identify.__globals__['installed_system']
+                with patch.dict(installed.__globals__, Path=lambda _: root.parent):
+                    self.assertEqual(installed('B', 'B', None, tools), 'Unknown')
+                    with patch.object(Path, 'is_mount', return_value=True):
+                        self.assertEqual(installed('B', 'B', None, tools), 'K2 Unlocked')
+                (root / 'writable.ext4').write_bytes(bytes(1082))
+                self.assertEqual(identify(root, tools, inspect_base=True), 'Unknown')
+
     def test_slot_identity_requires_local_evidence(self):
         identify = runpy.run_path(str(TOOLS / 'k2-switch.py'))['root_identity']
         tools = {'read_private': lambda path, limit: path.read_bytes()}
@@ -480,7 +573,8 @@ class Installer(unittest.TestCase):
         tools = {'baseline': Mock(), 'inventory': Mock(side_effect=[({}, layout), ({'changed': 'yes'}, layout)]),
                  'ready': Mock(return_value=({}, layout)), 'require': BOOT['require'], 'stock_command': Mock()}
         boot = {'promote': Mock()}
-        with self.assertRaisesRegex(ValueError, 'Boot state changed'):
+        with (patch.dict(switch.__globals__, installed_system=Mock(return_value='K2 Unlocked')),
+              self.assertRaisesRegex(ValueError, 'Boot state changed')):
             switch(boot, 'config', TEMPLATE, 'B', tools)
         boot['promote'].assert_not_called()
 
@@ -500,6 +594,59 @@ class Installer(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Unsafe existing slot switcher'):
                     deploy()
             self.assertTrue(target.is_symlink())
+
+    def test_filament_guard_requires_explicit_unloaded_sensor(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            guard = runpy.run_path(str(TOOLS / 'k2-install.py'))['require_unloaded_filament']
+        for detected in (False, True, None, 0, 'false'):
+            status = {'webhooks': {'state': 'ready'},
+                      'filament_switch_sensor filament_sensor': {'filament_detected': detected}}
+            response = Mock(read=Mock(return_value=json.dumps({'result': {'status': status}}).encode()))
+            with (self.subTest(detected=detected),
+                  patch.object(guard.__globals__['urllib'].request, 'urlopen',
+                               return_value=nullcontext(response)) as query):
+                if detected is False:
+                    guard()
+                elif detected is True:
+                    with self.assertRaisesRegex(ValueError, 'Please unload.*same installation command again'):
+                        guard()
+                else:
+                    with self.assertRaisesRegex(ValueError, 'Cannot verify'):
+                        guard()
+            self.assertIn('filament_detected', query.call_args.args[0])
+            self.assertEqual(query.call_args.kwargs['timeout'], 5)
+
+    def test_filament_guard_stops_on_unavailable_or_invalid_status(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            guard = runpy.run_path(str(TOOLS / 'k2-install.py'))['require_unloaded_filament']
+        for data in (b'{}', b'not json', b'null', b'x' * (128 * 1024 + 1),
+                     json.dumps({'result': {'status': {'webhooks': {'state': 'shutdown'}}}}).encode()):
+            with self.subTest(data=data[:40]):
+                response = Mock(read=Mock(return_value=data))
+                with patch.object(guard.__globals__['urllib'].request, 'urlopen', return_value=nullcontext(response)):
+                    with self.assertRaisesRegex(ValueError, 'Cannot verify.*same installation command again'):
+                        guard()
+        with patch.object(guard.__globals__['urllib'].request, 'urlopen', side_effect=OSError('offline')):
+            with self.assertRaisesRegex(ValueError, 'Cannot verify'):
+                guard()
+
+    def test_both_install_modes_stop_before_changes_when_filament_is_loaded(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            execute = runpy.run_path(str(TOOLS / 'k2-install.py'))['execute']
+        for once, fail_at_start in product((True, False), (True, False)):
+            with self.subTest(once=once, fail_at_start=fail_at_start):
+                args = argparse.Namespace(clear_boot_once=False, boot_once=once, install=not once,
+                                          image=Path('.'), sha256=None)
+                session, installed = Mock(), Mock()
+                error = ValueError('Filament is loaded. Please unload')
+                eligibility = Mock(side_effect=error) if fail_at_start else Mock()
+                with patch.dict(execute.__globals__, eligibility=eligibility,
+                                require_unloaded_filament=Mock(side_effect=error),
+                                warning=Mock(return_value=True), boot_session=session, install=installed):
+                    with self.assertRaisesRegex(ValueError, 'Filament is loaded'):
+                        execute(args)
+                session.assert_not_called()
+                installed.assert_not_called()
 
     def test_install_readiness_does_not_depend_on_stock_moonraker(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
@@ -541,10 +688,13 @@ class Installer(unittest.TestCase):
             eligibility = runpy.run_path(str(TOOLS / 'k2-install.py'))['eligibility']
         namespace = eligibility.__globals__
         stock = Mock(read=Mock(return_value='root=/dev/mmcblk0p7'))
+        unloaded = Mock()
         for version in ('1.1.8.0', 'V1.1.8.0', '1.1.9.0', '2.0.0'):
+            unloaded.reset_mock()
             with self.subTest(version=version), patch.dict(namespace,
                     boot_session=lambda **_: nullcontext(('boot', 'config', TEMPLATE)),
-                    inventory=Mock(return_value=({'version': version}, {'model': 'k2-plus', 'running_slot': 'A'}))):
+                    inventory=Mock(return_value=({'version': version}, {'model': 'k2-plus', 'running_slot': 'A'})),
+                    require_unloaded_filament=unloaded):
                 with (patch.object(namespace['os'], 'geteuid', return_value=0),
                       patch.object(namespace['baseline'], 'Stock', return_value=stock)):
                     with redirect_stdout(io.StringIO()) as output:
@@ -553,6 +703,8 @@ class Installer(unittest.TestCase):
                         'Checking installation prerequisites...', '  ✓ Root access',
                         '  ✓ Running stock Creality firmware'])
                     self.assertIn(f'✓ Supported stock firmware version: {version}', output.getvalue())
+                    self.assertIn('✓ Filament is unloaded', output.getvalue())
+                    unloaded.assert_called_once_with()
 
     def test_installer_rejects_unknown_or_unsupported_stock_version(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
@@ -675,6 +827,7 @@ class Installer(unittest.TestCase):
                 args = argparse.Namespace(clear_boot_once=False, boot_once=False, install=False,
                                           image=Path('.'), sha256=None)
                 with (patch.dict(namespace, eligibility=Mock(), warning=Mock(return_value=accepted),
+                                 require_unloaded_filament=Mock(),
                                  boot_session=lambda: nullcontext(('boot', 'config', TEMPLATE)), install=installed,
                                  installation_files=Mock(locked=lambda _: nullcontext())),
                       patch('builtins.input', return_value=answer)):
@@ -712,6 +865,7 @@ class Installer(unittest.TestCase):
                     self.assertIn('Preparing the installation...', output.getvalue())
                     return nullcontext(('boot', 'config', TEMPLATE))
                 with redirect_stdout(output), patch.dict(namespace, eligibility=Mock(), warning=Mock(return_value=accepted),
+                                 require_unloaded_filament=Mock(),
                                 menu=Mock(side_effect=AssertionError('unexpected menu')),
                                 boot_session=session, install=installed,
                                 installation_files=Mock(locked=lambda _: nullcontext())):
