@@ -282,6 +282,8 @@ class SourceIntegration(unittest.TestCase):
                 start = int(re.match(r'@@ -(\d+)', row).group(1))
                 lines.extend('\n' for _ in range(start - 1 - len(lines)))
                 collecting = True
+            elif collecting and row == '\n':
+                lines.append(row)
             elif collecting and row[:1] in (' ', '-'):
                 lines.append(row[1:])
         if current:

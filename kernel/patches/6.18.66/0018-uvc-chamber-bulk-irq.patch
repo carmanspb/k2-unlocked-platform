@@ -5,24 +5,18 @@ SPDX-License-Identifier: GPL-2.0-only
 
 --- a/drivers/media/usb/uvc/uvc_video.c
 +++ b/drivers/media/usb/uvc/uvc_video.c
-@@ -2138,6 +2138,26 @@
+@@ -2157,6 +2157,20 @@
  	if (ret < 0)
  		return ret;
  
 +	/* Only the dedicated direct UVC capture stream can opt in. */
-+	if (stream->type == V4L2_BUF_TYPE_VIDEO_CAPTURE &&
++	if (k2_chamber_stream(stream) &&
 +	    usb_pipebulk(stream->uvc_urb[0].urb->pipe) &&
-+	    usb_pipein(stream->uvc_urb[0].urb->pipe) &&
-+	    stream->dev->udev->parent == stream->dev->udev->bus->root_hub &&
-+	    stream->dev->udev->portnum == 1 &&
-+	    stream->dev->udev->speed == USB_SPEED_HIGH &&
-+	    le16_to_cpu(stream->dev->udev->descriptor.idVendor) == 0x1d6c &&
-+	    le16_to_cpu(stream->dev->udev->descriptor.idProduct) == 0x0103 &&
-+	    device_property_read_bool(stream->dev->udev->bus->controller,
-+				      "k2,chamber-camera")) {
++	    usb_pipein(stream->uvc_urb[0].urb->pipe)) {
 +		for_each_uvc_urb(uvc_urb, stream) {
 +			if (uvc_urb_index(uvc_urb) + 1 < UVC_URBS)
-+				uvc_urb->urb->transfer_flags |= URB_NO_INTERRUPT;
++				uvc_urb->urb->transfer_flags |=
++					URB_NO_INTERRUPT | URB_K2_CHAMBER;
 +		}
 +		dev_info(&stream->dev->udev->dev,
 +			 "K2 chamber bulk capture: IRQ every %u buffers, 8 ms scan\n",
@@ -95,18 +89,17 @@ SPDX-License-Identifier: GPL-2.0-only
  	ehci_disable_ASE,		/* EHCI_HRTIMER_DISABLE_ASYNC */
 --- a/drivers/usb/host/ehci-q.c
 +++ b/drivers/usb/host/ehci-q.c
-@@ -244,9 +244,23 @@
+@@ -244,9 +244,22 @@
  	return status;
  }
  
 +static bool k2_camera_batch(struct ehci_hcd *ehci, struct urb *urb)
 +{
-+	return (urb->transfer_flags & URB_NO_INTERRUPT) &&
++	return (urb->transfer_flags & URB_K2_CHAMBER) &&
++		(urb->transfer_flags & URB_NO_INTERRUPT) &&
 +		usb_pipebulk(urb->pipe) && usb_pipein(urb->pipe) &&
 +		urb->dev->parent == ehci_to_hcd(ehci)->self.root_hub &&
 +		urb->dev->portnum == 1 && urb->dev->speed == USB_SPEED_HIGH &&
-+		le16_to_cpu(urb->dev->descriptor.idVendor) == 0x1d6c &&
-+		le16_to_cpu(urb->dev->descriptor.idProduct) == 0x0103 &&
 +		device_property_read_bool(ehci_to_hcd(ehci)->self.controller,
 +					  "k2,chamber-camera");
 +}
@@ -131,3 +124,21 @@ SPDX-License-Identifier: GPL-2.0-only
  	/* Control/bulk operations through TTs don't need scheduling,
  	 * the HC and TT handle it when the TT has a buffer ready.
  	 */
+--- a/include/linux/usb.h
++++ b/include/linux/usb.h
+@@ -1401,4 +1401,5 @@
+ 					 * needed */
+ #define URB_FREE_BUFFER		0x0100	/* Free transfer buffer with the URB */
++#define URB_K2_CHAMBER		0x0400	/* K2 UVC bulk capture batch */
+
+ /* The following flags are used internally by usbcore and HCDs */
+--- a/drivers/usb/core/urb.c
++++ b/drivers/usb/core/urb.c
+@@ -515,4 +515,7 @@
+ 	switch (xfertype) {
+ 	case USB_ENDPOINT_XFER_BULK:
++		if (!is_out)
++			allowed |= URB_K2_CHAMBER;
++		fallthrough;
+ 	case USB_ENDPOINT_XFER_INT:
+ 		if (is_out)
