@@ -75,12 +75,7 @@ def shared_preflight(manifest, stock):
     compatible = stock.read('/proc/device-tree/compatible', binary=True).split(b'\0')
     plus = b'creality,k2plus' in compatible
     pro = b'creality,k2pro' in compatible
-    panel = [arg for arg in stock.read('/proc/cmdline').split() if arg.startswith('lcm_id=')]
-    if len(panel) > 1:
-        raise ValueError('Stock boot arguments identify multiple panels')
-    # The shared image may supply the bootloader control tree. Verify the
-    # panel argument independently of the currently running stock tree.
-    selector = 'k2-pro' if panel == ['lcm_id=st7701_9bit_mipi_tjc_480_800'] else 'k2-plus'
+    selector = load_baseline().panel_model(stock.read('/proc/cmdline').split())
     if (plus and model != 'k2-plus') or (pro and model != 'k2-pro') or selector != model:
         raise ValueError('Factory model disagrees with the stock device tree or kernel boot selector')
     return model

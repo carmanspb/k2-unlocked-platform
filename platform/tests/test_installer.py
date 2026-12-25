@@ -689,7 +689,7 @@ class Installer(unittest.TestCase):
         namespace = eligibility.__globals__
         stock = Mock(read=Mock(return_value='root=/dev/mmcblk0p7'))
         unloaded = Mock()
-        for version in ('1.1.8.0', 'V1.1.8.0', '1.1.9.0', '2.0.0'):
+        for version in ('1.1.5.5', 'V1.1.6.1', '1.1.7.0', '1.1.8.0', 'V1.1.8.0', '1.1.9.0', '2.0.0'):
             unloaded.reset_mock()
             with self.subTest(version=version), patch.dict(namespace,
                     boot_session=lambda **_: nullcontext(('boot', 'config', TEMPLATE)),
@@ -710,10 +710,12 @@ class Installer(unittest.TestCase):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             eligibility = runpy.run_path(str(TOOLS / 'k2-install.py'))['eligibility']
         namespace = eligibility.__globals__
-        for version in (None, '', 'unknown', '1.1.7.0', 'V1.1.7.9', '1.1.8.0-extra'):
-            with self.subTest(version=version), patch.dict(namespace,
+        cases = [('k2-plus', v) for v in (None, '', 'unknown', '1.1.5.2', 'V1.1.5.4', '1.1.8.0-extra')]
+        cases.extend([('k2-pro', '1.1.7.0'), ('k2-pro', 'V1.1.7.9')])
+        for model, version in cases:
+            with self.subTest(model=model, version=version), patch.dict(namespace,
                     boot_session=lambda **_: nullcontext(('boot', 'config', TEMPLATE)),
-                    inventory=Mock(return_value=({'version': version}, {'running_slot': 'A'}))):
+                    inventory=Mock(return_value=({'version': version}, {'model': model, 'running_slot': 'A'}))):
                 with (patch.object(namespace['os'], 'geteuid', return_value=0),
                       patch.object(namespace['baseline'], 'Stock', return_value=Mock(read=Mock(return_value='root=/dev/mmcblk0p6')))):
                     with self.assertRaisesRegex(ValueError, 'version'):
@@ -746,7 +748,12 @@ class Installer(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     detect(stock, arguments)
 
+        for variant in ('tjc', 'tjc_lc', 'tjc_lc6', 'dc'):
+            stock = Mock(command=Mock(return_value='model = F008'), read=Mock(return_value=b'allwinner,t113_i'))
+            self.assertEqual(detect(stock, [f'lcm_id=st7701_9bit_spi_{variant}_480_800']), 'k2-plus')
+        nv = 'lcm_id=nv3049_mipi_tjc39_480_800'
     def test_unlocked_model_detection_uses_qualified_device_tree(self):
+                ('model = F012', b'allwinner,t113_i', [nv], 'k2-pro'),
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             detect = runpy.run_path(str(TOOLS / 'k2-install.py'))['detect_model']
         panel = 'lcm_id=st7701_9bit_mipi_tjc_480_800'
@@ -756,6 +763,7 @@ class Installer(unittest.TestCase):
                 (b'creality,k2plus\0', ['k2_dev_origin=A', plus_panel], 'k2-plus'),
                 (b'creality,k2pro\0', ['k2_dev_origin=B', panel], 'k2-pro')):
             stock = Mock(read=Mock(return_value=tree))
+                ('model = F008', b'allwinner,t113_i', [nv]),
             self.assertEqual(detect(stock, args), expected)
             stock.command.assert_not_called()
         for tree, args in ((b'allwinner,t113_i\0', ['k2_dev_origin=A']),
