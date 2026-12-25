@@ -1,0 +1,105 @@
+Limit K2 camera batching to the direct high-speed UVC capture endpoint.
+Source: https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.66.tar.xz
+SPDX-License-Identifier: GPL-2.0-or-later
+
+--- a/drivers/media/usb/uvc/uvcvideo.h
++++ b/drivers/media/usb/uvc/uvcvideo.h
+@@ -54,6 +54,7 @@
+ #define UVC_URBS		5
+ /* Maximum number of packets per URB. */
+ #define UVC_MAX_PACKETS		32
++#define K2_CHAMBER_PACKETS	64
+ 
+ #define UVC_CTRL_CONTROL_TIMEOUT	5000
+ #define UVC_CTRL_STREAMING_TIMEOUT	5000
+@@ -447,7 +448,7 @@
+ 	struct sg_table *sgt;
+ 
+ 	unsigned int async_operations;
+-	struct uvc_copy_op copy_operations[UVC_MAX_PACKETS];
++	struct uvc_copy_op copy_operations[K2_CHAMBER_PACKETS];
+ 	struct work_struct work;
+ };
+ 
+--- a/drivers/media/usb/uvc/uvc_video.c
++++ b/drivers/media/usb/uvc/uvc_video.c
+@@ -11,6 +11,7 @@
+ #include <linux/kernel.h>
+ #include <linux/list.h>
+ #include <linux/module.h>
++#include <linux/property.h>
+ #include <linux/slab.h>
+ #include <linux/usb.h>
+ #include <linux/usb/hcd.h>
+@@ -1828,14 +1829,15 @@
+  * already allocated when resuming from suspend, in which case it will
+  * return without touching the buffers.
+  *
+- * Limit the buffer size to UVC_MAX_PACKETS bulk/isochronous packets. If the
++ * Limit the buffer size to the selected number of bulk/isochronous packets. If the
+  * system is too low on memory try successively smaller numbers of packets
+  * until allocation succeeds.
+  *
+  * Return the number of allocated packets on success or 0 when out of memory.
+  */
+ static int uvc_alloc_urb_buffers(struct uvc_streaming *stream,
+-	unsigned int size, unsigned int psize, gfp_t gfp_flags)
++	unsigned int size, unsigned int psize, unsigned int limit,
++	gfp_t gfp_flags)
+ {
+ 	unsigned int npackets;
+ 	unsigned int i;
+@@ -1849,8 +1851,7 @@
+ 	 * payloads across multiple URBs.
+ 	 */
+ 	npackets = DIV_ROUND_UP(size, psize);
+-	if (npackets > UVC_MAX_PACKETS)
+-		npackets = UVC_MAX_PACKETS;
++	npackets = min(npackets, limit);
+ 
+ 	/* Retry allocations until one succeed. */
+ 	for (; npackets > 0; npackets /= 2) {
+@@ -1915,6 +1916,20 @@
+  * Initialize isochronous URBs and allocate transfer buffers. The packet size
+  * is given by the endpoint.
+  */
++static unsigned int k2_capture_limit(struct usb_device *dev,
++				     struct usb_endpoint_descriptor *ep)
++{
++	if (dev->parent == dev->bus->root_hub && dev->portnum == 1 &&
++	    dev->speed == USB_SPEED_HIGH && usb_endpoint_is_isoc_in(ep) &&
++	    ep->bInterval == 1 &&
++	    le16_to_cpu(dev->descriptor.idVendor) == 0x1d6c &&
++	    le16_to_cpu(dev->descriptor.idProduct) == 0x0103 &&
++	    device_property_read_bool(dev->bus->controller, "k2,chamber-camera"))
++		return K2_CHAMBER_PACKETS;
++
++	return UVC_MAX_PACKETS;
++}
++
+ static int uvc_init_video_isoc(struct uvc_streaming *stream,
+ 	struct usb_host_endpoint *ep, gfp_t gfp_flags)
+ {
+@@ -1927,7 +1942,11 @@
+ 	psize = usb_endpoint_max_periodic_payload(stream->dev->udev, ep);
+ 	size = stream->ctrl.dwMaxVideoFrameSize;
+ 
+-	npackets = uvc_alloc_urb_buffers(stream, size, psize, gfp_flags);
++	npackets = uvc_alloc_urb_buffers(stream, size, psize,
++			k2_capture_limit(stream->dev->udev, &ep->desc), gfp_flags);
++	if (npackets > UVC_MAX_PACKETS)
++		dev_info(&stream->dev->udev->dev,
++			 "K2 chamber capture: %u packets per URB\n", npackets);
+ 	if (npackets == 0)
+ 		return -ENOMEM;
+ 
+@@ -1981,7 +2000,8 @@
+ 	size = stream->ctrl.dwMaxPayloadTransferSize;
+ 	stream->bulk.max_payload_size = size;
+ 
+-	npackets = uvc_alloc_urb_buffers(stream, size, psize, gfp_flags);
++	npackets = uvc_alloc_urb_buffers(stream, size, psize,
++					 UVC_MAX_PACKETS, gfp_flags);
+ 	if (npackets == 0)
+ 		return -ENOMEM;
+ 
