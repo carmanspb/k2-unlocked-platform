@@ -6,6 +6,7 @@ import importlib.util
 from pathlib import Path
 import unittest
 import struct
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('baseline_test', ROOT / 'shared/baseline.py')
@@ -181,3 +182,74 @@ class StockTreeFingerprint(unittest.TestCase):
         for blob in (self.tree(duplicate=True), self.tree()[:-1], b'not a device tree'):
             with self.assertRaises(ValueError):
                 baseline.tree_fingerprint(blob)
+
+
+class SupportSnapshot(unittest.TestCase):
+    def test_partial_inventory_does_not_publish_raw_errors(self):
+        stock = StockFixture()
+        snapshot = baseline.support_snapshot(stock)
+        self.assertEqual(snapshot['Root slot'], 'A')
+        self.assertEqual(snapshot['model'], 'unknown')
+        report = baseline.support_report(snapshot, 'Installation stopped', ValueError('panel private-path'))
+        self.assertIn('Check: panel', report)
+        for secret in ('must-not-be-retained', 'private-path', 'fixture-value'):
+            self.assertNotIn(secret, report)
+        self.assertNotIn('sn', [command[-1] for command in stock.commands])
+
+    def test_optional_reads_are_bounded_and_private(self):
+        stock = StockFixture()
+        def read(path, *args, **kwargs):
+            if path.endswith('compatible'):
+                return b'creality,k2plus\0allwinner,t113_i\0'
+            if path.endswith('manfid'):
+                return '0x000015'
+            if path.endswith('size'):
+                return '1234\nprivate'
+            raise PermissionError('private')
+        stock.read = read
+        fields = baseline.hardware_details(stock)
+        self.assertEqual(fields['Device tree compatible'], 'creality,k2plus, allwinner,t113_i')
+        self.assertEqual(fields['eMMC manufacturer'], '0x000015')
+        self.assertEqual(fields['eMMC sectors'], 'unknown')
+        self.assertEqual(fields['Running kernel'], 'unknown')
+        stock.command = lambda args: 123
+        self.assertEqual(baseline.support_snapshot(stock), {'Hardware inventory': 'unavailable'})
+
+    def test_camera_route_omits_private_paths(self):
+        with tempfile.TemporaryDirectory() as root:
+            node = Path(root) / 'private/4101000.usb/usb1/1-1.2/1-1.2:1.0'
+            node.mkdir(parents=True)
+            stock = StockFixture()
+            stock.read = lambda *args: '480'
+            self.assertEqual(baseline.bus_location(node, 'usb', stock), ' at 4101000.usb/1.2 480 Mbps')
+
+    def test_pro_without_broadcom_tools(self):
+        stock = StockFixture()
+        stock.command = lambda args: {'model': 'model = F012', 'board': '[sst] board = CR0CN200400C10',
+                                      'struct_ver': 'struct_ver = 0', 'version': '1.1.8.3'}[args[-1]]
+        stock.paths = lambda pattern: [Path('/missing/private')] if '/sdio/' in pattern else []
+        stock.read = lambda path, *args: ('sdio:c07vC8A1d0082' if path.endswith('modalias') else
+                                          'lcm_id=nv3049_mipi_tjc39_480_800 root=/dev/mmcblk0p7')
+        report = baseline.support_report(baseline.support_snapshot(stock), 'Compatibility check stopped')
+        for item in ('F012', 'CR0CN200400C10', '1.1.8.3', 'nv3049_mipi_tjc39_480_800', 'sdio:c07vC8A1d0082'):
+            self.assertIn(item, report)
+        self.assertNotIn('private', report.split('--- End hardware report')[0])
+        invitation = report.split('--- End hardware report ---')[1]
+        self.assertIn('Please submit a compatibility report on GitHub', invitation)
+        self.assertIn('issues/new?template=printer_compatibility.yml', invitation)
+
+
+    def test_wireless_status_never_exposes_peer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'device').mkdir()
+            (root / 'aicwf_sdio').mkdir()
+            (root / 'device/driver').symlink_to(root / 'aicwf_sdio')
+            stock = StockFixture()
+            stock.read = lambda *args: 'sdio:c07vC8A1d0082'
+            stock.command = lambda args: 'Connected to 00:11:22:33:44:55 (on wlan0)\nSSID: private'
+            self.assertEqual(baseline.wireless_status(stock, root), 'aicwf_sdio bound, associated')
+            stock.command = lambda args: 'Not connected.'
+            self.assertEqual(baseline.wireless_status(stock, root), 'aicwf_sdio bound, disconnected')
+            stock.read = lambda *args: 'sdio:c00v02D0dA9BF'
+            self.assertEqual(baseline.wireless_status(stock, root), 'unexpected driver binding')

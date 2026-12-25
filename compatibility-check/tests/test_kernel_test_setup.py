@@ -517,7 +517,8 @@ class KernelTestSetup(unittest.TestCase):
             for number, size, name in ((4, 16, 'bootA'), (6, 300, 'rootfsA'),
                                         (7, 300, 'rootfsB'))
         }
-        baseline = SimpleNamespace(Stock=mock.Mock(),
+        baseline = SimpleNamespace(Stock=mock.Mock(), support_snapshot=mock.Mock(return_value={'model': 'F008'}),
+                                   support_report=mock.Mock(return_value='Copy for printer compatibility'),
                                    partition_inventory=mock.Mock(return_value=(partitions, [])))
         for action in ('--preflight', '--start'):
             with self.subTest(action=action), \
@@ -532,6 +533,8 @@ class KernelTestSetup(unittest.TestCase):
                 self.runner.main()
             self.assertEqual(stopped.exception.code, 1)
             self.assertIn('Missing partitions: bootB', errors.getvalue())
+            baseline.support_report.assert_called_once_with({'model': 'F008'}, 'Compatibility check stopped', mock.ANY)
+            baseline.support_report.reset_mock()
             workflow.assert_not_called()
 
     def test_latest_selects_only_stable_published_test_bundles(self):

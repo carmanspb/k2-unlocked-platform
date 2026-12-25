@@ -160,7 +160,10 @@ def read_private(path, limit):
 
 def stock_command(args):
     executable = shutil.which(Path(args[0]).name, path='/usr/sbin:/usr/bin:/sbin:/bin')
-    require(executable is not None, 'Boot environment command is unavailable')
+    name = Path(args[0]).name
+    purpose = {'wl': 'read Broadcom Wi-Fi settings', 'reboot': 'restart the printer'}.get(
+        name, 'access the boot environment')
+    require(executable is not None, f'Missing stock command {name} needed to {purpose}')
     return subprocess.run([executable, *args[1:]], check=True, capture_output=True,
                           text=True, timeout=12).stdout
 
@@ -672,6 +675,8 @@ def execute(args):
 def main():
     parser = argparse.ArgumentParser(description='Install K2 firmware into the inactive A/B slot.')
     action = parser.add_mutually_exclusive_group()
+    action.add_argument('--hardware-report', action='store_true',
+                        help='Show shareable hardware details without installing or rebooting')
     action.add_argument('--boot-once', action='store_true', help='Install into the inactive slot; reboot once without changing the default')
     action.add_argument('--clear-boot-once', action='store_true',
                         help='Clear a consumed developer boot handler without installing, switching, or rebooting')
@@ -681,11 +686,19 @@ def main():
     args = parser.parse_args()
     if args.sha256 is not None and not re.fullmatch('[0-9a-f]{64}', args.sha256):
         parser.error('Supply a valid manifest SHA-256')
+    if args.hardware_report:
+        print(baseline.running_report(baseline.Stock()))
+        return
+    snapshot = None
     try:
+        if not args.clear_boot_once and os.geteuid() == 0:
+            snapshot = baseline.support_snapshot(baseline.Stock())
         execute(args)
     except (EOFError, KeyboardInterrupt):
         print('\nInstallation canceled.')
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, struct.error) as error:
+        if snapshot is not None:
+            print(baseline.support_report(snapshot, 'Installation stopped', error), flush=True)
         parser.exit(1, f'Installation stopped: {error}\n')
 
 
