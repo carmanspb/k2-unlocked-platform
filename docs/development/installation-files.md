@@ -5,6 +5,34 @@ them after accepting the installation. Startup services do not delete these file
 The distribution's [installation guide](https://k2unlocked.org/install.html#remove-installation-files)
 provides the owner commands. The guide lives in [the website Markdown source](https://github.com/carmanspb/k2-unlocked/blob/main/site/content/get-k2-unlocked/02-install.md#remove-installation-files).
 
+## Stock firmware requirements
+
+The installer accepts K2 Plus from 1.1.5.5 and K2 Pro from 1.1.8.0.
+These are installer thresholds. A package can contain firmware for several board
+revisions. The files alone cannot identify which image a particular printer runs.
+
+### K2 Pro controller history
+
+The comparison used the F012 images under `/usr/share/klipper/fw` in 14 Creality
+stock packages. Compare SHA-256 by relative path, including the motor subdirectory.
+The G30 nozzle image stayed at 021 and the belt image at 001 across the sample.
+
+| Stock packages | Main MCU | Motor | RFID | CFS command IDs |
+| --- | --- | --- | --- | --- |
+| 1.1.0.53, 1.1.0.66 | G32 001 | 002.040 | 009 | 19 |
+| 1.1.0.94 | G32 001 | 002.071 | 009 | 19 |
+| 1.1.3.6, 1.1.3.8 | G32 001 | 002.080 | 009 | 20 |
+| 1.1.4.1, 1.1.5.5, 1.1.6.3 | G32 001 | 002.081 | 009 | 20 |
+| 1.1.6.7, 1.1.6.7.2 | G32 001 | 002.081 | 009 | 25 |
+| 1.1.7.0, 1.1.7.1 | G32 001 | 002.081 | 010 | 25 |
+| 1.1.8.3, 1.1.8.9 | G32 003 and G50 005 | 002.081 | 010 | 25 |
+
+The last two packages also include a G50 025 nozzle image. No 1.1.8.0
+package was available in this sample. Keep the existing Pro floor until the
+older G32 controller has been qualified. Stock Klipper's compiled box wrapper
+retained the shared command numbers. From 1.1.6.7 onward, 13 mocked send
+calls also matched. This does not verify replies, timing or operation on a CFS.
+
 ## File layout
 
 ```text
