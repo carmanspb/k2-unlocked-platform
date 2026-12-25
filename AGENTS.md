@@ -10,3 +10,22 @@ Platform is part of K2 Unlocked. Follow the [main AGENTS.md](https://github.com/
 - Use the [hardware validation procedure](docs/development/kernel-validation.md) for authorized live checks. Preserve the stock boot and recovery paths, printer identity, calibration, and user data. Report host verification separately from printer results.
 - Follow the [platform documentation guide](.agents/documentation.md) for where to place architecture, development, and recovery guidance.
 - For versioning and release tasks, follow the [Platform release instructions](.agents/releases.md).
+
+## Platform versioning and compatibility
+
+- Compare the pinned Alpine minirootfs and production kernel with the previous
+  release. An Alpine patch within one series or a kernel change increments
+  the Platform patch once. Keep Alpine pinned for kernel-only work.
+- A different Alpine major or minor series proposes the next Platform major.
+  Require the owner's explicit major selection before release. Preserve the
+  existing APK feed for compatible patches and minor revisions.
+- Updater, installer, assembly, CI, documentation, tests and application-only
+  changes leave the Platform version unchanged. Count shared code only when it
+  affects the production kernel or boot image. Deliver service changes by APK.
+- Keep the kernel and Compatibility Check versions independent. A check-only
+  change must leave Platform unchanged. Preserve the documented installer
+  URL, stable download selection and explicit release tags. Verify the check
+  uses the intended kernel before publication.
+- When editing version rules, test both version selection and reuse of the
+  previous release assets. Cover Alpine patches, series changes, kernel-only
+  changes and unchanged inputs. See [Platform versioning](docs/development/platform-versioning.md).

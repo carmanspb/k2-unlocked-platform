@@ -100,9 +100,9 @@ class PlatformReleaseBaseline(unittest.TestCase):
                                              self.root / 'reused', '1.2.0'), '')
             self.assertFalse((self.root / 'reused').exists())
 
-    def version(self, kernel='1.0.0'):
+    def version(self, kernel='1.0.0', calculated='1.2.4'):
         args = SimpleNamespace(previous_version='1.2.3', previous_source=self.original,
-                               base_version='1.2.4', source_sha=self.git('rev-parse', 'HEAD'),
+                               base_version=calculated, source_sha=self.git('rev-parse', 'HEAD'),
                                previous_kernel='1.0.0', kernel_version=kernel)
         with patch.object(baseline, 'ROOT', self.root):
             return baseline.platform_base(args)
@@ -131,11 +131,16 @@ class PlatformReleaseBaseline(unittest.TestCase):
         for name in baseline.PAYLOADS | set(baseline.COMPAT):
             self.assertEqual((self.root / 'reused' / name).read_bytes(), self.payloads[name])
 
-    def test_new_alpine_version_requires_release(self):
-        self.base.update(file='alpine-minirootfs-3.26.0-armv7.tar.gz', sha256='b' * 64)
-        self.change('platform/rootfs/profiles/system/alpine.lock.json', json.dumps({'base': self.base}))
-        self.assertEqual(self.version(), '1.2.4')
-        self.assertEqual(self.select(), '')
+    def test_alpine_bump_uses_base_version_instead_of_commit_type(self):
+        for version, expected in [('3.25.2', '1.2.4'), ('3.26.0', '2.0.0'),
+                                  ('3.27.1', '2.0.0'), ('4.0.0', '2.0.0')]:
+            with self.subTest(version=version):
+                self.base.update(file=f'alpine-minirootfs-{version}-armv7.tar.gz', sha256='b' * 64)
+                self.change(baseline.ALPINE, json.dumps({'base': self.base}))
+                self.assertEqual(self.version(calculated='1.3.0'), expected)
+                self.assertEqual(self.select(), '')
+        self.change('kernel/configs/k2_defconfig', 'kernel change')
+        self.assertEqual(self.version(), '2.0.0')
 
     def test_reject_changed_alpine_content_under_same_version(self):
         self.base['sha256'] = 'b' * 64
@@ -174,7 +179,7 @@ class PlatformReleaseBaseline(unittest.TestCase):
             with self.subTest(name=name):
                 self.git('checkout', '-q', '--detach', self.original)
                 self.change(name, 'changed')
-                self.assertEqual(self.version(), '1.2.4')
+                self.assertEqual(self.version(calculated='1.3.0'), '1.2.4')
                 self.assertEqual(self.select(), '')
                 self.assertFalse((self.root / 'reused').exists())
 
