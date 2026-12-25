@@ -196,6 +196,33 @@ class SupportSnapshot(unittest.TestCase):
             self.assertNotIn(secret, report)
         self.assertNotIn('sn', [command[-1] for command in stock.commands])
 
+    def test_optional_reads_are_bounded_and_private(self):
+        stock = StockFixture()
+        def read(path, *args, **kwargs):
+            if path.endswith('compatible'):
+                return b'creality,k2plus\0allwinner,t113_i\0'
+            if path.endswith('manfid'):
+                return '0x000015'
+            if path.endswith('size'):
+                return '1234\nprivate'
+            raise PermissionError('private')
+        stock.read = read
+        fields = baseline.hardware_details(stock)
+        self.assertEqual(fields['Device tree compatible'], 'creality,k2plus, allwinner,t113_i')
+        self.assertEqual(fields['eMMC manufacturer'], '0x000015')
+        self.assertEqual(fields['eMMC sectors'], 'unknown')
+        self.assertEqual(fields['Running kernel'], 'unknown')
+        stock.command = lambda args: 123
+        self.assertEqual(baseline.support_snapshot(stock), {'Hardware inventory': 'unavailable'})
+
+    def test_camera_route_omits_private_paths(self):
+        with tempfile.TemporaryDirectory() as root:
+            node = Path(root) / 'private/4101000.usb/usb1/1-1.2/1-1.2:1.0'
+            node.mkdir(parents=True)
+            stock = StockFixture()
+            stock.read = lambda *args: '480'
+            self.assertEqual(baseline.bus_location(node, 'usb', stock), ' at 4101000.usb/1.2 480 Mbps')
+
     def test_pro_without_broadcom_tools(self):
         stock = StockFixture()
         stock.command = lambda args: {'model': 'model = F012', 'board': '[sst] board = CR0CN200400C10',
@@ -207,6 +234,9 @@ class SupportSnapshot(unittest.TestCase):
         for item in ('F012', 'CR0CN200400C10', '1.1.8.3', 'nv3049_mipi_tjc39_480_800', 'sdio:c07vC8A1d0082'):
             self.assertIn(item, report)
         self.assertNotIn('private', report.split('--- End hardware report')[0])
+        invitation = report.split('--- End hardware report ---')[1]
+        self.assertIn('Please submit a compatibility report on GitHub', invitation)
+        self.assertIn('issues/new?template=printer_compatibility.yml', invitation)
 
 
     def test_wireless_status_never_exposes_peer(self):

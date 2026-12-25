@@ -307,6 +307,55 @@ def support_value(read, pattern):
         return 'unknown'
 
 
+def optional_detail(read):
+    """Keep optional diagnostic failures outside the installation decision."""
+    try:
+        return read()
+    except Exception:
+        # A broken sysfs entry or helper must never stop the installer.
+        # Never publish exception text (it may contain private paths).
+        return 'unknown'
+
+
+def hardware_details(stock):
+    """Bounded read-only kernel attributes. Never scan buses or query controllers."""
+    fields = {}
+    for label, path, pattern in (
+            ('Running kernel', '/proc/sys/kernel/osrelease', r'[0-9][A-Za-z0-9_.+-]{1,79}'),
+            ('eMMC manufacturer', '/sys/block/mmcblk0/device/manfid', r'0x[0-9a-fA-F]{1,8}'),
+            ('eMMC revision', '/sys/block/mmcblk0/device/hwrev', r'0x[0-9a-fA-F]{1,8}'),
+            ('eMMC sectors', '/sys/block/mmcblk0/size', r'[0-9]{1,12}')):
+        fields[label] = optional_detail(lambda: support_value(
+            lambda: stock.read(path, 128), r'\A' + pattern + r'\Z'))
+
+    def compatible():
+        data = stock.read('/proc/device-tree/compatible', 512, binary=True)
+        names = data.rstrip(b'\0').decode('ascii').split('\0')
+        return ', '.join(name for name in names[:6] if re.fullmatch(
+            r'[a-zA-Z0-9_-]{1,16},[a-zA-Z0-9_.+-]{1,40}', name)) or 'unknown'
+
+    fields['Device tree compatible'] = optional_detail(compatible)
+    return fields
+
+
+def bus_location(node, bus, stock):
+    """Extract numeric topology only. Never print a sysfs path."""
+    if bus == 'i2c' and re.fullmatch(r'[0-9]{1,3}-[0-9a-f]{4}', node.name):
+        return ' at ' + node.name
+    if bus != 'usb':
+        return ''
+    path = node.resolve(strict=True)
+    controller = next((p.name for p in path.parents if re.fullmatch(
+        r'[0-9a-fA-F]{6,8}\.usb', p.name)), None)
+    port = path.parent if ':' in path.name else path
+    if not controller or not re.fullmatch(r'[0-9]+-[0-9]{1,2}(?:\.[0-9]{1,2}){0,6}', port.name):
+        return ''
+    speed = optional_detail(lambda: support_value(lambda: stock.read(str(port / 'speed'), 16),
+                                                  r'\A(?:1\.5|12|480|5000|10000)\Z'))
+    return ' at ' + controller + '/' + port.name.split('-', 1)[1] + (
+        ' ' + speed + ' Mbps' if speed != 'unknown' else '')
+
+
 def support_devices(stock, bus):
     """Only expose product IDs and driver names. USB paths can contain serials."""
     try:
@@ -325,7 +374,8 @@ def support_devices(stock, bus):
                 continue
             driver = (node / 'driver').resolve(strict=True).name if (node / 'driver').is_symlink() else 'unbound'
             if re.fullmatch(r'[a-zA-Z0-9_.-]{1,48}', driver):
-                devices.add(f'{match[1]} ({driver})')
+                location = optional_detail(lambda: bus_location(node, bus, stock))
+                devices.add(f'{match[1]} ({driver})' + (location if location != 'unknown' else ''))
         except (OSError, RuntimeError, ValueError):
             continue
     if len(nodes) > 64:
@@ -334,6 +384,11 @@ def support_devices(stock, bus):
 
 
 def support_snapshot(stock):
+    snapshot = optional_detail(lambda: _support_snapshot(stock))
+    return snapshot if isinstance(snapshot, dict) else {'Hardware inventory': 'unavailable'}
+
+
+def _support_snapshot(stock):
     """Read stock identifiers before staging without contacting any controllers."""
     values = {}
     for key, pattern in [('model', r'F[0-9]{3}'), ('board', r'CR[A-Z0-9]{6,24}'), ('struct_ver', r'[0-9]{1,3}')]:
@@ -346,23 +401,30 @@ def support_snapshot(stock):
     values['Root slot'] = support_value(lambda: stock.read('/proc/cmdline'),
                                         r'(?:^|\s)root=/dev/mmcblk0p([67])(?=\s|$)')
     values['Root slot'] = {'6': 'A', '7': 'B'}.get(values['Root slot'], 'unknown')
+    values.update(hardware_details(stock))
     for bus in ('sdio', 'usb', 'i2c'):
-        values[bus.upper()] = support_devices(stock, bus)
+        values[bus.upper()] = optional_detail(lambda: support_devices(stock, bus))
     return values
 
 
 def support_report(snapshot, outcome, error=None):
     # Error text may include command arguments or paths. Keep it outside the shareable block.
-    lines = ['--- Copy for printer compatibility ---', 'Result: ' + outcome]
+    lines = ['--- Hardware report ---', 'Result: ' + outcome]
     if error is not None:
         text = str(error).lower()
         fields = ('panel', 'firmware version', 'sdio', 'wi-fi', 'broadcom', 'aic', 'filament',
                   'model', 'partition', 'root slot', 'boot', 'storage', 'checksum', 'package')
         lines.append('Check: ' + next((field for field in fields if field in text), 'other'))
     lines.extend(f'{key}: {value}' for key, value in snapshot.items())
-    lines.append('--- End hardware report ---')
-    lines.append('Review the block before sharing. Keep full logs and backups private.')
-    lines.append('https://github.com/carmanspb/k2-unlocked/issues/new?template=printer_compatibility.yml')
+    lines.extend([
+        '--- End hardware report ---',
+        '',
+        'Help us track which hardware works and which needs support.',
+        'Please submit a compatibility report on GitHub, even if everything worked.',
+        'https://github.com/carmanspb/k2-unlocked/issues/new?template=printer_compatibility.yml',
+        'Review the block above and paste it into the Hardware report field.',
+        'GitHub issues are public. Keep full logs, ZIP files and backups private.',
+    ])
     return '\n'.join(lines)
 
 
@@ -392,8 +454,6 @@ def wireless_status(stock, interface=Path('/sys/class/net/wlan0')):
 
 def running_report(stock):
     fields = support_snapshot(stock)
-    release = support_value(lambda: stock.read('/proc/sys/kernel/osrelease'), r'^[a-zA-Z0-9._+-]{1,80}$')
-    fields['Running kernel'] = release
     if Path('/etc/k2-unlocked').is_dir():
         fields.pop('Creality firmware', None)
         fields['K2 Unlocked Wi-Fi'] = wireless_status(stock)

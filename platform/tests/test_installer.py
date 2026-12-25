@@ -34,6 +34,19 @@ class Installer(unittest.TestCase):
             main()
         self.assertEqual(output.getvalue().strip(), 'inventory')
 
+    def test_optional_inventory_failure_does_not_block_installation_checks(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            main = runpy.run_path(str(TOOLS / 'k2-install.py'))['main']
+        ns = main.__globals__
+        execute = Mock()
+        with (patch.object(sys, 'argv', ['k2-install.py', '--boot-once']),
+              patch.object(ns['os'], 'geteuid', return_value=0),
+              patch.object(ns['baseline'], '_support_snapshot', side_effect=RuntimeError('private')),
+              patch.dict(ns, execute=execute)):
+            main()
+        execute.assert_called_once()
+        self.assertTrue(execute.call_args.args[0].boot_once)
+
     def test_installer_reports_snapshot_before_failure(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             main = runpy.run_path(str(TOOLS / 'k2-install.py'))['main']
