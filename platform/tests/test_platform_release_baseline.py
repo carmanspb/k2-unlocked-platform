@@ -1,4 +1,4 @@
-"""Retain exact Platform payloads for documentation-only release preparation."""
+"""Retain exact Platform payloads for an unchanged Alpine base and kernel."""
 
 from copy import deepcopy
 import importlib.util
@@ -25,7 +25,8 @@ class PlatformReleaseBaseline(unittest.TestCase):
         self.git('init', '-q')
         self.git('config', 'user.name', 'Test')
         self.git('config', 'user.email', 'test@example.invalid')
-        self.change('platform/source.py', 'initial')
+        self.base = {'file': 'alpine-minirootfs-3.25.1-armv7.tar.gz', 'sha256': 'a' * 64}
+        self.change('platform/rootfs/profiles/system/alpine.lock.json', json.dumps({'base': self.base, 'packages': []}))
         self.original = self.git('rev-parse', 'HEAD')
         self.git('tag', 'v1.2.3-alpha.1')
         self.payloads = {name: name.encode() for name in baseline.PAYLOADS | set(baseline.COMPAT)}
@@ -99,12 +100,29 @@ class PlatformReleaseBaseline(unittest.TestCase):
                                              self.root / 'reused', '1.2.0'), '')
             self.assertFalse((self.root / 'reused').exists())
 
-    def test_docs_after_first_alpha_retain_version_and_all_original_bytes(self):
+    def version(self, kernel='1.0.0'):
+        args = SimpleNamespace(previous_version='1.2.3', previous_source=self.original,
+                               base_version='1.2.4', source_sha=self.git('rev-parse', 'HEAD'),
+                               previous_kernel='1.0.0', kernel_version=kernel)
+        with patch.object(baseline, 'ROOT', self.root):
+            return baseline.platform_base(args)
+
+    def test_tools_and_packages_retain_version_and_all_original_bytes(self):
         self.change('docs/release.md', 'documentation')
         self.change('.github/workflows/build.yml', 'CI-only')
         self.change('platform/tests/test_only.py', 'test-only')
         self.change('compatibility-check/developer/audit.py', 'developer-only')
+        self.change('compatibility-check/installer/install.py', 'compatibility only')
+        self.change('compatibility-check/runtime/stock-boot-template', 'template')
+        self.change('platform/build/build-platform.py', 'stamp validation')
+        self.change('platform/update/firmware_config.py', 'reset settings')
+        self.change('shared/build_cache.py', 'cache')
+        self.change('kernel/validate/check.py', 'audit')
+        self.change('kernel/tests/test_kernel.py', 'tests')
+        self.change('kernel/drivers/README.md', 'documentation')
+        self.change('platform/rootfs/profiles/system/alpine.lock.json', json.dumps({'base': self.base, 'packages': ['apk']}))
         self.assertEqual(self.select(), '1.2.3-alpha.1')
+        self.assertEqual(self.version(), '1.2.3')
         restored = json.loads((self.root / 'reused/distribution-assets.json').read_text())
         self.assertFalse(restored['release_required'])
         self.assertEqual(restored['source_revision'], self.git('rev-parse', 'HEAD'))
@@ -113,15 +131,31 @@ class PlatformReleaseBaseline(unittest.TestCase):
         for name in baseline.PAYLOADS | set(baseline.COMPAT):
             self.assertEqual((self.root / 'reused' / name).read_bytes(), self.payloads[name])
 
-    def test_compatibility_only_changes_require_platform_release(self):
-        self.change('compatibility-check/installer/install.py', 'compatibility only')
+    def test_new_alpine_version_requires_release(self):
+        self.base.update(file='alpine-minirootfs-3.26.0-armv7.tar.gz', sha256='b' * 64)
+        self.change('platform/rootfs/profiles/system/alpine.lock.json', json.dumps({'base': self.base}))
+        self.assertEqual(self.version(), '1.2.4')
         self.assertEqual(self.select(), '')
 
-    def test_runtime_kernel_checker_and_tools_changes_require_release(self):
-        for name in ('platform/source.py', 'kernel/configs/kernel.config', 'compatibility-check/runtime/stock-boot-template',
-                     'shared/tool.py'):
+    def test_reject_changed_alpine_content_under_same_version(self):
+        self.base['sha256'] = 'b' * 64
+        self.change('platform/rootfs/profiles/system/alpine.lock.json', json.dumps({'base': self.base}))
+        with self.assertRaisesRegex(ValueError, 'same Alpine version'):
+            self.version()
+        with self.assertRaisesRegex(ValueError, 'same Alpine version'):
+            self.select()
+
+    def test_kernel_release_correction_advances_platform(self):
+        self.assertEqual(self.version(kernel='1.0.1'), '1.2.4')
+
+    def test_kernel_changes_require_release(self):
+        for name in ('kernel/configs/k2_defconfig', 'kernel/drivers/panel.c', 'kernel/dts/k2-plus.dts',
+                     'kernel/patches/version/fix.patch', 'kernel/boot/selector.h', 'kernel/build/build-kernel.py',
+                     'shared/boot_image.py'):
             with self.subTest(name=name):
+                self.git('checkout', '-q', '--detach', self.original)
                 self.change(name, 'changed')
+                self.assertEqual(self.version(), '1.2.4')
                 self.assertEqual(self.select(), '')
                 self.assertFalse((self.root / 'reused').exists())
 
@@ -159,7 +193,7 @@ class PlatformReleaseBaseline(unittest.TestCase):
         self.manifest['platform_version'] = '1.2.3'
         self.record.update(tag_name='v1.2.3', prerelease=False, draft=False)
         self.refresh()
-        self.change('platform/source.py', 'new input')
+        self.change('kernel/drivers/update.c', 'new input')
         with self.assertRaisesRegex(ValueError, 'new Platform version'):
             self.select('stable')
         with self.assertRaisesRegex(ValueError, 'Multiple'):
@@ -223,7 +257,7 @@ class PlatformReleaseBaseline(unittest.TestCase):
 
     def test_runtime_change_keeps_approved_major_but_requires_new_candidate_bytes(self):
         self.approve_major()
-        self.change('shared/build-input.py', 'real input change')
+        self.change('kernel/drivers/update.c', 'real input change')
         self.assertEqual(self.major_plan(), '2.0.0')
         with (patch.object(baseline, 'ROOT', self.root),
               patch.object(baseline, 'releases', return_value=[self.record]),

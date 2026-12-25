@@ -1,4 +1,4 @@
-"""Retain verified Platform assets when the complete build inputs are unchanged."""
+"""Retain verified Platform assets when the Alpine base and kernel are unchanged."""
 
 import argparse
 import hashlib
@@ -17,10 +17,11 @@ COMPAT = ('kernel-test.py', 'kernel-test.zip', 'kernel-test.zip.sha256')
 PAYLOADS = {'rootfs.tar', 'kernel-bundle.tar', 'platform-tools.tar'}
 SHA = re.compile('[0-9a-f]{40}')
 DIGEST = re.compile('[0-9a-f]{64}')
-PATHS = ['kernel', 'platform', 'shared', 'compatibility-check',
-         ':(exclude)compatibility-check/developer/**',
-         ':(exclude)**/*.md', ':(exclude)**/tests/**', ':(exclude)**/test_*.py',
-         ':(exclude)kernel/VERSION']
+ALPINE = 'platform/rootfs/profiles/system/alpine.lock.json'
+# The shared production kernel includes the embedded device trees and boot image.
+KERNEL_PATHS = ['kernel/boot', 'kernel/build', 'kernel/configs/k2_defconfig', 'kernel/drivers',
+                'kernel/dts', 'kernel/patches', 'shared/boot_image.py',
+                ':(exclude)**/*.md', ':(exclude)**/tests/**', ':(exclude)**/test_*.py']
 
 
 def digest(path):
@@ -65,14 +66,48 @@ def canonical_ancestor(previous, current):
     return previous
 
 
+def alpine_base(source):
+    lock = subprocess.check_output(['git', 'show', f'{source}:{ALPINE}'], cwd=ROOT)
+    base = json.loads(lock)['base']
+    match = re.fullmatch(r'alpine-minirootfs-([0-9]+\.[0-9]+\.[0-9]+)-armv7\.tar\.gz', base['file'])
+    if not match or not DIGEST.fullmatch(base['sha256']):
+        raise ValueError('Expected a versioned Alpine ARMv7 base archive and SHA-256')
+    return match[1], base['sha256']
+
+
 def unchanged(previous, current):
     previous = canonical_ancestor(previous, current)
     if previous is None:
         raise ValueError('Prior Platform source is not an ancestor of the selected release')
-    compared = subprocess.run(['git', 'diff', '--quiet', previous, current, '--', *PATHS], cwd=ROOT)
-    if compared.returncode not in (0, 1):
-        compared.check_returncode()
-    return compared.returncode == 0
+    paths = subprocess.check_output(['git', 'diff', '--name-only', '-z', '--no-renames',
+                                     previous, current, '--', ALPINE, *KERNEL_PATHS], cwd=ROOT)
+    if not paths:
+        return True
+    # The same lock also lists user-space APKs. They do not identify the Alpine base.
+    changes = set(paths.rstrip(b'\0').split(b'\0'))
+    if ALPINE.encode() in changes:
+        before, original = alpine_base(previous)
+        after, candidate = alpine_base(current)
+        if before != after:
+            return False
+        if original != candidate:
+            raise ValueError('The same Alpine version cannot have two base archive digests')
+        changes.remove(ALPINE.encode())
+    return not changes
+
+
+def platform_base(args):
+    if not args.previous_version or not args.previous_source:
+        return args.base_version
+    if not SHA.fullmatch(args.previous_source):
+        raise ValueError('Expected the previous Platform source SHA')
+    if not unchanged(args.previous_source, args.source_sha):
+        return args.base_version
+    if args.previous_kernel and args.kernel_version != args.previous_kernel:
+        # An owner-selected kernel version correction also changes the running kernel release.
+        major, minor, patch = args.previous_version.split('.')
+        return f'{major}.{minor}.{int(patch) + 1}'
+    return args.previous_version
 
 
 def validate_manifest(manifest, tag):
@@ -238,9 +273,11 @@ def approved_plan(previous, current, destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--mode', choices=('reuse', 'plan', 'kernel'), default='reuse')
+    parser.add_argument('--mode', choices=('reuse', 'plan', 'kernel', 'version'), default='reuse')
     parser.add_argument('--kernel-version', default='')
     parser.add_argument('--previous-version', default='')
+    parser.add_argument('--previous-source', default='')
+    parser.add_argument('--previous-kernel', default='')
     parser.add_argument('--base-version', default='')
     parser.add_argument('--channel', choices=('alpha', 'beta', 'stable'), default='beta')
     parser.add_argument('--source-sha', required=True)
@@ -248,10 +285,16 @@ def main():
     args = parser.parse_args()
     if not SHA.fullmatch(args.source_sha):
         raise ValueError('Expected the canonical source SHA')
+    if args.mode == 'version':
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            output.write(f'version={platform_base(args)}\n')
+        return
     if args.mode == 'kernel':
         version, source = latest_kernel_baseline(args.source_sha)
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             output.write(f'version={version}\nsource={source}\n')
+            output.write('paths=' + ' '.join(KERNEL_PATHS) + '\n')
+            output.write(f'alpine={ALPINE}\n')
         return
     if args.output is None:
         parser.error('--output is required for Platform planning and reuse')
