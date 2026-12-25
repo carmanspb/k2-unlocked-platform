@@ -233,6 +233,13 @@ standard `platform-release-assets` ZIP. Its distribution manifest records
 payload provenance. Publication skips tags and releases for that decision.
 This also retains alpha or beta identities before the first stable tag.
 
+A stable draft reserves its version even after withdrawal. A tag without
+a verified release also reserves its version. Resume the original
+finalization for an interrupted publication. For a replacement, merge
+the corrected Platform inputs and prepare the next calculated version.
+The root filesystem builder accepts an unversioned Linux base or a base
+stamped for the selected version. It rejects conflicting version stamps.
+
 `force-rebuild` still rebuilds the selected version for troubleshooting. It
 does not turn unchanged inputs into another release. Every forced unchanged
 output must match the retained rootfs, kernel, tools, Compatibility Check, and
