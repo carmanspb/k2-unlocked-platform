@@ -74,12 +74,6 @@ def check_board(tree, model, panel, panel_supplies):
     if expected_board not in compatible or other_board in compatible:
         raise ValueError(f'{model}: invalid board identity')
     check_decoder(tree, model)
-    for address in ('4101000', '4200000'):
-        host = '/soc/usb@' + address
-        expect(host, 'status', b'okay\0')
-        expect(host, 'k2,log2-irq-threshold', struct.pack('>I', 0))
-        if ((host, 'k2,chamber-camera') in tree) != (address == '4101000'):
-            raise ValueError(f'{model}: unexpected camera role at {host}')
     emmc = '/soc/mmc@4022000'
     expect('/aliases', 'mmc0', emmc.encode() + b'\0')
     expect(emmc, 'status', b'okay\0')
@@ -89,6 +83,12 @@ def check_board(tree, model, panel, panel_supplies):
         raise ValueError(f'{model}: unexpected eMMC controller')
     supply(emmc, 'vmmc-supply', '/regulator-3v3')
     supply(emmc, 'vqmmc-supply', '/regulator-1v8')
+    for address in ('4101000', '4200000'):
+        host = '/soc/usb@' + address
+        expect(host, 'status', b'okay\0')
+        expect(host, 'k2,log2-irq-threshold', struct.pack('>I', 0))
+        if ((host, 'k2,chamber-camera') in tree) != (address == '4101000'):
+            raise ValueError(f'{model}: unexpected camera role at {host}')
     bus = '/soc/i2c@2502c00'
     touch = bus + '/touchscreen@14'
     expect(bus, 'status', b'okay\0')
