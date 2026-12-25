@@ -7,8 +7,10 @@ describes how those versions appear on the printer.
 
 The calculated kernel version supplies the K2 suffix in
 `LINUX_VERSION-k2unlocked-KERNEL_VERSION`. Platform CI calculates its next
-version from the latest reachable release (including alpha and beta), and Conventional Commits using the
-shared Git Semantic Version action. The release workflow accepts the calculated
+version from the latest reachable release, including alpha or beta. Only
+changes to the Alpine base archive or production kernel advance the
+automatic Platform version. CI uses Conventional Commits to choose the
+size of that change. The release workflow accepts the calculated
 base with an optional candidate suffix such as `-beta.2`. To change the
 major version, the owner must select the exact new major, such as `2.0.0`.
 Ordinary CI keeps the previous stable version until a major is selected.
@@ -16,9 +18,18 @@ The owner can select a new major even when native SemVer proposes a minor or
 patch. Preparation recovers an approved major from a verified prior full
 Platform release or draft manifest, including before the first stable tag.
 That plan carries across alpha, beta, and stable candidates without repeating
-the override. Documentation- and administrative CI-only preparation retains the existing candidate and its
-exact assets. After the new stable tag exists, native SemVer progression
-resumes from that baseline.
+the override. After the new stable tag exists, automatic versioning resumes
+from that baseline.
+
+The [version selector](../../.github/scripts/platform-release-baseline.py)
+reads the Alpine version from the minirootfs filename in
+[`alpine.lock.json`](../../platform/rootfs/profiles/system/alpine.lock.json).
+A package list change alone keeps the same base. A different archive
+digest for the same version stops preparation. Kernel inputs cover the
+kernel builder, production configuration, patches, drivers, device trees
+and shared boot image. CI helpers, documentation, tests, installer scripts
+and Compatibility Check changes leave the Platform version unchanged.
+Deliver compatible application and service changes through the APK feed.
 
 During migration, set repository variables `K2_INITIAL_PLATFORM_VERSION`,
 `K2_INITIAL_KERNEL_VERSION`, and `K2_INITIAL_COMPATIBILITY_VERSION` to the owner-selected numeric versions. You can override it with `initial-version`
@@ -211,20 +222,19 @@ stable internal Git tag. It does not create a separate Compatibility Check
 release.
 
 Kernel changes invalidate the dependent Compatibility Check layers.
-Compatibility Check changes require a new Platform release, but unrelated
-Platform layers can be reused. Platform-only changes retain matching
-Compatibility Check bytes. The checker is downloaded from the latest stable
-Platform release.
+A checker-only change ships with the next Platform release. An Alpine
+base change can reuse matching Compatibility Check bytes. Download the
+checker from the latest stable Platform release.
 
 ### Retain an unchanged Platform release
 
 Preparation checks the newest verified release or draft in the selected
-channel before allocating another version. If the complete build inputs are
+channel before allocating another version. If the Alpine base and kernel are
 unchanged, it retains that version and copies the original root filesystem,
 kernel, tools, and Compatibility Check bytes. It verifies the prior tag,
-manifest source, complete asset inventory, and all checksums. Root Markdown,
-`docs/`, and `.agents/` changes do not require another release. Runtime
-Markdown, kernel, checker, tools, and recipe changes remain release inputs.
+manifest source, complete asset inventory, and all checksums. This keeps
+the exact root filesystem already approved by the feed. Tools and helper
+changes in a newer checkout do not replace any published Platform asset.
 
 The version-selection job performs privileged draft lookup and preserves the
 verified files as an internal artifact. A separate read-only job attaches the
