@@ -23,6 +23,53 @@ TEMPLATE = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text(
 
 
 class Installer(unittest.TestCase):
+    def test_read_only_hardware_mode_never_installs(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            main = runpy.run_path(str(TOOLS / 'k2-install.py'))['main']
+        ns = main.__globals__
+        with (patch.object(sys, 'argv', ['k2-install.py', '--hardware-report']),
+              patch.object(ns['baseline'], 'running_report', return_value='inventory'),
+              patch.dict(ns, execute=Mock(side_effect=AssertionError('install'))),
+              redirect_stdout(io.StringIO()) as output):
+            main()
+        self.assertEqual(output.getvalue().strip(), 'inventory')
+
+    def test_optional_inventory_failure_does_not_block_installation_checks(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            main = runpy.run_path(str(TOOLS / 'k2-install.py'))['main']
+        ns = main.__globals__
+        execute = Mock()
+        with (patch.object(sys, 'argv', ['k2-install.py', '--boot-once']),
+              patch.object(ns['os'], 'geteuid', return_value=0),
+              patch.object(ns['baseline'], '_support_snapshot', side_effect=RuntimeError('private')),
+              patch.dict(ns, execute=execute)):
+            main()
+        execute.assert_called_once()
+        self.assertTrue(execute.call_args.args[0].boot_once)
+
+    def test_installer_reports_snapshot_before_failure(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            main = runpy.run_path(str(TOOLS / 'k2-install.py'))['main']
+        ns = main.__globals__
+        events = []
+        output = io.StringIO()
+        with (patch.object(sys, 'argv', ['k2-install.py']), patch.object(ns['os'], 'geteuid', return_value=0),
+              patch.object(ns['baseline'], 'support_snapshot',
+                           side_effect=lambda stock: events.append('inventory') or {'model': 'F012'}),
+              patch.dict(ns, execute=Mock(side_effect=ValueError('Unsupported SDIO radio'))),
+              patch('sys.stderr', io.StringIO()) as errors, redirect_stdout(output), self.assertRaises(SystemExit)):
+            main()
+        self.assertEqual(events, ['inventory'])
+        self.assertIn('model: F012', output.getvalue())
+        self.assertIn('Unsupported SDIO radio', errors.getvalue())
+
+    def test_missing_radio_command_names_the_tool(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            command = runpy.run_path(str(TOOLS / 'k2-install.py'))['stock_command']
+        with patch('shutil.which', return_value=None), self.assertRaisesRegex(ValueError, 'wl.*Broadcom'):
+            command(['wl', 'country'])
+
+
     def test_developer_boot_stages_connection_settings_even_with_installed_radio(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             prepare = runpy.run_path(str(TOOLS / 'k2-install.py'))['prepare_radio_inputs']
