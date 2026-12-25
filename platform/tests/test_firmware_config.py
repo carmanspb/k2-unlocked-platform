@@ -19,10 +19,9 @@ class ConfigBackup(unittest.TestCase):
         self.udisk = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.config = self.udisk / '.k2-unlocked/printer_data/config'
         self.services = self.config / 'k2-unlocked-services'
-        (self.udisk / '.k2-unlocked/system/platform').mkdir(parents=True)
-        marker = self.udisk / '.k2-unlocked/system/platform/applied-firmware-version'
-        marker.write_bytes(b'candidate-a\n')
-        marker.chmod(0o600)
+        self.platform = self.udisk / '.k2-unlocked/system/platform'
+        self.settings = self.platform / 'private/application-settings'
+        self.settings.mkdir(parents=True)
         self.services.mkdir(parents=True)
         self.config.chmod(0o2770)
         self.backups = self.config / 'backups'
@@ -59,6 +58,32 @@ class ConfigBackup(unittest.TestCase):
             self.assertEqual(path.read_bytes(), b'private')
         self.assertFalse(self.printer.exists())
         self.assertFalse(self.camera.exists())
+
+    def test_reset_with_scoped_settings_only(self):
+        state = self.settings / 'printer.json'
+        state.write_bytes(b'{}')
+        saved = cfg.backup(self.udisk)
+        cfg.reset(self.udisk, saved)
+        self.assertFalse(self.camera.exists())
+        self.assertFalse(self.printer.exists())
+        self.assertTrue((self.backups / saved[0]).is_file())
+        self.assertEqual(state.read_bytes(), b'{}')
+        self.assertEqual(list(self.platform.iterdir()), [self.platform / 'private'])
+        self.assertFalse((self.udisk / '.k2-unlocked/.provisioning-new').exists())
+
+    def test_handoff_checked_before_backup_and_again_before_reset(self):
+        handoff = self.platform / 'update-handoff.json'
+        handoff.touch()
+        with self.assertRaisesRegex(ValueError, 'handoff'):
+            cfg.backup(self.udisk)
+        self.assertEqual(list(self.backups.iterdir()), [])
+        handoff.unlink()
+        saved = cfg.backup(self.udisk)
+        handoff.touch()
+        with self.assertRaisesRegex(ValueError, 'handoff'):
+            cfg.reset(self.udisk, saved)
+        self.assertTrue(self.printer.exists())
+        self.assertTrue(self.camera.exists())
 
     def test_rejects_symlinks_hardlinks_and_other_mounts(self):
         for path in (self.backups, self.config / 'untrusted'):

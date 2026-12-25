@@ -146,7 +146,8 @@ def backup(udisk):
     suffix = time.strftime('%Y%m%d-%H%M%S', time.gmtime()) + '-' + os.urandom(12).hex()
     temp = '.k2-backup-' + suffix
     name = 'config-firmware-' + suffix + '.tar.gz'
-    with locations(udisk, create=True) as (config, backups, _):
+    with locations(udisk, create=True) as (config, backups, base):
+        check_reinstall(base)
         fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600, dir_fd=backups)
         try:
             with os.fdopen(fd, 'w+b') as output:
@@ -167,27 +168,24 @@ def backup(udisk):
         return name, checksum, snapshot
 
 
-def prepare_reinstall(base):
-    # Move the private version record durably before removing any managed file.
+def check_reinstall(base, *, commit=False):
+    # Current images recreate missing settings from the installed defaults.
+    # Only legacy images need an existing version record moved before reset.
     with directory(base, 'system') as system, directory(system, 'platform') as platform:
         names = os.listdir(platform)
         require('update-handoff.json' not in names, 'Cannot reset during an updater handoff')
         applied = 'applied-firmware-version'
         pending = 'reset-firmware-version'
         if applied not in names and pending not in names:
-            parent, marker = base, '.provisioning-new'
-        else:
-            parent, marker = platform, applied if applied in names else pending
-        info = os.stat(marker, dir_fd=parent, follow_symlinks=False)
+            return
+        marker = applied if applied in names else pending
+        info = os.stat(marker, dir_fd=platform, follow_symlinks=False)
         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.geteuid()
                 and stat.S_IMODE(info.st_mode) == 0o600, 'Unsafe provisioning marker')
-        with regular(parent, marker, info) as source:
-            data = source.read(130)
-            if parent == base:
-                require(data == b'first-boot\n', 'Invalid first-boot state')
-            else:
-                require(re.fullmatch(rb'[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}\n', data), 'Invalid firmware version')
-        if marker == applied:
+        with regular(platform, marker, info) as source:
+            require(re.fullmatch(rb'[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}\n', source.read(130)),
+                    'Invalid firmware version')
+        if commit and marker == applied:
             os.replace(applied, pending, src_dir_fd=platform, dst_dir_fd=platform)
             os.fsync(platform)
 
@@ -205,7 +203,7 @@ def reset(udisk, saved):
         current = {path: identity(info) for _, _, path, info in entries(config)}
         require(current == {path: record[0] for path, record in snapshot.items()},
                 'Printer configuration changed')
-        prepare_reinstall(base)
+        check_reinstall(base, commit=True)
         for parent, leaf, path, info in entries(config):
             if stat.S_ISREG(info.st_mode):
                 require(snapshot[path][0] == identity(info), 'Printer configuration changed during reset')

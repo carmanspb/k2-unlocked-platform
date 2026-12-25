@@ -120,6 +120,7 @@ class FirmwareRAM(unittest.TestCase):
         self.config.backup.side_effect = OSError('full')
         with self.assertRaises(OSError):
             ram.install(storage, self.stage, self.target, 'B', 'B', select, trial)
+        self.assertEqual(ram.log.reason, 'config-backup')
         select.assert_not_called()
         storage.write_and_verify.assert_not_called()
         self.config.reset.assert_not_called()
@@ -131,6 +132,7 @@ class FirmwareRAM(unittest.TestCase):
         self.config.reset.side_effect = ValueError('backup changed')
         with self.assertRaises(ValueError):
             ram.install(storage, self.stage, self.target, 'B', 'B', Mock(), trial)
+        self.assertEqual(ram.log.reason, 'config-reset')
         self.assertEqual(storage.write_and_verify.call_count, 2)
         self.assertFalse((self.stage / 'verified.json').exists())
         trial.assert_not_called()
@@ -143,6 +145,7 @@ class FirmwareRAM(unittest.TestCase):
         select = Mock()
         with self.assertRaises(OSError):
             ram.install(storage, self.stage, self.target, 'B', 'B', select, trial)
+        self.assertEqual(ram.log.reason, 'write-rootfs')
         select.assert_called_once_with('A')
         self.config.reset.assert_not_called()
         trial.assert_not_called()

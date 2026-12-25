@@ -30,6 +30,7 @@ class UpdateLog:
     """Keep a short, durable support log independent of the disposable stage."""
 
     def __init__(self):
+        self.reason = 'preflight'
         self.stream = None
 
     def start(self, mount):
@@ -233,22 +234,28 @@ def install(storage, stage, target, slot, original, select, trial):
     payloads = {name: {'size': size, 'sha256': target['files'][name]} for name, size in SIZES.items()}
     storage.check_targets(slot, fallback, payloads)
     require(storage.default_slot() == original, 'Boot selection changed')
+    log.reason = 'config-backup'
     saved = firmware_config.backup(stage.parent)
     log.record('Configuration backup verified')
     transaction.save(stage, 'pending.json', {'slot': slot, 'default': original,
                                             'assembly': target['assembly'], 'kernel': target['kernel']})
+    log.reason = 'select-fallback'
     select(fallback)
     log.record('Checking Creality selection')
     require(storage.default_slot() == fallback, 'Creality fallback did not verify')
     for name in ('rootfs.ext4', 'boot.img'):
+        log.reason = 'write-rootfs' if name == 'rootfs.ext4' else 'write-boot'
         show('writing')
         log.record(f'Writing {name}')
         storage.write_and_verify(slot, name, stage / name, payloads[name])
         log.record(f'{name} readback verified')
+    log.reason = 'select-fallback'
     show('verifying')
     require(storage.default_slot() == fallback, 'Fallback changed after readback')
+    log.reason = 'config-reset'
     firmware_config.reset(stage.parent, saved)
     log.record('Configuration reset complete')
+    log.reason = 'arm-trial'
     transaction.save(stage, 'verified.json', {'assembly': target['assembly']})
     trial(slot)
     log.record(f'One-time boot armed for {slot}, awaiting confirmation')
@@ -301,7 +308,7 @@ if __name__ == '__main__':
         main()
     except Exception as error:
         log.failure(error)
-        show('failed', reason='preflight')
+        show('failed', reason=log.reason, report='/mnt/UDISK/K2-upgrade.log' if log.stream else None)
         raise
     finally:
         log.close()
