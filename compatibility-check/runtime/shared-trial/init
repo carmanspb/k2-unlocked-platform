@@ -151,7 +151,28 @@ case "$expected:$compatible" in
     *) printf '%s\n' 'The selected device tree disagrees with the stock model.' >>"$log"; exit 1 ;;
 esac
 printf 'model=%s\n' "$expected" >>"$log"
+# Include unbound functions and physical USB paths even if touch times out.
+hardware_inventory() (
+    set +f
+    for node in /sys/bus/sdio/devices/* /sys/bus/usb/devices/* /sys/bus/i2c/devices/* /sys/class/video4linux/video* /sys/class/tty/ttyACM*; do
+        [ -d "$node" ] || continue
+        path=$(cd -P "$node" && pwd -P) || continue
+        driver=$(cd -P "$node/driver" && pwd -P) || driver=unbound
+        printf 'device=%s driver=%s ' "$path" "${driver##*/}"
+        for attr in modalias idVendor idProduct bcdDevice devpath speed index k2_camera_modes bInterfaceClass bInterfaceSubClass; do
+            [ -r "$node/$attr" ] || continue
+            printf '%s=%s ' "$attr" "$(head -c 96 "$node/$attr" | tr -cd 'a-zA-Z0-9:._-')"
+        done
+        for ep in "$node"/ep_*; do
+            [ -r "$ep/type" ] || continue
+            printf 'ep=%s,%s,%s ' "${ep##*/}" "$(cat "$ep/type")" "$(cat "$ep/bInterval")"
+        done
+        printf '\n'
+    done
+)
 checkpoint device-tree
+hardware_inventory 2>/dev/null | head -c 8192 >>"$log"
+printf '\n' >>"$log"
 persist_snapshot shared-device-tree
 if [ "$last_evidence_failed" -eq 1 ]; then
     screen_stage logcontinue "$evidence_reason"
@@ -184,7 +205,7 @@ for attempt in 1 2 3 4 5; do
     [ "$attempt" -eq 5 ] || sleep 1
 done
 
-# Optional input check. Keep the output bounded and continue on timeout.
+# Preserve recovery on timeout. Only five verified taps qualify the display.
 if [ "$touchscreen" = found ]; then
     timeout -k 1 299 /bin/k2-splash --touch-targets >>"$log" ||
         printf '%s\n' 'touch-target-check-unavailable' >>"$log"
@@ -197,13 +218,53 @@ else
     printf '%s\n' 'udisk=read-only-mount-failed' >>"$log"
 fi
 screen_stage gathering
+# Only test a direct UVC capture node on the dedicated host.
+chamber_check() (
+    set +f
+    selected=
+    case "$expected" in
+        k2-plus) mode=h264-1080p15 ;;
+        k2-pro) mode=h264-720p15 ;;
+        *) return 1 ;;
+    esac
+    for video in /sys/class/video4linux/video*; do
+        [ -f "$video/index" ] && [ "$(cat "$video/index")" = 0 ] || continue
+        iface=$(cd -P "$video/device" && pwd -P) || continue
+        usb=${iface%/*}
+        case "$usb" in */4101000.usb/*) ;; *) continue ;; esac
+        [ "$(cat "$usb/devpath")" = 1 ] &&
+        [ "$(cat "$usb/speed")" = 480 ] &&
+        [ -r "$video/k2_camera_modes" ] || continue
+        case " $(cat "$video/k2_camera_modes") " in *" $mode "*) ;; *) continue ;; esac
+        [ -z "$selected" ] || return 1
+        camera_usb=$usb
+        selected=${video##*/}
+        bus=${usb##*/}
+        bus=${bus%%-*}
+    done
+    [ -n "$selected" ] || return 1
+    printf 'chamber-usb=%s:%s rev=%s mode=%s\n' "$(cat "$camera_usb/idVendor")" \
+        "$(cat "$camera_usb/idProduct")" "$(cat "$camera_usb/bcdDevice")" "$mode"
+    grep -E "ehci_hcd:usb${bus}([^0-9]|$)" /proc/interrupts || :
+    timeout -k 1 12 /bin/k2-splash --chamber-check "$selected" "$expected" >/run/camera-check.log || return 1
+    grep -E '^uvc-(active|capture-summary|1080p-|720p-|frame-interval-)' /run/camera-check.log | head -c 1536
+    grep -E "ehci_hcd:usb${bus}([^0-9]|$)" /proc/interrupts || :
+)
+chamber_check >>"$log" 2>/dev/null || printf '%s\n' 'chamber-check-unavailable' >>"$log"
 {
     printf 'cpu_online='
     head -c 128 /sys/devices/system/cpu/online
     grep '^MemTotal:' /proc/meminfo
     printf 'touchscreen=%s\n' "$touchscreen"
     printf '%s\n' '--- kernel log ---'
-    dmesg | head -c 122880
+    dmesg | grep 'k2-panel-enabled=' | head -c 1024
+    printf '\n'
+    grep -Ei 'ehci|ohci|mmc|usb|uart' /proc/interrupts | head -c 2048
+    printf '\n'
+    printf '%s\n' '--- settled devices ---'
+    hardware_inventory 2>/dev/null | head -c 8192
+    printf '\n'
+    dmesg | head -c 102400
     printf '\n%s\n' 'Compatibility startup checks completed.'
 } >>"$log"
 cat "$log"

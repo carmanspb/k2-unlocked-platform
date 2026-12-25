@@ -83,16 +83,33 @@ class SharedTransaction(unittest.TestCase):
         ])
 
     def check_touchscreen_results(self, request, output):
-        found = shared.assess(request, output + b'touchscreen=found\n', stock_restored=True)
+        output = output.replace(b'physical-touch-targets-result 5/5\nphysical-touch-targets-passed\n', b'')
+        found = shared.assess(request, output, stock_restored=True)
+        self.assertEqual(found['status'], 'inconclusive')
         self.assertEqual(found['checks']['touchscreen_found'], 'passed')
+        self.assertEqual(found['checks']['chamber_camera'], 'unknown')
+        captured = output + (b'chamber-usb=1d6c:0103 rev=0100 mode=h264-1080p15\n'
+                             b'uvc-capture-summary 30 frames 0 errors 2100 ms\n'
+                             b'uvc-1080p-repeated-capture-passed\n')
+        self.assertEqual(shared.assess(request, captured, stock_restored=True)['checks']['chamber_camera'], 'passed')
+        hd = captured.replace(b'1080p', b'720p')
+        self.assertEqual(shared.assess(request, hd, stock_restored=True)['checks']['chamber_camera'], 'unknown')
+        pro = dict(request, mode='compatibility-k2-pro')
+        self.assertEqual(shared.assess(pro, hd, stock_restored=True)['checks']['chamber_camera'], 'passed')
+        for invalid in (hd + hd, hd.replace(b'0 errors', b'1 errors'), hd.replace(b'0103', b'private')):
+            self.assertEqual(shared.assess(pro, invalid, stock_restored=True)['checks']['chamber_camera'], 'unknown')
+        timeout = captured + b'chamber-check-unavailable\n'
+        self.assertEqual(shared.assess(request, timeout, stock_restored=True)['checks']['chamber_camera'], 'unknown')
         for count in (0, 3, 5):
-            tapped = shared.assess(request, output + f'physical-touch-targets-result {count}/5\n'.encode(),
-                                   stock_restored=True)
-            self.assertEqual(tapped['status'], found['status'])
+            evidence = f'physical-touch-targets-result {count}/5\n'.encode()
+            if count == 5:
+                evidence += b'physical-touch-targets-passed\n'
+            tapped = shared.assess(request, output + evidence, stock_restored=True)
+            self.assertEqual(tapped['status'], 'passed' if count == 5 else 'inconclusive')
             self.assertEqual(tapped['touch_targets'], count)
             self.assertEqual(tapped['checks'].get('touchscreen'), 'passed' if count == 5 else None)
 
-        missing = shared.assess(request, output + b'touchscreen=missing\n', stock_restored=True)
+        missing = shared.assess(request, output.replace(b'touchscreen=found', b'touchscreen=missing'), stock_restored=True)
         self.assertEqual(missing['status'], 'inconclusive')
         self.assertEqual(missing['reason'], 'touchscreen-not-found')
         self.assertEqual(missing['checks']['touchscreen_found'], 'failed')
@@ -100,12 +117,19 @@ class SharedTransaction(unittest.TestCase):
     def test_report_requires_verified_stock_and_complete_matching_output(self):
         request = {'slot': 'B', 'mode': 'compatibility-k2-plus',
                    'kernel_release': '6.18.66-k2unlocked-0.1.0'}
-        output = (b'K2 compatibility check booted\nmodel=k2-plus\n'
+        request['panel'] = 'st7701_9bit_spi_dc_480_800'
+        output = (b'touchscreen=found\nphysical-touch-targets-result 5/5\nphysical-touch-targets-passed\n'
+                  b'[   1.4] panel: k2-panel-enabled=st7701_9bit_spi_dc_480_800\n'
+                  b'K2 compatibility check booted\nmodel=k2-plus\n'
                   b'kernel=6.18.66-k2unlocked-0.1.0\nroot=/dev/mmcblk0p7\n'
                   b'Compatibility startup checks completed.\n')
         with self.assertRaisesRegex(ValueError, 'Stock restoration'):
             shared.assess(request, output, stock_restored=False)
         for log, status in ((output, 'passed'), (b'', 'failed'),
+                            (output.replace(b'physical-touch-targets-passed', b'dropped'), 'inconclusive'),
+                            (output.replace(b'spi_dc', b'spi_tjc'), 'inconclusive'),
+                            (output.replace(b'k2-panel-enabled', b'no-panel'), 'inconclusive'),
+                            (output + b'physical-touch-targets-result 5/5\nphysical-touch-targets-passed\n', 'inconclusive'),
                             (output.replace(b'model=k2-plus', b'model=k2-pro'), 'inconclusive'),
                             (output.split(b'Compatibility startup')[0], 'inconclusive'),
                             (output.replace(b'p7', b'p6'), 'failed'),
@@ -191,6 +215,36 @@ class SharedTransaction(unittest.TestCase):
             self.assertNotEqual(self.validate_trial_arguments(['init=/bin/sh', *arguments]), 0)
             self.assertNotEqual(self.validate_trial_arguments([x for x in arguments if not x.startswith('init=')]), 0)
 
+    def test_chamber_report_tracks_selected_device_not_last_usb_node(self):
+        source = (RUNTIME / 'shared-trial/init').read_text()
+        probe = source[source.index('chamber_check() ('):source.index('    grep -E "ehci_hcd:')]
+        probe = probe.replace('/sys/', str(self.state) + '/') + ')\nexpected=k2-pro\nchamber_check'
+        for index, host in enumerate(('4101000.usb', '4200000.usb')):
+            video = self.state / f'class/video4linux/video{index}'
+            video.mkdir(parents=True)
+            usb = self.state / host / 'usb1/1-1'
+            (usb / 'interface').mkdir(parents=True)
+            (video / 'device').symlink_to(usb / 'interface')
+            (video / 'index').write_text('0')
+            (video / 'k2_camera_modes').write_text('h264-720p15')
+            for name, value in [('devpath', '1'), ('speed', '480'), ('idVendor', '1d6c'),
+                                ('idProduct', '0103' if not index else 'ffff'), ('bcdDevice', '0100')]:
+                (usb / name).write_text(value)
+        result = subprocess.check_output(['sh', '-efuc', probe], text=True)
+        self.assertEqual(result.strip(), 'chamber-usb=1d6c:0103 rev=0100 mode=h264-720p15')
+
+    def test_inventory_includes_unbound_radio_without_usb_serial(self):
+        source = (RUNTIME / 'shared-trial/init').read_text()
+        probe = source[source.index('hardware_inventory() ('):source.index('checkpoint device-tree')]
+        node = self.state / 'bus/sdio/devices/mmc1:0001:1'
+        node.mkdir(parents=True)
+        (node / 'modalias').write_text('sdio:c00v02D0dA9BF')
+        (node / 'serial').write_text('private')
+        command = probe.replace('/sys/', str(self.state) + '/') + '\nhardware_inventory 2>/dev/null'
+        output = subprocess.check_output(['sh', '-efuc', command], text=True)
+        self.assertIn('driver=unbound modalias=sdio:c00v02D0dA9BF', output)
+        self.assertNotIn('private', output)
+
     def test_touchscreen_probe_uses_direct_multitouch_capabilities(self):
         source = (RUNTIME / 'shared-trial/init').read_text()
         probe = source[source.index('touchscreen_found() ('):source.index('\ntouchscreen=missing')]
@@ -256,6 +310,18 @@ class SharedTransaction(unittest.TestCase):
         self.assertEqual(recorded['checks']['boot'], 'unknown')
         self.assertEqual(recorded['checks']['evidence_log'], 'unknown')
         self.backend.save.assert_called_once_with(self.state, 'shared-trial-result.json', recorded)
+
+    def test_retries_use_saved_peripheral_versions(self):
+        (self.state / 'pair-restore-verified.json').touch()
+        self.backend.state_directory.return_value = self.state
+        self.backend.load.side_effect = FileNotFoundError
+        collect = Mock(side_effect=lambda result: result.update(connected_mcu_versions={'mcu': 'fixture'}))
+        saved = shared.report(self.state, self.guard, self.backend.reconcile, lambda: True, collect=collect)
+        self.backend.load.side_effect = None
+        self.backend.load.return_value = saved
+        retry = shared.report(self.state, self.guard, self.backend.reconcile, lambda: True, collect=collect)
+        collect.assert_called_once()
+        self.assertEqual(retry['connected_mcu_versions'], {'mcu': 'fixture'})
 
     def test_report_with_no_staging_does_not_restore_a_slot(self):
         self.backend.state_directory.return_value = self.state

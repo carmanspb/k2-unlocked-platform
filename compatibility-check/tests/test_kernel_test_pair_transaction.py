@@ -164,8 +164,10 @@ class PairTransaction(PairFixture, unittest.TestCase):
     def verify_shared_report(self, rtc, shared, model, release, reconcile, environment, original):
         rtc['value'] = '0x0'
         root = '7' if self.normal == 'A' else '6'
+        panel = 'gc9503cv_ue_480_800' if model == 'k2-plus' else 'nv3049_mipi_tjc39_480_800'
         self.tx.publish(self.state, 'shared-trial.log',
-                        (f'K2 compatibility check booted\nmodel={model}\nkernel={release}\n'
+                        (f'k2-panel-enabled={panel}\ntouchscreen=found\nphysical-touch-targets-result 5/5\nphysical-touch-targets-passed\n'
+                         f'K2 compatibility check booted\nmodel={model}\nkernel={release}\n'
                          f'root=/dev/mmcblk0p{root}\nCompatibility startup checks completed.\n').encode())
 
         def verify():
@@ -220,7 +222,8 @@ class PairTransaction(PairFixture, unittest.TestCase):
             self.assertEqual((intent['slot'], intent['mode']), (slot, mode))
             boot['restore_one_shot'](intent, template, **options)
 
-        shared.start(self.state, self.guard, candidates, model, release, arm)
+        panel = 'gc9503cv_ue_480_800' if model == 'k2-plus' else 'nv3049_mipi_tjc39_480_800'
+        shared.start(self.state, self.guard, candidates, model, release, arm, panel=panel)
         self.assertEqual(boot['selected'](environment), self.normal)
         self.assertEqual(rtc['value'], '0x5f')
         with self.assertRaisesRegex(ValueError, 'still active'):

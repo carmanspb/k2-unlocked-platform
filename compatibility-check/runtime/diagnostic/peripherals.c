@@ -24,6 +24,7 @@
 #include "screen-ui.h"
 
 static int save_camera_frames;
+static int chamber_index = -1;
 static int screen_interactive;
 static int screen_clockwise=1;
 
@@ -309,6 +310,7 @@ static double seconds(void) {
     struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t);
     return t.tv_sec+t.tv_nsec/1000000000.0;
 }
+static unsigned capture_width=1920, capture_height=1080;
 static unsigned modes(int fd, uint32_t *selected, struct v4l2_fract *interval) {
     unsigned count=0;
     for (unsigned f=0;f<32;f++) {
@@ -337,7 +339,7 @@ static unsigned modes(int fd, uint32_t *selected, struct v4l2_fract *interval) {
                 }
                 printf("uvc-interval %08x %u %u %u/%u\n",desc.pixelformat,
                     iv.width,iv.height,iv.discrete.numerator,iv.discrete.denominator);
-                if (iv.width==1920 && iv.height==1080 && iv.discrete.numerator && iv.discrete.denominator &&
+                if (iv.width==capture_width && iv.height==capture_height && iv.discrete.numerator && iv.discrete.denominator &&
                     (desc.pixelformat==V4L2_PIX_FMT_MJPEG || desc.pixelformat==V4L2_PIX_FMT_YUYV) &&
                     (!*selected || (desc.pixelformat==V4L2_PIX_FMT_MJPEG && *selected!=V4L2_PIX_FMT_MJPEG))) {
                     *selected=desc.pixelformat; *interval=iv.discrete;
@@ -388,6 +390,9 @@ static void capture_camera(int fd,int operator,unsigned n,const struct v4l2_form
     printf("uvc-capture-summary %u frames %u errors %u ms\n",frames,errors,(unsigned)((seconds()-begin)*1000));
     if (operator && frames==30 && !errors && format->fmt.pix.width==1920 && format->fmt.pix.height==1080)
         puts("uvc-1080p-repeated-capture-passed");
+    else if (chamber_index>=0 && frames==30 && !errors &&
+             format->fmt.pix.width==1280 && format->fmt.pix.height==720)
+        puts("uvc-720p-repeated-capture-passed");
     else if (operator) puts("uvc-1080p-repeated-capture-unverified");
  finish:
     if (streaming) { enum v4l2_buf_type type=V4L2_BUF_TYPE_VIDEO_CAPTURE; query(fd,VIDIOC_STREAMOFF,&type); }
@@ -397,6 +402,7 @@ static void capture_camera(int fd,int operator,unsigned n,const struct v4l2_form
 static void camera(int operator) {
     unsigned found=0;
     for (unsigned n=0;n<16;n++) {
+        if (chamber_index >= 0 && n != (unsigned)chamber_index) continue;
         char path[64]; snprintf(path,sizeof(path),"/dev/video%u",n);
         int fd=device(path,O_RDWR);
         if (fd<0) continue;
@@ -410,17 +416,26 @@ static void camera(int operator) {
         if (query(fd,VIDIOC_G_FMT,&original)) { close(fd); continue; }
         format=original;
         uint32_t selected=0; struct v4l2_fract interval={0};
-        modes(fd,&selected,&interval);
+        if (chamber_index>=0) {
+            selected=V4L2_PIX_FMT_H264;
+            interval=(struct v4l2_fract){1,15};
+        } else modes(fd,&selected,&interval);
         int changed=0;
         if (operator && selected) {
-            format.fmt.pix.width=1920; format.fmt.pix.height=1080; format.fmt.pix.pixelformat=selected;
-            format.fmt.pix.field=V4L2_FIELD_ANY;
+            format.fmt.pix.width=capture_width; format.fmt.pix.height=capture_height; format.fmt.pix.pixelformat=selected;
+            format.fmt.pix.field=chamber_index>=0?V4L2_FIELD_NONE:V4L2_FIELD_ANY;
             changed=1;
-            if (query(fd,VIDIOC_S_FMT,&format) || format.fmt.pix.width!=1920 || format.fmt.pix.height!=1080 ||
+            if (query(fd,VIDIOC_S_FMT,&format) || format.fmt.pix.width!=capture_width || format.fmt.pix.height!=capture_height ||
                 format.fmt.pix.pixelformat!=selected) { puts("uvc-1080p-negotiation-failed"); goto restore; }
             struct v4l2_streamparm parm={.type=V4L2_BUF_TYPE_VIDEO_CAPTURE};
             parm.parm.capture.timeperframe=interval;
-            if (query(fd,VIDIOC_S_PARM,&parm)) puts("uvc-frame-interval-selection-unavailable");
+            if (query(fd,VIDIOC_S_PARM,&parm) ||
+                (chamber_index>=0 && (!parm.parm.capture.timeperframe.numerator ||
+                 parm.parm.capture.timeperframe.denominator !=
+                 15ULL*parm.parm.capture.timeperframe.numerator))) {
+                puts("uvc-frame-interval-selection-unavailable");
+                if (chamber_index>=0) goto restore;
+            }
         } else if (operator) puts("uvc-1080p-discrete-mode-not-advertised");
         capture_camera(fd,operator,n,&format);
  restore:
@@ -535,6 +550,17 @@ int main(int argc,char **argv) {
         physical_targets(298);return 0;
     }
 #ifdef K2_SPLASH_ONLY
+    if (argc==4 && !strcmp(argv[1],"--chamber-check")) {
+        if (!strcmp(argv[3],"k2-pro")) {
+            capture_width=1280; capture_height=720;
+        } else if (strcmp(argv[3],"k2-plus")) return 64;
+        char extra;
+        if (sscanf(argv[2],"video%d%c",&chamber_index,&extra)!=1 ||
+            chamber_index<0 || chamber_index>=16) return 64;
+        setvbuf(stdout,NULL,_IOLBF,0);
+        camera(1);
+        return 0;
+    }
     return 64;
 #else
     if(argc==2 && (!strcmp(argv[1],"--screen-test") || !strcmp(argv[1],"--screen-test-ccw"))) {

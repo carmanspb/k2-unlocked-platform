@@ -223,7 +223,40 @@ class KernelTestSetup(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'checksum differs'):
             self.runner.shared_payloads(target, bundled, 'A')
 
+    def check_versions(self, backend):
+        stock = mock.Mock()
+        with mock.patch.object(backend.stock_workflow, 'read_json', return_value={}), \
+                mock.patch.object(backend.http.client, 'HTTPConnection') as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps({'result': {'status': {
+                'mcu': {'mcu_version': 'v0.12.0'},
+                'mcu nozzle_mcu': {'mcu_version': 'noz0_021_000'},
+                'unrelated': {'mcu_version': 'private'},
+            }}}).encode()
+            self.assertEqual(backend.running_mcu_versions(self.directory),
+                             {'mcu': 'v0.12.0', 'mcu nozzle_mcu': 'noz0_021_000'})
+            response.status = 503
+            self.assertEqual(backend.running_mcu_versions(self.directory), {})
+        stock.read.side_effect = [json.dumps({'mcu0': {'version': 'mcu0_140_G32-mcu0_022_000',
+                                                      'serial': 'private'}, 'noz0': {'version': 'private'}}),
+                                  '{"main_cam":{"manufactory":"STD-8126V2","video_node":"private"}}']
+        evidence = backend.stock_peripherals(stock)
+        self.assertEqual(evidence['main_cam'], {'manufactory': 'STD-8126V2'})
+        self.assertEqual(evidence['stock_mcu_versions'], {'mcu0': 'mcu0_140_G32-mcu0_022_000'})
+        stock.read.side_effect = [OSError(), OSError()]
+        self.assertEqual(backend.stock_peripherals(stock), {'stock_mcu_versions': {}})
+        stock.read.side_effect = [json.dumps({
+            'Motors': [{'version': 'mot0_022_C30-mot2_002_081', 'uuid': 'private'}],
+            'Belts': {'private': {'app_ver': 'bet0_000_001'}},
+            'RFIDs': [{'version': 'private'}], 'CFSs': [None]}), OSError()]
+        self.assertEqual(backend.stock_rs485(stock), {
+            'Motors': ['mot0_022_C30-mot2_002_081'], 'Belts': ['bet0_000_001']})
+        self.assertEqual(backend.stock_rs485(stock), {})
+        stock.command.assert_not_called()
+
     def assert_report_display(self, backend):
+        self.check_versions(backend)
         with mock.patch.object(backend.stock_workflow, 'trial_progress') as progress:
             backend.show_report({'status': 'failed', 'reason': 'missing-trial-evidence',
                                  'checks': {'staged': 'passed'}}, restored=True, color=True)
@@ -238,6 +271,23 @@ class KernelTestSetup(unittest.TestCase):
 
         self.assertIn('– Printer storage (UDISK) (Unverified)', report)
 
+        self.check_archive_summary(backend)
+
+    def check_report_routes(self, backend, result):
+        result['trial_devices'] = backend.shared_transaction.trial_devices([
+            'device=/private/4101000.usb/usb1/1-1/1-1:1.0 driver=uvcvideo modalias=usb:v1D6Cp0103',
+            'device=/private/i2c-2/2-005d driver=goodix modalias=i2c:gt911'])
+        result['last_checkpoint'] = 'ram-workspace'
+        summary = backend.hardware_summary(result)
+        self.assertIn('Trial usb:v1D6Cp0103 driver=uvcvideo at 4101000.usb/1', summary)
+        self.assertIn('Trial i2c:gt911 driver=goodix at 2-005d', summary)
+        self.assertNotIn('/private/', '\n'.join(summary))
+        invite = summary[summary.index('--- End hardware report ---') + 1:]
+        self.assertIn('Please submit a compatibility report on GitHub', '\n'.join(invite))
+        self.assertIn('https://github.com/carmanspb/k2-unlocked/issues/new?template=printer_compatibility.yml', invite)
+        self.assertTrue(any(line.startswith('Last startup checkpoint: ') for line in summary))
+
+    def check_archive_summary(self, backend):
         for outcome, status, reason, line in (
                 ('passed', 'passed', 'shared-kernel-startup-confirmed', '✓ Printer storage (UDISK) (Passed)'),
                 ('failed', 'inconclusive', 'udisk-not-verified',
@@ -248,6 +298,16 @@ class KernelTestSetup(unittest.TestCase):
             backend.show_report(result, restored=True, output=report.append)
             self.assertEqual([item.strip() for item in report if 'storage' in item], [line])
 
+            stock = mock.Mock()
+            stock.command.side_effect = ['V1.1.6.1', 'struct_ver = 0', '[sst] board = CR0CN240319C13']
+            stock.paths.return_value = []
+            result['stock_hardware'] = backend.stock_hardware(stock)
+            self.check_report_routes(backend, result)
+            result['stock_hardware']['sdio'] = [
+                {'modalias': 'sdio:c07vC8A1d0082', 'driver': 'aicwf_sdio', 'path': '/private/secret'},
+                {'modalias': 'secret', 'driver': 'bad\nsecret'}]
+            result['chamber_device'] = 'chamber-usb=1d6c:0103 rev=0100 mode=h264-1080p15'
+            result['chamber_capture'] = 'uvc-capture-summary 30 frames 0 errors 2100 ms'
             legacy_log = (
                 b'K2 compatibility check booted\n'
                 b'udisk=mounted-read-only-journal-recovery-required\n'
@@ -261,6 +321,15 @@ class KernelTestSetup(unittest.TestCase):
                 saved = json.loads(bundle.read('result.json'))
                 self.assertEqual(saved['checks']['udisk'], outcome)
                 self.assertNotIn('udisk_mount', saved)
+                summary = bundle.read('summary.txt')
+                self.assertIn(b'Stock structure: 0', summary)
+                self.assertIn(b'1d6c:0103 rev=0100 mode=h264-1080p15', summary)
+                self.assertIn(b'30 frames 0 errors 2100 ms', summary)
+                self.assertIn(b'sdio:c07vC8A1d0082 (aicwf_sdio)', summary)
+                self.assertNotIn(b'secret', summary)
+                self.assertNotIn(b'0123456789ABCD', summary)
+                self.assertEqual(saved['stock_hardware']['board'], 'CR0CN240319C13')
+                self.assertEqual(saved['stock_hardware']['firmware'], 'V1.1.6.1')
                 self.assertIn(line.encode(), bundle.read('summary.txt'))
                 for name in ('startup.log', 'early-startup.log', 'device-tree-checkpoint.log'):
                     self.assertEqual(bundle.read(name), b'K2 compatibility check booted\n')

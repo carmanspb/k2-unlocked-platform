@@ -3,6 +3,7 @@
 # Source: https://github.com/carmanspb/k2-unlocked-platform
 """Stock CLI adapter for a physically qualified shared-image trial."""
 import datetime
+import http.client
 import io
 import json
 import os
@@ -64,6 +65,137 @@ def check_stock_storage(package, partitions):
     device = os.makedev(*map(int, udisk['dev'].split(':')))
     storage.require(stat.S_ISBLK(info.st_mode) and info.st_rdev == device == package.stat().st_dev,
                     'Trial installation is outside the stock UDISK filesystem')
+
+
+def running_mcu_versions(package):
+    """Query the versions reported by connected MCUs without taking over their ports."""
+    try:
+        port = stock_workflow.read_json(package / 'qualification.json').get('moonraker_port', 7125)
+        if type(port) is not int or port not in (7125, 7126):
+            return {}
+        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
+        try:
+            conn.request('GET', '/printer/objects/query?mcu=mcu_version&mcu%20nozzle_mcu=mcu_version')
+            response = conn.getresponse()
+            if response.status != 200:
+                return {}
+            status = json.loads(response.read(8192))['result']['status']
+        finally:
+            conn.close()
+        versions = {}
+        for name in ('mcu', 'mcu nozzle_mcu'):
+            item = status.get(name)
+            version = item.get('mcu_version') if isinstance(item, dict) else None
+            if isinstance(version, str) and re.fullmatch(r'[a-zA-Z0-9._+-]{1,96}', version):
+                versions[name] = version
+        return versions
+    except (http.client.HTTPException, OSError, TypeError, ValueError, KeyError, AttributeError, RecursionError):
+        return {}
+
+
+RS485_GROUPS = ('Motors', 'Belts', 'RFIDs', 'CFSs')
+
+
+def stock_rs485(stock):
+    """Read only firmware identifiers from the last stock mcu_util_485 scan."""
+    try:
+        data = json.loads(stock.read('/tmp/.485_mcu_version', 16384))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    versions = {}
+    for group in RS485_GROUPS:
+        records = data.get(group) if isinstance(data, dict) else None
+        if not isinstance(records, (list, dict)):
+            continue
+        if isinstance(records, dict):
+            records = records.values()
+        found = []
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            version = record.get('version') or record.get('cur_ver') or record.get('app_ver')
+            if isinstance(version, str) and re.fullmatch(
+                    r'(?:(?:mot|bet|rfd|cfs)[0-9]_[0-9]{3}_[A-Z][0-9]{2}-)?'
+                    r'(?:mot|bet|rfd|cfs)[0-9]_[0-9]{3}_[0-9]{3}', version):
+                found.append(version)
+        if found:
+            versions[group] = found[:16]
+    return versions
+
+
+def stock_peripherals(stock):
+    """Read the stock MCU query results. Never contend with Klipper for a UART."""
+    versions = {}
+    try:
+        data = json.loads(stock.read('/tmp/.mcu_version', 8192))
+        for role in ('mcu0', 'noz0', 'bed0', 'extruder'):
+            record = data.get(role) if isinstance(data, dict) else None
+            version = record.get('version') if isinstance(record, dict) else None
+            if isinstance(version, str) and re.fullmatch(
+                    r'(?:mcu0|noz0|bed0|mot[0-9])_\d{3}_[A-Z]\d{2}-(?:mcu0|noz0|bed0|mot[0-9])_\d{3}_\d{3}', version):
+                versions[role] = version
+    except (OSError, ValueError, RecursionError):
+        pass
+    result = {'stock_mcu_versions': versions}
+    try:
+        cameras = json.loads(stock.read('/tmp/.cam_version', 8192))
+        for role in ('main_cam', 'sub_cam'):
+            item = cameras.get(role) if isinstance(cameras, dict) else None
+            if isinstance(item, dict):
+                result[role] = {key: item[key] for key in ('manufactory', 'cur_version')
+                                if isinstance(item.get(key), str) and
+                                re.fullmatch(r'[A-Za-z0-9_.-]{1,32}', item[key])}
+    except (OSError, ValueError, RecursionError):
+        pass
+    return result
+
+
+def collect_devices(stock, nodes, devices):
+    for node in nodes[:64]:
+        try:
+            device = {'path': str(node.resolve(strict=True))}
+            if (node / 'driver').is_symlink():
+                device['driver'] = (node / 'driver').resolve(strict=True).name
+            devices.append(device)
+            for attr in ('modalias', 'idVendor', 'idProduct', 'bcdDevice', 'devpath', 'speed'):
+                if (node / attr).is_file():
+                    device[attr] = stock.read(str(node / attr), 128)
+        except (OSError, ValueError, RuntimeError):
+            continue
+
+
+def stock_hardware(stock):
+    """Best-effort diagnostics, separate from the recovery identity."""
+    result = {}
+    for key, command, pattern in (
+            ('firmware', ['fw_printenv', '-n', 'version'], r'V?[0-9.]{3,32}'),
+            ('structure', ['/usr/bin/keybox', '-r', 'struct_ver'], r'(?:\[sst\] )?struct_ver = ([0-9]{1,3})'),
+            ('board', ['/usr/bin/keybox', '-r', 'board'], r'(?:\[sst\] )?board = (CR[A-Z0-9]{6,24})')):
+        try:
+            match = re.fullmatch(pattern, stock.command(command).strip())
+            if match:
+                result[key] = match.groups()[0] if match.groups() else match.group()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    for bus in ('sdio', 'usb', 'i2c'):
+        devices = []
+        result[bus] = devices
+        try:
+            nodes = stock.paths('/sys/bus/' + bus + '/devices/*')
+        except OSError:
+            continue
+        collect_devices(stock, nodes, devices)
+    # Older baseline modules lack the optional installer inventory.
+    if hasattr(baseline, 'hardware_details'):
+        details = baseline.optional_detail(lambda: baseline.hardware_details(stock))
+        if isinstance(details, dict):
+            result['details'] = details
+    # Keep the optional inventory well below the 16 KiB transaction limit.
+    while len(json.dumps(result, indent=2)) > 8192:
+        largest = max(('usb', 'i2c', 'sdio'), key=lambda bus: len(result[bus]))
+        result[largest].pop()
+        result['truncated'] = True
+    return result
 
 
 def guard(package, state, model, *, inventory=True):
@@ -133,6 +265,7 @@ def preflight(package, state):
     storage.require(boot['RTC_FLAG'].read_text().strip() == '0x0',
                     'Unexpected stock one-time boot state')
     transaction.save(state, 'shared-stock.json', {'serial_number': stock['serial_number'],
+                     'hardware': stock_hardware(baseline.Stock()),
                      'normal_slot': normal, 'stock': snapshot, 'environment_sha256': boot['environment_digest'](config_values)})
     stock_workflow.trial_progress('Verifying the stock firmware and slot layout before asking for approval…')
     guard(package, state, model)
@@ -260,9 +393,14 @@ def start(package, state, receipt, *, reuse_staged=False):
         arm_trial(package, state, original, candidates, boot, config, template, started, timings,
                   progress, check_boot_settings, slot, mode)
 
+    command = baseline.Stock().read('/proc/cmdline').split()
+    storage.require(baseline.panel_model(command) == model, 'Panel changed before staging')
+    panel = next((arg[7:] for arg in command if arg.startswith('lcm_id=')), '')
+    if not panel and model == 'k2-plus':
+        panel = 'gc9503cv_ue_480_800'
     shared_transaction.start(state, check, candidates,
                              model, release['kernel']['release'], arm, progress=progress, timings=timings,
-                             reuse_staged=reuse_staged)
+                             reuse_staged=reuse_staged, panel=panel)
     progress('One-time boot request verified.')
     progress('Restarting the printer now.')
     subprocess.Popen(['/sbin/reboot'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -283,6 +421,9 @@ def show_report_checks(result, restored, emphasize, output):
         'kernel_version': 'K2 Unlocked kernel started',
         'test_filesystem': 'Test filesystem mounted read-only',
         'device_tree': 'Correct device tree selected',
+        'mcu_versions': 'Stock Klipper reported main and nozzle MCU versions',
+        'chamber_camera': 'Chamber camera captured 30 frames at 1080p or 720p',
+        'panel': 'LCD driver enabled for ' + (result.get('panel') or 'unidentified panel'),
         'touchscreen_found': 'Touchscreen found',
         'touchscreen': 'Touchscreen input verified',
         'udisk': 'Printer storage (UDISK)',
@@ -312,6 +453,96 @@ def show_report_checks(result, restored, emphasize, output):
         output('The test image and its backups were kept. Run --report to restore the test slot.')
 
 
+def describe_buses(hw, lines, value):
+    for bus in ('sdio', 'usb', 'i2c'):
+        found = set()
+        for node in hw.get(bus, []):
+            alias = node.get('modalias', '')
+            if bus == 'usb':
+                identity = node.get('idVendor', '') + ':' + node.get('idProduct', '')
+                if re.fullmatch(r'[0-9a-fA-F]{4}:[0-9a-fA-F]{4}', identity):
+                    identity += ' rev ' + value(node.get('bcdDevice'))
+                elif re.fullmatch(r'usb:v[0-9A-F]{4}p[0-9A-F]{4}.*', alias):
+                    identity = alias[5:9] + ':' + alias[10:14]
+                else:
+                    continue
+            elif re.fullmatch(r'sdio:c[0-9a-fA-F]{2}v[0-9a-fA-F]{4}d[0-9a-fA-F]{4}|i2c:[a-zA-Z0-9_.-]{1,48}', alias):
+                identity = alias
+            else:
+                continue
+            location = shared_transaction.device_location(node.get('path', ''))
+            if bus == 'usb' and node.get('speed') in ('1.5', '12', '480', '5000', '10000'):
+                location += ' ' + node['speed'] + ' Mbps'
+            found.add(identity + ' (' + value(node.get('driver')) + ')' + location)
+        lines.append('Stock ' + bus.upper() + ': ' + (', '.join(sorted(found)) or 'unknown'))
+
+
+def describe_hardware_devices(result, hw, lines, value):
+    details = hw.get('details', {})
+    for label in ('Running kernel', 'eMMC manufacturer', 'eMMC revision', 'eMMC sectors'):
+        if label in details:
+            lines.append(('Stock kernel' if label == 'Running kernel' else 'Stock ' + label) + ': ' + value(details[label]))
+    compatible = details.get('Device tree compatible', '')
+    if re.fullmatch(r'[a-zA-Z0-9_,. +-]{1,360}', compatible):
+        lines.append('Stock device tree compatible: ' + compatible)
+    describe_buses(hw, lines, value)
+    for device in result.get('trial_devices', []):
+        if re.fullmatch(r'[A-Za-z0-9:._+-]{1,100} driver=[A-Za-z0-9_.-]{1,40}'
+                        r'(?: at (?:[0-9a-fA-F]{6,8}\.usb/[0-9.]{1,20}|[0-9]{1,3}-[0-9a-f]{4}))?', device):
+            lines.append('Trial ' + device)
+    if hw.get('truncated'):
+        lines.append('Partial device inventory')
+
+
+def hardware_summary(result):
+    """Publish selected hardware fields only. Never copy paths or raw logs."""
+    hw = result.get('stock_hardware', {})
+    checks = result.get('checks', {})
+    lines = ['--- Hardware report ---']
+
+    def value(item):
+        return item if isinstance(item, str) and re.fullmatch(r'[a-zA-Z0-9_.+-]{1,96}', item) else 'unknown'
+
+    for label, field in (('Printer', 'model'), ('Test kernel', 'kernel'), ('Result', 'status'),
+                         ('Reason', 'reason'), ('LCD selector', 'panel')):
+        lines.append(label + ': ' + value(result.get(field)))
+    checkpoint = shared_transaction.CHECKPOINTS.get(result.get('last_checkpoint'))
+    if checkpoint:
+        lines.append('Last startup checkpoint: ' + checkpoint)
+    for field in ('firmware', 'board', 'structure'):
+        lines.append('Stock ' + field + ': ' + value(hw.get(field)))
+    for field in ('boot', 'kernel_version', 'test_filesystem', 'device_tree', 'panel', 'touchscreen_found',
+                  'touchscreen', 'chamber_camera', 'udisk', 'kernel_log', 'evidence_log'):
+        lines.append(field + ': ' + value(checks.get(field)))
+    if result.get('touch_targets') in range(6):
+        lines.append(f"Touch targets: {result['touch_targets']}/5")
+    device = result.get('chamber_device', '')
+    if re.fullmatch(r'chamber-usb=[0-9a-fA-F]{4}:[0-9a-fA-F]{4} rev=[0-9a-fA-F]{4} mode=h264-(720|1080)p15', device):
+        lines.append('Chamber port 4101000.usb/1 (480 Mbps): ' + device)
+    capture = result.get('chamber_capture', '')
+    if re.fullmatch(r'uvc-capture-summary [0-9]{1,3} frames [0-9]{1,6} errors [0-9]{1,6} ms', capture):
+        lines.append(capture)
+    describe_hardware_devices(result, hw, lines, value)
+    for group, keys in (('stock_mcu_versions', ('mcu0', 'noz0', 'bed0', 'extruder')),
+                        ('connected_mcu_versions', ('mcu', 'mcu nozzle_mcu')),
+                        ('main_cam', ('manufactory', 'cur_version')),
+                        ('sub_cam', ('manufactory', 'cur_version'))):
+        lines.append(group + ': ' + ', '.join(key + '=' + value(result.get(group, {}).get(key)) for key in keys))
+    for group in RS485_GROUPS:
+        versions = result.get('stock_rs485', {}).get(group, [])
+        lines.append(group + ' (stock scan): ' + (', '.join(map(value, versions)) or 'unknown'))
+    lines.extend([
+        '--- End hardware report ---',
+        '',
+        'Help us track which hardware works and which needs support.',
+        'Please submit a compatibility report on GitHub, even if everything worked.',
+        'https://github.com/carmanspb/k2-unlocked/issues/new?template=printer_compatibility.yml',
+        'Review the block above and paste it into the Hardware report field.',
+        'GitHub issues are public. Keep full logs, ZIP files and backups private.',
+    ])
+    return lines
+
+
 def show_report(result, *, restored=False, color=False, output=None):
     if output is None:
         output = stock_workflow.trial_progress
@@ -334,6 +565,8 @@ def show_report(result, *, restored=False, color=False, output=None):
         'trial-fault-observed': 'The startup log reported a kernel fault.',
         'device-tree-not-verified': 'The test could not verify the expected device tree.',
         'udisk-not-verified': 'The printer storage check could not be completed.',
+        'panel-not-verified': 'The enabled LCD profile could not be matched to the stock panel.',
+        'touch-not-verified': 'Tap all five visible targets during the check to confirm display and touch input.',
         'touchscreen-not-found': 'The test kernel did not find a touchscreen input device.',
         'trial-identity-mismatch': 'The startup log reported an unexpected kernel or test slot.',
     }
@@ -346,6 +579,9 @@ def show_report(result, *, restored=False, color=False, output=None):
         output('Last recorded step: ' + checkpoint + '.')
 
     show_report_checks(result, restored, emphasize, output)
+    if 'stock_hardware' in result or 'model' in result:
+        for line in hardware_summary(result):
+            output(line)
 
 
 def results_directory(package):
@@ -570,7 +806,16 @@ def recovery_callbacks(package, state, model, boot, config, original, template):
     return reconcile, check, check_layout, verify_stock
 
 
-def recover_shared_trial(state, boot, config, original, template, callbacks, manual_recovery, keep_staged, progress):
+def collect_versions(package, result):
+    # Freeze volatile stock readings once so an interrupted archive can be retried.
+    result.update(stock_peripherals(baseline.Stock()))
+    result['stock_rs485'] = stock_rs485(baseline.Stock())
+    result['connected_mcu_versions'] = running_mcu_versions(package)
+    result['checks']['mcu_versions'] = 'passed' if len(result['connected_mcu_versions']) == 2 else 'unknown'
+
+
+def recover_shared_trial(state, boot, config, original, template, callbacks, manual_recovery, keep_staged, progress,
+                         package):
     reconcile, check, check_layout, verify_stock = callbacks
     # Capture the temporary route before recovery changes the evidence.
     progress('Checking the boot slot and storage layout before collecting diagnostics…')
@@ -586,7 +831,8 @@ def recover_shared_trial(state, boot, config, original, template, callbacks, man
     recovery_started = time.monotonic()
     result = shared_transaction.report(state, check, reconcile, verify_stock,
                                        manual_recovery=manual_recovery, keep_staged=keep_staged,
-                                       progress=progress, check_layout=check_layout)
+                                       progress=progress, check_layout=check_layout,
+                                       collect=lambda record: collect_versions(package, record))
     if not keep_staged and not (state / RECOVERY_TIMING).exists():
         transaction.save(state, RECOVERY_TIMING, {'recovery_seconds': round(time.monotonic() - recovery_started, 2)})
     return result
@@ -606,9 +852,18 @@ def report(package, state, manual_recovery=False, keep_staged=False):
     callbacks = recovery_callbacks(package, state, model, boot, config, original, template)
     _, check, check_layout, _ = callbacks
     result = recover_shared_trial(state, boot, config, original, template, callbacks,
-                                  manual_recovery, keep_staged, progress)
+                                  manual_recovery, keep_staged, progress, package)
     announce(REPORT_STAGES, 'archive', progress)
     restored = (state / 'pair-restore-verified.json').is_file()
+    if 'hardware' in original:
+        hw = result['stock_hardware'] = dict(original['hardware'])
+        while len(json.dumps(result, indent=2)) > 15800:
+            bus = max(('usb', 'i2c', 'sdio'), key=lambda key: len(hw.get(key, [])))
+            if not hw.get(bus):
+                break
+            hw[bus] = hw[bus][:-1]
+            hw['truncated'] = True
+    result['model'] = model
     result['kernel'] = release['kernel']['release']
     archive = save_results(package, state, result, release['kernel']['release'], original['serial_number'])
     if keep_staged:
