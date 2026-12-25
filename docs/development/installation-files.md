@@ -5,6 +5,29 @@ them after accepting the installation. Startup services do not delete these file
 The distribution's [installation guide](https://k2unlocked.org/install.html#remove-installation-files)
 provides the owner commands. The guide lives in [the website Markdown source](https://github.com/carmanspb/k2-unlocked/blob/main/site/content/get-k2-unlocked/02-install.md#remove-installation-files).
 
+## Stock firmware requirements
+
+The installer accepts K2 Plus from 1.1.5.5 and K2 Pro from 1.1.8.0.
+These are installer thresholds. A package can contain firmware for several board
+revisions. The files alone cannot identify which image a particular printer runs.
+
+### Qualify an earlier K2 Pro stock version
+
+1. Match the F012 board in the stock catalog to the selected configuration in
+   `/etc/init.d/klipper`. Check the structure selector and active axis limits.
+   Travel limits alone do not identify prototypes.
+2. Compare the main, nozzle, motor, belt, RFID and CFS images under
+   `/usr/share/klipper/fw` by path and SHA-256. Record the actual connected
+   controller versions separately from the images in the package.
+3. Load the embedded MCU identification dictionaries with Klipper's
+   `MessageParser.process_identify`. Resolve required command and response
+   formats by name on the controller that handles them. Compare pin names,
+   clock and serial settings with the selected configuration. Numeric message
+   IDs can vary by firmware.
+4. Verify the bootloader supports the fitted LCD and validate the stock
+   boot route, slot layout and recovery on a matching printer before lowering
+   the installer threshold. Do not downgrade a printer to collect evidence.
+
 ## File layout
 
 ```text

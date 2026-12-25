@@ -1,0 +1,74 @@
+Expose UVC modes for physical-port mapping without starting capture.
+Source: https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.66.tar.xz
+SPDX-License-Identifier: GPL-2.0-or-later
+
+--- a/drivers/media/usb/uvc/uvc_driver.c
++++ b/drivers/media/usb/uvc/uvc_driver.c
+@@ -2022,6 +2022,58 @@
+ #endif
+ }
+ 
++/* Advertise capture capabilities before mdev runs, without opening a stream. */
++static bool k2_camera_15fps(const struct uvc_frame *frame)
++{
++	const u32 *v = frame->dwFrameInterval;
++	unsigned int i;
++
++	if (!frame->bFrameIntervalType)
++		return v[0] <= 666667 && v[1] >= 666666 && v[2] &&
++			((v[0] <= 666666 && (666666 - v[0]) % v[2] == 0) ||
++			 (v[1] >= 666667 && (666667 - v[0]) % v[2] == 0));
++
++	for (i = 0; i < frame->bFrameIntervalType; i++)
++		if (v[i] == 666666 || v[i] == 666667)
++			return true;
++	return false;
++}
++
++static ssize_t k2_camera_modes_show(struct device *dev,
++				    struct device_attribute *attr, char *buf)
++{
++	const struct uvc_streaming *stream = dev_get_drvdata(dev);
++	unsigned int i, j;
++	bool hd = false, full = false, mjpg = false;
++
++	for (i = 0; i < stream->nformats; i++) {
++		const struct uvc_format *fmt = &stream->formats[i];
++
++		for (j = 0; j < fmt->nframes; j++) {
++			const struct uvc_frame *f = &fmt->frames[j];
++
++			if (fmt->fcc == V4L2_PIX_FMT_MJPEG &&
++			    f->wWidth == 1600 && f->wHeight == 1200)
++				mjpg = true;
++			if (fmt->fcc != V4L2_PIX_FMT_H264 || !k2_camera_15fps(f))
++				continue;
++			if (f->wWidth == 1920 && f->wHeight == 1080)
++				full = true;
++			if (f->wWidth == 1280 && f->wHeight == 720)
++				hd = true;
++		}
++	}
++	return sysfs_emit(buf, "%s%s%s\n", full ? "h264-1080p15 " : "",
++			  hd ? "h264-720p15 " : "", mjpg ? "mjpg-1200p" : "");
++}
++static DEVICE_ATTR_RO(k2_camera_modes);
++
++static struct attribute *k2_camera_attrs[] = {
++	&dev_attr_k2_camera_modes.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(k2_camera);
++
+ int uvc_register_video_device(struct uvc_device *dev,
+ 			      struct uvc_streaming *stream,
+ 			      struct uvc_video_queue *queue,
+@@ -2076,6 +2128,8 @@
+ 	 * the file open() handler might race us.
+ 	 */
+ 	video_set_drvdata(vdev, stream);
++	if (type == V4L2_BUF_TYPE_VIDEO_CAPTURE)
++		vdev->dev.groups = k2_camera_groups;
+ 
+ 	ret = video_register_device(vdev, VFL_TYPE_VIDEO, -1);
+ 	if (ret < 0) {

@@ -57,6 +57,15 @@ def check_config(image, payload, tree):
             raise ValueError(f'Artifact digest does not match the build manifest: {name}')
 
 
+def check_camera_hosts(expect, tree, model):
+    for address in ('4101000', '4200000'):
+        host = '/soc/usb@' + address
+        expect(host, 'status', b'okay\0')
+        expect(host, 'k2,log2-irq-threshold', struct.pack('>I', 0))
+        if ((host, 'k2,chamber-camera') in tree) != (address == '4101000'):
+            raise ValueError(f'{model}: unexpected camera role at {host}')
+
+
 def check_board(tree, model, panel, panel_supplies):
     def expect(path, prop, value):
         if tree.get((path, prop)) != value:
@@ -74,15 +83,19 @@ def check_board(tree, model, panel, panel_supplies):
     if expected_board not in compatible or other_board in compatible:
         raise ValueError(f'{model}: invalid board identity')
     check_decoder(tree, model)
+    if model == 'k2plus' and (panel, 'creality,stock-gc9503-rgb') in tree:
+        raise ValueError('Diagnostic RGB override blocks shared SPI panel selection')
     emmc = '/soc/mmc@4022000'
     expect('/aliases', 'mmc0', emmc.encode() + b'\0')
     expect(emmc, 'status', b'okay\0')
     expect(emmc, 'non-removable', b'')
+    check_peripheral_buses(expect, tree)
     expect(emmc, 'bus-width', struct.pack('>I', 4))
     if b'allwinner,sun20i-d1-emmc' not in tree[emmc, 'compatible'].split(b'\0'):
         raise ValueError(f'{model}: unexpected eMMC controller')
     supply(emmc, 'vmmc-supply', '/regulator-3v3')
     supply(emmc, 'vqmmc-supply', '/regulator-1v8')
+    check_camera_hosts(expect, tree, model)
     bus = '/soc/i2c@2502c00'
     touch = bus + '/touchscreen@14'
     expect(bus, 'status', b'okay\0')
@@ -90,6 +103,8 @@ def check_board(tree, model, panel, panel_supplies):
     expect(touch, 'reg', struct.pack('>I', 0x14))
     expect(touch, 'interrupts', struct.pack('>3I', 4, 15, 2))
     gpio = tree['/soc/pinctrl@2000000', 'phandle']
+    if model == 'k2pro':
+        expect(panel, 'nv-reset-gpios', gpio + struct.pack('>3I', 3, 19, 0))
     expect(touch, 'interrupt-parent', gpio)
     expect(touch, 'reset-gpios', gpio + struct.pack('>3I', 4, 14, 0))
     supply(touch, 'AVDD28-supply', '/regulator-3v3')
@@ -97,6 +112,17 @@ def check_board(tree, model, panel, panel_supplies):
     expect(panel, 'compatible', expected_board + b'-panel\0')
     for prop in panel_supplies:
         supply(panel, prop, '/regulator-3v3')
+
+
+def check_peripheral_buses(expect, tree):
+    for port in (2, 3, 5):
+        uart = f'/soc/serial@{0x2500000 + 0x400 * port:x}'
+        expect('/aliases', 'serial' + str(port), uart.encode() + b'\0')
+        expect(uart, 'status', b'okay\0')
+    sdio = '/soc/mmc@4021000'
+    expect(sdio, 'status', b'okay\0')
+    expect(sdio, 'cap-sdio-irq', b'')
+    expect(sdio, 'mmc-pwrseq', tree['/wifi-pwrseq', 'phandle'])
 
 
 def check_decoder(tree, model):
@@ -175,6 +201,11 @@ def audit_selection_cases(tree, embedded, payload, end, prepare, passed, symbols
     malformed = payload[:end] + tree.replace(embedded, truncated, 1)
     cases = (
         ('Plus handoff', tree, '', 'creality,k2plus', payload),
+        ('GC9503 handoff', tree, ' lcm_id=gc9503cv_ue_480_800', 'creality,k2plus', payload),
+        ('ST7701 Pro handoff', embedded, ' ' + PRO_PANEL, 'creality,k2pro', payload),
+        *((variant, tree, f' lcm_id=st7701_9bit_spi_{variant}_480_800', 'creality,k2plus', payload)
+          for variant in ('dc', 'tjc', 'tjc_lc', 'tjc_lc6')),
+        ('NV3049 handoff', tree, ' lcm_id=nv3049_mipi_tjc39_480_800', 'creality,k2pro', payload),
         ('unknown panel', tree, ' lcm_id=unrecognized', 'creality,k2plus', payload),
         ('near-match panel token', tree, ' x' + PRO_PANEL, 'creality,k2plus', payload),
         ('Plus identity with Pro panel', tree, ' ' + PRO_PANEL, 'creality,k2pro', payload),
