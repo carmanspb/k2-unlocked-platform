@@ -38,7 +38,7 @@ def select_modules(obj, expected_names):
     return selected, installed_order
 
 
-def package_modules(obj, artifacts, expected_names=None):
+def package_modules(obj, artifacts, expected_names=None, *, aic_source=None):
     paths = sorted(obj.rglob('*.ko'))
     if expected_names is not None and ({p.name for p in paths} != expected_names or len(paths) != len(expected_names)):
         raise ValueError('Unexpected module inventory')
@@ -58,6 +58,9 @@ def package_modules(obj, artifacts, expected_names=None):
         for name in ('modules.builtin', 'modules.builtin.modinfo'):
             shutil.copyfile(obj / name, destination / name)
         (destination / 'modules.order').write_text(''.join('kernel/' + line + '\n' for line in installed_order))
+        if aic_source is not None:
+            builder = Path(__file__).resolve().parents[1] / 'external/aic8800/build.sh'
+            subprocess.run([str(builder), str(aic_source), str(obj), str(root)], check=True)
         subprocess.run(['depmod', '-b', str(root), '-a', release], check=True)
         with tarfile.open(artifacts / 'modules.tar', 'w', format=tarfile.USTAR_FORMAT) as archive:
             for path in sorted(root.rglob('*')):

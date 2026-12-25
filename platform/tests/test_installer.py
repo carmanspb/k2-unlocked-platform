@@ -171,6 +171,43 @@ class Installer(unittest.TestCase):
             self.assertEqual(seeds, {})
             loader.assert_not_called()
 
+    def test_aic_radio_stages_only_matching_firmware(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            loader = runpy.run_path(str(TOOLS / 'k2-install.py'))['aic_radio_files']
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for device, folder in [('C08D', 'aic8800dc'), ('0082', 'aic8800D80')]:
+                path = root / folder
+                path.mkdir()
+                chip = folder[3:].lower()
+                names = [f'aic_userconfig_{chip}.txt', f'fw_adid_{chip}_u02.bin',
+                         f'fw_patch_{chip}_u02.bin', f'fw_patch_table_{chip}_u02.bin']
+                names += (['fmacfw_8800d80_u02.bin'] if device == '0082' else
+                          ['fmacfw_patch_8800dc_u02.bin', 'fmacfw_patch_tbl_8800dc_u02.bin',
+                           'fmacfw_calib_8800dc_u02.bin'])
+                for name in names + ['extra.txt', 'aic_userconfig_other.txt']:
+                    (path / name).write_bytes(b'fixture')
+                with patch.dict(loader.__globals__, read_private=lambda file, limit: file.read_bytes()):
+                    self.assertEqual(set(loader(device, root)), {'aic-device', *names})
+                    (path / names[0]).unlink()
+                    with self.assertRaisesRegex(ValueError, 'Incomplete AIC'):
+                        loader(device, root)
+
+    def test_pro_aic_without_broadcom_wl(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            radio = runpy.run_path(str(TOOLS / 'k2-install.py'))['wifi_radio']
+        ns = radio.__globals__
+        for device in ('C08D', '0082'):
+            stock = Mock()
+            stock.read.side_effect = ['02:00:00:00:00:01', 'sdio:c07vC8A1d' + device]
+            with (patch.object(Path, 'exists', return_value=True),
+                  patch.object(ns['stock_wifi'], 'active_config', return_value=None),
+                  patch.object(ns['shutil'], 'which', side_effect=lambda name, **kw: '/usr/sbin/iw' if name == 'iw' else None),
+                  patch.object(ns['subprocess'], 'run', return_value=Mock(stdout=b'country US: DFS-FCC')),
+                  patch.dict(ns, stock_command=Mock(side_effect=AssertionError('wl')),
+                             aic_radio_files=lambda chip: {'aic-device': chip.encode()})):
+                self.assertEqual(radio(stock)['aic-device'], device.encode())
+
     def test_stock_wifi_stages_radio_without_an_active_connection(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             wifi_radio = runpy.run_path(str(TOOLS / 'k2-install.py'))['wifi_radio']
@@ -180,7 +217,7 @@ class Installer(unittest.TestCase):
         inputs = {namespace['stock_wifi'].STOCK_CONFIG: b'country=US\n',
                   firmware: b'firmware', calibration: b'# AP6256_NVRAM\nmacaddr=old\nboardrev=1\n'}
         stock = Mock()
-        stock.read.side_effect = ['02:00:00:00:00:01', '']
+        stock.read.side_effect = ['02:00:00:00:00:01', 'sdio:c00v02D0dA9BF', '']
         with (patch.object(Path, 'exists', return_value=True),
               patch.object(Path, 'is_file', autospec=True, side_effect=inputs.__contains__),
               patch.object(namespace['shutil'], 'which', return_value='/usr/sbin/iw'),
@@ -243,7 +280,7 @@ class Installer(unittest.TestCase):
         inputs = {Path('/run/k2-unlocked/wpa_supplicant.conf'): b'country=US\n',
                   **{firmware / name: b'firmware' for name in namespace['RADIO_FILES']}}
         stock = Mock()
-        stock.read.side_effect = ['02:00:00:00:00:01', '']
+        stock.read.side_effect = ['02:00:00:00:00:01', 'sdio:c00v02D0dA9BF', '']
 
         def run(args, **_kwargs):
             self.assertEqual(args[3:7], ['vendor', 'recvbin', '0x001018', '0x1'])

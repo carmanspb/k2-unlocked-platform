@@ -204,6 +204,35 @@ def radio_files(stock, iw, seeds, mac):
         seeds[RADIO_FILES[1]] = b'\n'.join(lines) + b'\n'
 
 
+AIC_RADIOS = {'C08D': 'aic8800dc', '0082': 'aic8800D80'}
+
+
+def aic_radio_files(device, root=Path('/lib/firmware')):
+    """Keep only the selected stock radio's local firmware and board data."""
+    folder = root / AIC_RADIOS[device]
+    chip = folder.name[3:].lower()
+    required = {'aic_userconfig_' + chip + '.txt', 'fw_adid_' + chip + '_u02.bin',
+                'fw_patch_' + chip + '_u02.bin', 'fw_patch_table_' + chip + '_u02.bin'}
+    if device == 'C08D':
+        required.update({'fmacfw_patch_8800dc_u02.bin', 'fmacfw_patch_tbl_8800dc_u02.bin',
+                         'fmacfw_calib_8800dc_u02.bin'})
+    else:
+        required.add('fmacfw_8800d80_u02.bin')
+    require(folder.is_dir() and not folder.is_symlink(), 'Stock AIC firmware directory unavailable')
+    seeds = {'aic-device': device.encode() + b'\n'}
+    total = 0
+    for path in sorted(folder.iterdir()):
+        if not re.fullmatch(r'(?:fw|fmacfw|lmacfw|aic)_[a-z0-9_]*' + chip +
+                            r'[a-z0-9_]*\.(?:bin|txt)', path.name):
+            continue
+        data = read_private(path, 4 * 1024 * 1024)
+        total += len(data)
+        require(total <= 16 * 1024 * 1024 and len(seeds) <= 32, 'Stock AIC bundle too large')
+        seeds[path.name] = data
+    require(required <= seeds.keys(), 'Incomplete AIC firmware or calibration files')
+    return seeds
+
+
 def wifi_radio(stock):
     if not Path('/sys/class/net/wlan0').exists():
         return {}
@@ -222,7 +251,13 @@ def wifi_radio(stock):
         'expected_mac': mac.encode() + b'\n',
         'country': countries[0] + b'\n',
     }
-    radio_files(stock, iw, seeds, mac)
+    alias = stock.read('/sys/class/net/wlan0/device/modalias', 128)
+    match = re.fullmatch(r'sdio:c[0-9A-Fa-f]{2}vC8A1d(C08D|0082)', alias, re.I)
+    if match:
+        seeds.update(aic_radio_files(match[1].upper()))
+    else:
+        require(alias == 'sdio:c00v02D0dA9BF', 'Unsupported SDIO radio')
+        radio_files(stock, iw, seeds, mac)
     return seeds
 
 
@@ -368,6 +403,8 @@ def prepare_radio_inputs(stock, manifest):
         return target, {}
     print('Preparing Wi-Fi firmware and settings...', flush=True)
     seeds = wifi_radio(stock)
+    if developer and "aic-device" in seeds:
+        return target, {}
     if developer and seeds:
         connection = stock_wifi.connection_profile(seeds['country'].strip(), required=False)
         if not connection:

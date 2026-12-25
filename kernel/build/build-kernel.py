@@ -390,7 +390,7 @@ def compile_device_tree(args, options, obj, artifacts, diagnostic):
     return dtb
 
 
-def package_kernel(options, obj, artifacts, dtb, release, minimal_profile):
+def package_kernel(options, obj, artifacts, dtb, release, minimal_profile, aic_source=None):
     shared, profile, minimal = options.shared, options.profile, options.minimal
     if minimal:
         minimal_profile.package_modules(obj, artifacts)
@@ -398,7 +398,7 @@ def package_kernel(options, obj, artifacts, dtb, release, minimal_profile):
         spec = importlib.util.spec_from_file_location('kernel_modules', ROOT / 'kernel/build/kernel-modules.py')
         module_packager = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module_packager)
-        module_packager.package_modules(obj, artifacts)
+        module_packager.package_modules(obj, artifacts, aic_source=aic_source)
     kernel = obj / 'arch/arm/boot/zImage'
     shutil.copyfile(obj / '.config', artifacts / 'kernel.config')
     inputs = [Path(__file__).resolve(), ROOT / 'kernel/build/apply-kernel-support.py', ROOT / 'shared/build_cache.py']
@@ -491,6 +491,8 @@ def write_manifest(args, options, identity, artifacts, kernel, dtb, release, con
 
 def build(args):
     options = select_profile(args)
+    if getattr(args, 'aic_source', None) and (not options.shared or options.profile != 'standard'):
+        raise ValueError('AIC modules require the standard shared kernel')
     identity = select_identity(args, options)
     output, source, support, obj = prepare_sources(args, options.shared)
     minimal_profile, command_line = configure_base(obj, options)
@@ -505,7 +507,10 @@ def build(args):
     release = compile_kernel(args, options, identity, obj, make, env)
     artifacts = artifact_directory(args, options, output, release)
     dtb = compile_device_tree(args, options, obj, artifacts, diagnostic)
-    kernel, inputs = package_kernel(options, obj, artifacts, dtb, release, minimal_profile)
+    aic = getattr(args, 'aic_source', None)
+    kernel, inputs = package_kernel(options, obj, artifacts, dtb, release, minimal_profile, aic)
+    if aic is not None:
+        inputs.extend(ROOT / 'kernel/external/aic8800' / name for name in ('build.sh', 'linux-6.18.patch'))
     collect_inputs(options, identity, support, inputs)
     write_manifest(args, options, identity, artifacts, kernel, dtb, release, config, inputs,
                    initramfs_hash, private_identity)
@@ -535,6 +540,7 @@ def main():
     target.add_argument('--model', choices=MODELS)
     target.add_argument('--shared', action='store_true', help='Build one boot image for K2 Plus and K2 Pro')
     parser.set_defaults(model='k2-plus')
+    parser.add_argument('--aic-source', type=Path, help='Pinned AIC source checkout for optional SDIO modules')
     parser.add_argument('--source-archive', type=Path, default=ROOT / 'work/cache' / f'linux-{VERSION}.tar.xz')
     parser.add_argument('--fetch', action='store_true', help='Download the pinned source archive when missing')
     parser.add_argument('--output', type=Path, required=True)
