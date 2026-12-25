@@ -477,6 +477,23 @@ def describe_buses(hw, lines, value):
         lines.append('Stock ' + bus.upper() + ': ' + (', '.join(sorted(found)) or 'unknown'))
 
 
+def describe_hardware_devices(result, hw, lines, value):
+    details = hw.get('details', {})
+    for label in ('Running kernel', 'eMMC manufacturer', 'eMMC revision', 'eMMC sectors'):
+        if label in details:
+            lines.append(('Stock kernel' if label == 'Running kernel' else 'Stock ' + label) + ': ' + value(details[label]))
+    compatible = details.get('Device tree compatible', '')
+    if re.fullmatch(r'[a-zA-Z0-9_,. +-]{1,360}', compatible):
+        lines.append('Stock device tree compatible: ' + compatible)
+    describe_buses(hw, lines, value)
+    for device in result.get('trial_devices', []):
+        if re.fullmatch(r'[A-Za-z0-9:._+-]{1,100} driver=[A-Za-z0-9_.-]{1,40}'
+                        r'(?: at (?:[0-9a-fA-F]{6,8}\.usb/[0-9.]{1,20}|[0-9]{1,3}-[0-9a-f]{4}))?', device):
+            lines.append('Trial ' + device)
+    if hw.get('truncated'):
+        lines.append('Partial device inventory')
+
+
 def hardware_summary(result):
     """Publish selected hardware fields only. Never copy paths or raw logs."""
     hw = result.get('stock_hardware', {})
@@ -505,20 +522,7 @@ def hardware_summary(result):
     capture = result.get('chamber_capture', '')
     if re.fullmatch(r'uvc-capture-summary [0-9]{1,3} frames [0-9]{1,6} errors [0-9]{1,6} ms', capture):
         lines.append(capture)
-    details = hw.get('details', {})
-    for label in ('Running kernel', 'eMMC manufacturer', 'eMMC revision', 'eMMC sectors'):
-        if label in details:
-            lines.append(('Stock kernel' if label == 'Running kernel' else 'Stock ' + label) + ': ' + value(details[label]))
-    compatible = details.get('Device tree compatible', '')
-    if re.fullmatch(r'[a-zA-Z0-9_,. +-]{1,360}', compatible):
-        lines.append('Stock device tree compatible: ' + compatible)
-    describe_buses(hw, lines, value)
-    for device in result.get('trial_devices', []):
-        if re.fullmatch(r'[A-Za-z0-9:._+-]{1,100} driver=[A-Za-z0-9_.-]{1,40}'
-                        r'(?: at (?:[0-9a-fA-F]{6,8}\.usb/[0-9.]{1,20}|[0-9]{1,3}-[0-9a-f]{4}))?', device):
-            lines.append('Trial ' + device)
-    if hw.get('truncated'):
-        lines.append('Partial device inventory')
+    describe_hardware_devices(result, hw, lines, value)
     for group, keys in (('stock_mcu_versions', ('mcu0', 'noz0', 'bed0', 'extruder')),
                         ('connected_mcu_versions', ('mcu', 'mcu nozzle_mcu')),
                         ('main_cam', ('manufactory', 'cur_version')),

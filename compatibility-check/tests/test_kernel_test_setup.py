@@ -273,6 +273,20 @@ class KernelTestSetup(unittest.TestCase):
 
         self.check_archive_summary(backend)
 
+    def check_report_routes(self, backend, result):
+        result['trial_devices'] = backend.shared_transaction.trial_devices([
+            'device=/private/4101000.usb/usb1/1-1/1-1:1.0 driver=uvcvideo modalias=usb:v1D6Cp0103',
+            'device=/private/i2c-2/2-005d driver=goodix modalias=i2c:gt911'])
+        result['last_checkpoint'] = 'ram-workspace'
+        summary = backend.hardware_summary(result)
+        self.assertIn('Trial usb:v1D6Cp0103 driver=uvcvideo at 4101000.usb/1', summary)
+        self.assertIn('Trial i2c:gt911 driver=goodix at 2-005d', summary)
+        self.assertNotIn('/private/', '\n'.join(summary))
+        invite = summary[summary.index('--- End hardware report ---') + 1:]
+        self.assertIn('Please submit a compatibility report on GitHub', '\n'.join(invite))
+        self.assertIn('https://github.com/carmanspb/k2-unlocked/issues/new?template=printer_compatibility.yml', invite)
+        self.assertTrue(any(line.startswith('Last startup checkpoint: ') for line in summary))
+
     def check_archive_summary(self, backend):
         for outcome, status, reason, line in (
                 ('passed', 'passed', 'shared-kernel-startup-confirmed', '✓ Printer storage (UDISK) (Passed)'),
@@ -288,18 +302,7 @@ class KernelTestSetup(unittest.TestCase):
             stock.command.side_effect = ['V1.1.6.1', 'struct_ver = 0', '[sst] board = CR0CN240319C13']
             stock.paths.return_value = []
             result['stock_hardware'] = backend.stock_hardware(stock)
-            result['trial_devices'] = backend.shared_transaction.trial_devices([
-                'device=/private/4101000.usb/usb1/1-1/1-1:1.0 driver=uvcvideo modalias=usb:v1D6Cp0103',
-                'device=/private/i2c-2/2-005d driver=goodix modalias=i2c:gt911'])
-            result['last_checkpoint'] = 'ram-workspace'
-            summary = backend.hardware_summary(result)
-            self.assertIn('Trial usb:v1D6Cp0103 driver=uvcvideo at 4101000.usb/1', summary)
-            self.assertIn('Trial i2c:gt911 driver=goodix at 2-005d', summary)
-            self.assertNotIn('/private/', '\n'.join(summary))
-            invite = summary[summary.index('--- End hardware report ---') + 1:]
-            self.assertIn('Please submit a compatibility report on GitHub', '\n'.join(invite))
-            self.assertIn('https://github.com/carmanspb/k2-unlocked/issues/new?template=printer_compatibility.yml', invite)
-            self.assertTrue(any(line.startswith('Last startup checkpoint: ') for line in summary))
+            self.check_report_routes(backend, result)
             result['stock_hardware']['sdio'] = [
                 {'modalias': 'sdio:c07vC8A1d0082', 'driver': 'aicwf_sdio', 'path': '/private/secret'},
                 {'modalias': 'secret', 'driver': 'bad\nsecret'}]
