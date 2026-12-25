@@ -162,13 +162,23 @@ def add_trial_details(result, checks, lines):
 
 
 
+def device_location(path):
+    # Publish physical routing, never arbitrary components of a sysfs path.
+    usb = re.search(r'/([0-9a-fA-F]{6,8}\.usb)/.*/[0-9]+-([0-9]{1,2}(?:\.[0-9]{1,2}){0,6})(?::[0-9]+\.[0-9]+)?$', path)
+    if usb:
+        return ' at ' + usb[1] + '/' + usb[2]
+    i2c = re.search(r'/([0-9]{1,3}-[0-9a-f]{4})$', path)
+    return ' at ' + i2c[1] if i2c else ''
+
+
 def trial_devices(lines):
     devices = set()
     for line in lines:
         match = re.match(r'device=\S+ driver=([A-Za-z0-9_.-]{1,40}) modalias='
                          r'(sdio:c\w{2}v\w{4}d\w{4}|i2c:[a-zA-Z0-9_.-]{1,48}|usb:v[0-9A-F]{4}p[0-9A-F]{4})', line)
         if match:
-            devices.add(match[2] + ' driver=' + match[1])
+            path = line.split(' ', 1)[0].removeprefix('device=')
+            devices.add(match[2] + ' driver=' + match[1] + device_location(path))
     return sorted(devices)[:48]
 
 

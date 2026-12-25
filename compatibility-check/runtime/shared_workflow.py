@@ -185,6 +185,11 @@ def stock_hardware(stock):
         except OSError:
             continue
         collect_devices(stock, nodes, devices)
+    # Older baseline modules lack the optional installer inventory.
+    if hasattr(baseline, 'hardware_details'):
+        details = baseline.optional_detail(lambda: baseline.hardware_details(stock))
+        if isinstance(details, dict):
+            result['details'] = details
     # Keep the optional inventory well below the 16 KiB transaction limit.
     while len(json.dumps(result, indent=2)) > 8192:
         largest = max(('usb', 'i2c', 'sdio'), key=lambda bus: len(result[bus]))
@@ -465,7 +470,10 @@ def describe_buses(hw, lines, value):
                 identity = alias
             else:
                 continue
-            found.add(identity + ' (' + value(node.get('driver')) + ')')
+            location = shared_transaction.device_location(node.get('path', ''))
+            if bus == 'usb' and node.get('speed') in ('1.5', '12', '480', '5000', '10000'):
+                location += ' ' + node['speed'] + ' Mbps'
+            found.add(identity + ' (' + value(node.get('driver')) + ')' + location)
         lines.append('Stock ' + bus.upper() + ': ' + (', '.join(sorted(found)) or 'unknown'))
 
 
@@ -497,9 +505,17 @@ def hardware_summary(result):
     capture = result.get('chamber_capture', '')
     if re.fullmatch(r'uvc-capture-summary [0-9]{1,3} frames [0-9]{1,6} errors [0-9]{1,6} ms', capture):
         lines.append(capture)
+    details = hw.get('details', {})
+    for label in ('Running kernel', 'eMMC manufacturer', 'eMMC revision', 'eMMC sectors'):
+        if label in details:
+            lines.append(('Stock kernel' if label == 'Running kernel' else 'Stock ' + label) + ': ' + value(details[label]))
+    compatible = details.get('Device tree compatible', '')
+    if re.fullmatch(r'[a-zA-Z0-9_,. +-]{1,360}', compatible):
+        lines.append('Stock device tree compatible: ' + compatible)
     describe_buses(hw, lines, value)
     for device in result.get('trial_devices', []):
-        if re.fullmatch(r'[A-Za-z0-9:._+-]{1,100} driver=[A-Za-z0-9_.-]{1,40}', device):
+        if re.fullmatch(r'[A-Za-z0-9:._+-]{1,100} driver=[A-Za-z0-9_.-]{1,40}'
+                        r'(?: at (?:[0-9a-fA-F]{6,8}\.usb/[0-9.]{1,20}|[0-9]{1,3}-[0-9a-f]{4}))?', device):
             lines.append('Trial ' + device)
     if hw.get('truncated'):
         lines.append('Partial device inventory')
