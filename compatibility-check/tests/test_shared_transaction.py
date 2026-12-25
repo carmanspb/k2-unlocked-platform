@@ -83,16 +83,27 @@ class SharedTransaction(unittest.TestCase):
         ])
 
     def check_touchscreen_results(self, request, output):
-        found = shared.assess(request, output + b'touchscreen=found\n', stock_restored=True)
+        output = output.replace(b'physical-touch-targets-result 5/5\nphysical-touch-targets-passed\n', b'')
+        found = shared.assess(request, output, stock_restored=True)
+        self.assertEqual(found['status'], 'inconclusive')
         self.assertEqual(found['checks']['touchscreen_found'], 'passed')
+        self.assertEqual(found['checks']['chamber_camera'], 'unknown')
+        captured = output + b'uvc-1080p-repeated-capture-passed\n'
+        self.assertEqual(shared.assess(request, captured, stock_restored=True)['checks']['chamber_camera'], 'passed')
+        hd = captured.replace(b'1080p', b'720p')
+        self.assertEqual(shared.assess(request, hd, stock_restored=True)['checks']['chamber_camera'], 'passed')
+        timeout = captured + b'chamber-check-unavailable\n'
+        self.assertEqual(shared.assess(request, timeout, stock_restored=True)['checks']['chamber_camera'], 'unknown')
         for count in (0, 3, 5):
-            tapped = shared.assess(request, output + f'physical-touch-targets-result {count}/5\n'.encode(),
-                                   stock_restored=True)
-            self.assertEqual(tapped['status'], found['status'])
+            evidence = f'physical-touch-targets-result {count}/5\n'.encode()
+            if count == 5:
+                evidence += b'physical-touch-targets-passed\n'
+            tapped = shared.assess(request, output + evidence, stock_restored=True)
+            self.assertEqual(tapped['status'], 'passed' if count == 5 else 'inconclusive')
             self.assertEqual(tapped['touch_targets'], count)
             self.assertEqual(tapped['checks'].get('touchscreen'), 'passed' if count == 5 else None)
 
-        missing = shared.assess(request, output + b'touchscreen=missing\n', stock_restored=True)
+        missing = shared.assess(request, output.replace(b'touchscreen=found', b'touchscreen=missing'), stock_restored=True)
         self.assertEqual(missing['status'], 'inconclusive')
         self.assertEqual(missing['reason'], 'touchscreen-not-found')
         self.assertEqual(missing['checks']['touchscreen_found'], 'failed')
@@ -100,12 +111,19 @@ class SharedTransaction(unittest.TestCase):
     def test_report_requires_verified_stock_and_complete_matching_output(self):
         request = {'slot': 'B', 'mode': 'compatibility-k2-plus',
                    'kernel_release': '6.18.66-k2unlocked-0.1.0'}
-        output = (b'K2 compatibility check booted\nmodel=k2-plus\n'
+        request['panel'] = 'st7701_9bit_spi_dc_480_800'
+        output = (b'touchscreen=found\nphysical-touch-targets-result 5/5\nphysical-touch-targets-passed\n'
+                  b'[   1.4] panel: k2-panel-enabled=st7701_9bit_spi_dc_480_800\n'
+                  b'K2 compatibility check booted\nmodel=k2-plus\n'
                   b'kernel=6.18.66-k2unlocked-0.1.0\nroot=/dev/mmcblk0p7\n'
                   b'Compatibility startup checks completed.\n')
         with self.assertRaisesRegex(ValueError, 'Stock restoration'):
             shared.assess(request, output, stock_restored=False)
         for log, status in ((output, 'passed'), (b'', 'failed'),
+                            (output.replace(b'physical-touch-targets-passed', b'dropped'), 'inconclusive'),
+                            (output.replace(b'spi_dc', b'spi_tjc'), 'inconclusive'),
+                            (output.replace(b'k2-panel-enabled', b'no-panel'), 'inconclusive'),
+                            (output + b'physical-touch-targets-result 5/5\nphysical-touch-targets-passed\n', 'inconclusive'),
                             (output.replace(b'model=k2-plus', b'model=k2-pro'), 'inconclusive'),
                             (output.split(b'Compatibility startup')[0], 'inconclusive'),
                             (output.replace(b'p7', b'p6'), 'failed'),
@@ -190,6 +208,18 @@ class SharedTransaction(unittest.TestCase):
                 self.assertNotEqual(self.validate_trial_arguments(arguments + [conflict]), 0)
             self.assertNotEqual(self.validate_trial_arguments(['init=/bin/sh', *arguments]), 0)
             self.assertNotEqual(self.validate_trial_arguments([x for x in arguments if not x.startswith('init=')]), 0)
+
+    def test_inventory_includes_unbound_radio_without_usb_serial(self):
+        source = (RUNTIME / 'shared-trial/init').read_text()
+        probe = source[source.index('hardware_inventory() ('):source.index('checkpoint device-tree')]
+        node = self.state / 'bus/sdio/devices/mmc1:0001:1'
+        node.mkdir(parents=True)
+        (node / 'modalias').write_text('sdio:c00v02D0dA9BF')
+        (node / 'serial').write_text('private')
+        command = probe.replace('/sys/', str(self.state) + '/') + '\nhardware_inventory 2>/dev/null'
+        output = subprocess.check_output(['sh', '-efuc', command], text=True)
+        self.assertIn('driver=unbound modalias=sdio:c00v02D0dA9BF', output)
+        self.assertNotIn('private', output)
 
     def test_touchscreen_probe_uses_direct_multitouch_capabilities(self):
         source = (RUNTIME / 'shared-trial/init').read_text()

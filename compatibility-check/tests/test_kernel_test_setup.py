@@ -223,7 +223,40 @@ class KernelTestSetup(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'checksum differs'):
             self.runner.shared_payloads(target, bundled, 'A')
 
+    def check_versions(self, backend):
+        stock = mock.Mock()
+        with mock.patch.object(backend.stock_workflow, 'read_json', return_value={}), \
+                mock.patch.object(backend.http.client, 'HTTPConnection') as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps({'result': {'status': {
+                'mcu': {'mcu_version': 'v0.12.0'},
+                'mcu nozzle_mcu': {'mcu_version': 'noz0_021_000'},
+                'unrelated': {'mcu_version': 'private'},
+            }}}).encode()
+            self.assertEqual(backend.running_mcu_versions(self.directory),
+                             {'mcu': 'v0.12.0', 'mcu nozzle_mcu': 'noz0_021_000'})
+            response.status = 503
+            self.assertEqual(backend.running_mcu_versions(self.directory), {})
+        stock.read.side_effect = [json.dumps({'mcu0': {'version': 'mcu0_140_G32-mcu0_022_000',
+                                                      'serial': 'private'}, 'noz0': {'version': 'private'}}),
+                                  '{"main_cam":{"manufactory":"STD-8126V2","video_node":"private"}}']
+        evidence = backend.stock_peripherals(stock)
+        self.assertEqual(evidence['main_cam'], {'manufactory': 'STD-8126V2'})
+        self.assertEqual(evidence['stock_mcu_versions'], {'mcu0': 'mcu0_140_G32-mcu0_022_000'})
+        stock.read.side_effect = [OSError(), OSError()]
+        self.assertEqual(backend.stock_peripherals(stock), {'stock_mcu_versions': {}})
+        stock.read.side_effect = [json.dumps({
+            'Motors': [{'version': 'mot0_022_C30-mot2_002_081', 'uuid': 'private'}],
+            'Belts': {'private': {'app_ver': 'bet0_000_001'}},
+            'RFIDs': [{'version': 'private'}], 'CFSs': [None]}), OSError()]
+        self.assertEqual(backend.stock_rs485(stock), {
+            'Motors': ['mot0_022_C30-mot2_002_081'], 'Belts': ['bet0_000_001']})
+        self.assertEqual(backend.stock_rs485(stock), {})
+        stock.command.assert_not_called()
+
     def assert_report_display(self, backend):
+        self.check_versions(backend)
         with mock.patch.object(backend.stock_workflow, 'trial_progress') as progress:
             backend.show_report({'status': 'failed', 'reason': 'missing-trial-evidence',
                                  'checks': {'staged': 'passed'}}, restored=True, color=True)
@@ -238,6 +271,9 @@ class KernelTestSetup(unittest.TestCase):
 
         self.assertIn('– Printer storage (UDISK) (Unverified)', report)
 
+        self.check_archive_summary(backend)
+
+    def check_archive_summary(self, backend):
         for outcome, status, reason, line in (
                 ('passed', 'passed', 'shared-kernel-startup-confirmed', '✓ Printer storage (UDISK) (Passed)'),
                 ('failed', 'inconclusive', 'udisk-not-verified',
@@ -248,6 +284,13 @@ class KernelTestSetup(unittest.TestCase):
             backend.show_report(result, restored=True, output=report.append)
             self.assertEqual([item.strip() for item in report if 'storage' in item], [line])
 
+            stock = mock.Mock()
+            stock.command.side_effect = ['V1.1.6.1', 'struct_ver = 0', '[sst] board = CR0CN240319C13']
+            stock.paths.return_value = []
+            result['stock_hardware'] = backend.stock_hardware(stock)
+            result['stock_hardware']['sdio'] = [
+                {'modalias': 'sdio:c07vC8A1d0082', 'driver': 'aicwf_sdio', 'path': '/private/secret'},
+                {'modalias': 'secret', 'driver': 'bad\nsecret'}]
             legacy_log = (
                 b'K2 compatibility check booted\n'
                 b'udisk=mounted-read-only-journal-recovery-required\n'
@@ -261,6 +304,13 @@ class KernelTestSetup(unittest.TestCase):
                 saved = json.loads(bundle.read('result.json'))
                 self.assertEqual(saved['checks']['udisk'], outcome)
                 self.assertNotIn('udisk_mount', saved)
+                summary = bundle.read('summary.txt')
+                self.assertIn(b'Stock structure: 0', summary)
+                self.assertIn(b'sdio:c07vC8A1d0082 (aicwf_sdio)', summary)
+                self.assertNotIn(b'secret', summary)
+                self.assertNotIn(b'0123456789ABCD', summary)
+                self.assertEqual(saved['stock_hardware']['board'], 'CR0CN240319C13')
+                self.assertEqual(saved['stock_hardware']['firmware'], 'V1.1.6.1')
                 self.assertIn(line.encode(), bundle.read('summary.txt'))
                 for name in ('startup.log', 'early-startup.log', 'device-tree-checkpoint.log'):
                     self.assertEqual(bundle.read(name), b'K2 compatibility check booted\n')
@@ -402,6 +452,7 @@ class KernelTestSetup(unittest.TestCase):
             self.builder.build('v-test', 'example/kernel-project', self.directory / 'bad', kernel=kernel)
 
     def test_shared_preflight_requires_factory_and_panel_agreement(self):
+        self.enterContext(mock.patch.object(self.runner, 'PACKAGE', ROOT / 'shared'))
         release = '6.18.66-k2unlocked-0.1.0'
         name = release + '.img'
         digest = 'f' * 64
@@ -411,6 +462,11 @@ class KernelTestSetup(unittest.TestCase):
         panel = 'lcm_id=st7701_9bit_mipi_tjc_480_800'
         for code, compatible, command, expected in (
             ('F008', b'allwinner,t113_i', '', 'k2-plus'),
+            ('F008', b'allwinner,t113_i', 'lcm_id=unknown', None),
+            ('F012', b'allwinner,t113_i', 'lcm_id=nv3049_mipi_tjc39_480_800', 'k2-pro'),
+            ('F008', b'allwinner,t113_i', 'lcm_id=nv3049_mipi_tjc39_480_800', None),
+            ('F008', b'allwinner,t113_i', 'lcm_id=st7701_9bit_spi_dc_480_800', 'k2-plus'),
+            ('F012', b'allwinner,t113_i', 'lcm_id=st7701_9bit_spi_dc_480_800', None),
             ('F012', b'allwinner,t113_i', panel, 'k2-pro'),
             ('F021', b'allwinner,t113_i', '', None),
             ('F012', b'creality,k2pro', '', None),

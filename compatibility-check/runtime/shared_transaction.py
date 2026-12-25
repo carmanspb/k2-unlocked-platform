@@ -8,6 +8,7 @@ import stat
 import sys
 import time
 
+import baseline
 import pair_storage as storage
 import pair_transaction as transaction
 from progress_display import START_STAGES, announce
@@ -22,7 +23,8 @@ CHECKPOINTS = {
 STAGED_RESULT = 'shared-staged-result.json'
 
 
-def start(state, guard, candidates, model, kernel_release, arm, *, progress=None, timings=None, reuse_staged=False):
+def start(state, guard, candidates, model, kernel_release, arm, *, progress=None, timings=None, reuse_staged=False,
+          panel=None):
     """Back up and verify both writes before allowing the one-time boot request."""
     if model not in ('k2-plus', 'k2-pro'):
         raise ValueError('Unsupported compatibility model')
@@ -66,6 +68,8 @@ def start(state, guard, candidates, model, kernel_release, arm, *, progress=None
     # Staging has already verified the written files and checked the slots.
     # Journal the intended slot before changing the temporary boot route.
     request = {'slot': slot, 'mode': route, 'kernel_release': kernel_release}
+    if panel is not None:
+        request['panel'] = panel
     transaction.save(state, 'shared-trial-request.json', request)
     arm(slot, route)
 
@@ -75,7 +79,7 @@ def clear_trial_request(state, guard, reconcile, *, progress=None, check_layout=
     path = state / 'shared-trial-request.json'
     if path.exists():
         request = transaction.load(state, path.name)
-        if (not isinstance(request, dict) or set(request) != {'slot', 'mode', 'kernel_release'} or
+        if (not isinstance(request, dict) or set(request) - {'panel'} != {'slot', 'mode', 'kernel_release'} or
                 request['slot'] not in ('A', 'B') or
                 request['mode'] not in ('compatibility-k2-plus', 'compatibility-k2-pro')):
             raise ValueError('Invalid compatibility boot request')
@@ -115,6 +119,10 @@ def classify_trial(log, lines, checks, fault, fields, udisk):
         status, reason = 'inconclusive', 'touchscreen-not-found'
     elif any(checks[key] == 'unknown' for key in ('boot', 'startup', *fields.values())):
         status, reason = 'inconclusive', 'incomplete-trial-evidence'
+    elif checks['panel'] != 'passed':
+        status, reason = 'inconclusive', 'panel-not-verified'
+    elif checks.get('touchscreen') != 'passed' or checks['touchscreen_found'] != 'passed':
+        status, reason = 'inconclusive', 'touch-not-verified'
     elif udisk and checks['udisk'] != 'passed':
         status, reason = 'inconclusive', 'udisk-not-verified'
     else:
@@ -122,12 +130,29 @@ def classify_trial(log, lines, checks, fault, fields, udisk):
     return status, reason
 
 
+def check_panel(request, lines, result):
+    panel = request.get('panel')
+    if not isinstance(panel, str) or not panel:
+        return 'unknown'
+    try:
+        model = baseline.panel_model(['lcm_id=' + panel])
+    except ValueError:
+        return 'failed'
+    if request['mode'] != 'compatibility-' + model:
+        return 'failed'
+    result['panel'] = panel
+    enabled = {match[1] for line in lines
+               if (match := re.search(r'\bk2-panel-enabled=([a-z0-9_]+)$', line))}
+    return 'passed' if enabled == {panel} else 'failed' if enabled else 'unknown'
+
+
 def add_trial_details(result, checks, lines):
     touch_counts = [int(match[1]) for line in lines
                     if (match := re.fullmatch(r'physical-touch-targets-result ([0-5])/5', line))]
     if len(touch_counts) == 1:
         result['touch_targets'] = touch_counts[0]
-        if touch_counts[0] == 5:
+        if (touch_counts[0] == 5 and lines.count('physical-touch-targets-passed') == 1
+                and 'touch-target-check-unavailable' not in lines):
             checks['touchscreen'] = 'passed'
     checkpoints = [line.partition('=')[2] for line in lines if line.startswith('checkpoint=')]
     last = next((name for name in reversed(checkpoints) if name in CHECKPOINTS), None)
@@ -135,6 +160,16 @@ def add_trial_details(result, checks, lines):
         result['last_checkpoint'] = last
 
 
+
+
+def trial_devices(lines):
+    devices = set()
+    for line in lines:
+        match = re.match(r'device=\S+ driver=([A-Za-z0-9_.-]{1,40}) modalias='
+                         r'(sdio:c\w{2}v\w{4}d\w{4}|i2c:[a-zA-Z0-9_.-]{1,48}|usb:v[0-9A-F]{4}p[0-9A-F]{4})', line)
+        if match:
+            devices.add(match[2] + ' driver=' + match[1])
+    return sorted(devices)[:48]
 
 
 def assess(request, log, *, stock_restored):
@@ -176,9 +211,16 @@ def assess(request, log, *, stock_restored):
     checks['udisk'] = udisk_statuses.get(udisk[0], 'unknown') if len(udisk) == 1 else 'unknown'
     if tree_mismatch:
         checks['device_tree'] = 'failed'
-    status, reason = classify_trial(log, lines, checks, fault, fields, udisk)
-    result = {'status': status, 'reason': reason, 'checks': checks}
+    result = {'checks': checks}
+    devices = trial_devices(lines)
+    if devices:
+        result['trial_devices'] = devices
+    camera_pass = {'uvc-1080p-repeated-capture-passed', 'uvc-720p-repeated-capture-passed'}
+    checks['chamber_camera'] = ('passed' if camera_pass.intersection(lines) and
+                                'chamber-check-unavailable' not in lines else 'unknown')
+    checks['panel'] = check_panel(request, lines, result)
     add_trial_details(result, checks, lines)
+    result['status'], result['reason'] = classify_trial(log, lines, checks, fault, fields, udisk)
     return result
 
 

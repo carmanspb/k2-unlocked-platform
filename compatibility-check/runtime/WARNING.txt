@@ -26,6 +26,10 @@ and network files are not mounted by the trial. Runtime changes stay in RAM.
 The printer must be ready and idle with zero heater targets. This check does
 not command movement, probing, extrusion, heating or printing.
 
+The trial briefly uses the identified chamber camera and records performance
+statistics without saving pictures. After restoration, the report reads stock
+MCU and camera version records.
+
 Backup and verification can take several minutes before a boot is requested.
 The trial attempts bounded log capture and an automatic restart to the original
 firmware. A crash before userspace or a failed restart can require a power cycle.
