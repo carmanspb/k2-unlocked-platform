@@ -57,6 +57,17 @@ def check_config(image, payload, tree):
             raise ValueError(f'Artifact digest does not match the build manifest: {name}')
 
 
+def check_peripheral_buses(expect, tree):
+    for port in (2, 3, 5):
+        uart = f'/soc/serial@{0x2500000 + 0x400 * port:x}'
+        expect('/aliases', 'serial' + str(port), uart.encode() + b'\0')
+        expect(uart, 'status', b'okay\0')
+    sdio = '/soc/mmc@4021000'
+    expect(sdio, 'status', b'okay\0')
+    expect(sdio, 'cap-sdio-irq', b'')
+    expect(sdio, 'mmc-pwrseq', tree['/wifi-pwrseq', 'phandle'])
+
+
 def check_board(tree, model, panel, panel_supplies):
     def expect(path, prop, value):
         if tree.get((path, prop)) != value:
@@ -78,6 +89,7 @@ def check_board(tree, model, panel, panel_supplies):
     expect('/aliases', 'mmc0', emmc.encode() + b'\0')
     expect(emmc, 'status', b'okay\0')
     expect(emmc, 'non-removable', b'')
+    check_peripheral_buses(expect, tree)
     expect(emmc, 'bus-width', struct.pack('>I', 4))
     if b'allwinner,sun20i-d1-emmc' not in tree[emmc, 'compatible'].split(b'\0'):
         raise ValueError(f'{model}: unexpected eMMC controller')
