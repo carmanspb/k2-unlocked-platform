@@ -11,13 +11,15 @@ import stat
 import struct
 import textwrap
 
-HEADINGS = {"checking": "Checking the kernel", "writing": "Writing firmware",
-            "verifying": "Verifying firmware"}
+HEADINGS = {"checking": "Checking the kernel", "preparing": "Preparing firmware upgrade",
+            "writing": "Writing firmware", "verifying": "Verifying firmware"}
 REASONS = {"boot-request": "The one-time boot request could not be verified.",
            "authenticate-installer": "The installer could not be authenticated.",
            "load-runner": "The maintenance program could not start.",
            "read-installed": "The installed firmware identity could not be verified.",
            "preflight": "A required update check did not pass.",
+           "config-backup": "Could not prepare the settings backup.",
+           "config-reset": "Firmware verified. Could not reset settings.",
            "select-fallback": "The fallback boot slot could not be verified.",
            "write-boot": "The kernel write or readback failed.",
            "write-rootfs": "The root filesystem write or readback failed.",
