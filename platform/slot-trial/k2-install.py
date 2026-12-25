@@ -218,7 +218,7 @@ def aic_radio_files(device, root=Path('/lib/firmware')):
                          'fmacfw_calib_8800dc_u02.bin'})
     else:
         required.add('fmacfw_8800d80_u02.bin')
-    require(folder.is_dir() and not folder.is_symlink(), 'Stock AIC firmware directory unavailable')
+    require(folder.is_dir() and not folder.is_symlink(), f'Stock AIC firmware directory unavailable for {folder.name}')
     seeds = {'aic-device': device.encode() + b'\n'}
     total = 0
     for path in sorted(folder.iterdir()):
@@ -229,7 +229,9 @@ def aic_radio_files(device, root=Path('/lib/firmware')):
         total += len(data)
         require(total <= 16 * 1024 * 1024 and len(seeds) <= 32, 'Stock AIC bundle too large')
         seeds[path.name] = data
-    require(required <= seeds.keys(), 'Incomplete AIC firmware or calibration files')
+    missing = sorted(required - seeds.keys())
+    require(not missing, f'Incomplete AIC firmware or calibration files for {folder.name}. Missing ' +
+            ', '.join(missing) + '. Check the stock firmware installation before retrying.')
     return seeds
 
 
@@ -256,7 +258,9 @@ def wifi_radio(stock):
     if match:
         seeds.update(aic_radio_files(match[1].upper()))
     else:
-        require(alias == 'sdio:c00v02D0dA9BF', 'Unsupported SDIO radio')
+        detected = alias if re.fullmatch(r'sdio:c[0-9a-fA-F]{2}v[0-9a-fA-F]{4}d[0-9a-fA-F]{4}', alias) else 'unknown'
+        require(alias == 'sdio:c00v02D0dA9BF', f'Unsupported SDIO radio {detected}. '
+                'Expected Broadcom 02D0:A9BF or AIC C8A1:C08D or C8A1:0082. Share the SDIO ID for review.')
         radio_files(stock, iw, seeds, mac)
     return seeds
 

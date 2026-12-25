@@ -14,6 +14,15 @@ python3 kernel/build/build-kernel.py --aic-source "$aic" --shared --fetch --outp
 python3 -m venv work/ci/audit
 work/ci/audit/bin/pip --cache-dir work/ci/downloads/pip install unicorn==2.1.4
 release=$(cat work/ci/kernel/build/include/config/kernel.release)
+# Exercise the packed depmod index without loading ARM modules on the host.
+audit_root=$(mktemp -d work/ci/kernel/modules.XXXXXXXX)
+tar -xf "kernel/artifacts/$release/modules.tar" -C "$audit_root"
+for device in C08D 0082; do
+    plan=$(modprobe -d "$PWD/$audit_root" -S "$release" --show-depends "sdio:c07vC8A1d$device")
+    [[ "$plan" == *aic8800_bsp.ko* && "$plan" == *aic8800_fdrv.ko* && "$plan" != *brcmfmac.ko* ]]
+done
+plan=$(modprobe -d "$PWD/$audit_root" -S "$release" --show-depends sdio:c00v02D0dA9BF)
+[[ "$plan" == *brcmfmac.ko* && "$plan" != *aic8800* ]]
 work/ci/audit/bin/python kernel/tests/audit-shared-boot.py \
   --image "kernel/artifacts/$release/$release.img" \
   --compressed-elf work/ci/kernel/build/arch/arm/boot/compressed/vmlinux
