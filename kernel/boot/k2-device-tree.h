@@ -4,6 +4,7 @@
 static bool k2_pro_panel(const char *args, int len)
 {
 	const char token[] = "lcm_id=st7701_9bit_mipi_tjc_480_800";
+	const char nv[] = "lcm_id=nv3049_mipi_tjc39_480_800";
 	int i = 0;
 
 	if (!args || len <= 0 || args[len - 1])
@@ -14,8 +15,10 @@ static bool k2_pro_panel(const char *args, int len)
 
 		while (i < len && args[i] && args[i] != ' ')
 			++i;
-		if (i - start == sizeof(token) - 1 &&
-		    !memcmp(args + start, token, sizeof(token) - 1))
+		if ((i - start == sizeof(token) - 1 &&
+		     !memcmp(args + start, token, sizeof(token) - 1)) ||
+		    (i - start == sizeof(nv) - 1 &&
+		     !memcmp(args + start, nv, sizeof(nv) - 1)))
 			return true;
 		while (i < len && args[i] == ' ')
 			++i;
