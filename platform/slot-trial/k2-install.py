@@ -37,7 +37,7 @@ STATE = UDISK / '.k2-unlocked-minimal-trial'
 SLOT_OFFSETS = {'bootA': '94208', 'bootB': '126976', 'rootfsA': '159744', 'rootfsB': '774144'}
 RADIO_FILES = ('brcmfmac43456-sdio.bin', 'brcmfmac43456-sdio.txt')
 ACKNOWLEDGMENT = 'I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE'
-MINIMUM_STOCK_VERSION = (1, 1, 8, 0)
+MINIMUM_STOCK_VERSION = {'k2-plus': (1, 1, 5, 5), 'k2-pro': (1, 1, 8, 0)}
 RECOVERY_URL = 'https://github.com/carmanspb/k2-unlocked-platform/blob/main/docs/user-guide/kernel-compatibility.md#recovery'
 FLASHING_URL = 'https://wiki.creality.com/en/k2-flagship-series/k2-plus/firmware-flashing'
 PRO_RECOVERY_URL = (RECOVERY_URL.removesuffix('#recovery') +
@@ -298,13 +298,14 @@ def detect_model(stock, command):
         model = {'F008': 'k2-plus', 'F012': 'k2-pro'}[records[0]]
         require(not tree_models or model in tree_models,
                 'Factory model disagrees with the stock device tree')
-    panels = [arg for arg in command if arg.startswith('lcm_id=')]
-    plus_panel = ['lcm_id=gc9503cv_ue_480_800']
-    pro_panel = ['lcm_id=st7701_9bit_mipi_tjc_480_800']
-    require(panels in ([], plus_panel, pro_panel),
-            'Unsupported or ambiguous stock panel selector')
-    require((model == 'k2-pro') == (panels == pro_panel),
-            'Factory model disagrees with the stock panel selector')
+    try:
+        selected = baseline.panel_model(command)
+    except ValueError as error:
+        supported = sorted(baseline.PLUS_PANELS) if model == 'k2-plus' else [
+            'st7701_9bit_mipi_tjc_480_800', 'nv3049_mipi_tjc39_480_800']
+        raise ValueError(f'{error} for {model}. Expected one of ' + ', '.join(supported) +
+                         '. Share the stock LCD identifier before retrying.') from error
+    require(model == selected, f'Factory model {model} disagrees with the stock panel selector for {selected}')
     return model
 
 
@@ -633,8 +634,13 @@ def eligibility():
             'Cannot determine the stock Creality firmware version')
     parts = tuple(map(int, version.removeprefix('V').split('.')))
     normalized = parts + (0,) if len(parts) == 3 else parts
-    require(normalized >= MINIMUM_STOCK_VERSION,
-            f'Unsupported stock Creality firmware version: {version}')
+    model = layout['model']
+    minimum = MINIMUM_STOCK_VERSION[model]
+    needed = '.'.join(map(str, minimum))
+    printer = {'k2-plus': 'K2 Plus', 'k2-pro': 'K2 Pro'}[model]
+    require(normalized >= minimum,
+            f'{printer} has stock Creality firmware version {version}. This installer requires {needed} or later. '
+            'Update stock firmware for this model and run the compatibility check again.')
     check_passed(f'Supported stock firmware version: {version}')
     require_unloaded_filament()
     check_passed('Filament is unloaded')

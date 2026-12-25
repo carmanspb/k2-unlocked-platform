@@ -31,6 +31,11 @@ def load_script(name):
     return module
 
 
+class Command(ctypes.Structure):
+    _fields_ = [('count', ctypes.c_ubyte), ('delay', ctypes.c_ushort),
+                ('bytes', ctypes.c_ubyte * 65)]
+
+
 class BoardData(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -40,6 +45,19 @@ class BoardData(unittest.TestCase):
         harness.write_text('''
 #include "board-math.h"
 #include "panel-data.h"
+#include <string.h>
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#include "k2-st7701.h"
+#include "k2-nv3049.h"
+const struct k2_panel_command *nv_commands(void) {
+    return k2_nv3049_commands;
+}
+unsigned int nv_count(void) {
+    return ARRAY_SIZE(k2_nv3049_commands);
+}
+const struct k2_spi_profile *spi_profile(const char *name) {
+    return k2_find_spi_panel(name);
+}
 int cell(const unsigned char *data, unsigned int size, uint32_t *word) {
     return k2_cell_word(data, size, word);
 }
@@ -184,10 +202,44 @@ unsigned int command_count(int pro) {
                 error = request * rate - ticks * scale * 1000000000
                 self.assertTrue(0 <= error < scale * 1000000000)
 
+    def test_nv3049_panel_transactions(self):
+        self.library.nv_commands.restype = ctypes.POINTER(Command)
+        self.assertEqual(self.library.nv_count(), 160)
+        self.check_trace(self.library.nv_commands()[:160],
+                         '27e1d030099a3de56e24b566ba2dc41f6c882ba185a4646972c64c8db3b4e2bc')
+
+    def test_stock_spi_panel_transactions(self):
+        class Profile(ctypes.Structure):
+            _fields_ = [('id', ctypes.c_char_p), ('commands', ctypes.POINTER(Command)),
+                        ('count', ctypes.c_uint), ('half_period_us', ctypes.c_uint),
+                        ('settle_ms', ctypes.c_uint)]
+
+        lookup = self.library.spi_profile
+        lookup.argtypes = [ctypes.c_char_p]
+        lookup.restype = ctypes.POINTER(Profile)
+        for name in (b'gc9503cv_ue_480_800', b'st7701_9bit_mipi_tjc_480_800',
+                     b'st7701_9bit_spi_dc_480_800x', b''):
+            self.assertFalse(lookup(name))
+        # Independent ARM traces of the stock F008 writes and millisecond delays.
+        for variant, period, settle, expected in [
+            ('tjc', 2, 50, '8d7383a74898aee9c2aff260f72c5514cf58d0b599d41389aee9fa1634265269'),
+            ('tjc_lc', 2, 0, 'bbca68d40e9a963b41abca0814b6f752a7adce55f951817501d6c57b61f54fe8'),
+            ('tjc_lc6', 10, 0, '4c236ee057fd5f8b5c732f4574b54bbdf5da937adffaa264d9f57820718af71d'),
+            ('dc', 2, 0, 'ec5b6b9824ee92b3a6f13883560283f5af316e3e08c93e05165b18ec3900cd59'),
+        ]:
+            with self.subTest(variant=variant):
+                profile = lookup(f'st7701_9bit_spi_{variant}_480_800'.encode()).contents
+                self.assertEqual((profile.half_period_us, profile.settle_ms), (period, settle))
+                self.check_trace(profile.commands[:profile.count], expected)
+
+    def check_trace(self, rows, expected):
+        trace = b''
+        for row in rows:
+            self.assertLessEqual(row.count, 65)
+            trace += bytes([row.count]) + row.delay.to_bytes(2, 'little') + bytes(row.bytes[:row.count])
+        self.assertEqual(hashlib.sha256(trace).hexdigest(), expected)
+
     def test_reference_panel_transactions(self):
-        class Command(ctypes.Structure):
-            _fields_ = [('count', ctypes.c_ubyte), ('delay', ctypes.c_ushort),
-                        ('bytes', ctypes.c_ubyte * 65)]
         self.library.commands.restype = ctypes.POINTER(Command)
         # Frozen from the public release's independent binary trace, including delays.
         for pro, count, expected in [
@@ -196,11 +248,7 @@ unsigned int command_count(int pro) {
         ]:
             self.assertEqual(self.library.command_count(pro), count)
             commands = self.library.commands(pro)
-            trace = b''
-            for row in commands[:count]:
-                self.assertLessEqual(row.count, 65)
-                trace += bytes([row.count]) + row.delay.to_bytes(2, 'little') + bytes(row.bytes[:row.count])
-            self.assertEqual(hashlib.sha256(trace).hexdigest(), expected)
+            self.check_trace(commands[:count], expected)
 
 
 class SourceIntegration(unittest.TestCase):

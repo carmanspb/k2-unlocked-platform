@@ -726,7 +726,7 @@ class Installer(unittest.TestCase):
         namespace = eligibility.__globals__
         stock = Mock(read=Mock(return_value='root=/dev/mmcblk0p7'))
         unloaded = Mock()
-        for version in ('1.1.8.0', 'V1.1.8.0', '1.1.9.0', '2.0.0'):
+        for version in ('1.1.5.5', 'V1.1.6.1', '1.1.7.0', '1.1.8.0', 'V1.1.8.0', '1.1.9.0', '2.0.0'):
             unloaded.reset_mock()
             with self.subTest(version=version), patch.dict(namespace,
                     boot_session=lambda **_: nullcontext(('boot', 'config', TEMPLATE)),
@@ -747,13 +747,18 @@ class Installer(unittest.TestCase):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             eligibility = runpy.run_path(str(TOOLS / 'k2-install.py'))['eligibility']
         namespace = eligibility.__globals__
-        for version in (None, '', 'unknown', '1.1.7.0', 'V1.1.7.9', '1.1.8.0-extra'):
-            with self.subTest(version=version), patch.dict(namespace,
+        cases = [('k2-plus', v) for v in (None, '', 'unknown', '1.1.5.2', 'V1.1.5.4', '1.1.8.0-extra')]
+        cases.extend([('k2-pro', '1.1.7.0'), ('k2-pro', 'V1.1.7.9')])
+        for model, version in cases:
+            with self.subTest(model=model, version=version), patch.dict(namespace,
                     boot_session=lambda **_: nullcontext(('boot', 'config', TEMPLATE)),
-                    inventory=Mock(return_value=({'version': version}, {'running_slot': 'A'}))):
+                    inventory=Mock(return_value=({'version': version}, {'model': model, 'running_slot': 'A'}))):
                 with (patch.object(namespace['os'], 'geteuid', return_value=0),
                       patch.object(namespace['baseline'], 'Stock', return_value=Mock(read=Mock(return_value='root=/dev/mmcblk0p6')))):
-                    with self.assertRaisesRegex(ValueError, 'version'):
+                    reason = 'version'
+                    if version in ('1.1.5.2', 'V1.1.5.4', '1.1.7.0', 'V1.1.7.9'):
+                        reason = 'K2 Plus.*1.1.5.5' if model == 'k2-plus' else 'K2 Pro.*1.1.8.0'
+                    with self.assertRaisesRegex(ValueError, reason):
                         eligibility()
 
     def test_model_detection_checks_factory_tree_and_panel(self):
@@ -761,7 +766,12 @@ class Installer(unittest.TestCase):
             detect = runpy.run_path(str(TOOLS / 'k2-install.py'))['detect_model']
         panel = 'lcm_id=st7701_9bit_mipi_tjc_480_800'
         plus_panel = 'lcm_id=gc9503cv_ue_480_800'
+        for variant in ('tjc', 'tjc_lc', 'tjc_lc6', 'dc'):
+            stock = Mock(command=Mock(return_value='model = F008'), read=Mock(return_value=b'allwinner,t113_i'))
+            self.assertEqual(detect(stock, [f'lcm_id=st7701_9bit_spi_{variant}_480_800']), 'k2-plus')
+        nv = 'lcm_id=nv3049_mipi_tjc39_480_800'
         for factory, compatible, arguments, expected in (
+                ('model = F012', b'allwinner,t113_i', [nv], 'k2-pro'),
                 ('model = F008', b'creality,k2plus\0', [], 'k2-plus'),
                 ('model = F008', b'allwinner,t113_i\0', [plus_panel], 'k2-plus'),
                 ('model = F008', b'creality,k2plus\0', [plus_panel], 'k2-plus'),
@@ -771,6 +781,7 @@ class Installer(unittest.TestCase):
                 stock = Mock(command=Mock(return_value=factory), read=Mock(return_value=compatible))
                 self.assertEqual(detect(stock, arguments), expected)
         for factory, compatible, arguments in (
+                ('model = F008', b'allwinner,t113_i', [nv]),
                 ('model = F012', b'creality,k2plus\0', [panel]),
                 ('model = F012', b'creality,k2pro\0', []),
                 ('model = F008', b'creality,k2plus\0', [panel]),
