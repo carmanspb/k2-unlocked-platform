@@ -473,7 +473,7 @@ def hardware_summary(result):
     """Publish selected hardware fields only. Never copy paths or raw logs."""
     hw = result.get('stock_hardware', {})
     checks = result.get('checks', {})
-    lines = ['--- Copy for printer compatibility ---']
+    lines = ['--- Hardware report ---']
 
     def value(item):
         return item if isinstance(item, str) and re.fullmatch(r'[a-zA-Z0-9_.+-]{1,96}', item) else 'unknown'
@@ -481,9 +481,13 @@ def hardware_summary(result):
     for label, field in (('Printer', 'model'), ('Test kernel', 'kernel'), ('Result', 'status'),
                          ('Reason', 'reason'), ('LCD selector', 'panel')):
         lines.append(label + ': ' + value(result.get(field)))
+    checkpoint = shared_transaction.CHECKPOINTS.get(result.get('last_checkpoint'))
+    if checkpoint:
+        lines.append('Last startup checkpoint: ' + checkpoint)
     for field in ('firmware', 'board', 'structure'):
         lines.append('Stock ' + field + ': ' + value(hw.get(field)))
-    for field in ('device_tree', 'panel', 'touchscreen_found', 'touchscreen', 'chamber_camera', 'udisk'):
+    for field in ('boot', 'kernel_version', 'test_filesystem', 'device_tree', 'panel', 'touchscreen_found',
+                  'touchscreen', 'chamber_camera', 'udisk', 'kernel_log', 'evidence_log'):
         lines.append(field + ': ' + value(checks.get(field)))
     if result.get('touch_targets') in range(6):
         lines.append(f"Touch targets: {result['touch_targets']}/5")
@@ -507,7 +511,15 @@ def hardware_summary(result):
     for group in RS485_GROUPS:
         versions = result.get('stock_rs485', {}).get(group, [])
         lines.append(group + ' (stock scan): ' + (', '.join(map(value, versions)) or 'unknown'))
-    lines.append('--- End hardware report ---')
+    lines.extend([
+        '--- End hardware report ---',
+        '',
+        'Help us track which hardware works and which needs support.',
+        'Please submit a compatibility report on GitHub, even if everything worked.',
+        'https://github.com/carmanspb/k2-unlocked/issues/new?template=printer_compatibility.yml',
+        'Review the block above and paste it into the Hardware report field.',
+        'GitHub issues are public. Keep full logs, ZIP files and backups private.',
+    ])
     return lines
 
 

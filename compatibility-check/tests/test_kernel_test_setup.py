@@ -288,6 +288,12 @@ class KernelTestSetup(unittest.TestCase):
             stock.command.side_effect = ['V1.1.6.1', 'struct_ver = 0', '[sst] board = CR0CN240319C13']
             stock.paths.return_value = []
             result['stock_hardware'] = backend.stock_hardware(stock)
+            result['last_checkpoint'] = 'ram-workspace'
+            summary = backend.hardware_summary(result)
+            invite = summary[summary.index('--- End hardware report ---') + 1:]
+            self.assertIn('Please submit a compatibility report on GitHub', '\n'.join(invite))
+            self.assertIn('https://github.com/carmanspb/k2-unlocked/issues/new?template=printer_compatibility.yml', invite)
+            self.assertTrue(any(line.startswith('Last startup checkpoint: ') for line in summary))
             result['stock_hardware']['sdio'] = [
                 {'modalias': 'sdio:c07vC8A1d0082', 'driver': 'aicwf_sdio', 'path': '/private/secret'},
                 {'modalias': 'secret', 'driver': 'bad\nsecret'}]
