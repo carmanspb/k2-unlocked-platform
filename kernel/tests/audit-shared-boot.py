@@ -57,6 +57,15 @@ def check_config(image, payload, tree):
             raise ValueError(f'Artifact digest does not match the build manifest: {name}')
 
 
+def check_camera_hosts(expect, tree, model):
+    for address in ('4101000', '4200000'):
+        host = '/soc/usb@' + address
+        expect(host, 'status', b'okay\0')
+        expect(host, 'k2,log2-irq-threshold', struct.pack('>I', 0))
+        if ((host, 'k2,chamber-camera') in tree) != (address == '4101000'):
+            raise ValueError(f'{model}: unexpected camera role at {host}')
+
+
 def check_board(tree, model, panel, panel_supplies):
     def expect(path, prop, value):
         if tree.get((path, prop)) != value:
@@ -86,6 +95,7 @@ def check_board(tree, model, panel, panel_supplies):
         raise ValueError(f'{model}: unexpected eMMC controller')
     supply(emmc, 'vmmc-supply', '/regulator-3v3')
     supply(emmc, 'vqmmc-supply', '/regulator-1v8')
+    check_camera_hosts(expect, tree, model)
     bus = '/soc/i2c@2502c00'
     touch = bus + '/touchscreen@14'
     expect(bus, 'status', b'okay\0')

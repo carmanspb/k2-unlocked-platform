@@ -66,14 +66,27 @@ camera frame rate or USB bus speed. Fewer notifications reduce interrupt
 handling overhead, while longer delays can postpone buffer resubmission and
 request/response processing.
 
-The driver fallback is `log2_irq_thresh=3`, giving 1 ms. Both K2 Plus and
-K2 Pro device trees set `k2,log2-irq-threshold = <6>` on `usb@4101000`,
-selecting 8 ms for the camera controller. The external USB controller at
-`usb@4200000` explicitly selects `<0>`, restoring upstream’s 125 µs interval
-for accessories such as Cartographer. This overrides the 1 ms fallback without
-changing the camera’s 8 ms interval. Controller
-addresses describe the SoC hardware; USB bus numbers assigned at boot are
-not configuration identifiers.
+Both device trees set the EHCI interrupt threshold to 125 µs on both
+controllers. This protects other devices when the USB wiring changes. The
+driver fallback for controllers without a setting remains 1 ms.
+
+The [UVC patch](../../kernel/patches/6.18.66/0017-uvc-chamber-packet-batching.patch)
+allows up to 64 packets per transfer for the high-speed chamber camera
+(`1d6c:0103`) directly on port 1 of `usb@4101000`. Only isochronous IN
+endpoints with a 125 µs interval qualify. A full transfer covers 8 ms.
+Smaller frames or memory pressure can shorten it. The reference camera uses bulk IN. The
+[bulk patch](../../kernel/patches/6.18.66/0018-uvc-chamber-bulk-irq.patch)
+keeps a completion interrupt on the last of five capture buffers and
+schedules an 8 ms EHCI scan for pending partial batches. This is a timer
+target, not a guaranteed interrupt rate. The scanner uses the existing EHCI
+timer and lock. Devices behind a hub, control requests and the external
+controller keep their usual interrupt behavior.
+
+The built-in UVC driver exposes `k2_camera_modes` on capture nodes.
+The platform checks the USB host and port before using these modes to map
+other camera revisions. The Plus profile requires H.264 at 1080p and the
+Pro uses H.264 at 720p, both at 15 FPS. A matching mode can qualify a device
+for mapping without adding its USB ID to the interrupt batching policy.
 
 The interval is `2^N × 125 µs`. Valid exponents are 0 through 6, up to
 8 ms. A valid controller property takes precedence over the global

@@ -1,0 +1,133 @@
+Keep completion interrupts on the final UVC bulk buffer. Bound partial
+batches with an EHCI scan event while camera requests remain outstanding.
+Source: https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.66.tar.xz
+SPDX-License-Identifier: GPL-2.0-only
+
+--- a/drivers/media/usb/uvc/uvc_video.c
++++ b/drivers/media/usb/uvc/uvc_video.c
+@@ -2138,6 +2138,26 @@
+ 	if (ret < 0)
+ 		return ret;
+ 
++	/* Only the dedicated direct UVC capture stream can opt in. */
++	if (stream->type == V4L2_BUF_TYPE_VIDEO_CAPTURE &&
++	    usb_pipebulk(stream->uvc_urb[0].urb->pipe) &&
++	    usb_pipein(stream->uvc_urb[0].urb->pipe) &&
++	    stream->dev->udev->parent == stream->dev->udev->bus->root_hub &&
++	    stream->dev->udev->portnum == 1 &&
++	    stream->dev->udev->speed == USB_SPEED_HIGH &&
++	    le16_to_cpu(stream->dev->udev->descriptor.idVendor) == 0x1d6c &&
++	    le16_to_cpu(stream->dev->udev->descriptor.idProduct) == 0x0103 &&
++	    device_property_read_bool(stream->dev->udev->bus->controller,
++				      "k2,chamber-camera")) {
++		for_each_uvc_urb(uvc_urb, stream) {
++			if (uvc_urb_index(uvc_urb) + 1 < UVC_URBS)
++				uvc_urb->urb->transfer_flags |= URB_NO_INTERRUPT;
++		}
++		dev_info(&stream->dev->udev->dev,
++			 "K2 chamber bulk capture: IRQ every %u buffers, 8 ms scan\n",
++			 UVC_URBS);
++	}
++
+ 	/* Submit the URBs. */
+ 	for_each_uvc_urb(uvc_urb, stream) {
+ 		ret = usb_submit_urb(uvc_urb->urb, gfp_flags);
+--- a/drivers/usb/host/ehci.h
++++ b/drivers/usb/host/ehci.h
+@@ -100,6 +100,7 @@
+ 	EHCI_HRTIMER_ACTIVE_UNLINK,	/* Wait while unlinking an active QH */
+ 	EHCI_HRTIMER_START_UNLINK_INTR, /* Unlink empty interrupt QHs */
+ 	EHCI_HRTIMER_ASYNC_UNLINKS,	/* Unlink empty async QHs */
++	EHCI_HRTIMER_K2_CAMERA,
+ 	EHCI_HRTIMER_IAA_WATCHDOG,	/* Handle lost IAA interrupts */
+ 	EHCI_HRTIMER_DISABLE_PERIODIC,	/* Wait to disable periodic sched */
+ 	EHCI_HRTIMER_DISABLE_ASYNC,	/* Wait to disable async sched */
+@@ -108,7 +109,8 @@
+ };
+ #define EHCI_HRTIMER_NO_EVENT	99
+ 
+-struct ehci_hcd {			/* one per controller */
++struct ehci_hcd {
++	unsigned int k2_camera_pending;			/* one per controller */
+ 	/* timing support */
+ 	enum ehci_hrtimer_event	next_hrtimer_event;
+ 	unsigned		enabled_hrtimer_events;
+--- a/drivers/usb/host/ehci-timer.c
++++ b/drivers/usb/host/ehci-timer.c
+@@ -66,6 +66,7 @@
+ 	2 * NSEC_PER_MSEC,	/* EHCI_HRTIMER_ACTIVE_UNLINK */
+ 	5 * NSEC_PER_MSEC,	/* EHCI_HRTIMER_START_UNLINK_INTR */
+ 	6 * NSEC_PER_MSEC,	/* EHCI_HRTIMER_ASYNC_UNLINKS */
++	8 * NSEC_PER_MSEC,	/* EHCI_HRTIMER_K2_CAMERA */
+ 	10 * NSEC_PER_MSEC,	/* EHCI_HRTIMER_IAA_WATCHDOG */
+ 	10 * NSEC_PER_MSEC,	/* EHCI_HRTIMER_DISABLE_PERIODIC */
+ 	15 * NSEC_PER_MSEC,	/* EHCI_HRTIMER_DISABLE_ASYNC */
+@@ -374,6 +375,22 @@
+ 		ehci_enable_event(ehci, EHCI_HRTIMER_IO_WATCHDOG, true);
+ }
+ 
++
++static void k2_arm_camera_scan(struct ehci_hcd *ehci)
++{
++	if (ehci->k2_camera_pending &&
++	    !(ehci->enabled_hrtimer_events & BIT(EHCI_HRTIMER_K2_CAMERA)))
++		ehci_enable_event(ehci, EHCI_HRTIMER_K2_CAMERA, true);
++}
++
++static void k2_camera_scan(struct ehci_hcd *ehci)
++{
++	if (!ehci->k2_camera_pending || ehci->shutdown ||
++	    ehci->rh_state != EHCI_RH_RUNNING)
++		return;
++	ehci_work(ehci);
++	k2_arm_camera_scan(ehci);
++}
+ 
+ /*
+  * Handler functions for the hrtimer event types.
+@@ -389,6 +406,7 @@
+ 	end_unlink_async,		/* EHCI_HRTIMER_ACTIVE_UNLINK */
+ 	ehci_handle_start_intr_unlinks,	/* EHCI_HRTIMER_START_UNLINK_INTR */
+ 	unlink_empty_async,		/* EHCI_HRTIMER_ASYNC_UNLINKS */
++	k2_camera_scan,			/* EHCI_HRTIMER_K2_CAMERA */
+ 	ehci_iaa_watchdog,		/* EHCI_HRTIMER_IAA_WATCHDOG */
+ 	ehci_disable_PSE,		/* EHCI_HRTIMER_DISABLE_PERIODIC */
+ 	ehci_disable_ASE,		/* EHCI_HRTIMER_DISABLE_ASYNC */
+--- a/drivers/usb/host/ehci-q.c
++++ b/drivers/usb/host/ehci-q.c
+@@ -244,9 +244,23 @@
+ 	return status;
+ }
+ 
++static bool k2_camera_batch(struct ehci_hcd *ehci, struct urb *urb)
++{
++	return (urb->transfer_flags & URB_NO_INTERRUPT) &&
++		usb_pipebulk(urb->pipe) && usb_pipein(urb->pipe) &&
++		urb->dev->parent == ehci_to_hcd(ehci)->self.root_hub &&
++		urb->dev->portnum == 1 && urb->dev->speed == USB_SPEED_HIGH &&
++		le16_to_cpu(urb->dev->descriptor.idVendor) == 0x1d6c &&
++		le16_to_cpu(urb->dev->descriptor.idProduct) == 0x0103 &&
++		device_property_read_bool(ehci_to_hcd(ehci)->self.controller,
++					  "k2,chamber-camera");
++}
++
+ static void
+ ehci_urb_done(struct ehci_hcd *ehci, struct urb *urb, int status)
+ {
++	if (k2_camera_batch(ehci, urb))
++		ehci->k2_camera_pending--;
+ 	if (usb_pipetype(urb->pipe) == PIPE_INTERRUPT) {
+ 		/* ... update hc-wide periodic stats */
+ 		ehci_to_hcd(ehci)->self.bandwidth_int_reqs--;
+@@ -1138,6 +1152,11 @@
+ 		goto done;
+ 	}
+ 
++	if (k2_camera_batch(ehci, urb)) {
++		ehci->k2_camera_pending++;
++		k2_arm_camera_scan(ehci);
++	}
++
+ 	/* Control/bulk operations through TTs don't need scheduling,
+ 	 * the HC and TT handle it when the TT has a buffer ready.
+ 	 */
