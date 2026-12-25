@@ -136,6 +136,35 @@ class PlatformReleaseBaseline(unittest.TestCase):
         self.change('README.md', 'documentation')
         self.assertEqual(self.select('stable'), '1.2.3')
 
+    def test_stable_draft_reserves_only_its_own_version(self):
+        self.git('tag', 'v1.2.3')
+        self.record.update(tag_name='v1.2.3', prerelease=False, target_commitish=self.original)
+        for published in (None, '2026-12-24T22:10:30Z'):
+            self.record['published_at'] = published
+            with self.assertRaisesRegex(ValueError, 'reserved'):
+                self.select('stable')
+        self.change('platform/build/build-platform.py', 'updated rootfs recipe')
+        with (patch.object(baseline, 'ROOT', self.root),
+              patch.object(baseline, 'releases', return_value=[self.record])):
+            self.assertEqual(baseline.select('1.2.4', 'stable', self.git('rev-parse', 'HEAD'), self.root / 'reused'), '')
+        self.assertFalse((self.root / 'reused').exists())
+
+    def test_tag_without_stable_release_cannot_be_rebuilt(self):
+        self.git('tag', 'v1.2.3')
+        with self.assertRaisesRegex(ValueError, 'tag exists'):
+            self.select('stable')
+
+    def test_existing_stable_version_cannot_be_rebuilt_after_payload_change(self):
+        self.git('tag', 'v1.2.3')
+        self.manifest['platform_version'] = '1.2.3'
+        self.record.update(tag_name='v1.2.3', prerelease=False, draft=False)
+        self.refresh()
+        self.change('platform/source.py', 'new input')
+        with self.assertRaisesRegex(ValueError, 'new Platform version'):
+            self.select('stable')
+        with self.assertRaisesRegex(ValueError, 'Multiple'):
+            self.select('stable', [self.record, self.record])
+
     def test_newest_candidate_change_does_not_downgrade_to_older_matching_payload(self):
         latest = deepcopy(self.record)
         latest['tag_name'] = 'v1.2.3-alpha.2'

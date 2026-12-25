@@ -181,13 +181,27 @@ def select(base, channel, current, destination, kernel_version=""):
     matches = []
     for record in records:
         match = pattern.fullmatch(record['tag_name'])
-        if match and record['prerelease'] == (channel != 'stable') and not (channel == 'stable' and record['draft']):
+        if match and channel == 'stable' and (record['draft'] or record['prerelease']):
+            raise ValueError('Stable Platform version is reserved. Resume its finalization or prepare a new Platform version')
+        if match and record['prerelease'] == (channel != 'stable'):
             matches.append((int(match[1]) if channel != 'stable' else 0, record))
     destination.parent.mkdir(parents=True, exist_ok=True)
     if not matches:
+        if channel == 'stable':
+            tagged = subprocess.run(['git', 'show-ref', '--verify', '--quiet', 'refs/tags/v' + base], cwd=ROOT)
+            if tagged.returncode == 0:
+                raise ValueError('Stable Platform tag exists without a verified release. Prepare a new Platform version')
+            if tagged.returncode != 1:
+                tagged.check_returncode()
         return ''
+    if channel == 'stable' and len(matches) != 1:
+        raise ValueError('Multiple releases use the selected stable Platform version')
     _, record = max(matches, key=lambda row: row[0])
-    return record['tag_name'].removeprefix('v') if restore(record, current, destination, kernel_version) else ''
+    if restore(record, current, destination, kernel_version):
+        return record['tag_name'].removeprefix('v')
+    if channel == 'stable':
+        raise ValueError('Stable Platform inputs changed. Prepare a new Platform version before building')
+    return ''
 
 
 def approved_plan(previous, current, destination):

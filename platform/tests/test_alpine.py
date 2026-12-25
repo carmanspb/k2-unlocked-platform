@@ -472,10 +472,23 @@ class AlpineBuild(unittest.TestCase):
                         configure_wifi_executor(target)
                     self.assertEqual(executor.read_text(), source)
 
+    def test_platform_rejects_mismatched_or_duplicate_base_versions(self):
+        platform = runpy.run_path(str(ROOT / 'platform/build/build-platform.py'))
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            release = target / 'usr/lib/os-release'
+            release.parent.mkdir(parents=True)
+            with patch.dict(platform['configure'].__globals__, release_version=lambda: '2.0.3'):
+                for stamps in ('K2_PLATFORM_VERSION="2.0.2"\n', 'K2_PLATFORM_VERSION="2.0.3"\n' * 2):
+                    release.write_text(stamps)
+                    with self.assertRaisesRegex(ValueError, 'conflicting Platform version'):
+                        platform['configure'](target, None)
+                    self.assertEqual(release.read_text(), stamps)
+
     def configure_platform_fixture(self, target, default_site, platform):
         release = target / 'usr/lib/os-release'
         release.parent.mkdir(parents=True, exist_ok=True)
-        release.write_text('ID=alpine\nVERSION_ID=3.24.4\nK2_PLATFORM_VERSION="old"\n')
+        release.write_text('ID=alpine\nVERSION_ID=3.24.4\n')
         with patch.dict(platform['configure'].__globals__, install_helpers=lambda *_: {},
                         release_version=lambda: '0.1.0-alpha.2'):
             manifest = platform['configure'](target, argparse.Namespace(cc='unused'))
