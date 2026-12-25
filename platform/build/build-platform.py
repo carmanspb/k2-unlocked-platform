@@ -13,11 +13,15 @@ from rootfs_layers import release_version
 
 
 def configure(target, args):
-    configure_platform(target)
     release = target / 'usr/lib/os-release'
-    lines = [line for line in release.read_text().splitlines()
-             if not line.startswith('K2_PLATFORM_VERSION=')]
-    lines.append(f'K2_PLATFORM_VERSION="{release_version()}"')
+    lines = release.read_text().splitlines()
+    stamp = f'K2_PLATFORM_VERSION="{release_version()}"'
+    existing = [line for line in lines if line.startswith('K2_PLATFORM_VERSION=')]
+    if existing and existing != [stamp]:
+        raise ValueError('Linux base has a conflicting Platform version stamp')
+    configure_platform(target)
+    if not existing:
+        lines.append(stamp)
     release.write_text('\n'.join(lines) + '\n')
     compiler = install_helpers(target, args.cc)
     return {'build_profile': 'system', 'compiler': compiler,
