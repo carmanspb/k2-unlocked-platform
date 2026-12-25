@@ -33,6 +33,38 @@ older G32 controller has been qualified. Stock Klipper's compiled box wrapper
 retained the shared command numbers. From 1.1.6.7 onward, 13 mocked send
 calls also matched. This does not verify replies, timing or operation on a CFS.
 
+### G32 production evidence and protocol checks
+
+Creality labels [1.1.0.53](https://file2-cdn.creality.com/file/5f0cc2a3ed8ec94b589d543023aac560/CR0CN200400C10_ota_img_V1.1.0.53.img)
+as factory firmware. It includes only G32 001 for the F012 main MCU, as does
+[1.1.7.1](https://file2-cdn.creality.com/file/62798e00d7970f77d005ace47d3930c8/CR0CN200400C10_R_202609171927_ota_img_V1.1.7.1.img).
+Across all 14 packages, the F012 branch in `/etc/init.d/klipper` selects
+`F012_CR0CN200400C10` without a structure revision condition. The axis maxima
+in that profile are X 302, Y 332 and Z 303 mm. These are travel limits.
+The Y limit alone gives no reason to exclude an early Pro.
+
+The embedded Klipper identification dictionaries distinguish the MCU target
+from the firmware revision. Both G32 images target `gd32f303xe` at 120 MHz.
+G50 targets `gd32f502` at 200 MHz. All three use 230400 baud.
+Using Klipper `60bb84e29` and config `9fcb427`, load each dictionary with
+`MessageParser.process_identify` and compare command formats by name.
+The MCU supplies numeric message IDs at connection time.
+
+- All three main MCUs resolved the same 73 non-I²C command and 31 response
+  formats from G32 003. The 26 main and 16 nozzle pin names in the Pro and
+  PRTouch configs resolved on their respective targets.
+- G32 001 lacks the newer I²C commands and PE0. The checked Pro profile
+  uses neither. The motor transport's transparent commands resolve on both
+  nozzle controllers, which is where Klipper sends them.
+- The 1.1.7.0 and 1.1.7.1 bootloaders contain the ST7701 MIPI selector.
+  The first inspected package with the NV3049 selector is
+  [1.1.8.3](https://file2-cdn.creality.com/file/40221eb2684f795cac326080ea3c0135/CR0CN200400C10_R_202610280949_ota_img_V1.1.8.3.img).
+
+For earlier stock qualification, prioritize a G32 001 Pro already running
+1.1.7.x with ST7701. Record the actual MCU versions, kernel trial and stock
+restoration. Format lookup cannot verify MCU behavior or boot recovery.
+Do not downgrade an NV3049 printer to collect evidence.
+
 ## File layout
 
 ```text
