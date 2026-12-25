@@ -21,7 +21,7 @@ outputs:
     value: ${{ steps.semantic.outputs.previous-version }}
   version:
     description: Calculated semantic base version, empty before migration
-    value: ${{ steps.semantic.outputs.version }}
+    value: ${{ steps.platform.outputs.version }}
   kernel-previous-version:
     description: Previous stable kernel baseline
     value: ${{ steps.kernel.outputs.previous-version }}
@@ -43,12 +43,16 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Select Platform and kernel version inputs
+      id: inputs
+      shell: bash
+      run: python3 .github/scripts/platform-release-baseline.py --mode paths --source-sha "$(git rev-parse HEAD)"
     - name: Calculate semantic version
       id: semantic
       uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@99094647254d491fa64efd138f9701a7a06958cb
       with:
         include-drafts: ${{ inputs.include-drafts }}
-        change-path: "kernel platform shared compatibility-check :(exclude)compatibility-check/developer/** :(exclude)**/*.md :(exclude)**/tests/** :(exclude)**/test_*.py :(exclude)kernel/VERSION"
+        change-path: ${{ steps.inputs.outputs.alpine }} ${{ steps.inputs.outputs.paths }}
     - name: Recover internal versions from the selected Platform prerelease
       id: anchor
       if: inputs.include-drafts == 'true' && steps.semantic.outputs.baseline-kind == 'prerelease'
@@ -92,9 +96,10 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
+        PLATFORM_TAG: ${{ steps.semantic.outputs.anchor-tag || format('v{0}', steps.semantic.outputs.previous-version) }}
       run: |
         python3 .github/scripts/platform-release-baseline.py --mode kernel \
-          --source-sha "$(git rev-parse HEAD)"
+          --source-sha "$(git rev-parse HEAD)" --platform-tag "$PLATFORM_TAG"
     - name: Calculate kernel version
       id: kernel
       uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@99094647254d491fa64efd138f9701a7a06958cb
@@ -106,7 +111,7 @@ runs:
         bootstrap-source: ${{ steps.kernel-baseline.outputs.source || (steps.anchor.outputs.kernel_version != '' && steps.semantic.outputs.previous-sha || '') }}
         fallback-prefix: ${{ inputs.initial-kernel-version != '' && 'v' || '' }}
         fallback-version: ${{ inputs.initial-kernel-version }}
-        change-path: 'kernel shared/build_identity.py shared/build_cache.py shared/boot_image.py shared/baseline.py platform/build/build-kernel.sh compatibility-check/support/prepare-diagnostic.py :(exclude)**/*.md :(exclude)**/tests/** :(exclude)kernel/VERSION'
+        change-path: ${{ steps.inputs.outputs.paths }}
     - name: Calculate Compatibility Check version
       id: compatibility
       uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@99094647254d491fa64efd138f9701a7a06958cb
@@ -152,3 +157,17 @@ runs:
         fi
         echo "kernel=$kernel" >> "$GITHUB_OUTPUT"
         echo "compatibility=$compatibility" >> "$GITHUB_OUTPUT"
+    - name: Keep the Platform version for unchanged Alpine and kernel inputs
+      id: platform
+      shell: bash
+      env:
+        CALCULATED: ${{ steps.semantic.outputs.version }}
+        PREVIOUS: ${{ steps.semantic.outputs.previous-version }}
+        PREVIOUS_SOURCE: ${{ steps.semantic.outputs.is-tagged != 'true' && steps.semantic.outputs.previous-sha || '' }}
+        PREVIOUS_KERNEL: ${{ steps.kernel-baseline.outputs.platform-kernel || steps.anchor.outputs.kernel_version }}
+        KERNEL: ${{ steps.selected.outputs.kernel }}
+      run: |
+        python3 .github/scripts/platform-release-baseline.py --mode version \
+          --source-sha "$(git rev-parse HEAD)" --base-version "$CALCULATED" \
+          --previous-version "$PREVIOUS" --previous-source "$PREVIOUS_SOURCE" \
+          --kernel-version "$KERNEL" --previous-kernel "$PREVIOUS_KERNEL"
