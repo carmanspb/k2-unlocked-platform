@@ -347,6 +347,7 @@ def run_locked(manifest, args):
 
 
 def execute(args, parser):
+    snapshot = None
     try:
         if args.start:
             announce(START_STAGES, 'verify')
@@ -367,14 +368,19 @@ def execute(args, parser):
         if args.preflight or (args.start and 'kernel' in manifest):
             if 'baseline.py' not in manifest['files']:
                 raise ValueError('Stock baseline module is missing from the verified package')
+            inventory = load_baseline()
+            snapshot = inventory.support_snapshot(inventory.Stock())
             check_bundle_preflight(manifest)
             if args.preflight:
+                print(inventory.support_report(snapshot, 'Preflight passed (hardware trial not run)'))
                 print('Preflight passed.')
                 return 0
         return run_locked(manifest, args)
     except KeyboardInterrupt:
         parser.exit(130, '\nKernel test interrupted. If staging began, run --report from stock Creality.\n')
     except (OSError, ValueError, KeyError, EOFError, subprocess.SubprocessError) as error:
+        if snapshot is not None:
+            print(inventory.support_report(snapshot, 'Compatibility check stopped', error), flush=True)
         parser.exit(1, 'Kernel test stopped: ' + str(error) + '\n')
 
 

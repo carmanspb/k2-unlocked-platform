@@ -160,7 +160,10 @@ def read_private(path, limit):
 
 def stock_command(args):
     executable = shutil.which(Path(args[0]).name, path='/usr/sbin:/usr/bin:/sbin:/bin')
-    require(executable is not None, 'Boot environment command is unavailable')
+    name = Path(args[0]).name
+    purpose = {'wl': 'read Broadcom Wi-Fi settings', 'reboot': 'restart the printer'}.get(
+        name, 'access the boot environment')
+    require(executable is not None, f'Missing stock command {name} needed to {purpose}')
     return subprocess.run([executable, *args[1:]], check=True, capture_output=True,
                           text=True, timeout=12).stdout
 
@@ -634,11 +637,16 @@ def main():
     args = parser.parse_args()
     if args.sha256 is not None and not re.fullmatch('[0-9a-f]{64}', args.sha256):
         parser.error('Supply a valid manifest SHA-256')
+    snapshot = None
     try:
+        if not args.clear_boot_once and os.geteuid() == 0:
+            snapshot = baseline.support_snapshot(baseline.Stock())
         execute(args)
     except (EOFError, KeyboardInterrupt):
         print('\nInstallation canceled.')
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, struct.error) as error:
+        if snapshot is not None:
+            print(baseline.support_report(snapshot, 'Installation stopped', error), flush=True)
         parser.exit(1, f'Installation stopped: {error}\n')
 
 

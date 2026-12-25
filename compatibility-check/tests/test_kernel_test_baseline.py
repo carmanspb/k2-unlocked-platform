@@ -181,3 +181,28 @@ class StockTreeFingerprint(unittest.TestCase):
         for blob in (self.tree(duplicate=True), self.tree()[:-1], b'not a device tree'):
             with self.assertRaises(ValueError):
                 baseline.tree_fingerprint(blob)
+
+
+class SupportSnapshot(unittest.TestCase):
+    def test_partial_inventory_does_not_publish_raw_errors(self):
+        stock = StockFixture()
+        snapshot = baseline.support_snapshot(stock)
+        self.assertEqual(snapshot['Root slot'], 'A')
+        self.assertEqual(snapshot['model'], 'unknown')
+        report = baseline.support_report(snapshot, 'Installation stopped', ValueError('panel private-path'))
+        self.assertIn('Check: panel', report)
+        for secret in ('must-not-be-retained', 'private-path', 'fixture-value'):
+            self.assertNotIn(secret, report)
+        self.assertNotIn('sn', [command[-1] for command in stock.commands])
+
+    def test_pro_without_broadcom_tools(self):
+        stock = StockFixture()
+        stock.command = lambda args: {'model': 'model = F012', 'board': '[sst] board = CR0CN200400C10',
+                                      'struct_ver': 'struct_ver = 0', 'version': '1.1.8.3'}[args[-1]]
+        stock.paths = lambda pattern: [Path('/missing/private')] if '/sdio/' in pattern else []
+        stock.read = lambda path, *args: ('sdio:c07vC8A1d0082' if path.endswith('modalias') else
+                                          'lcm_id=nv3049_mipi_tjc39_480_800 root=/dev/mmcblk0p7')
+        report = baseline.support_report(baseline.support_snapshot(stock), 'Compatibility check stopped')
+        for item in ('F012', 'CR0CN200400C10', '1.1.8.3', 'nv3049_mipi_tjc39_480_800', 'sdio:c07vC8A1d0082'):
+            self.assertIn(item, report)
+        self.assertNotIn('private', report.split('--- End hardware report')[0])

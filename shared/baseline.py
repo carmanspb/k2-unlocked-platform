@@ -297,3 +297,70 @@ def tree_fingerprint(data):
     canonical = tree_description(data)
     digest = hashlib.sha256(json.dumps(canonical, separators=(',', ':'), sort_keys=True).encode()).hexdigest()
     return {'schema': 1, 'sha256': digest, 'nodes': len(canonical['nodes']), 'properties': len(canonical['properties'])}
+
+
+def support_value(read, pattern):
+    try:
+        matches = re.findall(pattern, read(), re.M)
+        return matches[0] if len(matches) == 1 else 'unknown'
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 'unknown'
+
+
+def support_devices(stock, bus):
+    """Only expose product IDs and driver names. USB paths can contain serials."""
+    try:
+        nodes = stock.paths('/sys/bus/' + bus + '/devices/*')
+    except OSError:
+        return 'unknown'
+    devices = set()
+    for node in nodes[:64]:
+        try:
+            alias = stock.read(str(node / 'modalias'), 128)
+            match = re.fullmatch(r'(sdio:c[0-9a-fA-F]{2}v[0-9a-fA-F]{4}d[0-9a-fA-F]{4}|'
+                                 r'i2c:[A-Za-z0-9_.-]{1,48}|usb:v[0-9A-F]{4}p[0-9A-F]{4}d[0-9A-F]{4})'
+                                 r'(?:dc[0-9A-F]{2}dsc[0-9A-F]{2}dp[0-9A-F]{2}ic[0-9A-F]{2}'
+                                 r'isc[0-9A-F]{2}ip[0-9A-F]{2}in[0-9A-F]{2})?', alias)
+            if not match:
+                continue
+            driver = (node / 'driver').resolve(strict=True).name if (node / 'driver').is_symlink() else 'unbound'
+            if re.fullmatch(r'[a-zA-Z0-9_.-]{1,48}', driver):
+                devices.add(f'{match[1]} ({driver})')
+        except (OSError, RuntimeError, ValueError):
+            continue
+    if len(nodes) > 64:
+        devices.add('[partial]')
+    return ', '.join(sorted(devices)) or 'unknown'
+
+
+def support_snapshot(stock):
+    """Read stock identifiers before staging without contacting any controllers."""
+    values = {}
+    for key, pattern in [('model', r'F[0-9]{3}'), ('board', r'CR[A-Z0-9]{6,24}'), ('struct_ver', r'[0-9]{1,3}')]:
+        values[key] = support_value(lambda: stock.command(['/usr/bin/keybox', '-r', key]),
+                                    rf'^(?:\[sst\] )?{key} = ({pattern})$')
+    values['Creality firmware'] = support_value(lambda: stock.command(['fw_printenv', '-n', 'version']),
+                                               r'^V?[0-9]{1,4}(?:\.[0-9]{1,4}){2,4}$')
+    values['LCD'] = support_value(lambda: stock.read('/proc/cmdline'),
+                                  r'(?:^|\s)lcm_id=([a-z0-9_]{1,64})(?=\s|$)')
+    values['Root slot'] = support_value(lambda: stock.read('/proc/cmdline'),
+                                        r'(?:^|\s)root=/dev/mmcblk0p([67])(?=\s|$)')
+    values['Root slot'] = {'6': 'A', '7': 'B'}.get(values['Root slot'], 'unknown')
+    for bus in ('sdio', 'usb', 'i2c'):
+        values[bus.upper()] = support_devices(stock, bus)
+    return values
+
+
+def support_report(snapshot, outcome, error=None):
+    # Error text may include command arguments or paths. Keep it outside the shareable block.
+    lines = ['--- Copy for printer compatibility ---', 'Result: ' + outcome]
+    if error is not None:
+        text = str(error).lower()
+        fields = ('panel', 'firmware version', 'sdio', 'wi-fi', 'broadcom', 'aic', 'filament',
+                  'model', 'partition', 'root slot', 'boot', 'storage', 'checksum', 'package')
+        lines.append('Check: ' + next((field for field in fields if field in text), 'other'))
+    lines.extend(f'{key}: {value}' for key, value in snapshot.items())
+    lines.append('--- End hardware report ---')
+    lines.append('Review the block before sharing. Keep full logs and backups private.')
+    lines.append('https://github.com/carmanspb/k2-unlocked/issues/new?template=printer_compatibility.yml')
+    return '\n'.join(lines)
