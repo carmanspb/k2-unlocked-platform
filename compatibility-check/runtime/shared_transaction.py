@@ -172,6 +172,29 @@ def trial_devices(lines):
     return sorted(devices)[:48]
 
 
+def chamber_capture(model, lines, result):
+    resolution = '720p' if model == 'k2-pro' else '1080p'
+    markers = [line for line in lines if line in ('uvc-1080p-repeated-capture-passed',
+                                                   'uvc-720p-repeated-capture-passed')]
+    devices = [line for line in lines if line.startswith('chamber-usb=')]
+    samples = [line for line in lines if line.startswith('uvc-capture-summary ')]
+    if len(devices) != 1 or not re.fullmatch(
+            r'chamber-usb=[0-9a-fA-F]{4}:[0-9a-fA-F]{4} rev=[0-9a-fA-F]{4} mode=h264-' + resolution + '15',
+            devices[0]):
+        return 'unknown'
+    result['chamber_device'] = devices[0]
+    if len(samples) != 1:
+        return 'unknown'
+    sample = re.fullmatch(r'uvc-capture-summary ([0-9]{1,3}) frames ([0-9]{1,6}) errors ([0-9]{1,6}) ms', samples[0])
+    if not sample:
+        return 'unknown'
+    result['chamber_capture'] = samples[0]
+    if ('chamber-check-unavailable' in lines or sample.group(1, 2) != ('30', '0') or
+            markers != [f'uvc-{resolution}-repeated-capture-passed']):
+        return 'unknown'
+    return 'passed'
+
+
 def assess(request, log, *, stock_restored):
     """Classify bounded trial output after stock restoration has been verified."""
     if stock_restored is not True:
@@ -215,9 +238,7 @@ def assess(request, log, *, stock_restored):
     devices = trial_devices(lines)
     if devices:
         result['trial_devices'] = devices
-    camera_pass = {'uvc-1080p-repeated-capture-passed', 'uvc-720p-repeated-capture-passed'}
-    checks['chamber_camera'] = ('passed' if camera_pass.intersection(lines) and
-                                'chamber-check-unavailable' not in lines else 'unknown')
+    checks['chamber_camera'] = chamber_capture(expected['model'], lines, result)
     checks['panel'] = check_panel(request, lines, result)
     add_trial_details(result, checks, lines)
     result['status'], result['reason'] = classify_trial(log, lines, checks, fault, fields, udisk)

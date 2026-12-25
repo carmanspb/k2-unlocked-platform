@@ -88,10 +88,16 @@ class SharedTransaction(unittest.TestCase):
         self.assertEqual(found['status'], 'inconclusive')
         self.assertEqual(found['checks']['touchscreen_found'], 'passed')
         self.assertEqual(found['checks']['chamber_camera'], 'unknown')
-        captured = output + b'uvc-1080p-repeated-capture-passed\n'
+        captured = output + (b'chamber-usb=1d6c:0103 rev=0100 mode=h264-1080p15\n'
+                             b'uvc-capture-summary 30 frames 0 errors 2100 ms\n'
+                             b'uvc-1080p-repeated-capture-passed\n')
         self.assertEqual(shared.assess(request, captured, stock_restored=True)['checks']['chamber_camera'], 'passed')
         hd = captured.replace(b'1080p', b'720p')
-        self.assertEqual(shared.assess(request, hd, stock_restored=True)['checks']['chamber_camera'], 'passed')
+        self.assertEqual(shared.assess(request, hd, stock_restored=True)['checks']['chamber_camera'], 'unknown')
+        pro = dict(request, mode='compatibility-k2-pro')
+        self.assertEqual(shared.assess(pro, hd, stock_restored=True)['checks']['chamber_camera'], 'passed')
+        for invalid in (hd + hd, hd.replace(b'0 errors', b'1 errors'), hd.replace(b'0103', b'private')):
+            self.assertEqual(shared.assess(pro, invalid, stock_restored=True)['checks']['chamber_camera'], 'unknown')
         timeout = captured + b'chamber-check-unavailable\n'
         self.assertEqual(shared.assess(request, timeout, stock_restored=True)['checks']['chamber_camera'], 'unknown')
         for count in (0, 3, 5):
@@ -208,6 +214,24 @@ class SharedTransaction(unittest.TestCase):
                 self.assertNotEqual(self.validate_trial_arguments(arguments + [conflict]), 0)
             self.assertNotEqual(self.validate_trial_arguments(['init=/bin/sh', *arguments]), 0)
             self.assertNotEqual(self.validate_trial_arguments([x for x in arguments if not x.startswith('init=')]), 0)
+
+    def test_chamber_report_tracks_selected_device_not_last_usb_node(self):
+        source = (RUNTIME / 'shared-trial/init').read_text()
+        probe = source[source.index('chamber_check() ('):source.index('    grep -E "ehci_hcd:')]
+        probe = probe.replace('/sys/', str(self.state) + '/') + ')\nexpected=k2-pro\nchamber_check'
+        for index, host in enumerate(('4101000.usb', '4200000.usb')):
+            video = self.state / f'class/video4linux/video{index}'
+            video.mkdir(parents=True)
+            usb = self.state / host / 'usb1/1-1'
+            (usb / 'interface').mkdir(parents=True)
+            (video / 'device').symlink_to(usb / 'interface')
+            (video / 'index').write_text('0')
+            (video / 'k2_camera_modes').write_text('h264-720p15')
+            for name, value in [('devpath', '1'), ('speed', '480'), ('idVendor', '1d6c'),
+                                ('idProduct', '0103' if not index else 'ffff'), ('bcdDevice', '0100')]:
+                (usb / name).write_text(value)
+        result = subprocess.check_output(['sh', '-efuc', probe], text=True)
+        self.assertEqual(result.strip(), 'chamber-usb=1d6c:0103 rev=0100 mode=h264-720p15')
 
     def test_inventory_includes_unbound_radio_without_usb_serial(self):
         source = (RUNTIME / 'shared-trial/init').read_text()

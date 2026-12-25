@@ -237,11 +237,14 @@ chamber_check() (
         [ -r "$video/k2_camera_modes" ] || continue
         case " $(cat "$video/k2_camera_modes") " in *" $mode "*) ;; *) continue ;; esac
         [ -z "$selected" ] || return 1
+        camera_usb=$usb
         selected=${video##*/}
         bus=${usb##*/}
         bus=${bus%%-*}
     done
     [ -n "$selected" ] || return 1
+    printf 'chamber-usb=%s:%s rev=%s mode=%s\n' "$(cat "$camera_usb/idVendor")" \
+        "$(cat "$camera_usb/idProduct")" "$(cat "$camera_usb/bcdDevice")" "$mode"
     grep -E "ehci_hcd:usb${bus}([^0-9]|$)" /proc/interrupts || :
     timeout -k 1 12 /bin/k2-splash --chamber-check "$selected" "$expected" >/run/camera-check.log || return 1
     grep -E '^uvc-(active|capture-summary|1080p-|720p-|frame-interval-)' /run/camera-check.log | head -c 1536

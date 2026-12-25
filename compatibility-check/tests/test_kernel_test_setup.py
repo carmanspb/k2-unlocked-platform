@@ -291,6 +291,8 @@ class KernelTestSetup(unittest.TestCase):
             result['stock_hardware']['sdio'] = [
                 {'modalias': 'sdio:c07vC8A1d0082', 'driver': 'aicwf_sdio', 'path': '/private/secret'},
                 {'modalias': 'secret', 'driver': 'bad\nsecret'}]
+            result['chamber_device'] = 'chamber-usb=1d6c:0103 rev=0100 mode=h264-1080p15'
+            result['chamber_capture'] = 'uvc-capture-summary 30 frames 0 errors 2100 ms'
             legacy_log = (
                 b'K2 compatibility check booted\n'
                 b'udisk=mounted-read-only-journal-recovery-required\n'
@@ -306,6 +308,8 @@ class KernelTestSetup(unittest.TestCase):
                 self.assertNotIn('udisk_mount', saved)
                 summary = bundle.read('summary.txt')
                 self.assertIn(b'Stock structure: 0', summary)
+                self.assertIn(b'1d6c:0103 rev=0100 mode=h264-1080p15', summary)
+                self.assertIn(b'30 frames 0 errors 2100 ms', summary)
                 self.assertIn(b'sdio:c07vC8A1d0082 (aicwf_sdio)', summary)
                 self.assertNotIn(b'secret', summary)
                 self.assertNotIn(b'0123456789ABCD', summary)

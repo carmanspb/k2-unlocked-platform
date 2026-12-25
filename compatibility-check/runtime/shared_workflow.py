@@ -487,6 +487,12 @@ def hardware_summary(result):
         lines.append(field + ': ' + value(checks.get(field)))
     if result.get('touch_targets') in range(6):
         lines.append(f"Touch targets: {result['touch_targets']}/5")
+    device = result.get('chamber_device', '')
+    if re.fullmatch(r'chamber-usb=[0-9a-fA-F]{4}:[0-9a-fA-F]{4} rev=[0-9a-fA-F]{4} mode=h264-(720|1080)p15', device):
+        lines.append('Chamber port 4101000.usb/1 (480 Mbps): ' + device)
+    capture = result.get('chamber_capture', '')
+    if re.fullmatch(r'uvc-capture-summary [0-9]{1,3} frames [0-9]{1,6} errors [0-9]{1,6} ms', capture):
+        lines.append(capture)
     describe_buses(hw, lines, value)
     for device in result.get('trial_devices', []):
         if re.fullmatch(r'[A-Za-z0-9:._+-]{1,100} driver=[A-Za-z0-9_.-]{1,40}', device):
