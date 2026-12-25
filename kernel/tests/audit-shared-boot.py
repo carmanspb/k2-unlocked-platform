@@ -80,6 +80,7 @@ def check_board(tree, model, panel, panel_supplies):
     expect('/aliases', 'mmc0', emmc.encode() + b'\0')
     expect(emmc, 'status', b'okay\0')
     expect(emmc, 'non-removable', b'')
+    check_peripheral_buses(expect, tree)
     expect(emmc, 'bus-width', struct.pack('>I', 4))
     if b'allwinner,sun20i-d1-emmc' not in tree[emmc, 'compatible'].split(b'\0'):
         raise ValueError(f'{model}: unexpected eMMC controller')
@@ -101,6 +102,17 @@ def check_board(tree, model, panel, panel_supplies):
     expect(panel, 'compatible', expected_board + b'-panel\0')
     for prop in panel_supplies:
         supply(panel, prop, '/regulator-3v3')
+
+
+def check_peripheral_buses(expect, tree):
+    for port in (2, 3, 5):
+        uart = f'/soc/serial@{0x2500000 + 0x400 * port:x}'
+        expect('/aliases', 'serial' + str(port), uart.encode() + b'\0')
+        expect(uart, 'status', b'okay\0')
+    sdio = '/soc/mmc@4021000'
+    expect(sdio, 'status', b'okay\0')
+    expect(sdio, 'cap-sdio-irq', b'')
+    expect(sdio, 'mmc-pwrseq', tree['/wifi-pwrseq', 'phandle'])
 
 
 def check_decoder(tree, model):
