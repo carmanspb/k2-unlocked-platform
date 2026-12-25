@@ -768,7 +768,16 @@ def recovery_callbacks(package, state, model, boot, config, original, template):
     return reconcile, check, check_layout, verify_stock
 
 
-def recover_shared_trial(state, boot, config, original, template, callbacks, manual_recovery, keep_staged, progress):
+def collect_versions(package, result):
+    # Freeze volatile stock readings once so an interrupted archive can be retried.
+    result.update(stock_peripherals(baseline.Stock()))
+    result['stock_rs485'] = stock_rs485(baseline.Stock())
+    result['connected_mcu_versions'] = running_mcu_versions(package)
+    result['checks']['mcu_versions'] = 'passed' if len(result['connected_mcu_versions']) == 2 else 'unknown'
+
+
+def recover_shared_trial(state, boot, config, original, template, callbacks, manual_recovery, keep_staged, progress,
+                         package):
     reconcile, check, check_layout, verify_stock = callbacks
     # Capture the temporary route before recovery changes the evidence.
     progress('Checking the boot slot and storage layout before collecting diagnostics…')
@@ -784,7 +793,8 @@ def recover_shared_trial(state, boot, config, original, template, callbacks, man
     recovery_started = time.monotonic()
     result = shared_transaction.report(state, check, reconcile, verify_stock,
                                        manual_recovery=manual_recovery, keep_staged=keep_staged,
-                                       progress=progress, check_layout=check_layout)
+                                       progress=progress, check_layout=check_layout,
+                                       collect=lambda record: collect_versions(package, record))
     if not keep_staged and not (state / RECOVERY_TIMING).exists():
         transaction.save(state, RECOVERY_TIMING, {'recovery_seconds': round(time.monotonic() - recovery_started, 2)})
     return result
@@ -804,16 +814,17 @@ def report(package, state, manual_recovery=False, keep_staged=False):
     callbacks = recovery_callbacks(package, state, model, boot, config, original, template)
     _, check, check_layout, _ = callbacks
     result = recover_shared_trial(state, boot, config, original, template, callbacks,
-                                  manual_recovery, keep_staged, progress)
+                                  manual_recovery, keep_staged, progress, package)
     announce(REPORT_STAGES, 'archive', progress)
     restored = (state / 'pair-restore-verified.json').is_file()
-    if restored:
-        result.update(stock_peripherals(baseline.Stock()))
-        result['stock_rs485'] = stock_rs485(baseline.Stock())
-        result['connected_mcu_versions'] = running_mcu_versions(package)
-        result['checks']['mcu_versions'] = 'passed' if len(result['connected_mcu_versions']) == 2 else 'unknown'
     if 'hardware' in original:
-        result['stock_hardware'] = original['hardware']
+        hw = result['stock_hardware'] = dict(original['hardware'])
+        while len(json.dumps(result, indent=2)) > 15800:
+            bus = max(('usb', 'i2c', 'sdio'), key=lambda key: len(hw.get(key, [])))
+            if not hw.get(bus):
+                break
+            hw[bus] = hw[bus][:-1]
+            hw['truncated'] = True
     result['model'] = model
     result['kernel'] = release['kernel']['release']
     archive = save_results(package, state, result, release['kernel']['release'], original['serial_number'])

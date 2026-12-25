@@ -262,7 +262,7 @@ def read_trial_result(state, progress):
 
 
 def report(state, guard, reconcile, verify_stock, *, manual_recovery=False, keep_staged=False,
-           progress=None, check_layout=None):
+           progress=None, check_layout=None, collect=None):
     """Restore owned state and publish the result while the command holds its lock."""
     state = transaction.state_directory(state)
     name = STAGED_RESULT if keep_staged else 'shared-trial-result.json'
@@ -302,6 +302,8 @@ def report(state, guard, reconcile, verify_stock, *, manual_recovery=False, keep
     result.update(stock_restored=not keep_staged, manual_recovery=bool(manual_recovery))
     if keep_staged:
         result.update(test_slot_kept=True, temporary_handler_cleared=True)
+    if collect and stock_checks['inactive_slot'] == 'passed':
+        collect(result)
     transaction.save(state, name, result)
     return result
 

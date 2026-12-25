@@ -287,6 +287,18 @@ class SharedTransaction(unittest.TestCase):
         self.assertEqual(recorded['checks']['evidence_log'], 'unknown')
         self.backend.save.assert_called_once_with(self.state, 'shared-trial-result.json', recorded)
 
+    def test_retries_use_saved_peripheral_versions(self):
+        (self.state / 'pair-restore-verified.json').touch()
+        self.backend.state_directory.return_value = self.state
+        self.backend.load.side_effect = FileNotFoundError
+        collect = Mock(side_effect=lambda result: result.update(connected_mcu_versions={'mcu': 'fixture'}))
+        saved = shared.report(self.state, self.guard, self.backend.reconcile, lambda: True, collect=collect)
+        self.backend.load.side_effect = None
+        self.backend.load.return_value = saved
+        retry = shared.report(self.state, self.guard, self.backend.reconcile, lambda: True, collect=collect)
+        collect.assert_called_once()
+        self.assertEqual(retry['connected_mcu_versions'], {'mcu': 'fixture'})
+
     def test_report_with_no_staging_does_not_restore_a_slot(self):
         self.backend.state_directory.return_value = self.state
         self.backend.load.side_effect = FileNotFoundError
