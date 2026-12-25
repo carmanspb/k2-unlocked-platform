@@ -127,10 +127,11 @@ def validate_manifest(manifest, tag):
     return expected
 
 
-def latest_kernel_baseline(current):
-    """Read the highest shipped kernel identity on the selected source history."""
+def kernel_baselines(current, platform_tag):
+    """Track both the newest shipped kernel and the selected Platform's kernel."""
     version_pattern = r'(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}'
     best = None
+    selected = ''
     for record in releases():
         tag = record['tag_name']
         if not re.fullmatch(r'v' + version_pattern + r'(?:-(?:alpha|beta)\.[1-9][0-9]*)?', tag):
@@ -167,12 +168,14 @@ def latest_kernel_baseline(current):
                 or manifest.get('platform_version') != tag[1:]
                 or not re.fullmatch(version_pattern, version)):
             raise ValueError('Platform manifest does not match its kernel release identity')
+        if tag == platform_tag:
+            selected = version
         key = tuple(map(int, version.split('.')))
         if best is None or key > best[0] or (
                 key == best[0] and subprocess.run(
                     ['git', 'merge-base', '--is-ancestor', best[2], source], cwd=ROOT).returncode == 0):
             best = (key, version, source)
-    return best[1:] if best else ('', '')
+    return (*best[1:], selected) if best else ('', '', '')
 
 
 def restore(record, current, destination, kernel_version=""):
@@ -273,8 +276,9 @@ def approved_plan(previous, current, destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--mode', choices=('reuse', 'plan', 'kernel', 'version'), default='reuse')
+    parser.add_argument('--mode', choices=('reuse', 'plan', 'kernel', 'version', 'paths'), default='reuse')
     parser.add_argument('--kernel-version', default='')
+    parser.add_argument('--platform-tag', default='')
     parser.add_argument('--previous-version', default='')
     parser.add_argument('--previous-source', default='')
     parser.add_argument('--previous-kernel', default='')
@@ -290,9 +294,13 @@ def main():
             output.write(f'version={platform_base(args)}\n')
         return
     if args.mode == 'kernel':
-        version, source = latest_kernel_baseline(args.source_sha)
+        version, source, selected = kernel_baselines(args.source_sha, args.platform_tag)
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             output.write(f'version={version}\nsource={source}\n')
+            output.write(f'platform-kernel={selected}\n')
+        return
+    if args.mode == 'paths':
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             output.write('paths=' + ' '.join(KERNEL_PATHS) + '\n')
             output.write(f'alpine={ALPINE}\n')
         return

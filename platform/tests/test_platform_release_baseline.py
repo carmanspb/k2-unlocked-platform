@@ -87,8 +87,8 @@ class PlatformReleaseBaseline(unittest.TestCase):
         with (patch.object(baseline, 'ROOT', self.root),
               patch.object(baseline, 'releases', return_value=records),
               patch.object(baseline, 'download', side_effect=lambda asset, path: path.write_bytes(asset['blob']))):
-            self.assertEqual(baseline.latest_kernel_baseline(second), ('1.1.0', second))
-            self.assertEqual(baseline.latest_kernel_baseline(first), ('1.1.0', first))
+            self.assertEqual(baseline.kernel_baselines(second, 'v1.2.3-alpha.1'), ('1.1.0', second, '1.0.1'))
+            self.assertEqual(baseline.kernel_baselines(first, 'v1.2.3-beta.1'), ('1.1.0', first, '1.1.0'))
 
     def test_kernel_version_change_prevents_reusing_platform_assets(self):
         self.manifest['kernel_version'] = '1.1.0'
@@ -145,8 +145,27 @@ class PlatformReleaseBaseline(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'same Alpine version'):
             self.select()
 
-    def test_kernel_release_correction_advances_platform(self):
-        self.assertEqual(self.version(kernel='1.0.1'), '1.2.4')
+    def test_kernel_correction_draft_does_not_mask_stable_platform_increment(self):
+        self.git('tag', 'v1.2.3')
+        self.change('docs/release.md', 'kernel correction')
+        head = self.git('rev-parse', 'HEAD')
+        records = []
+        for tag, source, kernel, draft in [('v1.2.3', self.original, '1.0.0', False),
+                                            ('v1.2.4-beta.1', head, '1.0.1', True)]:
+            blob = json.dumps(dict(self.manifest, source_revision=source,
+                                   platform_version=tag[1:], kernel_version=kernel)).encode()
+            records.append({'tag_name': tag, 'draft': draft, 'prerelease': draft,
+                            'target_commitish': source, 'assets': [
+                                {'name': 'distribution-assets.json', 'size': len(blob), 'blob': blob}]})
+        with (patch.object(baseline, 'ROOT', self.root),
+              patch.object(baseline, 'releases', return_value=records),
+              patch.object(baseline, 'download', side_effect=lambda asset, path: path.write_bytes(asset['blob']))):
+            latest, source, prior = baseline.kernel_baselines(head, 'v1.2.3')
+            self.assertEqual((latest, source, prior), ('1.0.1', head, '1.0.0'))
+            args = SimpleNamespace(previous_version='1.2.3', previous_source=self.original,
+                                   base_version='1.2.3', source_sha=head, previous_kernel=prior, kernel_version=latest)
+            self.assertEqual(baseline.platform_base(args), '1.2.4')
+            self.assertEqual(baseline.kernel_baselines(head, 'v1.2.4-beta.1')[2], latest)
 
     def test_kernel_changes_require_release(self):
         for name in ('kernel/configs/k2_defconfig', 'kernel/drivers/panel.c', 'kernel/dts/k2-plus.dts',
