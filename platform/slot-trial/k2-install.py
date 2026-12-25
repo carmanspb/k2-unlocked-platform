@@ -37,7 +37,7 @@ STATE = UDISK / '.k2-unlocked-minimal-trial'
 SLOT_OFFSETS = {'bootA': '94208', 'bootB': '126976', 'rootfsA': '159744', 'rootfsB': '774144'}
 RADIO_FILES = ('brcmfmac43456-sdio.bin', 'brcmfmac43456-sdio.txt')
 ACKNOWLEDGMENT = 'I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE'
-MINIMUM_STOCK_VERSION = (1, 1, 8, 0)
+MINIMUM_STOCK_VERSION = {'k2-plus': (1, 1, 5, 5), 'k2-pro': (1, 1, 8, 0)}
 RECOVERY_URL = 'https://github.com/carmanspb/k2-unlocked-platform/blob/main/docs/user-guide/kernel-compatibility.md#recovery'
 FLASHING_URL = 'https://wiki.creality.com/en/k2-flagship-series/k2-plus/firmware-flashing'
 PRO_RECOVERY_URL = (RECOVERY_URL.removesuffix('#recovery') +
@@ -207,6 +207,37 @@ def radio_files(stock, iw, seeds, mac):
         seeds[RADIO_FILES[1]] = b'\n'.join(lines) + b'\n'
 
 
+AIC_RADIOS = {'C08D': 'aic8800dc', '0082': 'aic8800D80'}
+
+
+def aic_radio_files(device, root=Path('/lib/firmware')):
+    """Keep only the selected stock radio's local firmware and board data."""
+    folder = root / AIC_RADIOS[device]
+    chip = folder.name[3:].lower()
+    required = {'aic_userconfig_' + chip + '.txt', 'fw_adid_' + chip + '_u02.bin',
+                'fw_patch_' + chip + '_u02.bin', 'fw_patch_table_' + chip + '_u02.bin'}
+    if device == 'C08D':
+        required.update({'fmacfw_patch_8800dc_u02.bin', 'fmacfw_patch_tbl_8800dc_u02.bin',
+                         'fmacfw_calib_8800dc_u02.bin'})
+    else:
+        required.add('fmacfw_8800d80_u02.bin')
+    require(folder.is_dir() and not folder.is_symlink(), f'Stock AIC firmware directory unavailable for {folder.name}')
+    seeds = {'aic-device': device.encode() + b'\n'}
+    total = 0
+    for path in sorted(folder.iterdir()):
+        if not re.fullmatch(r'(?:fw|fmacfw|lmacfw|aic)_[a-z0-9_]*' + chip +
+                            r'[a-z0-9_]*\.(?:bin|txt)', path.name):
+            continue
+        data = read_private(path, 4 * 1024 * 1024)
+        total += len(data)
+        require(total <= 16 * 1024 * 1024 and len(seeds) <= 32, 'Stock AIC bundle too large')
+        seeds[path.name] = data
+    missing = sorted(required - seeds.keys())
+    require(not missing, f'Incomplete AIC firmware or calibration files for {folder.name}. Missing ' +
+            ', '.join(missing) + '. Check the stock firmware installation before retrying.')
+    return seeds
+
+
 def wifi_radio(stock):
     if not Path('/sys/class/net/wlan0').exists():
         return {}
@@ -225,7 +256,15 @@ def wifi_radio(stock):
         'expected_mac': mac.encode() + b'\n',
         'country': countries[0] + b'\n',
     }
-    radio_files(stock, iw, seeds, mac)
+    alias = stock.read('/sys/class/net/wlan0/device/modalias', 128)
+    match = re.fullmatch(r'sdio:c[0-9A-Fa-f]{2}vC8A1d(C08D|0082)', alias, re.I)
+    if match:
+        seeds.update(aic_radio_files(match[1].upper()))
+    else:
+        detected = alias if re.fullmatch(r'sdio:c[0-9a-fA-F]{2}v[0-9a-fA-F]{4}d[0-9a-fA-F]{4}', alias) else 'unknown'
+        require(alias == 'sdio:c00v02D0dA9BF', f'Unsupported SDIO radio {detected}. '
+                'Expected Broadcom 02D0:A9BF or AIC C8A1:C08D or C8A1:0082. Share the SDIO ID for review.')
+        radio_files(stock, iw, seeds, mac)
     return seeds
 
 
@@ -262,13 +301,14 @@ def detect_model(stock, command):
         model = {'F008': 'k2-plus', 'F012': 'k2-pro'}[records[0]]
         require(not tree_models or model in tree_models,
                 'Factory model disagrees with the stock device tree')
-    panels = [arg for arg in command if arg.startswith('lcm_id=')]
-    plus_panel = ['lcm_id=gc9503cv_ue_480_800']
-    pro_panel = ['lcm_id=st7701_9bit_mipi_tjc_480_800']
-    require(panels in ([], plus_panel, pro_panel),
-            'Unsupported or ambiguous stock panel selector')
-    require((model == 'k2-pro') == (panels == pro_panel),
-            'Factory model disagrees with the stock panel selector')
+    try:
+        selected = baseline.panel_model(command)
+    except ValueError as error:
+        supported = sorted(baseline.PLUS_PANELS) if model == 'k2-plus' else [
+            'st7701_9bit_mipi_tjc_480_800', 'nv3049_mipi_tjc39_480_800']
+        raise ValueError(f'{error} for {model}. Expected one of ' + ', '.join(supported) +
+                         '. Share the stock LCD identifier before retrying.') from error
+    require(model == selected, f'Factory model {model} disagrees with the stock panel selector for {selected}')
     return model
 
 
@@ -371,6 +411,8 @@ def prepare_radio_inputs(stock, manifest):
         return target, {}
     print('Preparing Wi-Fi firmware and settings...', flush=True)
     seeds = wifi_radio(stock)
+    if developer and "aic-device" in seeds:
+        return target, {}
     if developer and seeds:
         connection = stock_wifi.connection_profile(seeds['country'].strip(), required=False)
         if not connection:
@@ -595,8 +637,13 @@ def eligibility():
             'Cannot determine the stock Creality firmware version')
     parts = tuple(map(int, version.removeprefix('V').split('.')))
     normalized = parts + (0,) if len(parts) == 3 else parts
-    require(normalized >= MINIMUM_STOCK_VERSION,
-            f'Unsupported stock Creality firmware version: {version}')
+    model = layout['model']
+    minimum = MINIMUM_STOCK_VERSION[model]
+    needed = '.'.join(map(str, minimum))
+    printer = {'k2-plus': 'K2 Plus', 'k2-pro': 'K2 Pro'}[model]
+    require(normalized >= minimum,
+            f'{printer} has stock Creality firmware version {version}. This installer requires {needed} or later. '
+            'Update stock firmware for this model and run the compatibility check again.')
     check_passed(f'Supported stock firmware version: {version}')
     require_unloaded_filament()
     check_passed('Filament is unloaded')

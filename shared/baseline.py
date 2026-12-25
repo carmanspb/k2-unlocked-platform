@@ -13,6 +13,28 @@ import struct
 import sys
 
 
+PLUS_PANELS = frozenset({
+    'gc9503cv_ue_480_800',
+    'st7701_9bit_spi_tjc_480_800',
+    'st7701_9bit_spi_tjc_lc_480_800',
+    'st7701_9bit_spi_tjc_lc6_480_800',
+    'st7701_9bit_spi_dc_480_800',
+})
+
+
+def panel_model(command):
+    """Mirror the shared ARM selector, rejecting unrecognized explicit IDs."""
+    panels = [arg[7:] for arg in command if arg.startswith('lcm_id=')]
+    if not panels:
+        return 'k2-plus'
+    if len(panels) == 1:
+        if panels[0] in PLUS_PANELS:
+            return 'k2-plus'
+        if panels[0] in ('st7701_9bit_mipi_tjc_480_800', 'nv3049_mipi_tjc39_480_800'):
+            return 'k2-pro'
+    raise ValueError('Unsupported or ambiguous stock panel selector')
+
+
 class Stock:
     def read(self, path, limit=4096, binary=False):
         with open(path, 'rb') as stream:
