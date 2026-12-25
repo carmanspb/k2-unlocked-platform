@@ -238,6 +238,9 @@ def install(storage, stage, target, slot, original, select, trial):
     saved = firmware_config.backup(stage.parent)
     firmware_config.preflight(stage.parent, saved)
     log.record('Configuration backup verified')
+    log.reason = 'calibration'
+    printer = firmware_config.merge_printer(stage.parent, saved, target['model'])
+    log.record('Saved calibration merged' if printer else 'No saved calibration')
     transaction.save(stage, 'pending.json', {'slot': slot, 'default': original,
                                             'assembly': target['assembly'], 'kernel': target['kernel']})
     log.reason = 'select-fallback'
@@ -254,7 +257,7 @@ def install(storage, stage, target, slot, original, select, trial):
     show('verifying')
     require(storage.default_slot() == fallback, 'Fallback changed after readback')
     log.reason = 'config-reset'
-    firmware_config.reset(stage.parent, saved)
+    firmware_config.reset(stage.parent, saved, printer)
     log.record('Configuration reset complete')
     log.reason = 'arm-trial'
     transaction.save(stage, 'verified.json', {'assembly': target['assembly']})
@@ -274,6 +277,7 @@ def main():
     models = [name for name, tag in [('k2-plus', b'creality,k2plus'), ('k2-pro', b'creality,k2pro')]
               if tag in compatible]
     require(len(models) == 1 and models[0] in target['models'], 'Unsupported model')
+    target['model'] = models[0]
     mount_udisk()
     log.start(STAGE.parent)
     network = firmware_network.start(log)
