@@ -13,6 +13,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "platform/update"), str(ROOT / "shared")]
+import maintenance_screen
 import firmware_ram as ram
 import firmware_handoff as handoff
 
@@ -27,6 +28,14 @@ class FirmwareRAM(unittest.TestCase):
         display.start()
         self.addCleanup(display.stop)
         self.config = self.enterContext(patch.object(ram, 'firmware_config'))
+
+    def test_upgrade_uses_its_own_preparation_heading(self):
+        with patch.object(ram.os, 'getpid', return_value=2), patch.object(ram.os, 'getppid', return_value=2):
+            with self.assertRaisesRegex(ValueError, 'Expected installer init'):
+                ram.main()
+        ram.show.assert_called_once_with('preparing')
+        self.assertEqual(maintenance_screen.HEADINGS['preparing'], 'Preparing firmware upgrade')
+        self.assertEqual(maintenance_screen.HEADINGS['checking'], 'Checking the kernel')
 
     def test_slot_origin(self):
         for slot, minor in [('A', 6), ('B', 7)]:

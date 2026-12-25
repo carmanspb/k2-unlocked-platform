@@ -178,6 +178,7 @@ def check_reinstall(base, *, commit=False):
         pending = 'reset-firmware-version'
         if applied not in names and pending not in names:
             return
+        require(applied not in names or pending not in names, 'Conflicting legacy reset records')
         marker = applied if applied in names else pending
         info = os.stat(marker, dir_fd=platform, follow_symlinks=False)
         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.geteuid()
@@ -190,20 +191,32 @@ def check_reinstall(base, *, commit=False):
             os.fsync(platform)
 
 
-def reset(udisk, saved):
-    # The RAM installer is the only writer. Recheck the complete tree after slot readback.
+def verify_snapshot(config, backups, saved):
     name, checksum, snapshot = saved
+    info = os.stat(name, dir_fd=backups, follow_symlinks=False)
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.geteuid()
+            and info.st_gid == CONFIG_GID and stat.S_IMODE(info.st_mode) == 0o640,
+            'Unsafe firmware configuration backup')
+    with regular(backups, name, info) as archive:
+        require(digest(archive) == checksum, 'Firmware configuration backup changed')
+    current = {path: identity(info) for _, _, path, info in entries(config)}
+    require(current == {path: record[0] for path, record in snapshot.items()},
+            'Printer configuration changed')
+
+
+def preflight(udisk, saved):
+    # Reopen the published archive before changing the boot default or writing a slot.
     with locations(udisk) as (config, backups, base):
-        info = os.stat(name, dir_fd=backups, follow_symlinks=False)
-        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.geteuid()
-                and info.st_gid == CONFIG_GID and stat.S_IMODE(info.st_mode) == 0o640,
-                'Unsafe firmware configuration backup')
-        with regular(backups, name, info) as archive:
-            require(digest(archive) == checksum, 'Firmware configuration backup changed')
-        current = {path: identity(info) for _, _, path, info in entries(config)}
-        require(current == {path: record[0] for path, record in snapshot.items()},
-                'Printer configuration changed')
+        verify_snapshot(config, backups, saved)
+        check_reinstall(base)
+
+
+def reset(udisk, saved):
+    # Check again after both partition readbacks, before removing any settings.
+    with locations(udisk) as (config, backups, base):
+        verify_snapshot(config, backups, saved)
         check_reinstall(base, commit=True)
+        snapshot = saved[2]
         for parent, leaf, path, info in entries(config):
             if stat.S_ISREG(info.st_mode):
                 require(snapshot[path][0] == identity(info), 'Printer configuration changed during reset')

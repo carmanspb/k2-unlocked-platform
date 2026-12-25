@@ -236,6 +236,7 @@ def install(storage, stage, target, slot, original, select, trial):
     require(storage.default_slot() == original, 'Boot selection changed')
     log.reason = 'config-backup'
     saved = firmware_config.backup(stage.parent)
+    firmware_config.preflight(stage.parent, saved)
     log.record('Configuration backup verified')
     transaction.save(stage, 'pending.json', {'slot': slot, 'default': original,
                                             'assembly': target['assembly'], 'kernel': target['kernel']})
@@ -262,6 +263,7 @@ def install(storage, stage, target, slot, original, select, trial):
 
 
 def main():
+    show('preparing')
     require(os.getpid() == 1 or os.getppid() == 1, 'Expected installer init')
     system = Inventory()
     target = json.loads(Path('/target.json').read_bytes())
@@ -303,7 +305,6 @@ def main():
 
 
 if __name__ == '__main__':
-    show('checking')
     try:
         main()
     except Exception as error:

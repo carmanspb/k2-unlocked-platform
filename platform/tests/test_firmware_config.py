@@ -7,11 +7,13 @@ import sys
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'platform/update'), str(ROOT / 'shared')]
 import firmware_config as cfg
+import firmware_handoff as handoff
+import firmware_ram as ram
 
 
 class ConfigBackup(unittest.TestCase):
@@ -62,24 +64,83 @@ class ConfigBackup(unittest.TestCase):
     def test_reset_with_scoped_settings_only(self):
         state = self.settings / 'printer.json'
         state.write_bytes(b'{}')
-        saved = cfg.backup(self.udisk)
-        cfg.reset(self.udisk, saved)
+        storage, select, trial = Mock(), Mock(), Mock()
+        self.install(storage, select, trial)
+        select.assert_called_once_with('B')
+        self.assertEqual(storage.write_and_verify.call_count, 2)
+        trial.assert_called_once_with('A')
+        self.assertTrue((self.udisk / '.k2-firmware-update/verified.json').is_file())
         self.assertFalse(self.camera.exists())
         self.assertFalse(self.printer.exists())
-        self.assertTrue((self.backups / saved[0]).is_file())
+        self.assertEqual(len(list(self.backups.glob('config-firmware-*.tar.gz'))), 1)
         self.assertEqual(state.read_bytes(), b'{}')
         self.assertEqual(list(self.platform.iterdir()), [self.platform / 'private'])
         self.assertFalse((self.udisk / '.k2-unlocked/.provisioning-new').exists())
 
+    def install(self, storage, select, trial):
+        stage = self.udisk / '.k2-firmware-update'
+        stage.mkdir(mode=0o700, exist_ok=True)
+        storage.default_slot.return_value = 'B'
+        target = dict(assembly='a' * 64, kernel='6.18', files={'boot.img': 'b' * 64, 'rootfs.ext4': 'c' * 64})
+        with patch.object(ram, 'show'):
+            ram.install(storage, stage, target, 'A', 'B', select, trial)
+
+    def assert_refused_before_selection(self):
+        storage, select, trial = Mock(), Mock(), Mock()
+        with self.assertRaises((ValueError, OSError)):
+            self.install(storage, select, trial)
+        select.assert_not_called()
+        storage.write_and_verify.assert_not_called()
+        trial.assert_not_called()
+        self.assertFalse((self.udisk / '.k2-firmware-update/pending.json').exists())
+        self.assertTrue(self.camera.exists())
+
+    def test_missing_platform_directory_rejected_before_handoff_and_writes(self):
+        handoff.prepare_settings(self.udisk)
+        self.platform.rename(self.platform.with_name('missing'))
+        with self.assertRaises((ValueError, OSError)):
+            handoff.prepare_settings(self.udisk)
+        log = (self.udisk / 'K2-upgrade.log').read_text()
+        self.assertIn('Stopped before restart', log)
+        self.assertNotIn('Starting firmware upgrade', log)
+        self.assertNotIn(str(self.udisk), log)
+        self.assert_refused_before_selection()
+
+    def test_conflicting_legacy_records_cannot_overwrite_reset_target(self):
+        applied = self.platform / 'applied-firmware-version'
+        applied.write_bytes(b'candidate-a\n')
+        applied.chmod(0o600)
+        pending = self.platform / 'reset-firmware-version'
+        pending.symlink_to(self.camera)
+        self.assert_refused_before_selection()
+        self.assertTrue(pending.is_symlink())
+        self.assertTrue(applied.exists())
+
+    def test_validate_published_backup_and_live_tree_before_writes(self):
+        backup = cfg.backup
+        def corrupt_archive(udisk):
+            saved = backup(udisk)
+            (self.backups / saved[0]).write_bytes(b'damaged')
+            return saved
+        def change_settings(udisk):
+            saved = backup(udisk)
+            self.printer.write_bytes(b'new data')
+            return saved
+        for change in (corrupt_archive, change_settings):
+            with patch.object(cfg, 'backup', side_effect=change):
+                self.assert_refused_before_selection()
+
     def test_handoff_checked_before_backup_and_again_before_reset(self):
-        handoff = self.platform / 'update-handoff.json'
-        handoff.touch()
+        marker = self.platform / 'update-handoff.json'
+        marker.touch()
+        with self.assertRaisesRegex(ValueError, 'handoff'):
+            handoff.prepare_settings(self.udisk)
         with self.assertRaisesRegex(ValueError, 'handoff'):
             cfg.backup(self.udisk)
         self.assertEqual(list(self.backups.iterdir()), [])
-        handoff.unlink()
+        marker.unlink()
         saved = cfg.backup(self.udisk)
-        handoff.touch()
+        marker.touch()
         with self.assertRaisesRegex(ValueError, 'handoff'):
             cfg.reset(self.udisk, saved)
         self.assertTrue(self.printer.exists())
