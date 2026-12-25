@@ -364,3 +364,37 @@ def support_report(snapshot, outcome, error=None):
     lines.append('Review the block before sharing. Keep full logs and backups private.')
     lines.append('https://github.com/carmanspb/k2-unlocked/issues/new?template=printer_compatibility.yml')
     return '\n'.join(lines)
+
+
+def wireless_status(stock, interface=Path('/sys/class/net/wlan0')):
+    """Inspect a running link without scanning, reconnecting or reporting peer details."""
+    try:
+        alias = stock.read(str(interface / 'device/modalias'), 128)
+        driver = (interface / 'device/driver').resolve(strict=True).name
+    except (OSError, ValueError, RuntimeError):
+        return 'interface or driver unavailable'
+    expected = {'sdio:c00v02D0dA9BF': 'brcmfmac', 'sdio:c07vC8A1dC08D': 'aicwf_sdio',
+                'sdio:c07vC8A1d0082': 'aicwf_sdio'}.get(alias)
+    if expected is None:
+        return 'unrecognized SDIO device'
+    if driver != expected:
+        return 'unexpected driver binding'
+    try:
+        link = stock.command(['iw', 'dev', 'wlan0', 'link'])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return driver + ' bound, association unknown'
+    if link.startswith('Connected to '):
+        return driver + ' bound, associated'
+    if link.startswith('Not connected'):
+        return driver + ' bound, disconnected'
+    return driver + ' bound, association unknown'
+
+
+def running_report(stock):
+    fields = support_snapshot(stock)
+    release = support_value(lambda: stock.read('/proc/sys/kernel/osrelease'), r'^[a-zA-Z0-9._+-]{1,80}$')
+    fields['Running kernel'] = release
+    if Path('/etc/k2-unlocked').is_dir():
+        fields.pop('Creality firmware', None)
+        fields['K2 Unlocked Wi-Fi'] = wireless_status(stock)
+    return support_report(fields, 'Read-only inventory (no installation or trial requested)')

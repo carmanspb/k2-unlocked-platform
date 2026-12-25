@@ -9,6 +9,8 @@ import shutil
 ROOT = Path(__file__).resolve().parents[3]
 README_TEXT = (
     '# K2 Unlocked firmware\n\n'
+    'Run `python3 k2-install.py --hardware-report` to inspect hardware without installing or rebooting.\n'
+    'During a full K2 Unlocked trial this also checks Wi-Fi driver binding and association.\n'
     'Run `python3 k2-install.py` to choose a trial or permanent installation.\n'
     'After accepting the installed default and rebooting normally, run `python3 k2-cleanup.py` to remove installation files.\n'
     'Run `python3 k2-switch.py` to view the installed systems and choose the default boot slot.\n'

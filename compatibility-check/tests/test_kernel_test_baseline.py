@@ -6,6 +6,7 @@ import importlib.util
 from pathlib import Path
 import unittest
 import struct
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('baseline_test', ROOT / 'shared/baseline.py')
@@ -206,3 +207,19 @@ class SupportSnapshot(unittest.TestCase):
         for item in ('F012', 'CR0CN200400C10', '1.1.8.3', 'nv3049_mipi_tjc39_480_800', 'sdio:c07vC8A1d0082'):
             self.assertIn(item, report)
         self.assertNotIn('private', report.split('--- End hardware report')[0])
+
+
+    def test_wireless_status_never_exposes_peer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'device').mkdir()
+            (root / 'aicwf_sdio').mkdir()
+            (root / 'device/driver').symlink_to(root / 'aicwf_sdio')
+            stock = StockFixture()
+            stock.read = lambda *args: 'sdio:c07vC8A1d0082'
+            stock.command = lambda args: 'Connected to 00:11:22:33:44:55 (on wlan0)\nSSID: private'
+            self.assertEqual(baseline.wireless_status(stock, root), 'aicwf_sdio bound, associated')
+            stock.command = lambda args: 'Not connected.'
+            self.assertEqual(baseline.wireless_status(stock, root), 'aicwf_sdio bound, disconnected')
+            stock.read = lambda *args: 'sdio:c00v02D0dA9BF'
+            self.assertEqual(baseline.wireless_status(stock, root), 'unexpected driver binding')

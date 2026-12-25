@@ -23,6 +23,17 @@ TEMPLATE = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text(
 
 
 class Installer(unittest.TestCase):
+    def test_read_only_hardware_mode_never_installs(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            main = runpy.run_path(str(TOOLS / 'k2-install.py'))['main']
+        ns = main.__globals__
+        with (patch.object(sys, 'argv', ['k2-install.py', '--hardware-report']),
+              patch.object(ns['baseline'], 'running_report', return_value='inventory'),
+              patch.dict(ns, execute=Mock(side_effect=AssertionError('install'))),
+              redirect_stdout(io.StringIO()) as output):
+            main()
+        self.assertEqual(output.getvalue().strip(), 'inventory')
+
     def test_installer_reports_snapshot_before_failure(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             main = runpy.run_path(str(TOOLS / 'k2-install.py'))['main']

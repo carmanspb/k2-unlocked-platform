@@ -628,6 +628,8 @@ def execute(args):
 def main():
     parser = argparse.ArgumentParser(description='Install K2 firmware into the inactive A/B slot.')
     action = parser.add_mutually_exclusive_group()
+    action.add_argument('--hardware-report', action='store_true',
+                        help='Show shareable hardware details without installing or rebooting')
     action.add_argument('--boot-once', action='store_true', help='Install into the inactive slot; reboot once without changing the default')
     action.add_argument('--clear-boot-once', action='store_true',
                         help='Clear a consumed developer boot handler without installing, switching, or rebooting')
@@ -637,6 +639,9 @@ def main():
     args = parser.parse_args()
     if args.sha256 is not None and not re.fullmatch('[0-9a-f]{64}', args.sha256):
         parser.error('Supply a valid manifest SHA-256')
+    if args.hardware_report:
+        print(baseline.running_report(baseline.Stock()))
+        return
     snapshot = None
     try:
         if not args.clear_boot_once and os.geteuid() == 0:
