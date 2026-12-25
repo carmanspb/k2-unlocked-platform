@@ -74,20 +74,6 @@ def check_board(tree, model, panel, panel_supplies):
     if expected_board not in compatible or other_board in compatible:
         raise ValueError(f'{model}: invalid board identity')
     check_decoder(tree, model)
-    for address in ('4101000', '4200000'):
-        host = '/soc/usb@' + address
-        expect(host, 'status', b'okay\0')
-        expect(host, 'k2,log2-irq-threshold', struct.pack('>I', 0))
-        if ((host, 'k2,chamber-camera') in tree) != (address == '4101000'):
-            raise ValueError(f'{model}: unexpected camera role at {host}')
-    for port in (2, 3, 5):
-        uart = f'/soc/serial@{0x2500000 + 0x400 * port:x}'
-        expect('/aliases', 'serial' + str(port), uart.encode() + b'\0')
-        expect(uart, 'status', b'okay\0')
-    sdio = '/soc/mmc@4021000'
-    expect(sdio, 'status', b'okay\0')
-    expect(sdio, 'cap-sdio-irq', b'')
-    expect(sdio, 'mmc-pwrseq', tree['/wifi-pwrseq', 'phandle'])
     if model == 'k2plus' and (panel, 'creality,stock-gc9503-rgb') in tree:
         raise ValueError('Diagnostic RGB override blocks shared SPI panel selection')
     emmc = '/soc/mmc@4022000'

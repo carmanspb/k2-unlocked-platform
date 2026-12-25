@@ -726,7 +726,12 @@ class Installer(unittest.TestCase):
             detect = runpy.run_path(str(TOOLS / 'k2-install.py'))['detect_model']
         panel = 'lcm_id=st7701_9bit_mipi_tjc_480_800'
         plus_panel = 'lcm_id=gc9503cv_ue_480_800'
+        for variant in ('tjc', 'tjc_lc', 'tjc_lc6', 'dc'):
+            stock = Mock(command=Mock(return_value='model = F008'), read=Mock(return_value=b'allwinner,t113_i'))
+            self.assertEqual(detect(stock, [f'lcm_id=st7701_9bit_spi_{variant}_480_800']), 'k2-plus')
+        nv = 'lcm_id=nv3049_mipi_tjc39_480_800'
         for factory, compatible, arguments, expected in (
+                ('model = F012', b'allwinner,t113_i', [nv], 'k2-pro'),
                 ('model = F008', b'creality,k2plus\0', [], 'k2-plus'),
                 ('model = F008', b'allwinner,t113_i\0', [plus_panel], 'k2-plus'),
                 ('model = F008', b'creality,k2plus\0', [plus_panel], 'k2-plus'),
@@ -736,6 +741,7 @@ class Installer(unittest.TestCase):
                 stock = Mock(command=Mock(return_value=factory), read=Mock(return_value=compatible))
                 self.assertEqual(detect(stock, arguments), expected)
         for factory, compatible, arguments in (
+                ('model = F008', b'allwinner,t113_i', [nv]),
                 ('model = F012', b'creality,k2plus\0', [panel]),
                 ('model = F012', b'creality,k2pro\0', []),
                 ('model = F008', b'creality,k2plus\0', [panel]),
@@ -748,12 +754,7 @@ class Installer(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     detect(stock, arguments)
 
-        for variant in ('tjc', 'tjc_lc', 'tjc_lc6', 'dc'):
-            stock = Mock(command=Mock(return_value='model = F008'), read=Mock(return_value=b'allwinner,t113_i'))
-            self.assertEqual(detect(stock, [f'lcm_id=st7701_9bit_spi_{variant}_480_800']), 'k2-plus')
-        nv = 'lcm_id=nv3049_mipi_tjc39_480_800'
     def test_unlocked_model_detection_uses_qualified_device_tree(self):
-                ('model = F012', b'allwinner,t113_i', [nv], 'k2-pro'),
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             detect = runpy.run_path(str(TOOLS / 'k2-install.py'))['detect_model']
         panel = 'lcm_id=st7701_9bit_mipi_tjc_480_800'
@@ -763,7 +764,6 @@ class Installer(unittest.TestCase):
                 (b'creality,k2plus\0', ['k2_dev_origin=A', plus_panel], 'k2-plus'),
                 (b'creality,k2pro\0', ['k2_dev_origin=B', panel], 'k2-pro')):
             stock = Mock(read=Mock(return_value=tree))
-                ('model = F008', b'allwinner,t113_i', [nv]),
             self.assertEqual(detect(stock, args), expected)
             stock.command.assert_not_called()
         for tree, args in ((b'allwinner,t113_i\0', ['k2_dev_origin=A']),

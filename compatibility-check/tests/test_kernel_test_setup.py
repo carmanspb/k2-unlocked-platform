@@ -402,6 +402,7 @@ class KernelTestSetup(unittest.TestCase):
             self.builder.build('v-test', 'example/kernel-project', self.directory / 'bad', kernel=kernel)
 
     def test_shared_preflight_requires_factory_and_panel_agreement(self):
+        self.enterContext(mock.patch.object(self.runner, 'PACKAGE', ROOT / 'shared'))
         release = '6.18.66-k2unlocked-0.1.0'
         name = release + '.img'
         digest = 'f' * 64
@@ -411,6 +412,11 @@ class KernelTestSetup(unittest.TestCase):
         panel = 'lcm_id=st7701_9bit_mipi_tjc_480_800'
         for code, compatible, command, expected in (
             ('F008', b'allwinner,t113_i', '', 'k2-plus'),
+            ('F008', b'allwinner,t113_i', 'lcm_id=unknown', None),
+            ('F012', b'allwinner,t113_i', 'lcm_id=nv3049_mipi_tjc39_480_800', 'k2-pro'),
+            ('F008', b'allwinner,t113_i', 'lcm_id=nv3049_mipi_tjc39_480_800', None),
+            ('F008', b'allwinner,t113_i', 'lcm_id=st7701_9bit_spi_dc_480_800', 'k2-plus'),
+            ('F012', b'allwinner,t113_i', 'lcm_id=st7701_9bit_spi_dc_480_800', None),
             ('F012', b'allwinner,t113_i', panel, 'k2-pro'),
             ('F021', b'allwinner,t113_i', '', None),
             ('F012', b'creality,k2pro', '', None),
@@ -431,7 +437,6 @@ class KernelTestSetup(unittest.TestCase):
                         self.runner.shared_preflight(manifest, stock)
                 stock.command.assert_called_once_with(['/usr/bin/keybox', '-r', 'model'])
 
-        self.enterContext(mock.patch.object(self.runner, 'PACKAGE', ROOT / 'shared'))
     def test_missing_inactive_slot_blocks_preflight_and_start_before_staging(self):
         manifest = {'files': {'baseline.py': 'fixture'}, 'kernel': {},
                     'trial_rootfs': 'rootfs.squashfs'}
@@ -441,11 +446,6 @@ class KernelTestSetup(unittest.TestCase):
                 'size': str(size * 2048), 'dev': f'179:{number}', 'label': name,
             }
             for number, size, name in ((4, 16, 'bootA'), (6, 300, 'rootfsA'),
-            ('F008', b'allwinner,t113_i', 'lcm_id=unknown', None),
-            ('F012', b'allwinner,t113_i', 'lcm_id=nv3049_mipi_tjc39_480_800', 'k2-pro'),
-            ('F008', b'allwinner,t113_i', 'lcm_id=nv3049_mipi_tjc39_480_800', None),
-            ('F008', b'allwinner,t113_i', 'lcm_id=st7701_9bit_spi_dc_480_800', 'k2-plus'),
-            ('F012', b'allwinner,t113_i', 'lcm_id=st7701_9bit_spi_dc_480_800', None),
                                         (7, 300, 'rootfsB'))
         }
         baseline = SimpleNamespace(Stock=mock.Mock(),

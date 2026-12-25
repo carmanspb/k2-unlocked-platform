@@ -792,8 +792,8 @@
 				reg = <0x0>;
 				backlight = <0x23>;
 				reset-gpios = <&nf 0x4 0xd 0x0>;
-				VCC-supply = <&n7>;
 				nv-reset-gpios = <&nf 0x3 0x13 0x0>;
+				VCC-supply = <&n7>;
 				IOVCC-supply = <&n7>;
 			};
 		};
