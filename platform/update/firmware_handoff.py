@@ -1,4 +1,5 @@
 """Executed from private RAM only after K2 System verifies the installer."""
+from contextlib import ExitStack
 import hashlib
 import os
 from pathlib import Path
@@ -44,7 +45,7 @@ def verify_reservations(tree):
     require(covered >= 0x42000000, 'Unprotected secure firmware RAM')
 
 
-def start_upgrade_log(mount):
+def start_upgrade_log(mount, event='Starting firmware upgrade'):
     # Replace the previous entry atomically, without opening an existing link.
     try:
         temp = mount / ('.k2-upgrade-' + os.urandom(8).hex())
@@ -52,7 +53,7 @@ def start_upgrade_log(mount):
         try:
             with os.fdopen(fd, 'w', encoding='ascii') as stream:
                 print(time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime()),
-                      'Starting firmware upgrade', file=stream, flush=True)
+                      event, file=stream, flush=True)
                 os.fsync(stream.fileno())
             temp.replace(mount / 'K2-upgrade.log')
             directory = os.open(mount, os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -66,6 +67,30 @@ def start_upgrade_log(mount):
         pass  # A log failure must not block recovery.
 
 
+def check_settings_paths(mount):
+    # The signed launcher runs alone. Leave archive and file checks to the RAM updater.
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+    with ExitStack() as stack:
+        def directory(name, parent=None):
+            fd = os.open(name, flags, dir_fd=parent)
+            stack.callback(os.close, fd)
+            return fd
+
+        base = directory('.k2-unlocked', directory(mount))
+        directory('config', directory('printer_data', base))
+        platform = directory('platform', directory('system', base))
+        require('update-handoff.json' not in os.listdir(platform), 'Cannot reset during an updater handoff')
+
+
+def prepare_settings(mount):
+    try:
+        check_settings_paths(mount)
+    except (OSError, ValueError):
+        start_upgrade_log(mount, 'Stopped before restart: settings paths or update handoff unavailable')
+        raise
+    start_upgrade_log(mount)
+
+
 def load(directory, archive, digest):
     fd = os.open(archive, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, 'rb') as stream:
@@ -77,7 +102,7 @@ def load(directory, archive, digest):
         with zipfile.ZipFile(stream) as package:
             require(package.getinfo('boot.img').file_size == 16 << 20, 'Wrong boot size')
             (directory / 'zImage').write_bytes(kernel_image(package.read('boot.img')))
-    start_upgrade_log(archive.parent.parent)
+    prepare_settings(archive.parent.parent)
     args = Path('/proc/cmdline').read_text().split()
     roots = [arg for arg in args if arg.startswith('root=')]
     require(roots in (['root=/dev/mmcblk0p6'], ['root=/dev/mmcblk0p7']), 'Ambiguous source slot')
