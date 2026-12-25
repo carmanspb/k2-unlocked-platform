@@ -57,17 +57,6 @@ def check_config(image, payload, tree):
             raise ValueError(f'Artifact digest does not match the build manifest: {name}')
 
 
-def check_peripheral_buses(expect, tree):
-    for port in (2, 3, 5):
-        uart = f'/soc/serial@{0x2500000 + 0x400 * port:x}'
-        expect('/aliases', 'serial' + str(port), uart.encode() + b'\0')
-        expect(uart, 'status', b'okay\0')
-    sdio = '/soc/mmc@4021000'
-    expect(sdio, 'status', b'okay\0')
-    expect(sdio, 'cap-sdio-irq', b'')
-    expect(sdio, 'mmc-pwrseq', tree['/wifi-pwrseq', 'phandle'])
-
-
 def check_board(tree, model, panel, panel_supplies):
     def expect(path, prop, value):
         if tree.get((path, prop)) != value:
@@ -109,6 +98,17 @@ def check_board(tree, model, panel, panel_supplies):
     expect(panel, 'compatible', expected_board + b'-panel\0')
     for prop in panel_supplies:
         supply(panel, prop, '/regulator-3v3')
+
+
+def check_peripheral_buses(expect, tree):
+    for port in (2, 3, 5):
+        uart = f'/soc/serial@{0x2500000 + 0x400 * port:x}'
+        expect('/aliases', 'serial' + str(port), uart.encode() + b'\0')
+        expect(uart, 'status', b'okay\0')
+    sdio = '/soc/mmc@4021000'
+    expect(sdio, 'status', b'okay\0')
+    expect(sdio, 'cap-sdio-irq', b'')
+    expect(sdio, 'mmc-pwrseq', tree['/wifi-pwrseq', 'phandle'])
 
 
 def check_decoder(tree, model):
