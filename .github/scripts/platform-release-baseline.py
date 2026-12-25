@@ -75,25 +75,25 @@ def alpine_base(source):
     return match[1], base['sha256']
 
 
-def unchanged(previous, current):
+def platform_change(previous, current):
     previous = canonical_ancestor(previous, current)
     if previous is None:
         raise ValueError('Prior Platform source is not an ancestor of the selected release')
     paths = subprocess.check_output(['git', 'diff', '--name-only', '-z', '--no-renames',
                                      previous, current, '--', ALPINE, *KERNEL_PATHS], cwd=ROOT)
     if not paths:
-        return True
+        return None
     # The same lock also lists user-space APKs. They do not identify the Alpine base.
     changes = set(paths.rstrip(b'\0').split(b'\0'))
     if ALPINE.encode() in changes:
         before, original = alpine_base(previous)
         after, candidate = alpine_base(current)
         if before != after:
-            return False
+            return 'major' if before.split('.')[:2] != after.split('.')[:2] else 'patch'
         if original != candidate:
             raise ValueError('The same Alpine version cannot have two base archive digests')
         changes.remove(ALPINE.encode())
-    return not changes
+    return 'patch' if changes else None
 
 
 def platform_base(args):
@@ -101,12 +101,12 @@ def platform_base(args):
         return args.base_version
     if not SHA.fullmatch(args.previous_source):
         raise ValueError('Expected the previous Platform source SHA')
-    if not unchanged(args.previous_source, args.source_sha):
-        return args.base_version
-    if args.previous_kernel and args.kernel_version != args.previous_kernel:
-        # An owner-selected kernel version correction also changes the running kernel release.
-        major, minor, patch = args.previous_version.split('.')
-        return f'{major}.{minor}.{int(patch) + 1}'
+    change = platform_change(args.previous_source, args.source_sha)
+    major, minor, patch = map(int, args.previous_version.split('.'))
+    if change == 'major':
+        return f'{major + 1}.0.0'
+    if change or (args.previous_kernel and args.kernel_version != args.previous_kernel):
+        return f'{major}.{minor}.{patch + 1}'
     return args.previous_version
 
 
@@ -189,7 +189,7 @@ def restore(record, current, destination, kernel_version=""):
         expected = validate_manifest(manifest, record['tag_name'])
         if kernel_version and manifest.get('kernel_version') != kernel_version:
             return False
-        if not unchanged(manifest['source_revision'], current):
+        if platform_change(manifest['source_revision'], current):
             return False
         inventory = PAYLOADS | set(COMPAT) | {'distribution-assets.json'}
         if 'layers' in manifest:

@@ -9,13 +9,15 @@ The calculated kernel version supplies the K2 suffix in
 `LINUX_VERSION-k2unlocked-KERNEL_VERSION`. Platform CI calculates its next
 version from the latest reachable release, including alpha or beta. Only
 changes to the Alpine base archive or production kernel advance the
-automatic Platform version. CI uses Conventional Commits to choose the
-size of that change. The release workflow accepts the calculated
+automatic Platform version. A patch to Alpine within the same series or
+a production kernel change increments the Platform patch once. A change
+of Alpine series (3.25 to 3.26 or 4.0) takes precedence and proposes
+the next Platform major. Commit labels do not set the Platform increment.
+The release workflow accepts the calculated
 base with an optional candidate suffix such as `-beta.2`. To change the
 major version, the owner must select the exact new major, such as `2.0.0`.
 Ordinary CI keeps the previous stable version until a major is selected.
-The owner can select a new major even when native SemVer proposes a minor or
-patch. Preparation recovers an approved major from a verified prior full
+The owner can select a new major even when the calculated bump is a patch. Preparation recovers an approved major from a verified prior full
 Platform release or draft manifest, including before the first stable tag.
 That plan carries across alpha, beta, and stable candidates without repeating
 the override. After the new stable tag exists, automatic versioning resumes
