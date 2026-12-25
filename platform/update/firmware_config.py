@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import subprocess
 import tarfile
 import time
 
@@ -211,7 +212,42 @@ def preflight(udisk, saved):
         check_reinstall(base)
 
 
-def reset(udisk, saved):
+def merge_printer(udisk, saved, model, installer=Path('/installer')):
+    # Use the target firmware's settings service before changing the boot slot.
+    profile = {'k2-plus': 'K2Plus.cfg', 'k2-pro': 'K2Pro.cfg'}[model]
+    record = saved[2].get('config/printer.cfg')
+    if record is None:
+        return None
+    with locations(udisk) as (config, _, _base):
+        info = os.stat('printer.cfg', dir_fd=config, follow_symlinks=False)
+        require(identity(info) == record[0] and info.st_size <= 8 << 20, 'Invalid printer.cfg')
+        with regular(config, 'printer.cfg', info) as source:
+            data = source.read((8 << 20) + 1)
+            require(hashlib.sha256(data).digest() == record[1], 'Printer configuration changed')
+    result = subprocess.run([installer / 'settings', '-merge-printer', installer / profile],
+                            input=data, stdout=subprocess.PIPE, timeout=30, check=False)
+    require(result.returncode == 0 and len(result.stdout) <= 8 << 20, 'Cannot merge printer calibration')
+    require(b'#*#' not in data or b'#*#' in result.stdout, 'Missing saved calibration')
+    return result.stdout or None
+
+
+def install_printer(config, content):
+    temp = '.printer-' + os.urandom(12).hex()
+    fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=config)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(content)
+            stream.flush()
+            os.fchown(fd, MOONRAKER_UID, CONFIG_GID)
+            os.fchmod(fd, 0o660)
+            os.fsync(fd)
+        os.replace(temp, 'printer.cfg', src_dir_fd=config, dst_dir_fd=config)
+    except BaseException:
+        os.unlink(temp, dir_fd=config)
+        raise
+
+
+def reset(udisk, saved, printer=None):
     # Check again after both partition readbacks, before removing any settings.
     with locations(udisk) as (config, backups, base):
         verify_snapshot(config, backups, saved)
@@ -220,5 +256,8 @@ def reset(udisk, saved):
         for parent, leaf, path, info in entries(config):
             if stat.S_ISREG(info.st_mode):
                 require(snapshot[path][0] == identity(info), 'Printer configuration changed during reset')
-                os.unlink(leaf, dir_fd=parent)
+                if path == 'config/printer.cfg' and printer:
+                    install_printer(parent, printer)
+                else:
+                    os.unlink(leaf, dir_fd=parent)
                 os.fsync(parent)

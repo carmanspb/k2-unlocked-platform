@@ -33,6 +33,18 @@ def firmware_info(archive):
                 'files': manifest['files'], 'assembly': manifest['assembly_inputs_sha256']}
 
 
+def calibration_entries(rootfs):
+    helper = (rootfs / 'usr/sbin/k2-application-settings').read_bytes()
+    if b'merge-printer' not in helper:
+        raise ValueError('Firmware requires a calibration-aware k2-application-settings')
+    yield ('installer/settings', stat.S_IFREG | 0o755, helper, 0, 0)
+    for profile in ('K2Plus.cfg', 'K2Pro.cfg'):
+        data = (rootfs / 'etc/k2-unlocked/defaults/klipper' / profile).read_bytes()
+        if not data or len(data) > 8 << 20 or b'#*#' in data:
+            raise ValueError('Invalid printer template')
+        yield ('installer/' + profile, stat.S_IFREG | 0o644, data, 0, 0)
+
+
 def pack(rootfs, archive, output):
     info = firmware_info(archive)
     with tempfile.TemporaryDirectory() as work:
@@ -49,6 +61,7 @@ def pack(rootfs, archive, output):
                                           'maintenance_storage.py', 'maintenance_screen.py', 'boot-selection')] + [
             SHARED / 'pair_transaction.py', SHARED / 'pair_storage.py']:
         entries.append(('installer/' + path.name, stat.S_IFREG | 0o644, path.read_bytes(), 0, 0))
+    entries.extend(calibration_entries(rootfs))
     # The installed launcher reads just this first member after signature verification.
     first = ('handoff.py', stat.S_IFREG | 0o600, (HERE / 'firmware_handoff.py').read_bytes(), 0, 0)
     with output.open('xb') as stream:

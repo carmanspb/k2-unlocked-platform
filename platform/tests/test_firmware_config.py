@@ -29,6 +29,7 @@ class ConfigBackup(unittest.TestCase):
         self.backups = self.config / 'backups'
         self.printer = self.config / 'printer.cfg'
         self.printer.write_bytes(b'printer')
+        self.merge = self.enterContext(patch.object(cfg.subprocess, 'run', return_value=Mock(returncode=0, stdout=b'')))
         self.camera = self.services / 'camera.cfg'
         self.camera.write_bytes(b'camera')
         self.enterContext(patch.multiple(cfg, MOONRAKER_UID=os.geteuid(), CONFIG_GID=self.config.stat().st_gid))
@@ -81,7 +82,7 @@ class ConfigBackup(unittest.TestCase):
         stage = self.udisk / '.k2-firmware-update'
         stage.mkdir(mode=0o700, exist_ok=True)
         storage.default_slot.return_value = 'B'
-        target = dict(assembly='a' * 64, kernel='6.18', files={'boot.img': 'b' * 64, 'rootfs.ext4': 'c' * 64})
+        target = dict(model='k2-plus', assembly='a' * 64, kernel='6.18', files={'boot.img': 'b' * 64, 'rootfs.ext4': 'c' * 64})
         with patch.object(ram, 'show'):
             ram.install(storage, stage, target, 'A', 'B', select, trial)
 
@@ -94,6 +95,25 @@ class ConfigBackup(unittest.TestCase):
         trial.assert_not_called()
         self.assertFalse((self.udisk / '.k2-firmware-update/pending.json').exists())
         self.assertTrue(self.camera.exists())
+
+    def test_merge_failure_precedes_selection_and_partition_writes(self):
+        self.merge.return_value.returncode = 1
+        self.assert_refused_before_selection()
+        self.assertEqual(self.printer.read_bytes(), b'printer')
+
+    def test_merged_calibration_replaces_only_printer_defaults(self):
+        old = b'old defaults\n#*# saved'
+        new = b'new defaults\n#*# saved'
+        self.printer.write_bytes(old)
+        self.merge.return_value.stdout = new
+        self.install(Mock(), Mock(), Mock())
+        self.assertEqual(self.merge.call_args.kwargs['input'], old)
+        self.assertEqual(self.merge.call_args.args[0][-1].name, 'K2Plus.cfg')
+        self.assertEqual(self.printer.read_bytes(), new)
+        self.assertEqual(stat.S_IMODE(self.printer.stat().st_mode), 0o660)
+        self.assertFalse(self.camera.exists())
+        with tarfile.open(next(self.backups.glob('*.tar.gz'))) as archive:
+            self.assertEqual(archive.extractfile('config/printer.cfg').read(), old)
 
     def test_missing_platform_directory_rejected_before_handoff_and_writes(self):
         handoff.prepare_settings(self.udisk)
@@ -213,3 +233,26 @@ class ConfigBackup(unittest.TestCase):
         with tarfile.open(self.backups / saved[0]) as archive:
             self.assertEqual(archive.extractfile('config/k2-unlocked-services/camera.cfg').read(), b'camera')
             self.assertEqual(archive.extractfile('config/printer.cfg').read(), b'printer')
+
+
+class CalibrationPacking(unittest.TestCase):
+    def test_requires_target_service_and_both_profiles(self):
+        import runpy
+        entries = runpy.run_path(str(ROOT / 'platform/update/pack-firmware-ram.py'))['calibration_entries']
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            binary = root / 'usr/sbin/k2-application-settings'
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b'old')
+            with self.assertRaisesRegex(ValueError, 'calibration-aware'):
+                list(entries(root))
+            binary.write_bytes(b'merge-printer')
+            profiles = root / 'etc/k2-unlocked/defaults/klipper'
+            profiles.mkdir(parents=True)
+            (profiles / 'K2Plus.cfg').write_bytes(b'plus')
+            with self.assertRaises(FileNotFoundError):
+                list(entries(root))
+            (profiles / 'K2Pro.cfg').write_bytes(b'pro')
+            self.assertEqual({name: data for name, _, data, _, _ in entries(root)},
+                             {'installer/settings': b'merge-printer', 'installer/K2Plus.cfg': b'plus',
+                              'installer/K2Pro.cfg': b'pro'})

@@ -23,7 +23,7 @@ class FirmwareRAM(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.stage = Path(work.name)
-        self.target = dict(assembly='a' * 64, kernel='6.18', files={'boot.img': 'b' * 64, 'rootfs.ext4': 'c' * 64})
+        self.target = dict(model='k2-plus', assembly='a' * 64, kernel='6.18', files={'boot.img': 'b' * 64, 'rootfs.ext4': 'c' * 64})
         display = patch.object(ram, 'show')
         display.start()
         self.addCleanup(display.stop)
@@ -166,7 +166,7 @@ class FirmwareRAM(unittest.TestCase):
             folder.mkdir(mode=0o700)
             actions = []
             self.config.backup.side_effect = lambda path: actions.append(('backup', path))
-            self.config.reset.side_effect = lambda path, saved: actions.append(('reset', path))
+            self.config.reset.side_effect = lambda path, saved, printer: actions.append(('reset', path))
             storage = Mock()
             storage.default_slot.return_value = fallback
             storage.write_and_verify.side_effect = lambda dest, name, *_: actions.append((dest, name))
