@@ -60,7 +60,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
  
  	/* Retry allocations until one succeed. */
  	for (; npackets > 0; npackets /= 2) {
-@@ -1915,6 +1916,38 @@
+@@ -1915,6 +1916,39 @@
   * Initialize isochronous URBs and allocate transfer buffers. The packet size
   * is given by the endpoint.
   */
@@ -81,7 +81,8 @@ SPDX-License-Identifier: GPL-2.0-or-later
 +
 +	if (of_machine_is_compatible("creality,k2plus"))
 +		return frame->wWidth == 1920 && frame->wHeight == 1080;
-+	if (of_machine_is_compatible("creality,k2pro"))
++	if (of_machine_is_compatible("creality,k2pro") ||
++	    of_machine_is_compatible("creality,k2"))
 +		return frame->wWidth == 1280 && frame->wHeight == 720;
 +	return false;
 +}

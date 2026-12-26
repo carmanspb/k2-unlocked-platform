@@ -304,10 +304,12 @@ class SourceIntegration(unittest.TestCase):
                                    for p in self.source.rglob('*') if p.is_file()})
         self.assertEqual(self.cpufreq.read_text().count('creality,k2plus'), 1)
         self.assertEqual(self.cpufreq.read_text().count('creality,k2pro'), 1)
+        self.assertEqual(self.cpufreq.read_text().count('creality,k2"'), 1)
         self.assertIn('#if IS_ENABLED(CONFIG_K2_BOARD_SUPPORT)', self.cpufreq.read_text())
         machine = (self.source / 'arch/arm/mach-sunxi/sunxi.c').read_text()
         self.assertEqual(machine.count('creality,k2plus'), 1)
         self.assertEqual(machine.count('creality,k2pro'), 1)
+        self.assertEqual(machine.count('creality,k2"'), 1)
 
     def test_dsi_waits_for_tcon_top_at_bind_on_d1_only(self):
         self.support.apply(self.source)

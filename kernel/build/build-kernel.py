@@ -23,7 +23,9 @@ from build_cache import cached
 
 VERSION = '6.18.66'
 ARCHIVE_SHA256 = 'ec20b4abccab56c0656ae93aa869d650b3436edb6a88cf557b66fb44911811a9'
+# Installation and trial eligibility stay narrower than the ARM test targets.
 MODELS = ('k2-plus', 'k2-pro')
+DEVICE_TREES = (*MODELS, 'k2')
 MARKER = '.k2-kernel-build'
 
 
@@ -78,7 +80,7 @@ BuildIdentity = namedtuple('BuildIdentity', 'standard_version expected_release r
 
 def select_profile(args):
     if args.model not in MODELS:
-        raise ValueError('Select k2-plus or k2-pro; base K2 is unsupported')
+        raise ValueError('Select k2-plus or k2-pro; base K2 is available through --shared only')
     shared = getattr(args, 'shared', False)
     if args.jobs < 1:
         raise ValueError('Jobs must be positive')
@@ -378,7 +380,7 @@ def compile_device_tree(args, options, obj, artifacts, diagnostic):
     dtc = obj / 'scripts/dtc/dtc'
     if shared:
         tree_builder = runpy.run_path(str(ROOT / 'kernel/build/embed-device-trees.py'))
-        tree_builder['embed'](dtc, dts, ROOT / 'kernel/dts/k2-pro.dts', dtb)
+        tree_builder['embed'](dtc, dts, ROOT / 'kernel/dts/k2-pro.dts', dtb, ROOT / 'kernel/dts/k2.dts')
     else:
         compiled = subprocess.run([str(dtc), '-I', 'dts', '-O', 'dtb', '-o', str(dtb), str(dts)],
                                   check=True, capture_output=True, text=True)
@@ -463,7 +465,8 @@ def write_manifest(args, options, identity, artifacts, kernel, dtb, release, con
         **(record or {}),
         **({'kernel_version': standard_version} if standard_version else {}),
         'schema': 1, 'model': 'shared' if shared else args.model, 'profile': profile, 'linux': VERSION,
-        **({'models': list(MODELS), 'boot_image': f'{release}.img',
+        **({'models': list(MODELS), 'device_trees': list(DEVICE_TREES),
+            'boot_image': f'{release}.img',
             'zimage_sha256': sha256(kernel), 'dtb_sha256': sha256(dtb)} if shared else {}),
         'diagnostic_peripherals': peripheral,
         **({'developer_slot': developer_slot} if developer_slot else {}),
@@ -538,7 +541,7 @@ def main():
                         help='Plus diagnostic only: restrict PWM to channel 5 and disable both consumers')
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument('--model', choices=MODELS)
-    target.add_argument('--shared', action='store_true', help='Build one boot image for K2 Plus and K2 Pro')
+    target.add_argument('--shared', action='store_true', help='Build one boot image for K2 Plus, K2 Pro and K2')
     parser.set_defaults(model='k2-plus')
     parser.add_argument('--aic-source', type=Path, help='Pinned AIC source checkout for optional SDIO modules')
     parser.add_argument('--source-archive', type=Path, default=ROOT / 'work/cache' / f'linux-{VERSION}.tar.xz')

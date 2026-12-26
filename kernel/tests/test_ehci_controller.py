@@ -161,6 +161,10 @@ int main(void) {
     CHECK(model, "creality,k2pro", "creality,k2plus");
     model="creality,k2pro"; frame=(struct uvc_frame){1280,720};
     usb.descriptor.idVendor=0xa108; usb.descriptor.idProduct=0x2240;
+    if (k2_capture_limit(&stream,&ep) != 64) return 3;
+    model="creality,k2";
+    CHECK(usb.parent, &dev, &bus);
+    CHECK(frame.wWidth, 1920, 1280);
     return k2_capture_limit(&stream,&ep) != 64;
 }
 ''')
@@ -258,6 +262,8 @@ int main(void) {
     if (check(&stream, 1)) return 3;
     usb.descriptor.idVendor=0xffff; usb.descriptor.idProduct=0xffff;
     if (check(&stream, 1)) return 4;
+    model="creality,k2"; if (check(&stream, 1)) return 5;
+    MISS(frame.wWidth, 1920, 1280);
     MISS(usb.parent, &usb, &bus);
     MISS(requests[0].pipe, 1, 3);
     MISS(requests[0].pipe, 2, 3);

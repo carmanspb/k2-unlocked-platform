@@ -1,7 +1,9 @@
 # K2 kernel
 
 Use this reference to identify the kernel build artifacts and understand how the kernel boots
-on K2 Plus and K2 Pro. Base K2 is outside the shared build target.
+on K2 Plus, K2 Pro and base K2. Base K2 support is limited to emulation.
+On a printer, the compatibility check can collect a hardware report only.
+It cannot stage a trial or install K2 Unlocked on base K2.
 
 ## Kernel build artifacts
 
@@ -10,7 +12,7 @@ the shared builder writes these files to `kernel/artifacts/<kernel-release>/`.
 
 | File | Contents and use |
 | --- | --- |
-| `KERNEL_RELEASE.img` | The shared Android v2 boot image. It contains the compressed ARM kernel and the embedded K2 Plus and K2 Pro device trees, within the 16 MiB boot slot. Use this image for firmware assembly and the K2 kernel compatibility check. |
+| `KERNEL_RELEASE.img` | The shared Android v2 boot image. It contains the compressed ARM kernel and the K2 Plus, K2 Pro and base K2 device trees, within the 16 MiB boot slot. Use this image for firmware assembly and the K2 kernel compatibility check. |
 | `modules.tar` | The matching loadable drivers and module metadata. Firmware assembly installs them under `/lib/modules/KERNEL_RELEASE/`. |
 | `kernel.config` | The resolved Linux configuration used to compile this kernel. |
 | `manifest.json` | Build identity and SHA-256 digests for verifying the boot image and matching modules. |
@@ -25,15 +27,25 @@ Compare the image SHA-256 with the firmware assembly manifest to confirm its ide
 
 ## Board selection
 
-During ARM decompression, the kernel selects the Pro device tree when the
-incoming tree identifies K2 Pro or the boot arguments contain the matching
-Pro panel identifier. The Plus tree is the default. The selector preserves
-the bootloader's boot arguments, initial-RAM-filesystem addresses, and memory
-reservation table. The K2 kernel compatibility check verifies stock model and
-boot inputs before staging.
+K2 Pro and K2 share the CR0CN200400C10 board and DSI panel IDs. The ARM
+decompressor selects the [K2 tree](../../kernel/dts/k2.dts) when the incoming
+tree identifies `creality,k2` or the boot arguments include the exact token
+`k2_compat_model=k2`. Scribbler supplies that token for F021. A panel name
+alone cannot distinguish K2 from K2 Pro.
 
-The active device tree also selects the restart policy. K2 Plus gives its
-watchdog first priority. K2 Pro gives firmware restart first priority.
+Otherwise, a K2 Pro identity or a recognized DSI panel selects Pro. The Plus
+tree remains the default. The selector preserves boot arguments, initramfs
+addresses and memory reservations. Plus gives watchdog restart first priority.
+Pro and K2 give firmware restart first priority.
+
+The manifest lists the embedded boards under `device_trees`. The `models`
+list still limits installation and trial packaging to Plus and Pro.
+
+Both F021 configurations in Creality 1.1.8.9 use the same Linux wiring.
+`F021_CR0CN200400C10` configures Z alignment on main MCU pin PA15.
+`F021_CR0CN200400C10_1` comments out that section and uses different bed
+heater settings. Neither configuration establishes whether a physical optical
+switch is fitted. These settings belong to Klipper and the main MCU.
 
 For source paths and commands, see [Build the kernel](../development/kernel-build.md).
 For acceptance criteria, see [Validate a kernel on hardware](../development/kernel-validation.md).
@@ -73,7 +85,7 @@ driver fallback for controllers without a setting remains 1 ms.
 Both models reserve the direct high-speed socket on port 1 of
 `usb@4101000` for the chamber camera. The UVC driver checks the active
 capture stream before batching. It requires H.264 at 15 FPS (666666 or
-666667 units of 100 ns), 1920×1080 on Plus or 1280×720 on Pro. It checks
+666667 units of 100 ns), 1920×1080 on Plus or 1280×720 on Pro and K2. It checks
 the controller marker, topology and stream regardless of USB product ID.
 A replacement camera on that socket with the same stream also qualifies.
 An unrecognized model or a hub connection keeps ordinary handling.
@@ -122,7 +134,7 @@ handling from other kernel work. Tracing and USB monitoring remain disabled.
 
 ## Display mixer routing
 
-On K2 Pro the DSI module clock comes from TCON TOP. Its driver registers
+On K2 Pro and K2 the DSI module clock comes from TCON TOP. Its driver registers
 the gate when DRM binds the display components. If DSI requests the clock
 during probe, it cannot join that group and the framebuffer never appears.
 The [D1 DSI patch](../../kernel/patches/6.18.66/0020-drm-d1-dsi-clock-at-bind.patch)

@@ -49,6 +49,14 @@ class Validation(unittest.TestCase):
         self.mount = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(validation, 'inventory', return_value={'USB': 'unknown'}))
 
+    def test_extra_embedded_tree_does_not_change_active_hardware(self):
+        active = {('/', 'compatible'): b'creality,k2plus'}
+        candidate = {**active, ('/', 'creality,k2-dtb'): b'base', ('/', 'creality,k2pro-dtb'): b'pro'}
+        with patch.object(validation, 'properties', side_effect=[active, candidate]):
+            self.assertEqual(validation.hardware_digest(b'current'), validation.hardware_digest(b'new'))
+        with self.assertRaisesRegex(ValueError, 'Ambiguous printer model'):
+            validation.model_for(b'creality,k2\0allwinner,sun8i-t113s\0')
+
     def test_handoff_preserves_reservations_and_binds_report(self):
         for model, panel in [('k2-plus', PANEL), ('k2-pro', 'st7701_9bit_mipi_tjc_480_800')]:
             current = tree(model, extra=struct.pack('>QQ', 128, 64))

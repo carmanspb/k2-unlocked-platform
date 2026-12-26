@@ -1,6 +1,6 @@
 # Build the K2 kernel
 
-Use this guide to build a shared K2 Plus and K2 Pro boot image and its modules
+Use this guide to build a shared K2 Plus, K2 Pro and K2 boot image and its modules
 on a Linux development host. See the [kernel reference](../kernel/README.md)
 for board selection and the boot format.
 
@@ -47,7 +47,7 @@ before extraction. The builder applies the patch set under
 
 ## Kernel build checklist
 
-- Build one shared image with the K2 Plus and K2 Pro device trees embedded.
+- Build one shared image with all three device trees embedded.
   The release folder contains the image, `kernel.config`, `modules.tar`,
   and `manifest.json`. The manifest records the image and module archive
   checksums. The matching compressed ELF is at
@@ -85,7 +85,7 @@ before extraction. The builder applies the patch set under
 ## Verify the build
 
 Run the artifact audit against the image and ELF from the same build. It
-checks the resolved kernel config, build manifest, and both compiled device
+checks the resolved kernel config, build manifest, and all three compiled device
 trees. It then emulates the ARM selector code for valid, conflicting, and
 malformed inputs. This audit requires no VM boot.
 
@@ -107,14 +107,14 @@ The audit checks these properties of the build.
   are built in. Kexec, its core support, ARM CPU hotplug and automatic kernel
   load-address calculation are also required. IPv6 and SYN-cookie support
   are required in the standard configuration.
-- **Compiled trees.** Both board identities, the eMMC controller and its
+- **Compiled trees.** All three board identities, the eMMC controller and its
   supplies, the Goodix I²C address and interrupt/reset wiring, and each
   board's panel and regulator references match the expected layout.
-- **ARM selector.** Unknown and near-match panel tokens take the default
-  Plus route. A recognized Pro identity or panel selects Pro when the
-  other hint disagrees. A truncated embedded Pro tree leaves the default
-  appended tree intact. Valid handoffs preserve the supplied boot arguments.
-- **Firmware memory.** Both compiled trees reserve the stock secure-firmware
+- **ARM selector.** An explicit K2 identity or the exact argument
+  `k2_compat_model=k2` selects the base K2 tree. Otherwise, a Pro identity
+  or a DSI panel selects Pro. Plus remains the default. A truncated embedded
+  tree leaves the appended tree intact. Valid handoffs preserve boot arguments.
+- **Firmware memory.** All three compiled trees reserve the stock secure-firmware
   region. The ARM selector preserves incoming firmware and display reservations,
   and a repeated handoff leaves the reservation table unchanged.
 - **Artifact identity.** The compressed ELF matches the image. The
@@ -206,7 +206,12 @@ injects five K2 Plus and two K2 Pro panel names. Each boot checks the selected
 driver, framebuffer and touch input registration. Boots with USB devices also
 check serial ports, both camera paths and Pro SDIO enumeration.
 
-Separate streaming tests attach the same synthetic H.264 camera to each USB
+The base K2 capture runs supply `k2_compat_model=k2` for each DSI panel.
+They require the exact machine name `Creality K2`, the selected panel,
+the framebuffer, Goodix and both USB controllers. The emulator tests the
+720p H.264 path. The factory camera model and mode still need confirmation.
+
+Streaming tests attach the same synthetic H.264 camera to each USB
 controller in turn. They check 60 frames per transfer mode and confirm the
 kernel logs batching only on the chamber controller. The secondary controller
 is a negative control. Isochronous streams use QEMU instruction-counted
