@@ -204,7 +204,9 @@ check serial ports, both camera paths and Pro SDIO enumeration.
 Separate streaming tests attach the same synthetic H.264 camera to each USB
 controller in turn. They check 60 frames per transfer mode and confirm the
 kernel logs batching only on the chamber controller. The secondary controller
-is a negative control. These tests cannot verify the real nozzle camera's
+is a negative control. Isochronous streams use QEMU instruction-counted
+time to keep USB scheduling independent of host load during frame encoding.
+Every frame, including the first, is checked. These tests cannot verify the real nozzle camera's
 MJPEG stream, display output, touch response, Wi-Fi association or physical
 interrupt rates. See [hardware validation](kernel-validation.md) for printer tests.
 

@@ -57,6 +57,10 @@ def stream_command(root, panel, pro, mode, bus, handoff):
     cmd = [QEMU, '-M', machine, '-nodefaults', '-serial', 'stdio', '-nic', 'none',
            '-display', 'none', '-no-reboot', '-chardev', 'socket,id=c,path=cam',
            '-device', f'scribbler-uvc,bus=usb-bus.{bus},id=primary,chardev=c,h264=on,transfer={mode}']
+    # Drive periodic USB scheduling from guest instructions. Host preemption
+    # during first-frame encoding can otherwise advance the virtual EHCI clock.
+    if mode == 'iso':
+        cmd.extend(['-icount', 'shift=3,sleep=off'])
     for file, address in [('z', '0x44000000'), ('args', '0x40000100'),
                           (init, '0x49000000'), ('stub', '0x4b000000,cpu-num=0')]:
         cmd += ['-device', f'loader,file={file},addr={address},force-raw=on']

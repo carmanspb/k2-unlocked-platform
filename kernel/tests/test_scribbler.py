@@ -25,6 +25,17 @@ PROBE frames=60 errors=0
 class ScribblerTests(unittest.TestCase):
     PRO = ("panel",)
 
+    def test_periodic_usb_uses_instruction_clock(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(matrix, 'WORK', Path(tmp)):
+            (Path(tmp) / 'capture.cpio').touch()
+            with patch.object(matrix.subprocess, 'run'):
+                for mode in ('iso', 'bulk'):
+                    cmd = matrix.stream_command(Path(tmp), 'panel', False, mode, 0, lambda _: b'')
+                    self.assertEqual('-icount' in cmd, mode == 'iso')
+                    self.assertEqual('shift=3,sleep=off' in cmd, mode == 'iso')
+
     def test_batching_follows_controller_not_bus_number(self):
         self.assertEqual(matrix.stream_errors(CHAMBER, 'chamber', 'bulk', False), [])
         self.assertEqual(matrix.stream_errors(SECONDARY, 'secondary', 'iso', True), [])
