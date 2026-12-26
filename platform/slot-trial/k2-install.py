@@ -17,7 +17,6 @@ import struct
 import subprocess
 import sys
 import tempfile
-import urllib.request
 
 sys.dont_write_bytecode = True
 
@@ -28,7 +27,7 @@ if 'BUNDLED_BOOT_SOURCE' not in globals():
 import baseline
 import pair_storage as storage
 import pair_transaction as transaction
-from stock_helpers import idle
+from stock_helpers import idle, query_status
 import stock_wifi
 import installation_files
 
@@ -53,15 +52,11 @@ def check_passed(message):
 
 
 def require_unloaded_filament():
-    endpoint = ('http://127.0.0.1:7125/printer/objects/query?webhooks=state'
-                '&filament_switch_sensor%20filament_sensor=filament_detected')
+    query = 'webhooks=state&filament_switch_sensor%20filament_sensor=filament_detected'
     unavailable = ('Cannot verify that filament is unloaded. Check that stock Creality firmware '
                    'is ready and its filament sensor is working, then run the same installation command again.')
     try:
-        with urllib.request.urlopen(endpoint, timeout=5) as response:
-            data = response.read(128 * 1024 + 1)
-        require(len(data) <= 128 * 1024, unavailable)
-        status = json.loads(data)['result']['status']
+        status = query_status(query)
         require(status['webhooks']['state'] == 'ready', unavailable)
         detected = status['filament_switch_sensor filament_sensor']['filament_detected']
         require(type(detected) is bool, unavailable)

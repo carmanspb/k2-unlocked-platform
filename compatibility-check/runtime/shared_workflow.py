@@ -67,13 +67,18 @@ def check_stock_storage(package, partitions):
                     'Trial installation is outside the stock UDISK filesystem')
 
 
-def running_mcu_versions(package):
-    """Query the versions reported by connected MCUs without taking over their ports."""
+def report_port(package):
     try:
         port = stock_workflow.read_json(package / 'qualification.json').get('moonraker_port', 7125)
-        return baseline.local_mcu_versions(port)
+        return port if type(port) is int and port in (7125, 7126) else None
+    except FileNotFoundError:
+        return 7125
     except (OSError, ValueError, AttributeError, TypeError, RecursionError):
-        return {}
+        return None
+
+
+def running_mcu_versions(package):
+    return baseline.local_mcu_versions(report_port(package))
 
 
 RS485_GROUPS = baseline.RS485_GROUPS
