@@ -752,7 +752,74 @@ def configured_routing(config):
     return fields
 
 
-def live_details(port):
+def belt_history(entries):
+    """Accept only complete stock diagnostic replies, never export console text."""
+    fields = {}
+    axis = None
+    for item in entries:
+        kind, message = mapping(item).get('type'), mapping(item).get('message')
+        if kind == 'command':
+            match = re.fullmatch(r'BELT_MDL_INFO MDL_NAME=mdl([xy])', message or '')
+            axis = match[1] if match else None
+            versions = {}
+        elif axis and kind == 'response':
+            match = re.fullmatch(r"// (hal|soft)version:b'((?:\\x[0-9a-f]{2}){2})'", message or '')
+            if match:
+                versions[match[1]] = match[2].replace('\\x', ' ').strip().upper()
+            elif message.startswith('// MDL_NAME:'):
+                if message == '// MDL_NAME: mdl' + axis and len(versions) == 2:
+                    fields['Belt ' + axis.upper() + ' (last diagnostic)'] = (
+                        'hardware bytes ' + versions['hal'] + ', firmware bytes ' + versions['soft'])
+                axis = None
+    return fields
+
+
+def saved_belt_versions(port):
+    import http.client
+    if port != 7125:
+        return {}
+    conn = http.client.HTTPConnection('127.0.0.1', 7125, timeout=2)
+    try:
+        conn.request('GET', '/server/gcode_store?count=100')
+        response = conn.getresponse()
+        if response.status != 200:
+            return {}
+        data = response.read(65537)
+        return belt_history(json.loads(data)['result']['gcode_store']) if len(data) <= 65536 else {}
+    finally:
+        conn.close()
+
+
+def motor_addresses(identities, cache):
+    """Join the eight Klipper bytes to unique stock UUID prefixes in memory."""
+    addresses = {}
+    records = cache.get('Motors')
+    if not isinstance(records, list):
+        return {}
+    for axis in ('x', 'y', 'z', 'z1', 'e'):
+        token = identities.get(axis)
+        if not isinstance(token, list) or len(token) != 8 or not any(token):
+            continue
+        if not all(type(i) is int and 0 <= i <= 255 for i in token):
+            continue
+        prefix = bytes(token).hex()
+        matches = [r for r in records if isinstance(r, dict) and isinstance(r.get('uuid'), str)
+                   and re.fullmatch(prefix + r'(?:[0-9a-f]{8})?', r['uuid'].replace(' ', '').lower())]
+        if len(matches) == 1 and re.fullmatch('[0-9]{1,3}', str(matches[0].get('addr'))):
+            addresses[axis.upper()] = str(matches[0]['addr'])
+    return {a: v for a, v in addresses.items() if list(addresses.values()).count(v) == 1}
+
+
+def nozzle_camera_power(stock):
+    # Only interpret PF2 for the verified active-low Creality power script.
+    script = stock.read('/usr/bin/nozzle_cam_power.sh', 4096, binary=True)
+    if hashlib.sha256(script).hexdigest() != '35f8441be73a5c2741993832795bd0dee7dfba28277e8d2f795aa1d7abb274b9':
+        return {}
+    value = stock.read('/sys/class/gpio/gpio162/value', 8)
+    return {'Nozzle camera power (stock)': {'1': 'off', '0': 'on'}[value]}
+
+
+def live_details(port, cache=None):
     # Never store raw config, motor UUIDs, spool data or serial numbers.
     status = local_status(port, 'box=T1,T2,T3,T4&motor_control=motor_ready,dev_uuid'
                           '&belt_mdl%20mdlx=tension&belt_mdl%20mdly=tension', 32768)
@@ -760,6 +827,13 @@ def live_details(port):
     config = mapping(mapping(settings.get('configfile')).get('config'))
     fields = controller_details(status, config)
     fields.update(configured_routing(config))
+    axes = mapping(config.get('motor_control')).get('motor_closed_loop')
+    if isinstance(axes, str) and 'e' in axes.lower().replace(' ', '').split(','):
+        fields['Extruder drive (configuration)'] = 'closed loop'
+    identities = mapping(mapping(status.get('motor_control')).get('dev_uuid'))
+    addresses = motor_addresses(identities, mapping(cache))
+    if addresses:
+        fields['Motor addresses (matched)'] = ', '.join(a + ' ' + v for a, v in addresses.items())
     if not status:
         fields['Live peripherals'] = 'no Klipper status returned'
     return fields
@@ -877,8 +951,9 @@ def peripheral_details(stock):
     return fields
 
 
-def add_live_details(stock, values):
-    for read in (lambda: live_details(stock.moonraker_port), lambda: sysfs_details(stock),
+def add_live_details(stock, values, cache):
+    for read in (lambda: live_details(stock.moonraker_port, cache), lambda: sysfs_details(stock),
+                 lambda: nozzle_camera_power(stock), lambda: saved_belt_versions(stock.moonraker_port),
                  lambda: video_details(stock), lambda: scan_timeouts(stock)):
         fields = optional_detail(read)
         if isinstance(fields, dict):
@@ -913,7 +988,7 @@ def _support_snapshot(stock):
     details = optional_detail(lambda: peripheral_details(stock))
     if isinstance(details, dict):
         values.update(details)
-    add_live_details(stock, values)
+    add_live_details(stock, values, cache)
     for group in RS485_GROUPS:
         if group == 'CFSs' and any(key.startswith('CFS T') for key in values) and cache.get(group) in ([], {}):
             continue
@@ -944,13 +1019,15 @@ ASSESSMENT_GROUPS = (
     ('Microcontrollers', ('Main MCU', 'Main MCU (Klipper)', 'Main MCU (stock cache)', 'Nozzle MCU',
                           'Nozzle MCU (Klipper)', 'Nozzle MCU (stock cache)', 'Bed MCU', 'Bed MCU (stock cache)',
                           'Bed control (configuration)', 'Main MCU interface', 'Nozzle MCU interface', 'RS-485 interface')),
-    ('Motors', ('Motor controller (Klipper)', 'Motor IDs reported (Klipper)', 'Motors (stock cache)',
+    ('Motors', ('Motor controller (Klipper)', 'Motor IDs reported (Klipper)', 'Motor addresses (matched)',
+                'Motors (stock cache)', 'Extruder drive (configuration)',
                 'Extruder motor', 'Extruder motor (stock cache)', 'Extruder motor ID (Klipper)',
                 'Extruder (configuration)')),
-    ('Belt controllers', ('Belt X (Klipper)', 'Belt Y (Klipper)', 'Belts (stock cache)', 'BELT discovery (startup)')),
+    ('Belt controllers', ('Belt X (Klipper)', 'Belt Y (Klipper)', 'Belt X (last diagnostic)',
+                          'Belt Y (last diagnostic)', 'Belts (stock cache)', 'BELT discovery (startup)')),
     ('Filament management', ('RFIDs (stock cache)', 'CFS T1 (Klipper)', 'CFS T2 (Klipper)', 'CFS T3 (Klipper)',
                              'CFS T4 (Klipper)', 'CFSs (stock cache)', 'CFS discovery (startup)')),
-    ('Cameras', ('Chamber camera (stock cache)', 'Nozzle camera (stock cache)')),
+    ('Cameras', ('Chamber camera (stock cache)', 'Nozzle camera (stock cache)', 'Nozzle camera power (stock)')),
     ('Networking', ('SDIO', 'wlan0 link', 'eth0 link', 'K2 Unlocked Wi-Fi')),
     ('Storage', ('eMMC product', 'eMMC manufacturer', 'eMMC revision', 'eMMC sectors')),
     ('USB devices', ('USB',)),
@@ -986,6 +1063,12 @@ def inventory_lines(snapshot):
                 value += ' (' + names[value] + ')'
             if key == 'Framebuffer mode' and re.fullmatch(r'[UDSV]:[0-9]+x[0-9]+p-[0-9]+', value):
                 value = value[2:].replace('p-', ' @ ') + ' Hz'
+            if key.endswith(' discovery (startup)') and value == 'timeout recorded':
+                value = 'earlier scan timed out'
+                if key.startswith('CFS') and any(k.startswith('CFS T') and v.startswith('connected') for k, v in fields.items()):
+                    value += ', connection confirmed since then'
+            if key == 'Extruder motor' and value == 'firmware not reported':
+                value = 'no firmware version in stock cache'
             if value == 'no entries':
                 value = 'No firmware records in startup scan'
             lines.append('  ' + labels.get(key, key) + ': ' + value)

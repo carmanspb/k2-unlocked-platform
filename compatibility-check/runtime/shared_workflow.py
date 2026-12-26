@@ -433,7 +433,10 @@ def trial_devices(result, lines):
     for device in result.get('trial_devices', []):
         if re.fullmatch(r'[A-Za-z0-9:._+-]{1,100} driver=[A-Za-z0-9_.-]{1,40}'
                         r'(?: at (?:[0-9a-fA-F]{6,8}\.usb/[0-9.]{1,20}|[0-9]{1,3}-[0-9a-f]{4}))?', device):
-            lines.append('Trial ' + device)
+            if device.lower() == 'usb:v32e6p9221 driver=uvcvideo at 4200000.usb/1.2':
+                lines.append('Trial nozzle camera: 32e6:9221 at 4200000.usb/1.2, uvcvideo bound, capture untested')
+            else:
+                lines.append('Trial ' + device)
 
 
 def hardware_summary(result, snapshot=None):

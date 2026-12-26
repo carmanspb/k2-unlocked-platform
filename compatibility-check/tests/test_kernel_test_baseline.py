@@ -302,6 +302,28 @@ class UnifiedInventory(unittest.TestCase):
 
 
 class LiveHardwareReport(unittest.TestCase):
+    def test_motor_matching_requires_unique_valid_prefix(self):
+        ids = {'x': list(range(8)), 'e': [], 'z': [0] * 8}
+        record = {'uuid': '00 01 02 03 04 05 06 07 08 09 0a 0b', 'addr': '87'}
+        self.assertEqual(baseline.motor_addresses(ids, {'Motors': [record]}), {'X': '87'})
+        self.assertEqual(baseline.motor_addresses(ids, {'Motors': [record, record]}), {})
+        self.assertEqual(baseline.motor_addresses(ids, {'Motors': []}), {})
+
+    def test_saved_belt_reply_must_match_axis(self):
+        command = {'type': 'command', 'message': 'BELT_MDL_INFO MDL_NAME=mdlx'}
+        def reply(text):
+            return {'type': 'response', 'message': '// ' + text}
+        data = [command, reply(r"halversion:b'\x01\x02'"), reply(r"softversion:b'\x03\x04'")]
+        self.assertEqual(baseline.belt_history(data + [reply('MDL_NAME: mdly')]), {})
+        self.assertEqual(baseline.belt_history(data + [command, reply('MDL_NAME: mdlx')]), {})
+        self.assertEqual(baseline.belt_history(data + [reply('MDL_NAME: mdlx')]),
+                         {'Belt X (last diagnostic)': 'hardware bytes 01 02, firmware bytes 03 04'})
+
+    def test_power_unknown_on_different_stock_script(self):
+        stock = StockFixture()
+        stock.read = lambda *args, **kwargs: b"unrecognized"
+        self.assertEqual(baseline.nozzle_camera_power(stock), {})
+
     def test_live_status_completes_empty_stock_scan(self):
         from unittest.mock import Mock, patch
         stock = Mock(spec=baseline.Stock)
