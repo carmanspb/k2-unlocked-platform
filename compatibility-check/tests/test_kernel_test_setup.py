@@ -351,6 +351,15 @@ class KernelTestSetup(unittest.TestCase):
             backend.show_report(result, output=lines.append)
         query.assert_not_called()
         self.assertIn('Main MCU (Klipper): qualified-7126', lines)
+        old = dict(result, stock_mcu_versions={'noz0': 'noz0_021_000', 'serial': 'secret'},
+                   main_cam={'manufactory': 'STD-9613V2', 'cur_version': '20240727V003', 'sn': 'secret'},
+                   sub_cam={'manufactory': 'XWF-1080p6', 'cur_version': '/private/path'})
+        summary = '\n'.join(backend.legacy_assessment(old))
+        self.assertIn('Nozzle MCU (stock cache): noz0_021_000', summary)
+        self.assertIn('STD-9613V2, 20240727V003', summary)
+        self.assertIn('XWF-1080p6', summary)
+        self.assertNotIn('secret', summary)
+        self.assertNotIn('/private', summary)
         self.assertNotIn('invalid/private', str(lines))
 
     def assert_report_display(self, backend):
@@ -375,10 +384,12 @@ class KernelTestSetup(unittest.TestCase):
     def check_report_routes(self, backend, result):
         result['trial_devices'] = backend.shared_transaction.trial_devices([
             'device=/private/4101000.usb/usb1/1-1/1-1:1.0 driver=uvcvideo modalias=usb:v1D6Cp0103',
+            'device=/private/4200000.usb/usb2/2-1/2-1.2/2-1.2:1.0 driver=uvcvideo modalias=usb:v32E6p9221',
             'device=/private/i2c-2/2-005d driver=goodix modalias=i2c:gt911'])
         result['last_checkpoint'] = 'ram-workspace'
         summary = backend.hardware_summary(result)
         self.assertIn('Trial usb:v1D6Cp0103 driver=uvcvideo at 4101000.usb/1', summary)
+        self.assertTrue(any('Trial nozzle camera: 32e6:9221' in line for line in summary))
         self.assertIn('Trial i2c:gt911 driver=goodix at 2-005d', summary)
         self.assertNotIn('/private/', '\n'.join(summary))
         invite = summary[summary.index('--- End hardware report ---') + 1:]
@@ -478,6 +489,36 @@ class KernelTestSetup(unittest.TestCase):
         self.assert_report_display(backend)
         return installed, shared_bundle, backend
 
+    def check_qualified_snapshot(self, backend, bundle):
+        package = self.directory / 'qualified'
+        package.mkdir()
+        (package / 'qualification.json').write_text(json.dumps({'moonraker_port': 7126}))
+        manifest = dict(bundle, files={**bundle['files'], 'qualification.json': 'fixture'})
+        inventory = backend.baseline
+        with mock.patch.object(self.runner, 'PACKAGE', package), \
+                mock.patch.object(sys, 'argv', ['kernel-test', '--start']), \
+                mock.patch.object(self.runner, 'package_manifest', return_value=manifest), \
+                mock.patch.object(self.runner, 'workflow', return_value=backend), \
+                mock.patch.object(self.runner, 'load_baseline', return_value=inventory), \
+                mock.patch.object(self.runner, 'checked_target', return_value='k2-plus'), \
+                mock.patch.object(self.runner, 'check_bundle_preflight'), \
+                mock.patch.object(self.runner, 'run_locked', return_value=0) as start, \
+                mock.patch.object(inventory, 'support_snapshot', side_effect=lambda stock: stock.reported_versions()), \
+                mock.patch.object(inventory, 'local_mcu_versions', return_value={'mcu': 'fixture'}) as query, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.runner.main(), 0)
+        query.assert_called_once_with(7126)
+        self.assertEqual(start.call_args.args[2], {'mcu': 'fixture'})
+
+    def save_initial_assessment(self, backend, state, result):
+        initial = {'model': 'F008', 'Main MCU (Klipper)': 'v1.2.3', 'Nozzle MCU (Klipper)': 'v4.5.6',
+                   'CFS T1 (Klipper)': 'connected, firmware 1.5.3', 'Main MCU interface': '/dev/ttyS2'}
+        backend.save_assessment(state, dict(initial, private='secret'))
+        result['initial_assessment'] = backend.read_assessment(state)
+        self.assertEqual(result['initial_assessment'], initial)
+        self.check_assessment_replay(backend, result, initial)
+        return initial
+
     def verify_result_archive(self, installed, backend, version):
         state = installed / 'state'
         state.mkdir(mode=0o700)
@@ -487,6 +528,7 @@ class KernelTestSetup(unittest.TestCase):
         state.mkdir(mode=0o700)
         result = {'status': 'passed', 'reason': 'shared-kernel-startup-confirmed', 'stock_restored': True}
         backend.transaction.save(state, 'shared-trial-result.json', result)
+        initial = self.save_initial_assessment(backend, state, result)
         backend.discard_unstarted(state)
         self.assertTrue(state.exists())
         backend.transaction.save(state, 'shared-trial-request.json', {'slot': 'B', 'mode': 'compatibility-k2-plus'})
@@ -509,8 +551,10 @@ class KernelTestSetup(unittest.TestCase):
         with zipfile.ZipFile(archive) as bundle:
             self.assertEqual(set(bundle.namelist()), {
                 'result.json', 'summary.txt', 'startup.log', 'early-startup.log', 'device-tree-checkpoint.log',
-                'boot-state-before-restore.json',
+                'boot-state-before-restore.json', 'initial-hardware.json',
             })
+            self.assertEqual(json.loads(bundle.read('initial-hardware.json')), initial)
+            self.assertNotIn('initial_assessment', json.loads(bundle.read('result.json')))
             self.assertEqual(json.loads(bundle.read('boot-state-before-restore.json')), {
                 'default_slot_before_trial': 'A', 'trial_slot': 'B', 'rtc_request': 'clear',
                 'boot_environment': 'matches-stock', 'temporary_route_matches_request': False,
@@ -522,7 +566,22 @@ class KernelTestSetup(unittest.TestCase):
             for identifier in (serial.encode(), b'aa:bb:cc:dd:ee:ff', b'112233445566'):
                 for filename in ('startup.log', 'early-startup.log', 'device-tree-checkpoint.log'):
                     self.assertNotIn(identifier, bundle.read(filename))
+        self.assertEqual(backend.read_saved_result(archive)['initial_assessment'], initial)
         return state, serial, archive
+
+    def check_assessment_replay(self, backend, result, initial):
+        section = '\n'.join(backend.baseline.inventory_lines(initial))
+        for outcome in ('Hardware report only', 'Installation stopped', 'Compatibility check stopped'):
+            self.assertIn(section, backend.baseline.support_report(initial, outcome))
+        with mock.patch.object(backend.baseline, 'support_snapshot', side_effect=AssertionError('re-scan')):
+            for status in ('passed', 'failed', 'inconclusive'):
+                report = '\n'.join(backend.hardware_summary(dict(result, status=status,
+                                  checks={'mcu_versions': 'unknown'})))
+                self.assertEqual(report.count(section), 1)
+                self.assertEqual(report.count('Kernel compatibility result:'), 1)
+                self.assertNotIn('Stock Klipper reported', report)
+                self.assertNotIn('MCU', report.split('END KERNEL COMPATIBILITY')[0])
+                self.assertNotIn('secret', report)
 
     def verify_archive_cleanup(self, installed, backend, version, serial, state, archive, shared_bundle):
         with self.assertRaisesRegex(ValueError, 'restoration must verify'):
@@ -558,6 +617,7 @@ class KernelTestSetup(unittest.TestCase):
         self.verify_unqualified_bundle(kernel, trial, name, image, digest, rootfs_name, rootfs,
                                        trial_record, trial_manifest)
         installed, shared_bundle, backend = self.verify_qualified_bundle(kernel, trial, version)
+        self.check_qualified_snapshot(backend, shared_bundle)
         state, serial, archive = self.verify_result_archive(installed, backend, version)
         self.verify_archive_cleanup(installed, backend, version, serial, state, archive, shared_bundle)
         trial_record['kernel_sha256'] = '0' * 64

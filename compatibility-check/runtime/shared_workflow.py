@@ -25,6 +25,8 @@ import root_slot_evidence
 import stock_helpers as stock_workflow
 from progress_display import KEEP_STAGED_REPORT_STAGES, REPORT_STAGES, announce
 
+ASSESSMENT = 'initial-hardware.json'
+ASSESSMENT_PENDING = '.kernel-test-' + ASSESSMENT + '.pending'
 PURPOSE = 'shared-kernel-compatibility-trial'
 BOOT_STATE = 'boot-state-before-restore.json'
 STAGING_DIAGNOSTICS = 'staging-diagnostics.json'
@@ -258,7 +260,7 @@ def prepare_reuse(package, state):
     # helper verifies either state against the immutable original fingerprint.
     boot['restore_one_shot'](intent, template, command=stock_boot_command, config=config, runtime=str(state))
     stock_workflow.trial_progress('Previous temporary handler cleared. The original slot remains the default.')
-    for name in ('pair-stage-verified.json', 'consent.json', 'shared-boot-intent.json', 'shared-trial-request.json',
+    for name in (ASSESSMENT, ASSESSMENT_PENDING, 'pair-stage-verified.json', 'consent.json', 'shared-boot-intent.json', 'shared-trial-request.json',
                  STAGING_DIAGNOSTICS, BOOT_STATE, RECOVERY_TIMING, root_slot_evidence.JOURNAL,
                  shared_transaction.STAGED_RESULT, 'shared-trial-result.json',
                  *('pair-write-' + item + '.json' for item in storage.pair(original['normal_slot'])),
@@ -348,7 +350,7 @@ def start(package, state, receipt, *, reuse_staged=False):
 
 def show_report_checks(result, restored, emphasize, output):
     checks = {'default_slot': 'passed', 'inactive_slot': 'passed' if restored else 'unknown'}
-    if result['reason'] == 'shared-kernel-startup-confirmed':
+    if result.get('reason') == 'shared-kernel-startup-confirmed':
         checks.update(dict.fromkeys(('boot', 'kernel_version', 'device_tree', 'test_filesystem', 'evidence_log'),
                                     'passed'))
     checks.update(result.get('checks', {}))
@@ -359,7 +361,6 @@ def show_report_checks(result, restored, emphasize, output):
         'kernel_version': 'K2 Unlocked kernel started',
         'test_filesystem': 'Test filesystem mounted read-only',
         'device_tree': 'Correct device tree selected',
-        'mcu_versions': 'Stock Klipper reported main and nozzle MCU versions',
         'chamber_camera': 'Chamber camera captured 30 frames at 1080p or 720p',
         'panel': 'LCD driver enabled for ' + (result.get('panel') or 'unidentified panel'),
         'touchscreen_found': 'Touchscreen found',
@@ -415,7 +416,7 @@ def describe_buses(hw, lines, value):
         lines.append('Stock ' + bus.upper() + ': ' + (', '.join(sorted(found)) or 'unknown'))
 
 
-def describe_hardware_devices(result, hw, lines, value, trial_only=False):
+def describe_hardware_devices(hw, lines, value):
     details = hw.get('details', {})
     for label in ('Running kernel', 'eMMC manufacturer', 'eMMC revision', 'eMMC sectors'):
         if label in details:
@@ -423,36 +424,33 @@ def describe_hardware_devices(result, hw, lines, value, trial_only=False):
     compatible = details.get('Device tree compatible', '')
     if re.fullmatch(r'[a-zA-Z0-9_,. +-]{1,360}', compatible):
         lines.append('Stock device tree compatible: ' + compatible)
-    if not trial_only:
-        describe_buses(hw, lines, value)
-    for device in result.get('trial_devices', []):
-        if re.fullmatch(r'[A-Za-z0-9:._+-]{1,100} driver=[A-Za-z0-9_.-]{1,40}'
-                        r'(?: at (?:[0-9a-fA-F]{6,8}\.usb/[0-9.]{1,20}|[0-9]{1,3}-[0-9a-f]{4}))?', device):
-            lines.append('Trial ' + device)
+    describe_buses(hw, lines, value)
     if hw.get('truncated'):
         lines.append('Partial device inventory')
 
 
+def trial_devices(result, lines):
+    for device in result.get('trial_devices', []):
+        if re.fullmatch(r'[A-Za-z0-9:._+-]{1,100} driver=[A-Za-z0-9_.-]{1,40}'
+                        r'(?: at (?:[0-9a-fA-F]{6,8}\.usb/[0-9.]{1,20}|[0-9]{1,3}-[0-9a-f]{4}))?', device):
+            if device.lower() == 'usb:v32e6p9221 driver=uvcvideo at 4200000.usb/1.2':
+                lines.append('Trial nozzle camera: 32e6:9221 at 4200000.usb/1.2, uvcvideo bound, capture untested')
+            else:
+                lines.append('Trial ' + device)
+
+
 def hardware_summary(result, snapshot=None):
-    """Publish selected hardware fields only. Never copy paths or raw logs."""
-    hw = result.get('stock_hardware', {})
-    checks = result.get('checks', {})
-    lines = ['--- Hardware report ---']
+    """Render the same two sections for live output and archive replay."""
+    lines = []
+    show_report(result, output=lines.append, snapshot=snapshot)
+    return lines
 
-    def value(item):
-        return item if isinstance(item, str) and re.fullmatch(r'[a-zA-Z0-9_.+-]{1,96}', item) else 'unknown'
 
-    for label, field in (('Printer', 'model'), ('Test kernel', 'kernel'), ('Result', 'status'),
-                         ('Reason', 'reason'), ('LCD selector', 'panel')):
-        lines.append(label + ': ' + value(result.get(field)))
+def trial_details(result, output):
+    lines = []
     checkpoint = shared_transaction.CHECKPOINTS.get(result.get('last_checkpoint'))
     if checkpoint:
         lines.append('Last startup checkpoint: ' + checkpoint)
-    for field in ('firmware', 'board', 'structure'):
-        lines.append('Stock ' + field + ': ' + value(hw.get(field)))
-    for field in ('boot', 'kernel_version', 'test_filesystem', 'device_tree', 'panel', 'touchscreen_found',
-                  'touchscreen', 'chamber_camera', 'udisk', 'kernel_log', 'evidence_log'):
-        lines.append(field + ': ' + value(checks.get(field)))
     if result.get('touch_targets') in range(6):
         lines.append(f"Touch targets: {result['touch_targets']}/5")
     device = result.get('chamber_device', '')
@@ -461,33 +459,72 @@ def hardware_summary(result, snapshot=None):
     capture = result.get('chamber_capture', '')
     if re.fullmatch(r'uvc-capture-summary [0-9]{1,3} frames [0-9]{1,6} errors [0-9]{1,6} ms', capture):
         lines.append(capture)
-    if snapshot and 'model' in snapshot and snapshot['model'] != 'unknown':
-        # Only fresh, allowlisted values. Never echo arbitrary stored report fields.
-        lines.extend(baseline.inventory_lines(snapshot))
-        describe_hardware_devices(result, {}, lines, value, trial_only=True)
-        return lines + baseline.report_footer()
-    describe_hardware_devices(result, hw, lines, value)
-    for group, keys in (('stock_mcu_versions', ('mcu0', 'noz0', 'bed0', 'extruder')),
-                        ('connected_mcu_versions', ('mcu', 'mcu nozzle_mcu')),
-                        ('main_cam', ('manufactory', 'cur_version')),
-                        ('sub_cam', ('manufactory', 'cur_version'))):
-        lines.append(group + ': ' + ', '.join(key + '=' + value(result.get(group, {}).get(key)) for key in keys))
+    trial_devices(result, lines)
+    for line in lines:
+        output(line)
+
+
+def legacy_assessment(result):
+    """Use only archived evidence for older trials, never the current printer."""
+    hw = result.get('stock_hardware', {})
+    lines = ['', '================ HARDWARE ASSESSMENT ================',
+             'Partial assessment from an earlier report.']
+    def value(item):
+        return item if isinstance(item, str) and re.fullmatch(r'[a-zA-Z0-9_.+-]{1,96}', item) else 'unknown'
+    for field in ('firmware', 'board', 'structure'):
+        lines.append('Stock ' + field + ': ' + value(hw.get(field)))
+    describe_hardware_devices(hw, lines, value)
+    for key, name in (('mcu', 'Main MCU'), ('mcu nozzle_mcu', 'Nozzle MCU')):
+        version = value(result.get('connected_mcu_versions', {}).get(key))
+        if version != 'unknown':
+            lines.append(name + ' (Klipper): ' + version)
+    cached = result.get('stock_mcu_versions', {})
+    if isinstance(cached, dict):
+        for key, label in (('mcu0', 'Main MCU'), ('noz0', 'Nozzle MCU'), ('bed0', 'Bed MCU'),
+                           ('extruder', 'Extruder motor')):
+            if key in cached:
+                lines.append(label + ' (stock cache): ' + value(cached[key]))
+    for key, label in (('main_cam', 'Chamber camera'), ('sub_cam', 'Nozzle camera')):
+        camera = result.get(key)
+        if isinstance(camera, dict):
+            fields = [value(camera[k]) for k in ('manufactory', 'cur_version') if k in camera]
+            if fields:
+                lines.append(label + ' (stock cache): ' + ', '.join(fields))
     for group in RS485_GROUPS:
         versions = result.get('stock_rs485', {}).get(group, [])
-        lines.append(group + ' (stock scan): ' + (', '.join(map(value, versions)) or 'unknown'))
-    return lines + baseline.report_footer()
+        if versions:
+            lines.append(group + ' (stock scan): ' + ', '.join(map(value, versions)))
+    return lines + ['============== END HARDWARE ASSESSMENT ==============']
+
+
+def save_assessment(state, snapshot):
+    """Record the pre-boot scan independently of recovery and boot eligibility."""
+    if not isinstance(snapshot, dict):
+        return
+    try:
+        transaction.save(state, ASSESSMENT, validated_assessment(snapshot))
+    except (OSError, ValueError, TypeError):
+        stock_workflow.trial_progress('Could not save the hardware assessment. The kernel test can continue.')
+
+
+def read_assessment(state):
+    try:
+        return validated_assessment(transaction.load(state, ASSESSMENT))
+    except (ValueError, OSError, TypeError, RecursionError):
+        return {}
+
+
+def validated_assessment(snapshot):
+    if not isinstance(snapshot, dict):
+        return {}
+    return {key: value for group in baseline.assessment_fields(snapshot).values() for key, value in group.items()}
 
 
 def report_inventory(result):
-    # The qualified Moonraker endpoint can differ from the standalone default.
-    # Reuse its captured values through the collector's normal field validation.
-    stock = baseline.Stock()
-    if 'connected_mcu_versions' in result:
-        stock.reported_versions = lambda: result['connected_mcu_versions']
-    return baseline.support_snapshot(stock)
+    return validated_assessment(result.get('initial_assessment'))
 
 
-def show_report(result, *, restored=False, color=False, output=None):
+def show_report(result, *, restored=False, color=False, output=None, snapshot=None):
     if output is None:
         output = stock_workflow.trial_progress
     colors = {'passed': '32', 'failed': '31', 'inconclusive': '38;5;208'}
@@ -495,6 +532,10 @@ def show_report(result, *, restored=False, color=False, output=None):
     def emphasize(text, status):
         return f'\033[{colors[status]}m{text}\033[0m' if color else text
 
+    output('--- Hardware report ---')
+    output('=============== KERNEL COMPATIBILITY ================')
+    if result.get('model') in ('k2-plus', 'k2-pro', 'k2'):
+        output('Printer: ' + {'k2-plus': 'K2 Plus', 'k2-pro': 'K2 Pro', 'k2': 'K2'}[result['model']])
     status = result['status']
     output('Kernel compatibility result: ' + emphasize(status.upper(), status))
     if result.get('kernel'):
@@ -514,18 +555,19 @@ def show_report(result, *, restored=False, color=False, output=None):
         'touchscreen-not-found': 'The test kernel did not find a touchscreen input device.',
         'trial-identity-mismatch': 'The startup log reported an unexpected kernel or test slot.',
     }
-    if result['reason'] in reasons and not (
+    if result.get('reason') in reasons and not (
             result['reason'] == 'udisk-not-verified' and result.get('checks', {}).get('udisk') == 'failed'):
         prefix = emphasize('X', 'failed') + ' ' if status == 'failed' else ''
         output(prefix + reasons[result['reason']])
-    checkpoint = shared_transaction.CHECKPOINTS.get(result.get('last_checkpoint'))
-    if status != 'passed' and checkpoint:
-        output('Last recorded step: ' + checkpoint + '.')
-
-    show_report_checks(result, restored, emphasize, output)
-    if 'stock_hardware' in result or 'model' in result:
-        for line in hardware_summary(result, report_inventory(result)):
-            output(line)
+    show_report_checks(result, restored or result.get('stock_restored') is True, emphasize, output)
+    trial_details(result, output)
+    output('============= END KERNEL COMPATIBILITY ==============')
+    if snapshot is None:
+        snapshot = report_inventory(result)
+    for line in baseline.inventory_lines(snapshot) if snapshot else legacy_assessment(result):
+        output(line)
+    for line in baseline.report_footer():
+        output(line)
 
 
 def results_directory(package):
@@ -585,6 +627,9 @@ def build_results_archive(state, result, kernel, serial):
                         compress_type=zipfile.ZIP_DEFLATED)
         archived_result = dict(result, kernel=kernel)
         archived_result.pop('udisk_mount', None)
+        assessment = archived_result.pop('initial_assessment', None)
+        if assessment:
+            bundle.writestr(zipfile.ZipInfo(ASSESSMENT), json.dumps(assessment, sort_keys=True))
         bundle.writestr(zipfile.ZipInfo('result.json'),
                         json.dumps(archived_result, indent=2, sort_keys=True) + '\n',
                         compress_type=zipfile.ZIP_DEFLATED)
@@ -659,6 +704,7 @@ def discard_unstarted(state):
 def remove_finished_state(state):
     retired = state.with_name('.finished-state')
     allowed = {
+        ASSESSMENT, ASSESSMENT_PENDING,
         '.shared-checkpoint.log.tmp', '.shared-trial.log.tmp', 'consent.json', 'issue.zip',
         'pair-context.json', 'pair-restore-intent.json',
         'pair-restore-verified.json', 'pair-stage-intent.json', 'pair-stage-verified.json', 'pair-next-stage-intent.json',
@@ -693,6 +739,18 @@ def remove_finished_state(state):
         storage.sync_directory(retired.parent)
 
 
+def read_saved_result(archive):
+    try:
+        with zipfile.ZipFile(archive) as bundle:
+            storage.require(bundle.getinfo('result.json').file_size <= 16384, 'Invalid saved result')
+            result = json.loads(bundle.read('result.json'))
+            if ASSESSMENT in bundle.namelist() and bundle.getinfo(ASSESSMENT).file_size <= 16384:
+                result['initial_assessment'] = validated_assessment(json.loads(bundle.read(ASSESSMENT)))
+    except (zipfile.BadZipFile, KeyError) as error:
+        raise ValueError('Invalid saved compatibility results archive') from error
+    return result
+
+
 def report_saved_trial(package, state, keep_staged, progress, release=None):
     storage.require(not keep_staged, 'No staged compatibility trial was found')
     if ((package / 'bundle_setup.py').is_file()
@@ -710,12 +768,7 @@ def report_saved_trial(package, state, keep_staged, progress, release=None):
         if archives:
             progress('Found a saved report. Reading the results archive…')
             archive = archives[-1]
-            try:
-                with zipfile.ZipFile(archive) as bundle:
-                    storage.require(bundle.getinfo('result.json').file_size <= 16384, 'Invalid saved result')
-                    result = json.loads(bundle.read('result.json'))
-            except (zipfile.BadZipFile, KeyError) as error:
-                raise ValueError('Invalid saved compatibility results archive') from error
+            result = read_saved_result(archive)
             show_report(result, color=sys.stdout.isatty() and 'NO_COLOR' not in os.environ)
             progress(f'Results saved to {archive}')
             return 0 if result['status'] == 'passed' else 1
@@ -750,14 +803,6 @@ def recovery_callbacks(package, state, model, boot, config, original, template):
     return reconcile, check, check_layout, verify_stock
 
 
-def collect_versions(package, result):
-    # Freeze volatile stock readings once so an interrupted archive can be retried.
-    result.update(stock_peripherals(baseline.Stock()))
-    result['stock_rs485'] = stock_rs485(baseline.Stock())
-    result['connected_mcu_versions'] = running_mcu_versions(package)
-    result['checks']['mcu_versions'] = 'passed' if len(result['connected_mcu_versions']) == 2 else 'unknown'
-
-
 def recover_shared_trial(state, boot, config, original, template, callbacks, manual_recovery, keep_staged, progress,
                          package):
     reconcile, check, check_layout, verify_stock = callbacks
@@ -775,8 +820,7 @@ def recover_shared_trial(state, boot, config, original, template, callbacks, man
     recovery_started = time.monotonic()
     result = shared_transaction.report(state, check, reconcile, verify_stock,
                                        manual_recovery=manual_recovery, keep_staged=keep_staged,
-                                       progress=progress, check_layout=check_layout,
-                                       collect=lambda record: collect_versions(package, record))
+                                       progress=progress, check_layout=check_layout)
     if not keep_staged and not (state / RECOVERY_TIMING).exists():
         transaction.save(state, RECOVERY_TIMING, {'recovery_seconds': round(time.monotonic() - recovery_started, 2)})
     return result
@@ -809,6 +853,7 @@ def report(package, state, manual_recovery=False, keep_staged=False):
             hw['truncated'] = True
     result['model'] = model
     result['kernel'] = release['kernel']['release']
+    result['initial_assessment'] = read_assessment(state)
     archive = save_results(package, state, result, release['kernel']['release'], original['serial_number'])
     if keep_staged:
         show_report(result, color=sys.stdout.isatty() and 'NO_COLOR' not in os.environ)
