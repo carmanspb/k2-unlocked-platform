@@ -14,7 +14,7 @@ import threading
 import time
 
 WORK = Path('work/ci/scribbler').resolve()
-QEMU = WORK / 'squashfs-root/usr/bin/qemu/qemu-system-arm'
+QEMU = WORK / 'arm/build-arm/qemu-system-arm'
 LOGS = WORK / 'results'
 HOSTS = {'chamber': ('4101000', 0), 'secondary': ('4200000', 2)}
 MODES = ('bulk', 'iso')
@@ -57,6 +57,10 @@ def stream_command(root, panel, pro, mode, bus, handoff):
     cmd = [QEMU, '-M', machine, '-nodefaults', '-serial', 'stdio', '-nic', 'none',
            '-display', 'none', '-no-reboot', '-chardev', 'socket,id=c,path=cam',
            '-device', f'scribbler-uvc,bus=usb-bus.{bus},id=primary,chardev=c,h264=on,transfer={mode}']
+    # Drive periodic USB scheduling from guest instructions. Host preemption
+    # during first-frame encoding can otherwise advance the virtual EHCI clock.
+    if mode == 'iso':
+        cmd.extend(['-icount', 'shift=3,sleep=off'])
     for file, address in [('z', '0x44000000'), ('args', '0x40000100'),
                           (init, '0x49000000'), ('stub', '0x4b000000,cpu-num=0')]:
         cmd += ['-device', f'loader,file={file},addr={address},force-raw=on']
@@ -177,7 +181,7 @@ def main():
     image = parser.parse_args().image.read_bytes()
     sys.path.insert(0, str(WORK / 'fork/tools/k2-kernel'))
     import check
-    LOGS.mkdir()
+    LOGS.mkdir(exist_ok=True)
     (WORK / 'z').write_bytes(check.payload(image))
     digest = hashlib.sha256(image).hexdigest()
     cases = [('boot', 'plain')] + [(host, mode) for host in ('boot', *HOSTS) for mode in MODES]

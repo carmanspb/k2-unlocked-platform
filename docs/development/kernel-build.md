@@ -196,7 +196,7 @@ serial logs. A flagged first frame triggers one retry. Yellow means the retry
 passed. A repeated error, a later bad frame or incorrect interrupt batching
 fails the job.
 
-The [Scribbler probe](https://github.com/carmanspb/scribbler/tree/f239b56fff5c2981cafbd3345b14758093a4aaa1/tools/k2-kernel)
+The [Scribbler probe](https://github.com/carmanspb/scribbler/tree/369d62f9fa1cfbdffbf4da285e0b8d61672a5286/tools/k2-kernel)
 injects five K2 Plus and two K2 Pro panel names. Each boot checks the selected
 driver, framebuffer and touch input registration. Boots with USB devices also
 check serial ports, both camera paths and Pro SDIO enumeration.
@@ -204,6 +204,22 @@ check serial ports, both camera paths and Pro SDIO enumeration.
 Separate streaming tests attach the same synthetic H.264 camera to each USB
 controller in turn. They check 60 frames per transfer mode and confirm the
 kernel logs batching only on the chamber controller. The secondary controller
-is a negative control. These tests cannot verify the real nozzle camera's
+is a negative control. Isochronous streams use QEMU instruction-counted
+time to keep USB scheduling independent of host load during frame encoding.
+Every frame, including the first, is checked. These tests cannot verify the real nozzle camera's
 MJPEG stream, display output, touch response, Wi-Fi association or physical
 interrupt rates. See [hardware validation](kernel-validation.md) for printer tests.
+
+### Peripheral matrix
+
+The workflow builds the pinned fork's ARM emulator from source. Open
+`hardware/hardware.md` in the artifact for the board, panel, radio and
+simulated RS-485 versions in each case. Use `hardware/hardware.json` to
+find the corresponding serial log. The probe checks UART transmission,
+RS-485 version queries, SDIO identities, Ethernet registration, a read
+from temporary eMMC and CDC ACM binding through the secondary USB hub.
+An empty radio and RS-485 configuration checks for false detections.
+
+The two base K2 fixtures exercise the Pro DSI tree with the K2 machine
+options. Their Z switch descriptions differ outside the kernel. These
+tests do not qualify an F021 boot target, motion or physical accessories.
