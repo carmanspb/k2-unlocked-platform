@@ -100,41 +100,68 @@ int default_after_selection(void) { return log2_irq_thresh; }
                 self.assertEqual(self.library.select_threshold(value, 0, 0), 1 << 16)
                 self.assertEqual(self.library.select_threshold(value, 1, 6), 64 << 16)
 
-    def test_camera_batching_requires_every_stream_identity_check(self):
+    def camera_fixture(self):
+        patch = PATCH.with_name('0017-uvc-chamber-packet-batching.patch').read_text()
+        added = '\n'.join(line[1:] for line in patch.splitlines() if line.startswith('+'))
+        body = re.search(r'static bool k2_chamber_stream.*?^}', added, re.S | re.M).group()
+        return '''#include <stdbool.h>
+#include <string.h>
+typedef unsigned u32;
+#define V4L2_BUF_TYPE_VIDEO_CAPTURE 1
+#define V4L2_PIX_FMT_H264 2
+#define USB_SPEED_HIGH 3
+#define device_property_read_bool(c,k) ((c) && !strcmp(k, "k2,chamber-camera"))
+static const char *model = "creality,k2plus";
+#define of_machine_is_compatible(s) (!strcmp(s,model))
+struct bus { void *root_hub; int controller; };
+struct usb_device { struct bus *bus; void *parent; int portnum, speed; struct { int idVendor, idProduct; } descriptor; };
+struct dev { struct usb_device *udev; };
+struct urb { int pipe, transfer_flags; };
+struct buffer { struct urb *urb; };
+struct uvc_frame { unsigned wWidth, wHeight; };
+struct uvc_format { unsigned fcc; };
+struct uvc_streaming {
+    int type; struct dev *dev; struct buffer uvc_urb[5];
+    struct uvc_frame *cur_frame; struct uvc_format *cur_format;
+    struct { unsigned dwFrameInterval; } ctrl;
+};
+''' + body + '\n'
+
+    def test_camera_batching_requires_matching_active_stream(self):
         patch = PATCH.with_name('0017-uvc-chamber-packet-batching.patch').read_text()
         added = '\n'.join(line[1:] for line in patch.splitlines() if line.startswith('+'))
         body = re.search(r'static unsigned int k2_capture_limit.*?^}', added, re.S | re.M).group()
         source = self.root / 'camera.c'
-        source.write_text('''#define K2_CHAMBER_PACKETS 64
+        source.write_text(self.camera_fixture() + '''#define K2_CHAMBER_PACKETS 64
 #define UVC_MAX_PACKETS 32
-#define USB_SPEED_HIGH 3
 #define usb_endpoint_is_isoc_in(ep) ((ep)->isoc_in)
-#define le16_to_cpu(x) (x)
-#define device_property_read_bool(controller, key) (controller)
 struct usb_endpoint_descriptor { int isoc_in, bInterval; };
-struct usb_bus { void *root_hub; int controller; };
-struct usb_device {
-    void *parent;
-    struct usb_bus *bus;
-    int portnum, speed;
-    struct { int idVendor, idProduct; } descriptor;
-};
 ''' + body + '''
 int main(void) {
-    struct usb_bus bus = { &bus, 1 };
-    struct usb_device dev = { &bus, &bus, 1, 3, { 0x1d6c, 0x0103 } };
+    struct bus bus = { &bus, 1 };
+    struct usb_device usb = { &bus, &bus, 1, 3, { 0x1d6c, 0x0103 } };
+    struct dev dev = { &usb };
+    struct uvc_frame frame = {1920,1080};
+    struct uvc_format fmt = {2};
+    struct uvc_streaming stream = { .type=1, .dev=&dev, .cur_frame=&frame, .cur_format=&fmt, .ctrl={666667} };
     struct usb_endpoint_descriptor ep = { 1, 1 };
-    if (k2_capture_limit(&dev, &ep) != 64) return 1;
-#define CHECK(field, bad, good) do { field = bad; if (k2_capture_limit(&dev, &ep) != 32) return 2; field = good; } while (0)
-    CHECK(dev.parent, &dev, &bus);
-    CHECK(dev.portnum, 2, 1);
-    CHECK(dev.speed, 2, 3);
+    if (k2_capture_limit(&stream, &ep) != 64) return 1;
+#define CHECK(field,bad,good) do {field=bad; if(k2_capture_limit(&stream,&ep)!=32)return 2; field=good;} while(0)
+    CHECK(usb.parent, &dev, &bus);
+    CHECK(usb.portnum, 2, 1);
+    CHECK(usb.speed, 2, 3);
     CHECK(ep.isoc_in, 0, 1);
     CHECK(ep.bInterval, 2, 1);
-    CHECK(dev.descriptor.idVendor, 1, 0x1d6c);
-    CHECK(dev.descriptor.idProduct, 2, 0x0103);
     CHECK(bus.controller, 0, 1);
-    return 0;
+    CHECK(fmt.fcc, 1, 2);
+    CHECK(stream.ctrl.dwFrameInterval, 333333, 666666);
+    CHECK(stream.cur_frame, NULL, &frame);
+    CHECK(stream.cur_format, NULL, &fmt);
+    CHECK(model, "other", "creality,k2plus");
+    CHECK(model, "creality,k2pro", "creality,k2plus");
+    model="creality,k2pro"; frame=(struct uvc_frame){1280,720};
+    usb.descriptor.idVendor=0xa108; usb.descriptor.idProduct=0x2240;
+    return k2_capture_limit(&stream,&ep) != 64;
 }
 ''')
         binary = self.root / 'camera'
@@ -151,37 +178,70 @@ int main(void) {
         subprocess.run(['cc', '-Wall', '-Werror', str(source), '-o', str(binary)], check=True)
         subprocess.run([str(binary)], check=True)
 
-    def write_bulk_fixture(self, source, body):
-        source.write_text('''#define V4L2_BUF_TYPE_VIDEO_CAPTURE 1
+    def test_ehci_scan_requires_explicit_chamber_marker(self):
+        patch = PATCH.with_name('0018-uvc-chamber-bulk-irq.patch').read_text()
+        added = '\n'.join(line[1:] for line in patch.splitlines() if line.startswith('+'))
+        body = re.search(r'static bool k2_camera_batch.*?^}', added, re.S | re.M).group()
+        source = self.root / 'host.c'
+        source.write_text('''#include <stdbool.h>
+#define URB_NO_INTERRUPT 128
+#define URB_K2_CHAMBER 1024
+#define usb_pipebulk(p) ((p)&2)
+#define usb_pipein(p) ((p)&1)
 #define USB_SPEED_HIGH 3
+#define ehci_to_hcd(e) (e)
+#define device_property_read_bool(c,k) (c)
+struct ehci_hcd { struct { void *root_hub; int controller; } self; };
+struct usb_device { void *parent; int portnum, speed; };
+struct urb { int transfer_flags, pipe; struct usb_device *dev; };
+''' + body + '''
+int main(void) {
+    struct ehci_hcd host={{&host,1}};
+    struct usb_device camera={&host,1,3};
+    int flags=URB_NO_INTERRUPT|URB_K2_CHAMBER;
+    struct urb request={flags,3,&camera};
+    if (!k2_camera_batch(&host,&request)) return 1;
+#define MISS(f,b,g) do {f=b; if(k2_camera_batch(&host,&request))return 2; f=g;} while(0)
+    MISS(request.transfer_flags, URB_NO_INTERRUPT, flags);
+    MISS(request.transfer_flags, URB_K2_CHAMBER, flags);
+    MISS(request.pipe, 1, 3);
+    MISS(request.pipe, 2, 3);
+    MISS(host.self.controller, 0, 1);
+    MISS(camera.parent, &camera, &host);
+    MISS(camera.portnum, 2, 1);
+    MISS(camera.speed, 2, 3);
+    return 0;
+}
+''')
+        binary = self.root / 'host'
+        subprocess.run(['cc', '-Wall', '-Werror', str(source), '-o', str(binary)], check=True)
+        subprocess.run([str(binary)], check=True)
+
+    def write_bulk_fixture(self, source, body):
+        source.write_text(self.camera_fixture() + '''#define URB_K2_CHAMBER 16
 #define UVC_URBS 5
 #define URB_NO_INTERRUPT 8
 #define usb_pipebulk(p) ((p) & 2)
 #define usb_pipein(p) ((p) & 1)
 #define le16_to_cpu(x) (x)
-#define device_property_read_bool(c,k) (c)
 #define dev_info(...) ((void)0)
 #define for_each_uvc_urb(u,s) for ((u)=(s)->uvc_urb; (u)<(s)->uvc_urb+5; ++(u))
 #define uvc_urb_index(u) ((u)-stream->uvc_urb)
-struct bus { void *root_hub; int controller; };
-struct usb { struct bus *bus; void *parent; int portnum, speed; struct { int idVendor, idProduct; } descriptor; };
-struct dev { struct usb *udev; };
-struct urb { int pipe, transfer_flags; };
-struct buffer { struct urb *urb; };
-struct capture { int type; struct dev *dev; struct buffer uvc_urb[5]; };
-static int check(struct capture *stream, int batch) {
+static int check(struct uvc_streaming *stream, int batch) {
     struct buffer *uvc_urb;
     for_each_uvc_urb(uvc_urb, stream) uvc_urb->urb->transfer_flags = 4;
 ''' + body + '''
     for (int i=0; i<5; ++i)
-        if (stream->uvc_urb[i].urb->transfer_flags != (batch && i<4 ? 12 : 4)) return 1;
+        if (stream->uvc_urb[i].urb->transfer_flags != (batch && i<4 ? 28 : 4)) return 1;
     return 0;
 }
 int main(void) {
     struct bus bus = { &bus, 1 };
-    struct usb usb = { &bus, &bus, 1, 3, { 0x1d6c, 0x0103 } };
+    struct usb_device usb = { &bus, &bus, 1, 3, { 0x1d6c, 0x0103 } };
     struct dev dev = { &usb };
-    struct capture stream = { .type=1, .dev=&dev };
+    struct uvc_format fmt={2};
+    struct uvc_frame frame={1920,1080};
+    struct uvc_streaming stream = { .type=1, .dev=&dev, .cur_frame=&frame, .cur_format=&fmt, .ctrl={666666} };
     struct urb requests[5];
     for (int i=0; i<5; ++i) { requests[i].pipe=3; stream.uvc_urb[i].urb=&requests[i]; }
     if (check(&stream, 1)) return 1;
@@ -190,8 +250,15 @@ int main(void) {
     MISS(bus.controller, 0, 1);
     MISS(usb.portnum, 2, 1);
     MISS(usb.speed, 2, 3);
-    MISS(usb.descriptor.idVendor, 0x32e6, 0x1d6c);
-    MISS(usb.descriptor.idProduct, 0x9221, 0x0103);
+    MISS(fmt.fcc, 1, 2);
+    MISS(frame.wWidth, 1280, 1920);
+    MISS(stream.ctrl.dwFrameInterval, 2000000, 666667);
+    model="creality,k2pro"; frame=(struct uvc_frame){1280,720};
+    usb.descriptor.idVendor=0xa108; usb.descriptor.idProduct=0x2240;
+    if (check(&stream, 1)) return 3;
+    usb.descriptor.idVendor=0xffff; usb.descriptor.idProduct=0xffff;
+    if (check(&stream, 1)) return 4;
+    MISS(usb.parent, &usb, &bus);
     MISS(requests[0].pipe, 1, 3);
     MISS(requests[0].pipe, 2, 3);
     MISS(stream.type, 0, 1);

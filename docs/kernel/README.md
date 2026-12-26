@@ -70,23 +70,32 @@ Both device trees set the EHCI interrupt threshold to 125 µs on both
 controllers. This protects other devices when the USB wiring changes. The
 driver fallback for controllers without a setting remains 1 ms.
 
+Both models reserve the direct high-speed socket on port 1 of
+`usb@4101000` for the chamber camera. The UVC driver checks the active
+capture stream before batching. It requires H.264 at 15 FPS (666666 or
+666667 units of 100 ns), 1920×1080 on Plus or 1280×720 on Pro. It checks
+the controller marker, topology and stream regardless of USB product ID.
+A replacement camera on that socket with the same stream also qualifies.
+An unrecognized model or a hub connection keeps ordinary handling.
+
 The [UVC patch](../../kernel/patches/6.18.66/0017-uvc-chamber-packet-batching.patch)
-allows up to 64 packets per transfer for the high-speed chamber camera
-(`1d6c:0103`) directly on port 1 of `usb@4101000`. Only isochronous IN
+allows up to 64 packets per transfer for qualified streams. Only isochronous IN
 endpoints with a 125 µs interval qualify. A full transfer covers 8 ms.
 Smaller frames or memory pressure can shorten it. The reference camera uses bulk IN. The
 [bulk patch](../../kernel/patches/6.18.66/0018-uvc-chamber-bulk-irq.patch)
 keeps a completion interrupt on the last of five capture buffers and
 schedules an 8 ms EHCI scan for pending partial batches. This is a timer
 target, not a guaranteed interrupt rate. The scanner uses the existing EHCI
-timer and lock. Devices behind a hub, control requests and the external
+timer and lock. EHCI tracks only bulk IN requests marked by UVC with both
+`URB_K2_CHAMBER` and `URB_NO_INTERRUPT` on the dedicated route.
+Devices behind a hub, control requests and the external
 controller keep their usual interrupt behavior.
 
 The built-in UVC driver exposes `k2_camera_modes` on capture nodes.
 The platform checks the USB host and port before using these modes to map
 other camera revisions. The Plus profile requires H.264 at 1080p and the
-Pro uses H.264 at 720p, both at 15 FPS. A matching mode can qualify a device
-for mapping without adding its USB ID to the interrupt batching policy.
+Pro uses H.264 at 720p, both at 15 FPS. Mapping checks advertised modes. Batching starts only when the driver
+opens a matching stream. A fallback device link alone cannot enable it.
 
 The interval is `2^N × 125 µs`. Valid exponents are 0 through 6, up to
 8 ms. A valid controller property takes precedence over the global

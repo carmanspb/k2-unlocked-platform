@@ -61,12 +61,15 @@ def camera_paths(root):
     devices = root / 'sys/bus/usb/devices'
     matches = []
     for device in devices.iterdir():
-        vendor, product = device / 'idVendor', device / 'idProduct'
-        if vendor.exists() and product.exists():
-            if (vendor.read_text().strip(), product.read_text().strip()) == ('1d6c', '0103'):
-                matches.append(device)
+        # USB bus numbers can change across boots. Only inspect the direct socket.
+        if '4101000.usb' not in device.resolve().parts or not (device / 'idVendor').is_file():
+            continue
+        if (device / 'devpath').read_text().strip() != '1' or (device / 'speed').read_text().strip() != '480':
+            continue
+        if any(driver.resolve().name == 'uvcvideo' for driver in device.glob('*:*/driver')):
+            matches.append(device)
     if len(matches) != 1:
-        raise ValueError('Expected exactly one CREALITY CAM USB device')
+        raise ValueError('Expected exactly one high-speed UVC camera on the direct chamber port')
     device = matches[0]
     bus = int((device / 'busnum').read_text())
     number = int((device / 'devnum').read_text())
@@ -137,6 +140,8 @@ def main():
         result = summarize(before, snapshot(root, device, stats, controller))
         result.update(kernel=(root / 'proc/sys/kernel/osrelease').read_text().strip(),
                       controller=controller,
+                      camera_id=':'.join((device / key).read_text().strip() for key in ('idVendor', 'idProduct')),
+                      camera_revision=(device / 'bcdDevice').read_text().strip(),
                       cpu_accounting=cpu_accounting(root),
                       ehci_log2_irq_thresh=(root / 'sys/module/ehci_hcd/parameters/log2_irq_thresh').read_text().strip())
         print(json.dumps(result, indent=2))

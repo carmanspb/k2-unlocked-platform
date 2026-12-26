@@ -23,10 +23,11 @@ SPDX-License-Identifier: GPL-2.0-or-later
  
 --- a/drivers/media/usb/uvc/uvc_video.c
 +++ b/drivers/media/usb/uvc/uvc_video.c
-@@ -11,6 +11,7 @@
+@@ -11,6 +11,8 @@
  #include <linux/kernel.h>
  #include <linux/list.h>
  #include <linux/module.h>
++#include <linux/of.h>
 +#include <linux/property.h>
  #include <linux/slab.h>
  #include <linux/usb.h>
@@ -59,19 +60,37 @@ SPDX-License-Identifier: GPL-2.0-or-later
  
  	/* Retry allocations until one succeed. */
  	for (; npackets > 0; npackets /= 2) {
-@@ -1915,6 +1916,20 @@
+@@ -1915,6 +1916,38 @@
   * Initialize isochronous URBs and allocate transfer buffers. The packet size
   * is given by the endpoint.
   */
-+static unsigned int k2_capture_limit(struct usb_device *dev,
++/* Qualify the negotiated stream on the dedicated socket, independent of VID:PID. */
++static bool k2_chamber_stream(const struct uvc_streaming *stream)
++{
++	const struct usb_device *dev = stream->dev->udev;
++	const struct uvc_frame *frame = stream->cur_frame;
++	u32 interval = stream->ctrl.dwFrameInterval;
++
++	if (stream->type != V4L2_BUF_TYPE_VIDEO_CAPTURE ||
++	    dev->parent != dev->bus->root_hub || dev->portnum != 1 ||
++	    dev->speed != USB_SPEED_HIGH ||
++	    !device_property_read_bool(dev->bus->controller, "k2,chamber-camera") ||
++	    !stream->cur_format || stream->cur_format->fcc != V4L2_PIX_FMT_H264 ||
++	    !frame || (interval != 666666 && interval != 666667))
++		return false;
++
++	if (of_machine_is_compatible("creality,k2plus"))
++		return frame->wWidth == 1920 && frame->wHeight == 1080;
++	if (of_machine_is_compatible("creality,k2pro"))
++		return frame->wWidth == 1280 && frame->wHeight == 720;
++	return false;
++}
++
++static unsigned int k2_capture_limit(const struct uvc_streaming *stream,
 +				     struct usb_endpoint_descriptor *ep)
 +{
-+	if (dev->parent == dev->bus->root_hub && dev->portnum == 1 &&
-+	    dev->speed == USB_SPEED_HIGH && usb_endpoint_is_isoc_in(ep) &&
-+	    ep->bInterval == 1 &&
-+	    le16_to_cpu(dev->descriptor.idVendor) == 0x1d6c &&
-+	    le16_to_cpu(dev->descriptor.idProduct) == 0x0103 &&
-+	    device_property_read_bool(dev->bus->controller, "k2,chamber-camera"))
++	if (usb_endpoint_is_isoc_in(ep) && ep->bInterval == 1 &&
++	    k2_chamber_stream(stream))
 +		return K2_CHAMBER_PACKETS;
 +
 +	return UVC_MAX_PACKETS;
@@ -86,7 +105,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
  
 -	npackets = uvc_alloc_urb_buffers(stream, size, psize, gfp_flags);
 +	npackets = uvc_alloc_urb_buffers(stream, size, psize,
-+			k2_capture_limit(stream->dev->udev, &ep->desc), gfp_flags);
++			k2_capture_limit(stream, &ep->desc), gfp_flags);
 +	if (npackets > UVC_MAX_PACKETS)
 +		dev_info(&stream->dev->udev->dev,
 +			 "K2 chamber capture: %u packets per URB\n", npackets);
