@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import importlib.util
 import io
+from itertools import product
 import json
 from pathlib import Path
 import shutil
@@ -698,14 +699,13 @@ class KernelTestSetup(unittest.TestCase):
             values = dict(profile, **changes)
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 self.runner.shared_preflight(manifest, stock)
-        for structure in ('0', '1'):
-            for panel in (st, nv):
-                for version in ('1.1.7.1', '1.1.8.3', '1.1.8.8'):
-                    values = dict(profile, struct_ver=structure, panel=panel, version=version)
-                    for source in (baseline, self.installer):
-                        with self.subTest(structure=structure, panel=panel, version=version), self.assertRaisesRegex(
-                                ValueError, 'requires Creality firmware version 1[.]1[.]8[.]9'):
-                            source.base_trial_profile(stock)
+        older = ('1.1.7.1', '1.1.8.3', '1.1.8.8')
+        for structure, panel, version in product(('0', '1'), (st, nv), older):
+            values = dict(profile, struct_ver=structure, panel=panel, version=version)
+            for source in (baseline, self.installer):
+                with self.subTest(structure=structure, panel=panel, version=version, source=source.__name__):
+                    with self.assertRaisesRegex(ValueError, 'requires Creality firmware version 1[.]1[.]8[.]9'):
+                        source.base_trial_profile(stock)
 
     def test_base_k2_collects_only_inventory_on_both_entry_points(self):
         self.enterContext(mock.patch.object(self.runner, 'PACKAGE', ROOT / 'shared'))
