@@ -269,6 +269,12 @@ def audit(image, compressed_elf):
     dsi = '/soc/dsi@5450000'
     if pro.get((dsi, 'status')) != b'okay\0':
         raise ValueError('K2 Pro DSI controller is disabled')
+    top = pro['/soc/tcon-top@5460000', 'phandle']
+    ccu = pro['/soc/clock-controller@2001000', 'phandle']
+    clocks = ccu + struct.pack('>I', 111) + top + struct.pack('>I', 2)
+    if (pro.get((dsi, 'clock-names')) != b'bus\0mod\0' or
+            pro.get((dsi, 'clocks')) != clocks):
+        raise ValueError('K2 Pro DSI needs its bus clock and the TCON TOP DSI gate')
     check_board(pro, 'k2pro', dsi + '/panel@0', ('VCC-supply', 'IOVCC-supply'))
     print('Both compiled device trees match the expected board wiring')
 
