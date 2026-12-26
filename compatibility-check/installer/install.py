@@ -698,6 +698,8 @@ def support_devices(stock, bus):
             driver = (node / 'driver').resolve(strict=True).name if (node / 'driver').is_symlink() else 'unbound'
             if re.fullmatch(r'[a-zA-Z0-9_.-]{1,48}', driver):
                 location = optional_detail(lambda: bus_location(node, bus, stock))
+                if bus == 'sdio' and alias == 'sdio:c00v02D0dA9A6':
+                    location = ' BCM43430 family (AP6212A candidate)'
                 devices.add(f'{match[1]} ({driver})' + (location if location != 'unknown' else ''))
         except (OSError, RuntimeError, ValueError):
             continue
