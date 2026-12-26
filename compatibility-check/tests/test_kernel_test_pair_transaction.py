@@ -290,6 +290,13 @@ class PairTransaction(PairFixture, unittest.TestCase):
         self.normal = 'B'
         self.shared_cycle('k2-pro')
 
+    def test_base_trial_from_a_to_b_and_back(self):
+        self.shared_cycle('k2')
+
+    def test_base_trial_from_b_to_a_and_back(self):
+        self.normal = 'B'
+        self.shared_cycle('k2')
+
     def fail_second_chunk(self, name):
         original_write = os.pwrite
         inode = self.files[name].stat().st_ino

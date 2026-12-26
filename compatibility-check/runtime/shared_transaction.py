@@ -21,12 +21,14 @@ CHECKPOINTS = {
     'device-tree': 'Verified the selected device tree',
 }
 STAGED_RESULT = 'shared-staged-result.json'
+TRIAL_MODELS = ('k2-plus', 'k2-pro', 'k2')
+TRIAL_MODES = tuple('compatibility-' + model for model in TRIAL_MODELS)
 
 
 def start(state, guard, candidates, model, kernel_release, arm, *, progress=None, timings=None, reuse_staged=False,
           panel=None, selected_guard=None):
     """Back up and verify both writes before allowing the one-time boot request."""
-    if model not in ('k2-plus', 'k2-pro'):
+    if model not in TRIAL_MODELS:
         raise ValueError('Unsupported compatibility model')
     route = 'compatibility-' + model
     announce(START_STAGES, 'backup', progress)
@@ -79,7 +81,7 @@ def clear_trial_request(state, guard, reconcile, *, progress=None, check_layout=
         request = transaction.load(state, path.name)
         if (not isinstance(request, dict) or set(request) - {'panel'} != {'slot', 'mode', 'kernel_release'} or
                 request['slot'] not in ('A', 'B') or
-                request['mode'] not in ('compatibility-k2-plus', 'compatibility-k2-pro')):
+                request['mode'] not in TRIAL_MODES):
             raise ValueError('Invalid compatibility boot request')
         if progress:
             progress('Checking the boot slot and storage layout before clearing the test request…')
@@ -133,7 +135,7 @@ def check_panel(request, lines, result):
     if not isinstance(panel, str) or not panel:
         return 'unknown'
     try:
-        model = baseline.panel_model(['lcm_id=' + panel])
+        model = baseline.panel_model(['lcm_id=' + panel], base=request['mode'] == 'compatibility-k2')
     except ValueError:
         return 'failed'
     if request['mode'] != 'compatibility-' + model:
@@ -181,7 +183,7 @@ def trial_devices(lines):
 
 
 def chamber_capture(model, lines, result):
-    resolution = '720p' if model == 'k2-pro' else '1080p'
+    resolution = '720p' if model in ('k2-pro', 'k2') else '1080p'
     markers = [line for line in lines if line in ('uvc-1080p-repeated-capture-passed',
                                                    'uvc-720p-repeated-capture-passed')]
     devices = [line for line in lines if line.startswith('chamber-usb=')]
@@ -207,8 +209,7 @@ def assess(request, log, *, stock_restored):
     """Classify bounded trial output after stock restoration has been verified."""
     if stock_restored is not True:
         raise ValueError('Stock restoration must verify before reporting a trial result')
-    if request['slot'] not in ('A', 'B') or request['mode'] not in (
-            'compatibility-k2-plus', 'compatibility-k2-pro'):
+    if request['slot'] not in ('A', 'B') or request['mode'] not in TRIAL_MODES:
         raise ValueError('Invalid shared trial request')
     if not isinstance(log, bytes) or len(log) > 132 * 1024:
         raise ValueError('Shared trial log exceeds its bound')

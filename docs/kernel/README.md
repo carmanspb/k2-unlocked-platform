@@ -1,9 +1,10 @@
 # K2 kernel
 
 Use this reference to identify the kernel build artifacts and understand how the kernel boots
-on K2 Plus, K2 Pro and base K2. Base K2 support is limited to emulation.
-On a printer, the compatibility check can collect a hardware report only.
-It cannot stage a trial or install K2 Unlocked on base K2.
+on K2 Plus, K2 Pro and base K2. On [supported base K2 configurations](../development/installation-files.md#stock-firmware-requirements),
+the compatibility check can boot the test kernel once. The trial uses the inactive
+slot and keeps the default slot unchanged. Run `--report` after returning to stock
+to restore the inactive slot. Installation remains blocked on all base K2 printers.
 
 ## Kernel build artifacts
 

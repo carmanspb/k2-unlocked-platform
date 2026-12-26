@@ -551,7 +551,7 @@ int main(int argc,char **argv) {
     }
 #ifdef K2_SPLASH_ONLY
     if (argc==4 && !strcmp(argv[1],"--chamber-check")) {
-        if (!strcmp(argv[3],"k2-pro")) {
+        if (!strcmp(argv[3],"k2-pro") || !strcmp(argv[3],"k2")) {
             capture_width=1280; capture_height=720;
         } else if (strcmp(argv[3],"k2-plus")) return 64;
         char extra;

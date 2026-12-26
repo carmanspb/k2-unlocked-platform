@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 import stat
+import struct
 import sys
 import zipfile
 from urllib.parse import urlparse
@@ -16,6 +17,7 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent / 'shared'))
 from build_identity import platform_version
+from device_tree import tree_description
 
 ARTIFACTS = ROOT / 'artifacts'
 FILES = ('kernel-test', 'kernel_test.py', 'WARNING.txt', 'progress_display.py')
@@ -44,11 +46,44 @@ def read_shared_kernel(directory):
     return name, data, digest, release
 
 
+def kernel_models(kernel, image):
+    """Verify the F021 tree in both copies before allowing a base K2 trial."""
+    models = ['k2-plus', 'k2-pro']
+    record = json.loads((kernel / 'manifest.json').read_text())
+    if 'k2' not in record.get('device_trees', []):
+        return models
+    size = struct.unpack_from('<I', image, 8)[0]
+    end = struct.unpack_from('<I', image, 2048 + 44)[0]
+    offset = 2048 + ((size + 2047) & ~2047)
+    length = struct.unpack_from('<I', image, 1648)[0]
+    appended = image[2048 + end:2048 + size]
+    if (not 48 <= end < size or offset + length > len(image) or
+            hashlib.sha256(appended).hexdigest() != record.get('dtb_sha256')):
+        raise ValueError('Missing or mismatched base K2 device tree')
+    def root_properties(blob):
+        return {key: bytes.fromhex(value) for path, key, value in
+                tree_description(blob)['properties'] if path == '/'}
+    primary = root_properties(appended)
+    loader = root_properties(image[offset:offset + length])
+    if primary != loader or 'creality,k2-dtb' not in primary:
+        raise ValueError('Bootloader and kernel must carry the same base K2 device tree')
+    base = root_properties(primary['creality,k2-dtb'])
+    if (base.get('compatible') != b'creality,k2\0allwinner,sun8i-t113s\0' or
+            base.get('model') != b'Creality K2\0'):
+        raise ValueError('Wrong embedded base K2 identity')
+    return [*models, 'k2']
+
+
 def add_trial_rootfs(contents, manifest, trial_rootfs, digest, kernel_release):
     trial = json.loads((trial_rootfs / 'manifest.json').read_text())
     if (trial.get('schema') != 1 or trial.get('profile') != 'shared-compatibility' or trial.get('bundle_layout') != 1 or
             trial.get('kernel_sha256') != digest or trial.get('kernel_release') != kernel_release):
         raise ValueError('Trial rootfs belongs to a different shared kernel or bundle layout')
+    if 'k2' in manifest['kernel']['models']:
+        sources = {'init_sha256': 'shared-trial/init', 'peripherals_sha256': 'diagnostic/peripherals.c'}
+        for field, name in sources.items():
+            if trial.get(field) != hashlib.sha256((ROOT / 'runtime' / name).read_bytes()).hexdigest():
+                raise ValueError('Rebuild the trial filesystem for base K2 support')
     splash = trial.get('splash')
     if not isinstance(splash, dict) or set(splash) != {'renderer_sha256', 'artwork_sha256'} or not all(
             isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value) for value in splash.values()):
@@ -120,7 +155,7 @@ def build(release, repository, output=None, *, kernel=None, trial_rootfs=None, t
         contents[name] = data
         manifest['files'][name] = digest
         manifest['kernel'] = {'filename': name, 'release': kernel_release, 'sha256': digest,
-                              'models': ['k2-plus', 'k2-pro']}
+                              'models': kernel_models(kernel, data)}
     if trial_rootfs is not None:
         if kernel is None:
             raise ValueError('A trial rootfs requires its matching shared kernel')
@@ -148,8 +183,8 @@ def main():
     parser.add_argument('--repository', default='carmanspb/k2-unlocked-platform')
     parser.add_argument('--kernel', type=Path, required=True, help='Include the immutable shared kernel artifacts directory')
     parser.add_argument('--trial-rootfs', type=Path, required=True, help='Include the matching read-only trial rootfs')
-    parser.add_argument('--trial-model', default='all', choices=('all', 'k2-plus', 'k2-pro'),
-                        help='Limit the stock boot profile to one model (default: both)')
+    parser.add_argument('--trial-model', default='all', choices=('all', 'k2-plus', 'k2-pro', 'k2'),
+                        help='Limit the stock boot profile to one model (default: all embedded models)')
     parser.add_argument('--recovery-url', help='Override the default HTTPS recovery guide')
     parser.add_argument('--output', type=Path,
                         help='Override the default artifacts/compatibility-check-<kernel-release> directory')

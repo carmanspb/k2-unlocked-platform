@@ -333,8 +333,10 @@ def start(package, state, receipt, *, reuse_staged=False):
         arm_trial(package, state, original, candidates, boot, config, template, started, timings,
                   progress, check_boot_settings, slot, mode)
 
+    if model == 'k2':
+        baseline.base_trial_profile(baseline.Stock())
     command = baseline.Stock().read('/proc/cmdline').split()
-    storage.require(baseline.panel_model(command) == model, 'Panel changed before staging')
+    storage.require(baseline.panel_model(command, base=model == 'k2') == model, 'Panel changed before staging')
     panel = next((arg[7:] for arg in command if arg.startswith('lcm_id=')), '')
     if not panel and model == 'k2-plus':
         panel = 'gc9503cv_ue_480_800'
