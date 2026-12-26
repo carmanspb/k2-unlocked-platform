@@ -502,6 +502,33 @@ def launch_existing(args, parser):
         sys.exit(130)
 
 
+STOCK_TARGETS = {'F008': ('K2 Plus', (1, 1, 5, 5)), 'F012': ('K2 Pro', (1, 1, 8, 3)),
+                 'F021': ('Base K2', (1, 1, 7, 1))}
+
+
+def check_stock_target():
+    """Run before downloading anything, including a locally supplied archive."""
+    try:
+        factory = subprocess.check_output(['/usr/bin/keybox', '-r', 'model'], timeout=10,
+                                          stderr=subprocess.DEVNULL, text=True)
+        records = re.findall(r'(?m)^(?:\[sst\] )?model = (.*)$', factory)
+        if len(records) != 1 or records[0] not in STOCK_TARGETS:
+            raise ValueError('Cannot identify a supported factory printer model.')
+        model, minimum = STOCK_TARGETS[records[0]]
+        version = subprocess.check_output(['fw_printenv', '-n', 'version'], timeout=10,
+                                          stderr=subprocess.DEVNULL, text=True).strip()
+    except (OSError, subprocess.SubprocessError, UnicodeError) as error:
+        raise ValueError('Cannot read the printer model or stock version. Run from stock Creality firmware.') from error
+    if not re.fullmatch(r'V?[0-9]{1,4}(?:\.[0-9]{1,4}){2,3}', version):
+        raise ValueError('Cannot determine the stock Creality firmware version.')
+    parts = tuple(map(int, version.lstrip('V').split('.')))
+    if parts + (0,) * (4 - len(parts)) < minimum:
+        needed = '.'.join(map(str, minimum))
+        raise ValueError(f'{model} has stock firmware {version}. Update Creality firmware to '
+                         f'{needed} or later before continuing.')
+    return records[0]
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
@@ -524,13 +551,16 @@ def main():
     if args.keep_staged and args.action != '--report':
         parser.error('--keep-staged requires --report')
     try:
+        base_k2 = args.action not in ('--report', '--info') and check_stock_target() == 'F021'
+        if base_k2 and args.action == '--start':
+            args.action = '--preflight'
         with launcher_lock(args.directory):
-            run_action(args, parser)
+            run_action(args, parser, base_k2)
     except (OSError, ValueError, zipfile.BadZipFile) as error:
         parser.exit(1, 'Compatibility check stopped: ' + str(error) + '\n')
 
 
-def run_action(args, parser):
+def run_action(args, parser, base_k2):
     if args.action:
         launch_existing(args, parser)
     try:
@@ -538,7 +568,9 @@ def run_action(args, parser):
     except (OSError, ValueError, zipfile.BadZipFile) as error:
         parser.exit(1, 'Setup failed: ' + str(error) + '\nNo kernel was staged or boot settings changed.\n')
     print('Installed kernel-test ' + manifest['release'] + ' in ' + str(directory))
-    if manifest.get('workflow_qualified') is not True or manifest.get('trial_kind') != 'shared-kernel-rootfs':
+    if base_k2:
+        print('Base K2 supports a read-only report only. Run python3 kernel-test.py --preflight.')
+    elif manifest.get('workflow_qualified') is not True or manifest.get('trial_kind') != 'shared-kernel-rootfs':
         print('This bundle supplies setup tools only; it cannot start a kernel trial.')
     else:
         print('Run python3 kernel-test.py --start to begin the check.')

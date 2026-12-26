@@ -13,7 +13,7 @@ import struct
 import sys
 
 
-MINIMUM_STOCK_VERSION = {'k2-plus': (1, 1, 5, 5), 'k2-pro': (1, 1, 8, 0)}
+MINIMUM_STOCK_VERSION = {'k2-plus': (1, 1, 5, 5), 'k2-pro': (1, 1, 8, 3), 'k2': (1, 1, 7, 1)}
 
 
 def require_stock_version(model, version):
@@ -25,7 +25,10 @@ def require_stock_version(model, version):
     minimum = MINIMUM_STOCK_VERSION[model]
     if normalized < minimum:
         needed = '.'.join(map(str, minimum))
-        printer = {'k2-plus': 'K2 Plus', 'k2-pro': 'K2 Pro'}[model]
+        printer = {'k2-plus': 'K2 Plus', 'k2-pro': 'K2 Pro', 'k2': 'Base K2'}[model]
+        if model == 'k2':
+            raise ValueError(f'Base K2 has stock firmware version {version}. The read-only hardware '
+                             f'report requires {needed} or later. Installation is unavailable.')
         raise ValueError(f'{printer} has stock Creality firmware version {version}. '
                          f'The compatibility trial and installation require {needed} or later. '
                          'Update stock firmware for this model and run the compatibility check again.')

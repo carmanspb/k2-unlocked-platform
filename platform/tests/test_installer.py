@@ -804,7 +804,7 @@ class Installer(unittest.TestCase):
                       patch.object(namespace['baseline'], 'Stock', return_value=Mock(read=Mock(return_value='root=/dev/mmcblk0p6')))):
                     reason = 'version'
                     if version in ('1.1.5.2', 'V1.1.5.4', '1.1.7.0', 'V1.1.7.9'):
-                        reason = 'K2 Plus.*1.1.5.5' if model == 'k2-plus' else 'K2 Pro.*1.1.8.0'
+                        reason = 'K2 Plus.*1.1.5.5' if model == 'k2-plus' else 'K2 Pro.*1.1.8.3'
                     with self.assertRaisesRegex(ValueError, reason):
                         eligibility()
 

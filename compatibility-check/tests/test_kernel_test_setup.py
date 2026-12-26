@@ -22,6 +22,11 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def stock_fixture(source):
+    return source.replace('import subprocess\n', 'import subprocess\nfrom unittest.mock import Mock\n'
+                          'subprocess.check_output = Mock(side_effect=["model = F008", "1.1.5.5"])\n', 1)
+
+
 def load(name, filename):
     spec = importlib.util.spec_from_file_location(name, ROOT / 'compatibility-check' / {'install.py': 'installer', 'release-package.py': 'build'}.get(filename, 'runtime') / filename)
     module = importlib.util.module_from_spec(spec)
@@ -51,13 +56,35 @@ class KernelTestSetup(unittest.TestCase):
                 self.runner.run_locked({}, SimpleNamespace(report=True, start=False, reuse_staged=False))
         workflow.assert_not_called()
 
+    def test_base_k2_launcher_only_offers_preflight(self):
+        with mock.patch.object(sys, 'argv', ['kernel-test.py']), \
+                mock.patch.object(subprocess, 'check_output', side_effect=['model = F021', '1.1.7.1']), \
+                mock.patch.object(self.installer, 'launcher_lock'), \
+                mock.patch.object(self.installer, 'install', return_value=({'release': 'v-test'}, self.directory)), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.installer.main()
+        self.assertIn('--preflight', output.getvalue())
+        self.assertNotIn('--start', output.getvalue())
+
+    def test_stock_floor_before_launcher_lock(self):
+        cases = [('F008', '1.1.5.4'), ('F012', '1.1.8.2'), ('F021', '1.1.7.0'), ('F021', 'unknown')]
+        for model, version in cases:
+            for action in ([], ['--start'], ['--preflight']):
+                with self.subTest(model=model, action=action), mock.patch.object(sys, 'argv', ['check', *action]), \
+                        mock.patch.object(subprocess, 'check_output', side_effect=['model = ' + model, version]), \
+                        mock.patch.object(self.installer, 'launcher_lock') as lock, \
+                        contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    self.installer.main()
+                lock.assert_not_called()
+
     def test_setup_shows_start_and_report_commands(self):
         with mock.patch.object(sys, 'argv', ['kernel-test.py', '--directory', str(self.directory / 'bundle')]), \
                 mock.patch.object(self.installer, 'install', return_value=(
                     {'release': 'v-test', 'workflow_qualified': True,
                      'trial_kind': 'shared-kernel-rootfs'}, self.directory)), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
-            self.installer.main()
+            with mock.patch.object(subprocess, 'check_output', side_effect=['model = F008', '1.1.5.5']):
+                self.installer.main()
         self.assertIn('python3 kernel-test.py --start', output.getvalue())
         self.assertIn('python3 kernel-test.py --report', output.getvalue())
 
@@ -146,7 +173,7 @@ class KernelTestSetup(unittest.TestCase):
         owner = self.directory / 'kernel-test'
         owner.mkdir(mode=0o700)
         launcher = owner / 'kernel-test.py'
-        shutil.copyfile(self.assets / launcher.name, launcher)
+        launcher.write_text(stock_fixture((self.assets / launcher.name).read_text()))
         bundle = owner / 'bundle'
         archive = self.assets / 'kernel-test.zip'
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -509,6 +536,8 @@ class KernelTestSetup(unittest.TestCase):
     def test_base_k2_collects_only_inventory_on_both_entry_points(self):
         self.enterContext(mock.patch.object(self.runner, 'PACKAGE', ROOT / 'shared'))
         module = self.runner.load_baseline()
+        device = self.enterContext(mock.patch.object(module, 'Stock')).return_value
+        device.command.side_effect = ['model = F021', '1.1.7.1'] * 2
         manifest = {'files': {'baseline.py': 'fixture'}, 'kernel': {}}
         for action in ('--start', '--preflight'):
             with self.subTest(action=action), mock.patch.object(sys, 'argv', ['kernel-test', action]), \
@@ -533,7 +562,7 @@ class KernelTestSetup(unittest.TestCase):
         self.enterContext(mock.patch.object(self.runner, 'load_baseline', return_value=module))
         stock = self.enterContext(mock.patch.object(module, 'Stock')).return_value
         for model, version, accepted in [('k2-plus', '1.1.5.2', False), ('k2-plus', 'V1.1.5.5', True),
-                                         ('k2-pro', '1.1.7.9', False), ('k2-pro', '1.1.8.0', True),
+                                         ('k2-pro', '1.1.7.9', False), ('k2-pro', '1.1.8.2', False), ('k2-pro', '1.1.8.3', True),
                                          ('k2-plus', 'unknown', False)]:
             with self.subTest(model=model, version=version), \
                     mock.patch.object(self.runner, 'shared_preflight', return_value=model):
@@ -571,6 +600,7 @@ class KernelTestSetup(unittest.TestCase):
                                    support_snapshot=mock.Mock(return_value={'model': 'F008'}),
                                    support_report=mock.Mock(return_value='Copy for printer compatibility'),
                                    partition_inventory=mock.Mock(return_value=(partitions, [])))
+        baseline.Stock.return_value.command.side_effect = ['model = F008', '1.1.5.5', '1.1.5.5'] * 2
         for action in ('--preflight', '--start'):
             with self.subTest(action=action), \
                     mock.patch.object(sys, 'argv', ['kernel-test', action]), \
@@ -667,7 +697,7 @@ class KernelTestSetup(unittest.TestCase):
         archive = (self.assets / 'kernel-test.zip').read_bytes()
         digest = hashlib.sha256(archive).hexdigest()
         target = self.directory / 'stdin-package'
-        command = ['python3', '-B', '-c', (ROOT / 'compatibility-check/installer/install.py').read_text(),
+        command = ['python3', '-B', '-c', stock_fixture((ROOT / 'compatibility-check/installer/install.py').read_text()),
                    '--release', 'v-test', '--repository', 'example/kernel-project',
                    '--archive', '-', '--sha256', digest, '--directory', str(target)]
         result = subprocess.run(command, input=archive, capture_output=True)
@@ -678,7 +708,7 @@ class KernelTestSetup(unittest.TestCase):
         self.assertFalse((target / 'state').exists())
 
     def test_short_bootstrap_reads_installer_then_preserves_archive_stdin(self):
-        source = (ROOT / 'compatibility-check/installer/install.py').read_bytes()
+        source = stock_fixture((ROOT / 'compatibility-check/installer/install.py').read_text()).encode()
         archive = (self.assets / 'kernel-test.zip').read_bytes()
         digest = hashlib.sha256(archive).hexdigest()
         # Some stock SSH servers reject a command containing the full source.
@@ -792,6 +822,8 @@ class KernelTestSetup(unittest.TestCase):
         self.builder.build(identity, 'example/kernel-project', folder)
         archive = folder / 'kernel-test.zip'
         sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+        launcher = folder / 'kernel-test.py'
+        launcher.write_text(stock_fixture(launcher.read_text()))
         for tag in ('v1.0.0', 'v1.1.0'):
             target = self.directory / tag
             subprocess.run([sys.executable, folder / 'kernel-test.py', '--release', tag,

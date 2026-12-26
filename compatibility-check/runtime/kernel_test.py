@@ -250,9 +250,23 @@ def load_baseline():
     return module
 
 
+def checked_target(module, stock, *, allow_base):
+    factory = stock.command(['/usr/bin/keybox', '-r', 'model'])
+    records = re.findall(r'(?m)^(?:\[sst\] )?model = (.*)$', factory)
+    models = {'F008': 'k2-plus', 'F012': 'k2-pro', 'F021': 'k2'}
+    if len(records) != 1 or records[0] not in models:
+        raise ValueError('Factory model is missing, ambiguous, or unsupported')
+    model = models[records[0]]
+    if model == 'k2' and not allow_base:
+        raise ValueError('Use --preflight for a read-only base K2 report.')
+    module.require_stock_version(model, stock.command(['fw_printenv', '-n', 'version']))
+    return model
+
+
 def stock_baseline(verify=False):
     require_stock_firmware()
     module = load_baseline()
+    checked_target(module, module.Stock(), allow_base=False)
     directory = PACKAGE / 'baseline'
     if directory.is_symlink():
         raise ValueError('Unsafe baseline directory')
@@ -366,13 +380,15 @@ def execute(args, parser):
             if 'baseline.py' not in manifest['files']:
                 raise ValueError('Stock baseline module is missing from the verified package')
             inventory = load_baseline()
-            snapshot = inventory.support_snapshot(inventory.Stock())
-            if snapshot.get('model') == 'F021':
+            stock = inventory.Stock()
+            if checked_target(inventory, stock, allow_base=True) == 'k2':
                 require_stock_firmware()
+                snapshot = inventory.support_snapshot(stock)
                 print(inventory.support_report(snapshot, 'Inventory only (base K2)'))
                 print('Base K2 has no supported kernel trial or installation. No slot was staged. '
                       'Select Inventory only and Read-only hardware report on GitHub.')
                 return 0
+            snapshot = inventory.support_snapshot(stock)
             check_bundle_preflight(manifest)
             if args.start:
                 warning = inventory.cfs_warning(snapshot)
