@@ -666,6 +666,46 @@ class KernelTestSetup(unittest.TestCase):
                         self.runner.shared_preflight(manifest, stock)
                 stock.command.assert_called_once_with(['/usr/bin/keybox', '-r', 'model'])
 
+    def test_base_trial_rejects_kernel_missing_declared_tree(self):
+        (self.directory / 'manifest.json').write_text(json.dumps({'device_trees': ['k2']}))
+        with self.assertRaisesRegex(ValueError, 'base K2 device tree'):
+            self.builder.kernel_models(self.directory, bytes(4096))
+
+    def test_base_only_accepts_verified_factory_profiles(self):
+        self.enterContext(mock.patch.object(self.runner, 'PACKAGE', ROOT / 'shared'))
+        release = '6.18.66-k2unlocked-1.7.1'
+        name = release + '.img'
+        manifest = {'files': {name: 'f' * 64},
+                    'kernel': {'filename': name, 'release': release, 'sha256': 'f' * 64,
+                               'models': ['k2-plus', 'k2-pro', 'k2']}}
+        st = 'lcm_id=st7701_9bit_mipi_tjc_480_800'
+        nv = 'lcm_id=nv3049_mipi_tjc39_480_800'
+        stock = mock.Mock()
+        baseline = self.runner.load_baseline()
+        profile = dict(model='F021', board='CR0CN200400C10', struct_ver='0', version='1.1.8.9',
+                       tree=b'allwinner,t113_i\0arm,sun8iw20p1\0', panel=st)
+        stock.command.side_effect = lambda args: (values['version'] if args[-1] == 'version'
+                                                  else args[-1] + ' = ' + values[args[-1]])
+        stock.read.side_effect = lambda path, **kw: values['tree' if kw else 'panel']
+        for changes in ({}, dict(panel=nv), dict(struct_ver='1'), dict(struct_ver='1', panel=nv)):
+            values = dict(profile, **changes)
+            self.assertEqual(self.runner.shared_preflight(manifest, stock), 'k2')
+            baseline.base_trial_profile(stock)
+        for changes in (dict(struct_ver='2'), dict(board='unknown'), dict(tree=b'creality,k2pro\0'),
+                        dict(model='F021\nmodel = F021'), dict(panel=st+' k2_compat_model=k2'),
+                        dict(panel=''), dict(panel=st+' '+nv), dict(struct_ver='0\nstruct_ver = 1')):
+            values = dict(profile, **changes)
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.runner.shared_preflight(manifest, stock)
+        for structure in ('0', '1'):
+            for panel in (st, nv):
+                for version in ('1.1.7.1', '1.1.8.3', '1.1.8.8'):
+                    values = dict(profile, struct_ver=structure, panel=panel, version=version)
+                    for source in (baseline, self.installer):
+                        with self.subTest(structure=structure, panel=panel, version=version), self.assertRaisesRegex(
+                                ValueError, 'requires Creality firmware version 1[.]1[.]8[.]9'):
+                            source.base_trial_profile(stock)
+
     def test_base_k2_collects_only_inventory_on_both_entry_points(self):
         self.enterContext(mock.patch.object(self.runner, 'PACKAGE', ROOT / 'shared'))
         module = self.runner.load_baseline()

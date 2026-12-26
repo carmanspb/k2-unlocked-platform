@@ -115,7 +115,7 @@ for argument in $(cat /proc/cmdline); do
     case "$argument" in
         k2_compatibility=1) [ -z "$trial" ]; trial=1 ;;
         k2_compatibility|k2_compatibility=*) exit 1 ;;
-        k2_compat_model=k2-plus|k2_compat_model=k2-pro)
+        k2_compat_model=k2-plus|k2_compat_model=k2-pro|k2_compat_model=k2)
             [ -z "$expected" ]
             expected=${argument#*=} ;;
         k2_compat_model|k2_compat_model=*) exit 1 ;;
@@ -147,7 +147,7 @@ printf 'root=%s\n' "$root" >>"$log"
 checkpoint read-only-filesystem
 compatible=$(tr '\000' '\n' </proc/device-tree/compatible | head -n 1)
 case "$expected:$compatible" in
-    k2-plus:creality,k2plus|k2-pro:creality,k2pro) ;;
+    k2-plus:creality,k2plus|k2-pro:creality,k2pro|k2:creality,k2) ;;
     *) printf '%s\n' 'The selected device tree disagrees with the stock model.' >>"$log"; exit 1 ;;
 esac
 printf 'model=%s\n' "$expected" >>"$log"
@@ -224,7 +224,7 @@ chamber_check() (
     selected=
     case "$expected" in
         k2-plus) mode=h264-1080p15 ;;
-        k2-pro) mode=h264-720p15 ;;
+        k2-pro|k2) mode=h264-720p15 ;;
         *) return 1 ;;
     esac
     for video in /sys/class/video4linux/video*; do

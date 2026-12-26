@@ -503,6 +503,75 @@ def launch_existing(args, parser):
 
 
 # BEGIN GENERATED INVENTORY (shared/baseline.py)
+MINIMUM_STOCK_VERSION = {'k2-plus': (1, 1, 5, 5), 'k2-pro': (1, 1, 8, 3)}
+
+
+def require_stock_version(model, version, *, base_trial=False):
+    """Check the host firmware only. Attached peripherals can have different versions."""
+    if not isinstance(version, str) or not re.fullmatch(r'V?[0-9]{1,4}(?:\.[0-9]{1,4}){2,3}', version):
+        raise ValueError('Cannot determine the stock Creality firmware version')
+    parts = tuple(map(int, version.lstrip('V').split('.')))
+    normalized = parts + (0,) if len(parts) == 3 else parts
+    if model == 'k2' and not base_trial:
+        raise ValueError('Verify the base K2 hardware structure and panel before a trial.')
+    minimum = (1, 1, 8, 9) if model == 'k2' else MINIMUM_STOCK_VERSION[model]
+    if normalized < minimum:
+        needed = '.'.join(map(str, minimum))
+        if model == 'k2':
+            raise ValueError(f'This base K2 configuration requires Creality firmware version {needed} or later '
+                             f'for a kernel trial. Found {version}.')
+        printer = {'k2-plus': 'K2 Plus', 'k2-pro': 'K2 Pro'}[model]
+        raise ValueError(f'{printer} has stock Creality firmware version {version}. '
+                         f'The compatibility trial and installation require {needed} or later. '
+                         'Update stock firmware for this model and run the compatibility check again.')
+
+
+PLUS_PANELS = frozenset({
+    'gc9503cv_ue_480_800',
+    'st7701_9bit_spi_tjc_480_800',
+    'st7701_9bit_spi_tjc_lc_480_800',
+    'st7701_9bit_spi_tjc_lc6_480_800',
+    'st7701_9bit_spi_dc_480_800',
+})
+
+
+def panel_model(command, *, base=False):
+    """Mirror the shared ARM selector, rejecting unrecognized explicit IDs."""
+    panels = [arg[7:] for arg in command if arg.startswith('lcm_id=')]
+    if not panels:
+        return 'k2-plus'
+    if len(panels) == 1:
+        if panels[0] in PLUS_PANELS:
+            return 'k2-plus'
+        if panels[0] in ('st7701_9bit_mipi_tjc_480_800', 'nv3049_mipi_tjc39_480_800'):
+            return 'k2' if base else 'k2-pro'
+    raise ValueError('Unsupported or ambiguous stock panel selector')
+
+
+def base_trial_profile(stock, *, check_version=True):
+    """The caller has verified F021. Never infer it from a shared board or panel."""
+    def key(name):
+        output = stock.command(['/usr/bin/keybox', '-r', name])
+        records = re.findall(r'(?m)^(?:\[sst\] )?' + name + r' = (.*)$', output)
+        return records[0] if len(records) == 1 else None
+
+    compatible = stock.read('/proc/device-tree/compatible', binary=True).rstrip(b'\0').split(b'\0')
+    if compatible != [b'allwinner,t113_i', b'arm,sun8iw20p1']:
+        raise ValueError('Unrecognized stock base K2 device tree.')
+    if key('board') != 'CR0CN200400C10':
+        raise ValueError('Unrecognized base K2 board.')
+    structure = key('struct_ver')
+    if structure not in ('0', '1'):
+        raise ValueError('Unrecognized base K2 hardware structure.')
+    args = stock.read('/proc/cmdline').split()
+    if any(arg.startswith(('k2_compat', 'k2_dev_origin=')) for arg in args):
+        raise ValueError('Unexpected trial or developer boot markers.')
+    if panel_model(args, base=True) != 'k2':
+        raise ValueError('Base K2 requires a known DSI panel.')
+    if check_version:
+        require_stock_version('k2', stock.command(['fw_printenv', '-n', 'version']), base_trial=True)
+
+
 class Stock:
     def read(self, path, limit=4096, binary=False):
         with open(path, 'rb') as stream:
@@ -1254,9 +1323,13 @@ def main():
                 print_inventory('Hardware report only (kernel trial blocked)')
                 raise
             if model == 'F021':
-                print_inventory('Hardware report only (base K2)')
-                print('Base K2 supports hardware reports only. No kernel was staged.')
-                return
+                try:
+                    base_trial_profile(Stock())
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    print_inventory('Hardware report only (base K2)')
+                    reason = str(error) if isinstance(error, ValueError) else 'Could not verify stock K2 hardware.'
+                    print(reason + ' No kernel was staged.')
+                    return
         with launcher_lock(args.directory):
             run_action(args, parser)
     except (OSError, ValueError, zipfile.BadZipFile) as error:

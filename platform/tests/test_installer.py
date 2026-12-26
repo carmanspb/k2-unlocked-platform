@@ -909,6 +909,8 @@ class Installer(unittest.TestCase):
             stock.command.assert_not_called()
         for tree, args in ((b'allwinner,t113_i\0', ['k2_dev_origin=A']),
                            (b'creality,k2plus\0creality,k2pro\0', ['k2_dev_origin=B']),
+                           (b'creality,k2\0', ['k2_dev_origin=A', panel]),
+                           (b'creality,k2\0creality,k2pro\0', ['k2_dev_origin=B', panel]),
                            (b'creality,k2plus\0', ['k2_dev_origin=A', panel]),
                            (b'creality,k2pro\0', ['k2_dev_origin=B', plus_panel])):
             stock = Mock(read=Mock(return_value=tree))

@@ -692,7 +692,7 @@ reset() { :; }
 
     def test_stock_run_trial_preserves_and_restores_the_original_environment(self):
         template = (ROOT / 'compatibility-check/runtime/stock-boot-template').read_text().strip()
-        for model in ('k2-plus', 'k2-pro'):
+        for model in ('k2-plus', 'k2-pro', 'k2'):
             for normal, target, root in (('A', 'B', '7'), ('B', 'A', '6')):
                 with self.subTest(model=model, normal=normal):
                     self.values.update(boot_fastboot='fastboot', setargs_nand=template,

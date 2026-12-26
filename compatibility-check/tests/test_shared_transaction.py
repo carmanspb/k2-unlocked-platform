@@ -203,7 +203,7 @@ class SharedTransaction(unittest.TestCase):
                               capture_output=True, text=True).returncode
 
     def test_trial_accepts_the_shared_image_init_argument(self):
-        for model, root in (('k2-plus', '6'), ('k2-pro', '7')):
+        for model, root in (('k2-plus', '6'), ('k2-pro', '7'), ('k2', '7')):
             arguments = ['k2_compatibility=1', f'k2_compat_model={model}',
                          f'root=/dev/mmcblk0p{root}', 'rootfstype=squashfs',
                          'init=/sbin/init', 'rdinit=/init']

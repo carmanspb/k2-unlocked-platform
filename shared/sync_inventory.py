@@ -10,7 +10,7 @@ END = '# END GENERATED INVENTORY'
 
 
 def embedded(source):
-    stock = source[source.index('class Stock:'):source.index('    def sha256(self')]
+    stock = source[source.index('MINIMUM_STOCK_VERSION ='):source.index('    def sha256(self')]
     report = source[source.index('def support_value('):source.index('def wireless_status(')]
     return START + '\n' + stock.rstrip() + '\n\n\n' + report.rstrip() + '\n' + END
 

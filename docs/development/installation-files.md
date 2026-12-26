@@ -8,8 +8,13 @@ provides the owner commands. The guide lives in [the website Markdown source](ht
 ## Stock firmware requirements
 
 The kernel trial and installer both require K2 Plus 1.1.5.5 or later, or K2 Pro
-1.1.8.3 or later. On base K2 (F021) with any stock version, the compatibility tool only prints
-a hardware report. It leaves both boot slots untouched. Installation stays blocked.
+1.1.8.3 or later. Base K2 (F021) supports a one-time kernel trial on stock
+board `CR0CN200400C10` with Creality **1.1.8.9 or later**. The same minimum
+applies to structures 0 and 1 with either the ST7701 or NV3049 DSI panel.
+
+The trial requires a matching stock device tree, an explicit panel ID and
+a package with the dedicated K2 device tree. Other base K2 configurations
+can collect a hardware report. Installation remains blocked on every base K2.
 
 Run `python3 kernel-test.py --hardware-report` on any stock version for a
 read-only inventory without a download. Blocked stock checks also print the

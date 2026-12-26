@@ -168,7 +168,8 @@ def developer_one_shot_route(values, slot, *, stock_run):
 def one_shot_route(values, slot, mode, qualified_template, *, stock_run=False):
     """Generate a temporary route which restores stock fastboot before loading."""
     normal = selected(values)
-    compatibility = {"compatibility-k2-plus": "k2-plus", "compatibility-k2-pro": "k2-pro"}
+    compatibility = {"compatibility-k2-plus": "k2-plus", "compatibility-k2-pro": "k2-pro",
+                     "compatibility-k2": "k2"}
     require(slot in ("A", "B") and (mode in ("maintenance", "trial", "developer") or mode in compatibility),
             "Invalid one-time boot request")
     require(values.get("boot_fastboot") == STOCK_FASTBOOT, "Stock fastboot route is already changed")

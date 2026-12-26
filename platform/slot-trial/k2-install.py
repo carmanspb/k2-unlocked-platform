@@ -285,6 +285,7 @@ def verify_udisk(stock, expected=None, model='k2-plus'):
 
 def detect_model(stock, command):
     compatible = stock.read('/proc/device-tree/compatible', binary=True).split(b'\0')
+    require(b'creality,k2' not in compatible, 'Base K2 installation is unavailable.')
     tree_models = {model for identity, model in ((b'creality,k2plus', 'k2-plus'),
                                                   (b'creality,k2pro', 'k2-pro'))
                    if identity in compatible}
@@ -297,7 +298,7 @@ def detect_model(stock, command):
     else:
         factory = stock.command(['/usr/bin/keybox', '-r', 'model'])
         records = re.findall(r'(?m)^(?:\[sst\] )?model = ([A-Za-z0-9_-]{1,64})$', factory)
-        require(records != ['F021'], 'Base K2 supports hardware reports only. Installation is unavailable. '
+        require(records != ['F021'], 'Base K2 supports compatibility checks only. Installation is unavailable. '
                 'Run python3 k2-install.py --hardware-report to see your hardware details.')
         require(all(code in ('F008', 'F012') for code in records), 'Factory model is unsupported')
         require(len(records) == 1, 'Factory model is missing, ambiguous, or unsupported')

@@ -72,7 +72,7 @@ def build(kernel, userspace, output, cc='arm-linux-gnueabihf-gcc'):
                         '-mkfs-time', '0', '-all-time', '0'], check=True)
     record = {'schema': 1, 'profile': 'shared-compatibility', 'bundle_layout': 1, 'kernel_release': release,
               'kernel_sha256': kernel_digest, 'splash': splash_record,
-              'slot_evidence_source_sha256': digest(slot_writer),
+              'slot_evidence_source_sha256': digest(slot_writer), 'peripherals_sha256': digest(peripherals),
               'init_sha256': digest(init), 'logger_source_sha256': digest(logger), 'busybox_sha256': manifest['files']['busybox'],
               'files': {'rootfs.squashfs': digest(image)}}
     (output / 'manifest.json').write_text(json.dumps(record, indent=2) + '\n')
