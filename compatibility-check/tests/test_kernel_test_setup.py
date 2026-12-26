@@ -234,6 +234,35 @@ class KernelTestSetup(unittest.TestCase):
         trial_manifest.write_text(json.dumps(trial_record))
         return kernel, trial, version, name, image, digest, rootfs_name, rootfs, manifest, path, trial_record, trial_manifest
 
+    def test_guide_launcher_downloads_complete_qualified_report_bundle(self):
+        kernel, trial, *_, record, manifest = self.prepare_bundle_inputs()
+        record['splash'] = {'renderer_sha256': '1' * 64, 'artwork_sha256': '2' * 64}
+        record['slot_evidence_source_sha256'] = '3' * 64
+        manifest.write_text(json.dumps(record))
+        assets = self.directory / 'guide-download'
+        self.builder.build('compat-' + 'a' * 64, self.installer.DEFAULT_REPOSITORY, assets,
+                           kernel=kernel, trial_rootfs=trial, trial_model='all')
+        destination = self.directory / 'downloaded'
+        received = []
+
+        def fetch(url, target, limit):
+            name = url.split('/')[-1]
+            received.append(name)
+            self.assertIn('/releases/download/v2.0.4/', url)
+            shutil.copyfile(assets / name, target)
+
+        with mock.patch.object(self.installer, 'latest_release', return_value='v2.0.4'), \
+                mock.patch.object(self.installer, 'download', side_effect=fetch):
+            release, _ = self.installer.install(None, self.installer.DEFAULT_REPOSITORY, destination)
+        self.assertEqual(received, ['kernel-test.zip.sha256', 'kernel-test.zip'])
+        self.assertTrue(release['workflow_qualified'])
+        self.assertEqual((destination / 'baseline.py').read_bytes(), (ROOT / 'shared/baseline.py').read_bytes())
+        for name in ('kernel-test', 'kernel_test.py', 'shared_workflow.py', 'rootfs.squashfs',
+                     release['kernel']['filename']):
+            self.assertTrue((destination / name).is_file(), name)
+        self.assertIn('Hardware report only', (assets / 'kernel-test.py').read_text())
+        self.assertFalse((destination / 'state').exists())
+
     def test_offline_release_verification_without_stock_commands(self):
         kernel, trial, *_, record, manifest = self.prepare_bundle_inputs()
         record['splash'] = {'renderer_sha256': '1' * 64, 'artwork_sha256': '2' * 64}
@@ -309,8 +338,24 @@ class KernelTestSetup(unittest.TestCase):
         self.assertEqual(backend.stock_rs485(stock), {})
         stock.command.assert_not_called()
 
+    def check_qualified_inventory(self, backend):
+        result = {'model': 'k2-plus', 'status': 'passed', 'checks': {}, 'reason': 'shared-kernel-startup-confirmed',
+                  'connected_mcu_versions': {
+            'mcu': 'qualified-7126', 'mcu nozzle_mcu': 'invalid/private'}}
+        with mock.patch.object(backend.baseline.Stock, 'command', side_effect=[
+                'model = F008', 'board = CR0123456', 'struct_ver = 0', '1.1.8.2']), \
+                mock.patch.object(backend.baseline.Stock, 'paths', return_value=[]), \
+                mock.patch.object(backend.baseline.Stock, 'read', side_effect=OSError), \
+                mock.patch.object(backend.baseline, 'local_mcu_versions') as query:
+            lines = []
+            backend.show_report(result, output=lines.append)
+        query.assert_not_called()
+        self.assertIn('Main MCU (Klipper): qualified-7126', lines)
+        self.assertNotIn('invalid/private', str(lines))
+
     def assert_report_display(self, backend):
         self.check_versions(backend)
+        self.check_qualified_inventory(backend)
         with mock.patch.object(backend.stock_workflow, 'trial_progress') as progress:
             backend.show_report({'status': 'failed', 'reason': 'missing-trial-evidence',
                                  'checks': {'staged': 'passed'}}, restored=True, color=True)
@@ -579,7 +624,7 @@ class KernelTestSetup(unittest.TestCase):
                 stock.assert_called_once()
                 trial.assert_not_called()
                 lock.assert_not_called()
-                self.assertIn('Inventory only (base K2)', output.getvalue())
+                self.assertIn('Hardware report only (base K2)', output.getvalue())
                 self.assertIn('printer_compatibility.yml', output.getvalue())
                 self.assertNotIn('Preflight passed', output.getvalue())
 

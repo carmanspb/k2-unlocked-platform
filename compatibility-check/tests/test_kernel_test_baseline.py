@@ -213,7 +213,7 @@ class SupportSnapshot(unittest.TestCase):
         self.assertEqual(fields['eMMC sectors'], 'unknown')
         self.assertEqual(fields['Running kernel'], 'unknown')
         stock.command = lambda args: 123
-        self.assertEqual(baseline.support_snapshot(stock), {'Hardware inventory': 'unavailable'})
+        self.assertEqual(baseline.support_snapshot(stock), {'Hardware information': 'unavailable'})
 
     def test_camera_route_omits_private_paths(self):
         with tempfile.TemporaryDirectory() as root:

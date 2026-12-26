@@ -260,7 +260,7 @@ def checked_target(module, stock, *, allow_base):
     if model == 'k2' and allow_base:
         return model
     if model == 'k2':
-        raise ValueError('Use --preflight for a read-only base K2 report.')
+        raise ValueError('Run python3 kernel-test.py --hardware-report for a base K2 hardware report.')
     module.require_stock_version(model, stock.command(['fw_printenv', '-n', 'version']))
     return model
 
@@ -386,9 +386,9 @@ def execute(args, parser):
             snapshot = inventory.support_snapshot(stock)
             if checked_target(inventory, stock, allow_base=True) == 'k2':
                 require_stock_firmware()
-                print(inventory.support_report(snapshot, 'Inventory only (base K2)'))
+                print(inventory.support_report(snapshot, 'Hardware report only (base K2)'))
                 print('Base K2 has no supported kernel trial or installation. No slot was staged. '
-                      'Select Inventory only and Read-only hardware report on GitHub.')
+                      'Select Hardware report only and Read-only hardware report on GitHub.')
                 return 0
             check_bundle_preflight(manifest)
             if args.start:
@@ -412,8 +412,8 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
-    action.add_argument('--baseline', action='store_true', help='Capture read-only stock inventory; no trial')
-    action.add_argument('--verify-baseline', action='store_true', help='Compare a second stock inventory; no trial')
+    action.add_argument('--baseline', action='store_true', help='Collect stock hardware information without starting a trial')
+    action.add_argument('--verify-baseline', action='store_true', help='Compare stock hardware information without starting a trial')
     action.add_argument('--info', action='store_true', help='Show what this bundle checks and what it changes')
     action.add_argument('--preflight', action='store_true', help='Check shared kernel model and boot selector without staging')
     action.add_argument('--start', action='store_true', help='Capture stock baseline, preflight and request a trial')

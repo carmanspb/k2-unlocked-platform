@@ -473,6 +473,15 @@ def hardware_summary(result, snapshot=None):
     return lines + baseline.report_footer()
 
 
+def report_inventory(result):
+    # The qualified Moonraker endpoint can differ from the standalone default.
+    # Reuse its captured values through the collector's normal field validation.
+    stock = baseline.Stock()
+    if 'connected_mcu_versions' in result:
+        stock.reported_versions = lambda: result['connected_mcu_versions']
+    return baseline.support_snapshot(stock)
+
+
 def show_report(result, *, restored=False, color=False, output=None):
     if output is None:
         output = stock_workflow.trial_progress
@@ -510,7 +519,7 @@ def show_report(result, *, restored=False, color=False, output=None):
 
     show_report_checks(result, restored, emphasize, output)
     if 'stock_hardware' in result or 'model' in result:
-        for line in hardware_summary(result, baseline.support_snapshot(baseline.Stock())):
+        for line in hardware_summary(result, report_inventory(result)):
             output(line)
 
 

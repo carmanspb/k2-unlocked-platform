@@ -751,7 +751,7 @@ def peripheral_details(stock):
 
 def support_snapshot(stock):
     snapshot = optional_detail(lambda: _support_snapshot(stock))
-    return snapshot if isinstance(snapshot, dict) else {'Hardware inventory': 'unavailable'}
+    return snapshot if isinstance(snapshot, dict) else {'Hardware information': 'unavailable'}
 
 
 def _support_snapshot(stock):
@@ -873,17 +873,17 @@ def main():
         parser.error('--keep-staged requires --report')
     try:
         if args.action == '--hardware-report':
-            print_inventory('Inventory only')
+            print_inventory('Hardware report only')
             return
         if args.action not in ('--report', '--info'):
             try:
                 model = check_stock_target()
             except ValueError:
-                print_inventory('Inventory only (kernel trial blocked)')
+                print_inventory('Hardware report only (kernel trial blocked)')
                 raise
             if model == 'F021':
-                print_inventory('Inventory only (base K2)')
-                print('Base K2 supports read-only inventory only. No kernel was staged.')
+                print_inventory('Hardware report only (base K2)')
+                print('Base K2 supports hardware reports only. No kernel was staged.')
                 return
         with launcher_lock(args.directory):
             run_action(args, parser)

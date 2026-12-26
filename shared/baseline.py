@@ -568,7 +568,7 @@ def peripheral_details(stock):
 
 def support_snapshot(stock):
     snapshot = optional_detail(lambda: _support_snapshot(stock))
-    return snapshot if isinstance(snapshot, dict) else {'Hardware inventory': 'unavailable'}
+    return snapshot if isinstance(snapshot, dict) else {'Hardware information': 'unavailable'}
 
 
 def _support_snapshot(stock):
@@ -662,4 +662,4 @@ def running_report(stock):
     if Path('/etc/k2-unlocked').is_dir():
         fields.pop('Creality firmware', None)
         fields['K2 Unlocked Wi-Fi'] = wireless_status(stock)
-    return support_report(fields, 'Read-only inventory (no installation or trial requested)')
+    return support_report(fields, 'Hardware report only')
