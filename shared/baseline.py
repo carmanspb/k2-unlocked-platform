@@ -13,7 +13,7 @@ import struct
 import sys
 
 
-MINIMUM_STOCK_VERSION = {'k2-plus': (1, 1, 5, 5), 'k2-pro': (1, 1, 8, 0)}
+MINIMUM_STOCK_VERSION = {'k2-plus': (1, 1, 5, 5), 'k2-pro': (1, 1, 8, 3)}
 
 
 def require_stock_version(model, version):

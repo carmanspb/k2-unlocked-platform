@@ -8,15 +8,21 @@ provides the owner commands. The guide lives in [the website Markdown source](ht
 ## Stock firmware requirements
 
 The kernel trial and installer both require K2 Plus 1.1.5.5 or later, or K2 Pro
-1.1.8.0 or later. On a stock base K2 (F021), the compatibility tool only prints
+1.1.8.3 or later. On base K2 (F021) with any stock version, the compatibility tool only prints
 a hardware report. It leaves both boot slots untouched. Installation stays blocked.
+
+Run `python3 kernel-test.py --hardware-report` on any stock version for a
+read-only inventory without a download. Blocked stock checks also print the
+report. Use `--report` separately to restore a trial.
 
 | Sampled stock package | Included CFS0 firmware | Normal status payload (0x0A) |
 | --- | --- | --- |
 | Plus 1.1.2.x through 1.1.4.x | 113 | 4 bytes |
 | Plus 1.1.5.2 | 122 | 4 bytes |
 | Plus 1.1.5.5 | 142 | 6 bytes |
-| Plus 1.1.8.0 and 1.1.8.2, Pro 1.1.8.9 | G30 150, G32 153 | 6 bytes |
+| Pro and base K2 1.1.0.66 and 1.1.0.94 | 113 | 4 bytes |
+| Pro and base K2 1.1.3.6 and 1.1.4.1 | 122 | 4 bytes |
+| Plus 1.1.8.0 and 1.1.8.2, Pro and base K2 1.1.7.1, 1.1.8.3 and 1.1.8.9 | G30 150, G32 153 | 6 bytes |
 
 Klipper expects six bytes for normal status. The separate four-byte event
 (0x30) remains valid. Version 142 is the earliest confirmed six-byte sample.
@@ -28,6 +34,29 @@ Stock packages can contain images for several boards. They cannot establish
 which firmware a connected accessory runs. Both tools warn when the stock
 cache lists CFS0 113 or 122. Missing or stale cache entries cannot block a
 trial or installation. Verify the connected CFS in stock Creality firmware.
+
+### Why the Pro and base K2 thresholds differ
+
+Creality lists shared CR0CN200400C10 packages for [Pro](https://www.creality.com/download/k2-series)
+and [base K2](https://www.creality.com/download/k2-series-3d-printer).
+Use the version inside sw-description. The filename ending in 1.1.8.91 reports 1.1.8.9.
+
+| Pro F012 stock | Main MCU | Nozzle | Motor | Belt | RFID |
+| --- | --- | --- | --- | --- | --- |
+| 1.1.4.1 | G32 001 | G30 021 | 081 | 001 | 009 |
+| 1.1.7.1 | G32 001 | G30 021 | 081 | 001 | 010 |
+| 1.1.8.3 and 1.1.8.9 | G32 003 or G50 005 | G30 021 or G50 025 | 081 | 001 | 010 |
+
+The 1.1.8.3 and 1.1.8.9 F012 binary sets match by SHA-256. 1.1.8.3 is
+the first reviewed Pro image with both main MCU families and the NV3049
+boot selector. The previous 1.1.8.0 threshold lacked a Pro package sample.
+
+For base K2, 1.1.7.1 is the earliest sample in this comparison with a verified
+F021 configuration and six-byte CFS0 replies. Its configuration uses ttyS2
+and ttyS3. The 1.1.8.9 selector also recognizes a second F021 configuration.
+There is no dedicated F021 firmware directory in these images. Do not assign
+the Pro MCU versions to base K2. This sample does not set a minimum for inventory.
+Earlier intermediate releases may also work but remain unqualified.
 
 ### Qualify an earlier K2 Pro stock version
 

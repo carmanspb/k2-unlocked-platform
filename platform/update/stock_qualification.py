@@ -25,6 +25,8 @@ def decode_qualification(data):
     version = record["stock_version"]
     require(isinstance(version, str) and re.fullmatch(r"[0-9]+(?:\.[0-9]+){2,3}", version)
             and len(version) <= 32, "Invalid qualified stock version")
+    require(tuple(map(int, version.split("."))) >= (1, 1, 5, 5),
+            "Qualified K2 Plus installation requires stock firmware 1.1.5.5 or later")
     template = record["boot_template"]
     require(isinstance(template, str) and 0 < len(template) < 2048 and template.isascii()
             and "\n" not in template and "\r" not in template and template.startswith("setenv bootargs ")
