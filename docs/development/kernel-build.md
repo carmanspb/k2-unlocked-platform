@@ -185,8 +185,10 @@ image selection, early kernel startup, root mounting, and service startup.
 
 Open [Test kernel boot compatibility (ARM emulation)](https://github.com/carmanspb/k2-unlocked-platform/actions/workflows/kernel-audit.yml)
 to see the results or run it manually. The workflow also runs on pull requests to
-`develop` and `main` and on pushes to `develop` that change kernel, compatibility,
-shared boot or audit code. It runs separately from firmware assembly.
+`develop` and `main` and on pushes to `develop` that change kernel inputs,
+device trees, the ARM boot audit or the Scribbler workflow and probes.
+Installer, hardware report and Python unit test changes use the regular
+Platform verification suite. Firmware assembly runs separately.
 
 The run summary shows clean first attempts for each model. Download
 `scribbler-kernel-report` for the image SHA-256, per-panel JSON results and

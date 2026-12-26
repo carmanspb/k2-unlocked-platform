@@ -257,8 +257,7 @@ def audit(image, compressed_elf):
     if symbols['_edata'] != end:
         raise ValueError('ARM appended device-tree boundary differs from the build')
     prepare = runpy.run_path(str(ROOT / 'compatibility-check/support/prepare-diagnostic.py'))
-    baseline = runpy.run_path(str(ROOT / 'shared/baseline.py'))
-    parse_tree = baseline['tree_description']
+    parse_tree = runpy.run_path(str(ROOT / 'shared/device_tree.py'))['tree_description']
     plus = properties(parse_tree(tree))
     embedded = plus['/', 'creality,k2pro-dtb']
     pro = properties(parse_tree(embedded))
