@@ -95,3 +95,34 @@ class ScribblerTriggers(unittest.TestCase):
                      'shared/baseline.py', 'shared/sync_inventory.py', 'kernel/tests/test_scribbler.py',
                      'kernel/drivers/README.md', '.github/actions/platform-tests/action.yml'):
             self.assertFalse(matches(path), path)
+
+class RadioPackages(unittest.TestCase):
+    def test_missing_module_and_wrong_alias_fail_even_when_card_enumerates(self):
+        import io
+        import tarfile
+        import tempfile
+
+        spec = importlib.util.spec_from_file_location('radios', SCRIPT.with_name('radios.py'))
+        radios = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(radios)
+        observations = {'ap6256-cis': {'sdio:c00v02D0dA9BF'}, 'ap6212a-cis': {'sdio:c00v02D0dA9A6'},
+                        'aic8800dc': {'sdio:c07vC8A1dC08D'}, 'aic8800d80-cis': {'sdio:c07vC8A1d0082'}}
+        files = {'brcmfmac.ko': b'x', 'aic8800_bsp.ko': b'x', 'aic8800_fdrv.ko': b'x',
+                 'modules.alias': b'alias sdio:c*v02D0d* brcmfmac\nalias sdio:c07vC8A1d* aic8800_bsp\n'
+                                  b'alias sdio:c*vC8A1d* aic8800_fdrv\n'}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'modules.tar'
+            for skip in ('', 'brcmfmac.ko', 'aic8800_bsp.ko', 'aic8800_fdrv.ko', 'modules.alias'):
+                with tarfile.open(path, 'w') as bundle:
+                    for name, data in files.items():
+                        if name != skip:
+                            item = tarfile.TarInfo('lib/modules/test/' + name)
+                            item.size = len(data)
+                            bundle.addfile(item, io.BytesIO(data))
+                if skip:
+                    with self.assertRaises(ValueError):
+                        radios.driver_matches(path, observations)
+                else:
+                    self.assertEqual(len(radios.driver_matches(path, observations)), 4)
+                    with self.assertRaises(ValueError):
+                        radios.driver_matches(path, {**observations, 'ap6212a-cis': {'sdio:c00vFFFEd0001'}})

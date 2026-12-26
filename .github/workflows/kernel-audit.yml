@@ -83,6 +83,7 @@ jobs:
           work=work/ci/scribbler
           python3 "$work/fork/tools/k2-kernel/hardware.py" "$work/arm/build-arm/qemu-system-arm" \
             kernel/artifacts/*/*.img "$work/results/hardware"
+          python3 .github/scripts/scribbler/radios.py kernel/artifacts/*/modules.tar "$work/results/hardware"
       - name: Summarize peripheral results
         if: always() && steps.devices.outcome != 'skipped'
         run: cat work/ci/scribbler/results/hardware/hardware.md >> "$GITHUB_STEP_SUMMARY"
