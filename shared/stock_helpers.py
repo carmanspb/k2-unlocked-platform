@@ -5,6 +5,7 @@
 import json
 import urllib.request
 
+from baseline import moonraker_open
 from pair_storage import require
 
 
@@ -13,14 +14,21 @@ def read_json(path):
     return json.loads(path.read_text())
 
 
+def query_status(query, port=7125):
+    def connect(selected):
+        return urllib.request.urlopen(f'http://127.0.0.1:{selected}/printer/objects/query?{query}', timeout=5)
+
+    with moonraker_open(connect, port) as response:
+        data = response.read(128 * 1024 + 1)
+    require(len(data) <= 128 * 1024, 'Oversized Moonraker status response')
+    return json.loads(data)['result']['status']
+
+
 def idle(package=None):
     port = read_json(package / 'qualification.json').get('moonraker_port', 7125) if package is not None else 7125
-    require(type(port) is int and port in (7125, 7126), 'Unqualified local Moonraker status port')
-    endpoint = (f'http://127.0.0.1:{port}/printer/objects/query?webhooks=state&print_stats=state&idle_timeout=state'
-                '&motion_report=live_velocity,live_extruder_velocity&extruder=target&heater_bed=target'
-                '&heater_generic%20chamber_heater=target')
-    with urllib.request.urlopen(endpoint, timeout=5) as response:
-        value = json.loads(response.read(128 * 1024))['result']['status']
+    value = query_status('webhooks=state&print_stats=state&idle_timeout=state'
+                         '&motion_report=live_velocity,live_extruder_velocity&extruder=target&heater_bed=target'
+                         '&heater_generic%20chamber_heater=target', port)
     require(value['webhooks']['state'] == 'ready', 'Printer is not ready')
     require(value['print_stats']['state'] not in ('printing', 'paused'), 'Printer is printing or paused')
     require(value['idle_timeout']['state'] != 'Printing', 'Printer is busy')
