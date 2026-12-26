@@ -506,6 +506,56 @@ class KernelTestSetup(unittest.TestCase):
                         self.runner.shared_preflight(manifest, stock)
                 stock.command.assert_called_once_with(['/usr/bin/keybox', '-r', 'model'])
 
+    def test_base_k2_collects_only_inventory_on_both_entry_points(self):
+        self.enterContext(mock.patch.object(self.runner, 'PACKAGE', ROOT / 'shared'))
+        module = self.runner.load_baseline()
+        manifest = {'files': {'baseline.py': 'fixture'}, 'kernel': {}}
+        for action in ('--start', '--preflight'):
+            with self.subTest(action=action), mock.patch.object(sys, 'argv', ['kernel-test', action]), \
+                    mock.patch.object(self.runner, 'package_manifest', return_value=manifest), \
+                    mock.patch.object(self.runner, 'load_baseline', return_value=module), \
+                    mock.patch.object(module, 'support_snapshot', return_value={'model': 'F021'}), \
+                    mock.patch.object(self.runner, 'require_stock_firmware') as stock, \
+                    mock.patch.object(self.runner, 'check_bundle_preflight') as trial, \
+                    mock.patch.object(self.runner, 'run_locked') as lock, \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(self.runner.main(), 0)
+                stock.assert_called_once()
+                trial.assert_not_called()
+                lock.assert_not_called()
+                self.assertIn('Inventory only (base K2)', output.getvalue())
+                self.assertIn('printer_compatibility.yml', output.getvalue())
+                self.assertNotIn('Preflight passed', output.getvalue())
+
+    def test_shared_trial_minimum_before_partition_checks(self):
+        self.enterContext(mock.patch.object(self.runner, 'PACKAGE', ROOT / 'shared'))
+        module = self.runner.load_baseline()
+        self.enterContext(mock.patch.object(self.runner, 'load_baseline', return_value=module))
+        stock = self.enterContext(mock.patch.object(module, 'Stock')).return_value
+        for model, version, accepted in [('k2-plus', '1.1.5.2', False), ('k2-plus', 'V1.1.5.5', True),
+                                         ('k2-pro', '1.1.7.9', False), ('k2-pro', '1.1.8.0', True),
+                                         ('k2-plus', 'unknown', False)]:
+            with self.subTest(model=model, version=version), \
+                    mock.patch.object(self.runner, 'shared_preflight', return_value=model):
+                stock.command.return_value = version
+                if accepted:
+                    self.runner.check_bundle_preflight({})
+                else:
+                    with self.assertRaisesRegex(ValueError, 'firmware version'):
+                        self.runner.check_bundle_preflight({})
+                stock.command.assert_called_with(['fw_printenv', '-n', 'version'])
+
+    def test_old_cfs_status_warning_uses_only_cached_cfs0_versions(self):
+        self.enterContext(mock.patch.object(self.runner, 'PACKAGE', ROOT / 'shared'))
+        module = self.runner.load_baseline()
+        for version in ('cfs0_000_113', 'cfs0_050_G32-cfs0_000_122', 'cfs0_000_142', 'cfs6_000_113'):
+            stock = mock.Mock()
+            stock.read.return_value = json.dumps({'CFSs': [{'version': version}, {'version': 'private'}]})
+            cache = module.stock_rs485(stock)
+            self.assertEqual(cache, {'CFSs': [version]})
+            message = module.cfs_warning({'CFSs (stock cache)': version})
+            self.assertEqual(bool(message), version.startswith('cfs0') and not version.endswith('142'))
+
     def test_missing_inactive_slot_blocks_preflight_and_start_before_staging(self):
         manifest = {'files': {'baseline.py': 'fixture'}, 'kernel': {},
                     'trial_rootfs': 'rootfs.squashfs'}
@@ -517,7 +567,8 @@ class KernelTestSetup(unittest.TestCase):
             for number, size, name in ((4, 16, 'bootA'), (6, 300, 'rootfsA'),
                                         (7, 300, 'rootfsB'))
         }
-        baseline = SimpleNamespace(Stock=mock.Mock(), support_snapshot=mock.Mock(return_value={'model': 'F008'}),
+        baseline = SimpleNamespace(Stock=mock.Mock(), require_stock_version=mock.Mock(),
+                                   support_snapshot=mock.Mock(return_value={'model': 'F008'}),
                                    support_report=mock.Mock(return_value='Copy for printer compatibility'),
                                    partition_inventory=mock.Mock(return_value=(partitions, [])))
         for action in ('--preflight', '--start'):

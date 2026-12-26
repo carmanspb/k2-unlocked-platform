@@ -7,9 +7,27 @@ provides the owner commands. The guide lives in [the website Markdown source](ht
 
 ## Stock firmware requirements
 
-The installer accepts K2 Plus from 1.1.5.5 and K2 Pro from 1.1.8.0.
-These are installer thresholds. A package can contain firmware for several board
-revisions. The files alone cannot identify which image a particular printer runs.
+The kernel trial and installer both require K2 Plus 1.1.5.5 or later, or K2 Pro
+1.1.8.0 or later. On a stock base K2 (F021), the compatibility tool only prints
+a hardware report. It leaves both boot slots untouched. Installation stays blocked.
+
+| Sampled stock package | Included CFS0 firmware | Normal status payload (0x0A) |
+| --- | --- | --- |
+| Plus 1.1.2.x through 1.1.4.x | 113 | 4 bytes |
+| Plus 1.1.5.2 | 122 | 4 bytes |
+| Plus 1.1.5.5 | 142 | 6 bytes |
+| Plus 1.1.8.0 and 1.1.8.2, Pro 1.1.8.9 | G30 150, G32 153 | 6 bytes |
+
+Klipper expects six bytes for normal status. The separate four-byte event
+(0x30) remains valid. Version 142 is the earliest confirmed six-byte sample.
+The Plus motor image also changed from 080 to 081 between 1.1.5.2 and 1.1.5.5.
+The later Plus samples retain the same main, nozzle, motor and belt images
+as 1.1.5.5, while RFID changed from 009 to 010.
+
+Stock packages can contain images for several boards. They cannot establish
+which firmware a connected accessory runs. Both tools warn when the stock
+cache lists CFS0 113 or 122. Missing or stale cache entries cannot block a
+trial or installation. Verify the connected CFS in stock Creality firmware.
 
 ### Qualify an earlier K2 Pro stock version
 

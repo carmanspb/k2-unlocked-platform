@@ -37,7 +37,6 @@ STATE = UDISK / '.k2-unlocked-minimal-trial'
 SLOT_OFFSETS = {'bootA': '94208', 'bootB': '126976', 'rootfsA': '159744', 'rootfsB': '774144'}
 RADIO_FILES = ('brcmfmac43456-sdio.bin', 'brcmfmac43456-sdio.txt')
 ACKNOWLEDGMENT = 'I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE'
-MINIMUM_STOCK_VERSION = {'k2-plus': (1, 1, 5, 5), 'k2-pro': (1, 1, 8, 0)}
 RECOVERY_URL = 'https://github.com/carmanspb/k2-unlocked-platform/blob/main/docs/user-guide/kernel-compatibility.md#recovery'
 FLASHING_URL = 'https://wiki.creality.com/en/k2-flagship-series/k2-plus/firmware-flashing'
 PRO_RECOVERY_URL = (RECOVERY_URL.removesuffix('#recovery') +
@@ -296,7 +295,10 @@ def detect_model(stock, command):
         model = next(iter(tree_models))
     else:
         factory = stock.command(['/usr/bin/keybox', '-r', 'model'])
-        records = re.findall(r'(?m)^(?:\[sst\] )?model = (F008|F012)$', factory)
+        records = re.findall(r'(?m)^(?:\[sst\] )?model = ([A-Za-z0-9_-]{1,64})$', factory)
+        require(records != ['F021'], 'Base K2 supports inventory only. Installation is unavailable. '
+                'Run the compatibility check with --preflight to collect a hardware report.')
+        require(all(code in ('F008', 'F012') for code in records), 'Factory model is unsupported')
         require(len(records) == 1, 'Factory model is missing, ambiguous, or unsupported')
         model = {'F008': 'k2-plus', 'F012': 'k2-pro'}[records[0]]
         require(not tree_models or model in tree_models,
@@ -633,17 +635,7 @@ def eligibility():
         values, layout = inventory(stock, boot, config)
     check_passed(f'Boot environment and running slot {layout["running_slot"]}')
     version = values.get('version')
-    require(isinstance(version, str) and re.fullmatch(r'V?[0-9]+(?:\.[0-9]+){2,3}', version),
-            'Cannot determine the stock Creality firmware version')
-    parts = tuple(map(int, version.removeprefix('V').split('.')))
-    normalized = parts + (0,) if len(parts) == 3 else parts
-    model = layout['model']
-    minimum = MINIMUM_STOCK_VERSION[model]
-    needed = '.'.join(map(str, minimum))
-    printer = {'k2-plus': 'K2 Plus', 'k2-pro': 'K2 Pro'}[model]
-    require(normalized >= minimum,
-            f'{printer} has stock Creality firmware version {version}. This installer requires {needed} or later. '
-            'Update stock firmware for this model and run the compatibility check again.')
+    baseline.require_stock_version(layout['model'], version)
     check_passed(f'Supported stock firmware version: {version}')
     require_unloaded_filament()
     check_passed('Filament is unloaded')
@@ -693,6 +685,9 @@ def main():
     try:
         if not args.clear_boot_once and os.geteuid() == 0:
             snapshot = baseline.support_snapshot(baseline.Stock())
+            warning_text = baseline.cfs_warning(snapshot)
+            if warning_text:
+                print(warning_text, flush=True)
         execute(args)
     except (EOFError, KeyboardInterrupt):
         print('\nInstallation canceled.')

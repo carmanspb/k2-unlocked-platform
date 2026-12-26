@@ -13,6 +13,24 @@ import struct
 import sys
 
 
+MINIMUM_STOCK_VERSION = {'k2-plus': (1, 1, 5, 5), 'k2-pro': (1, 1, 8, 0)}
+
+
+def require_stock_version(model, version):
+    """Check the host firmware only. Attached peripherals can have different versions."""
+    if not isinstance(version, str) or not re.fullmatch(r'V?[0-9]{1,4}(?:\.[0-9]{1,4}){2,3}', version):
+        raise ValueError('Cannot determine the stock Creality firmware version')
+    parts = tuple(map(int, version.lstrip('V').split('.')))
+    normalized = parts + (0,) if len(parts) == 3 else parts
+    minimum = MINIMUM_STOCK_VERSION[model]
+    if normalized < minimum:
+        needed = '.'.join(map(str, minimum))
+        printer = {'k2-plus': 'K2 Plus', 'k2-pro': 'K2 Pro'}[model]
+        raise ValueError(f'{printer} has stock Creality firmware version {version}. '
+                         f'The compatibility trial and installation require {needed} or later. '
+                         'Update stock firmware for this model and run the compatibility check again.')
+
+
 PLUS_PANELS = frozenset({
     'gc9503cv_ue_480_800',
     'st7701_9bit_spi_tjc_480_800',
@@ -405,6 +423,44 @@ def support_devices(stock, bus):
     return ', '.join(sorted(devices)) or 'unknown'
 
 
+RS485_GROUPS = ('Motors', 'Belts', 'RFIDs', 'CFSs')
+
+
+def stock_rs485(stock):
+    """Read only firmware identifiers from the last stock mcu_util_485 scan."""
+    try:
+        data = json.loads(stock.read('/tmp/.485_mcu_version', 16384))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    versions = {}
+    for group in RS485_GROUPS:
+        records = data.get(group) if isinstance(data, dict) else None
+        if not isinstance(records, (list, dict)):
+            continue
+        if isinstance(records, dict):
+            records = records.values()
+        found = []
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            version = record.get('version') or record.get('cur_ver') or record.get('app_ver')
+            if isinstance(version, str) and re.fullmatch(
+                    r'(?:(?:mot|bet|rfd|cfs)[0-9]_[0-9]{3}_[A-Z][0-9]{2}-)?'
+                    r'(?:mot|bet|rfd|cfs)[0-9]_[0-9]{3}_[0-9]{3}', version):
+                found.append(version)
+        if found:
+            versions[group] = found[:16]
+    return versions
+
+
+def cfs_warning(snapshot):
+    versions = snapshot.get('CFSs (stock cache)', '').split(', ')
+    if any(v.endswith(('cfs0_000_113', 'cfs0_000_122')) for v in versions):
+        return ('The stock cache lists older CFS firmware with four-byte status replies. '
+                'K2 Unlocked expects six bytes. Check and update the connected CFS in stock '
+                'Creality before relying on CFS status.')
+
+
 def support_snapshot(stock):
     snapshot = optional_detail(lambda: _support_snapshot(stock))
     return snapshot if isinstance(snapshot, dict) else {'Hardware inventory': 'unavailable'}
@@ -423,6 +479,10 @@ def _support_snapshot(stock):
     values['Root slot'] = support_value(lambda: stock.read('/proc/cmdline'),
                                         r'(?:^|\s)root=/dev/mmcblk0p([67])(?=\s|$)')
     values['Root slot'] = {'6': 'A', '7': 'B'}.get(values['Root slot'], 'unknown')
+    peripherals = optional_detail(lambda: stock_rs485(stock))
+    if isinstance(peripherals, dict):
+        for group, versions in peripherals.items():
+            values[group + ' (stock cache)'] = ', '.join(versions)
     values.update(hardware_details(stock))
     for bus in ('sdio', 'usb', 'i2c'):
         values[bus.upper()] = optional_detail(lambda: support_devices(stock, bus))
@@ -438,6 +498,9 @@ def support_report(snapshot, outcome, error=None):
                   'model', 'partition', 'root slot', 'boot', 'storage', 'checksum', 'package')
         lines.append('Check: ' + next((field for field in fields if field in text), 'other'))
     lines.extend(f'{key}: {value}' for key, value in snapshot.items())
+    warning = cfs_warning(snapshot)
+    if warning:
+        lines.append(warning)
     lines.extend([
         '--- End hardware report ---',
         '',
