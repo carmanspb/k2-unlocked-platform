@@ -234,6 +234,23 @@ class KernelTestSetup(unittest.TestCase):
         trial_manifest.write_text(json.dumps(trial_record))
         return kernel, trial, version, name, image, digest, rootfs_name, rootfs, manifest, path, trial_record, trial_manifest
 
+    def test_offline_release_verification_without_stock_commands(self):
+        kernel, trial, *_, record, manifest = self.prepare_bundle_inputs()
+        record['splash'] = {'renderer_sha256': '1' * 64, 'artwork_sha256': '2' * 64}
+        record['slot_evidence_source_sha256'] = '3' * 64
+        manifest.write_text(json.dumps(record))
+        bundle = self.directory / 'offline'
+        self.builder.build('v-test', self.installer.DEFAULT_REPOSITORY, bundle,
+                           kernel=kernel, trial_rootfs=trial, trial_model='all')
+        spec = importlib.util.spec_from_file_location('ci_bundle', ROOT / 'platform/build/build-artifacts.py')
+        ci = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, 'path', list(sys.path)):
+            spec.loader.exec_module(ci)
+            ci.verify_compatibility_bundle(bundle, release='v-test')
+            (bundle / 'kernel-test.zip').write_bytes(b'corrupt')
+            with self.assertRaisesRegex(ValueError, 'checksum differs'):
+                ci.verify_compatibility_bundle(bundle, release='v-test')
+
     def verify_unqualified_bundle(self, kernel, trial, name, image, digest, rootfs_name, rootfs, trial_record, trial_manifest):
         package = self.directory / 'shared'
         with self.assertRaisesRegex(ValueError, 'missing the compatibility splash'):
