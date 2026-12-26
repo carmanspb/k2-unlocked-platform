@@ -85,19 +85,27 @@ jobs:
         with:
           persist-credentials: false
       - name: Check out the pinned Scribbler K2 probe
+        id: fork
         uses: actions/checkout@v7.0.1
         with:
           repository: carmanspb/scribbler
           ref: 369d62f9fa1cfbdffbf4da285e0b8d61672a5286
           path: work/ci/scribbler/fork
           persist-credentials: false
+      - uses: actions/cache@v6.1.0
+        id: tools
+        with:
+          path: work/ci/scribbler/probes.tgz
+          key: probes-ubuntu26-${{ runner.arch }}-${{ steps.fork.outputs.commit }}-${{ hashFiles('.github/scripts/scribbler/prepare.sh', '.github/scripts/scribbler/capture.c', '.github/workflows/kernel-audit.yml') }}
       - name: Prepare Scribbler and the ARM capture probe
+        if: steps.tools.outputs.cache-hit != 'true'
         run: |
           source platform/build/host-tools.sh
           ensure_packages binutils-arm-linux-gnueabihf gcc-arm-linux-gnueabihf libc6-dev-armhf-cross device-tree-compiler cpio \
             ninja-build meson libglib2.0-dev libpixman-1-dev libfdt-dev python3-venv
           bash .github/scripts/scribbler/prepare.sh
       - name: Share the emulator and probe inputs
+        if: steps.tools.outputs.cache-hit != 'true'
         working-directory: work/ci/scribbler
         run: |
           tar czf probes.tgz arm/build-arm/qemu-system-arm capture.cpio stub \
@@ -115,8 +123,9 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
-        group: [peripherals, cameras]
+        group: [peripherals, boot, chamber, secondary]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -149,9 +158,9 @@ jobs:
         if: always() && steps.devices.outcome != 'skipped'
         run: cat work/ci/scribbler/results/hardware/hardware.md >> "$GITHUB_STEP_SUMMARY"
       - name: Test K2 Plus and Pro boot, camera streams and interrupt isolation
-        if: matrix.group == 'cameras'
+        if: matrix.group != 'peripherals'
         timeout-minutes: 20
-        run: python3 .github/scripts/scribbler/matrix.py kernel/artifacts/*/*.img
+        run: python3 .github/scripts/scribbler/matrix.py kernel/artifacts/*/*.img --group "${{ matrix.group }}"
       - name: Save Scribbler report and serial logs
         if: always()
         uses: actions/upload-artifact@v7.0.2
@@ -174,6 +183,7 @@ jobs:
           pattern: kernel-results-*
           merge-multiple: true
           path: results
+      - run: python3 .github/scripts/scribbler/matrix.py --merge results
       - name: Consolidate both reports for the same kernel
         if: always()
         env:

@@ -1,5 +1,7 @@
 """Verify synthetic USB capture verdicts independently from the emulator."""
 import importlib.util
+import json
+import tempfile
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -23,6 +25,22 @@ PROBE frames=60 errors=0
 
 
 class ScribblerTests(unittest.TestCase):
+    def test_merge_checks_image_and_coverage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for host in ('boot', *matrix.HOSTS):
+                modes = ('plain', *matrix.MODES) if host == 'boot' else matrix.MODES
+                rows = [dict(model=model, panel=model, host=host, mode=mode, status='PASS')
+                        for model in ('Plus', 'Pro') for mode in modes]
+                path = root / f'results-{host}.json'
+                path.write_text(json.dumps(dict(sha256='a', cases=rows)))
+            matrix.merge(root)
+            self.assertEqual(len(json.loads((root / 'results.json').read_text())['cases']), 14)
+            for digest, cases in [('b', rows), ('a', rows[:-1]), ('a', rows + rows)]:
+                path.write_text(json.dumps(dict(sha256=digest, cases=cases)))
+                with self.assertRaises(ValueError):
+                    matrix.merge(root)
+
     PRO = ("panel",)
 
     def test_periodic_usb_uses_instruction_clock(self):
