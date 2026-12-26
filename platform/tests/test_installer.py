@@ -281,6 +281,38 @@ class Installer(unittest.TestCase):
         self.assertIn(b'boardrev=1\nmacaddr=02:00:00:00:00:01\nccode=US\nregrev=34\n',
                       seeds['brcmfmac43456-sdio.txt'])
 
+    def test_ap6212a_selects_only_matching_stock_files(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            radio = runpy.run_path(str(TOOLS / 'k2-install.py'))['wifi_radio']
+        ns = radio.__globals__
+        folder = Path('/lib/firmware')
+        inputs = {folder / 'fw_bcm43438a1.bin': b'43430a1',
+                  folder / 'nvram_ap6212a.txt': b'#AP6212A_NVRAM_V1\nccode=CN\nboardrev=1\n',
+                  folder / 'fw_bcm43456c5_ag.bin': b'other',
+                  folder / 'nvram_ap6256.txt': b'#AP6256_NVRAM'}
+        def collect():
+            stock = Mock()
+            stock.read.side_effect = ['02:00:00:00:00:01', 'sdio:c00v02D0dA9A6', '']
+            return radio(stock)
+        with (patch.object(Path, 'exists', return_value=True),
+              patch.object(Path, 'is_file', autospec=True, side_effect=inputs.__contains__),
+              patch.object(ns['stock_wifi'], 'active_config', return_value=None),
+              patch.object(ns['shutil'], 'which', return_value='/usr/sbin/iw'),
+              patch.object(ns['subprocess'], 'run', return_value=Mock(stdout=b'country US: DFS-FCC')),
+              patch.dict(ns, read_private=lambda path, limit: inputs[path],
+                         stock_command=Mock(return_value='US (US/34) fixture\n'))):
+            seeds = collect()
+            self.assertNotIn('brcmfmac43456-sdio.bin', seeds)
+            self.assertEqual(seeds['brcmfmac43430-sdio.bin'], b'43430a1')
+            self.assertEqual(seeds['brcmfmac43430-sdio.txt'],
+                             b'#AP6212A_NVRAM_V1\nboardrev=1\nmacaddr=02:00:00:00:00:01\nccode=US\nregrev=34\n')
+            inputs[folder / 'nvram_ap6212a.txt'] = b'#AP6256_NVRAM'
+            with self.assertRaisesRegex(ValueError, 'AP6212A'):
+                collect()
+            del inputs[folder / 'nvram_ap6212a.txt']
+            with self.assertRaisesRegex(ValueError, 'Cannot locate'):
+                collect()
+
     def test_cleanup_preserves_a_modified_staged_profile(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             stage = runpy.run_path(str(TOOLS / 'k2-install.py'))['install']
