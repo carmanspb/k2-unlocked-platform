@@ -299,3 +299,72 @@ class UnifiedInventory(unittest.TestCase):
         self.assertIn('MJPG/H264', details)
         baseline.camera_details(stock, {'video_node': '/private'})
         stock.command.assert_called_once_with(['/usr/bin/v4l2-ctl', '-d', '/dev/video0', '--list-formats'])
+
+
+class LiveHardwareReport(unittest.TestCase):
+    def test_live_status_completes_empty_stock_scan(self):
+        from unittest.mock import Mock, patch
+        stock = Mock(spec=baseline.Stock)
+        stock.moonraker_port = 7126
+        stock.reported_versions.return_value = {}
+        stock.paths.return_value = []
+        stock.command.return_value = ''
+        stock.read.side_effect = lambda path, *args: {
+            '/tmp/.485_mcu_version': '{"CFSs":[],"RFIDs":[{"addr":11,"version":"rfd0_000_010"}]}',
+            '/sys/class/net/wlan0/operstate': 'up',
+            '/sys/class/graphics/fb0/modes': 'U:480x800p-58',
+        }.get(path, '')
+        status = {'box': {'T1': {'state': 'connect', 'version': '1.5.3', 'sn': 'private'},
+                          'T2': {'state': None, 'version': -1}},
+                  'motor_control': {'motor_ready': True, 'dev_uuid': {'x': ['private'], 'e': []}},
+                  'belt_mdl mdlx': {'tension': 0}}
+        config = {'configfile': {'config': {'heater_bed': {'heater_pin': 'PC8', 'sensor_pin': 'PC4'},
+                                           'extruder': {'step_pin': 'nozzle_mcu:PB5', 'dir_pin': '!nozzle_mcu:PB4',
+                                                        'enable_pin': '!nozzle_mcu:PB2'},
+                                           'private': 'private'}}}
+        with patch.object(baseline, 'local_status', side_effect=[status, config]) as query:
+            data = baseline.support_snapshot(stock)
+        self.assertEqual([c.args[0] for c in query.call_args_list], [7126, 7126])
+        self.assertEqual(data['CFS T1 (Klipper)'], 'connected, firmware 1.5.3')
+        self.assertNotIn('CFSs (stock cache)', data)
+        self.assertIn('no connection', data['CFS T2 (Klipper)'])
+        self.assertIn('addr 11', data['RFIDs (stock cache)'])
+        self.assertIn('main MCU', data['Bed control (configuration)'])
+        self.assertNotIn('Bed MCU', data)
+        self.assertIn('nozzle_mcu:PB5', data['Extruder (configuration)'])
+        self.assertEqual(data['Motor IDs reported (Klipper)'], 'X')
+        self.assertEqual(data['Extruder motor ID (Klipper)'], 'not reported')
+        self.assertIn('unconfirmed', data['Belt X (Klipper)'])
+        self.assertEqual(data['wlan0 link'], 'up')
+        self.assertEqual(data['Framebuffer mode'], 'U:480x800p-58')
+        self.assertNotIn('private', str(data))
+
+    def test_partial_and_untrusted_data(self):
+        fields = baseline.controller_details({'box': {'T1': [], 'T3': {'state': 'connect', 'version': 'private'},
+                                                     'T4': {'state': 'connect', 'version': '1.2.2'}},
+                                             'motor_control': None}, {})
+        self.assertNotIn('private', str(fields))
+        self.assertIn('T4', baseline.cfs_warning(fields))
+        self.assertFalse(baseline.configured_routing({'heater_bed': {'heater_pin': 'bed:PC8', 'sensor_pin': 'PC4'}}))
+
+    def test_bounded_loopback_only(self):
+        from unittest.mock import patch
+        with patch('http.client.HTTPConnection') as client:
+            self.assertEqual(baseline.local_status(9999, 'box'), {})
+            client.assert_not_called()
+            response = client.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b' ' * 8193
+            self.assertEqual(baseline.local_status(7125, 'box'), {})
+            response.read.side_effect = TimeoutError('private')
+            self.assertIn('Live peripherals', baseline.live_details(7125))
+            client.assert_called_with('127.0.0.1', 7125, timeout=2)
+
+    def test_video_nodes_grouped_by_port_and_discovery_timeout_redacted(self):
+        from unittest.mock import Mock, patch
+        stock = Mock()
+        stock.paths.return_value = [Path('video0'), Path('video1'), Path('private')]
+        stock.read.return_value = 'private send ADDR_BELT\nsend msg timeout\nsend ADDR_CFS\nreceived reply\nsend msg timeout'
+        self.assertEqual(baseline.scan_timeouts(stock), {'BELT discovery (startup)': 'timeout recorded'})
+        with patch.object(baseline, 'bus_location', return_value=' at 4101000.ehci0-controller/1 480 Mbps'):
+            self.assertEqual(list(baseline.video_details(stock).values()), ['video0, video1'])
