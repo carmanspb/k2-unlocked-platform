@@ -253,3 +253,49 @@ class SupportSnapshot(unittest.TestCase):
             self.assertEqual(baseline.wireless_status(stock, root), 'aicwf_sdio bound, disconnected')
             stock.read = lambda *args: 'sdio:c00v02D0dA9BF'
             self.assertEqual(baseline.wireless_status(stock, root), 'unexpected driver binding')
+
+
+class UnifiedInventory(unittest.TestCase):
+    def test_models_share_inventory_even_when_optional_reads_fail(self):
+        from unittest.mock import Mock
+        for model in ('F008', 'F012', 'F021'):
+            with self.subTest(model=model):
+                stock = Mock()
+                stock.command.side_effect = ['model = ' + model, 'board = CR0123456', 'struct_ver = 0', '1.1.8.2']
+                stock.paths.side_effect = OSError('private')
+                stock.reported_versions.return_value = {'mcu': 'v1.2', 'mcu nozzle_mcu': 'v1.3'}
+                stock.read.side_effect = lambda path, *args, **kwargs: {
+                    '/tmp/.485_mcu_version': '{"Motors":[{"addr":"85","version":"mot2_002_081","uuid":"private"}],"CFSs":[]}',
+                    '/tmp/.mcu_version': '{}',
+                    '/tmp/.cam_version': '{"main_cam":{"manufactory":"STD-9613V2","cur_version":"20240727V003"}}',
+                }[path] if path.startswith('/tmp/.') else ''
+                snapshot = baseline.support_snapshot(stock)
+                self.assertEqual(snapshot['model'], model)
+                self.assertEqual(snapshot['Main MCU (Klipper)'], 'v1.2')
+                self.assertEqual(snapshot['Nozzle MCU (Klipper)'], 'v1.3')
+                self.assertIn('addr 85', snapshot['Motors (stock cache)'])
+                self.assertEqual(snapshot['CFSs (stock cache)'], 'no entries')
+                self.assertNotIn('private', str(snapshot))
+
+    def test_stock_bus_names_and_camera_formats(self):
+        from unittest.mock import Mock, patch
+        stock = Mock()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            usb = root / '4101000.ehci0-controller/usb3/3-1/3-1:1.0'
+            usb.mkdir(parents=True)
+            i2c = root / '3-0014'
+            i2c.mkdir()
+            (i2c / 'driver').symlink_to(root / 'gt9xxnew_ts')
+            (root / 'gt9xxnew_ts').mkdir()
+            stock.read.side_effect = ['usb:v1D6Cp0103d0200', '480', 'of:NctpTctpCallwinner,goodix', 'goodix']
+            stock.paths.return_value = [usb]
+            self.assertIn('4101000.ehci0-controller/1 480 Mbps', baseline.support_devices(stock, 'usb'))
+            stock.paths.return_value = [i2c]
+            self.assertIn('goodix (gt9xxnew_ts) at 3-0014', baseline.support_devices(stock, 'i2c'))
+        stock.command.return_value = "[0]: 'MJPG'\n[1]: 'H264'"
+        with patch.object(Path, 'resolve', return_value=Path('/dev/video0')):
+            details = baseline.camera_details(stock, {'video_node': '/dev/v4l/by-id/main-video0'})
+        self.assertIn('MJPG/H264', details)
+        baseline.camera_details(stock, {'video_node': '/private'})
+        stock.command.assert_called_once_with(['/usr/bin/v4l2-ctl', '-d', '/dev/video0', '--list-formats'])

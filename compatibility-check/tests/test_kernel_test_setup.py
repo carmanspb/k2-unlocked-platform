@@ -85,7 +85,7 @@ class KernelTestSetup(unittest.TestCase):
         source = (ROOT / 'shared/baseline.py').read_text()
         launcher = (ROOT / 'compatibility-check/installer/install.py').read_text()
         self.assertIn(source[source.index('class Stock:'):source.index('    def sha256(self')], launcher)
-        self.assertIn(source[source.index('def support_value('):source.index('def wireless_status(')], launcher)
+        self.assertIn(source[source.index('def support_value('):source.index('def wireless_status(')].rstrip(), launcher)
 
     def test_setup_shows_start_and_report_commands(self):
         with mock.patch.object(sys, 'argv', ['kernel-test.py', '--directory', str(self.directory / 'bundle')]), \
