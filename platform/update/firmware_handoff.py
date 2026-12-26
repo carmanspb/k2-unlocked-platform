@@ -9,6 +9,8 @@ import subprocess
 import time
 import zipfile
 
+import firmware_validation as validation
+
 
 def require(ok, reason):
     if not ok:
@@ -101,12 +103,13 @@ def load(directory, archive, digest):
         require(hashlib.file_digest(stream, 'sha256').hexdigest() == digest, 'Firmware ZIP changed')
         with zipfile.ZipFile(stream) as package:
             require(package.getinfo('boot.img').file_size == 16 << 20, 'Wrong boot size')
-            (directory / 'zImage').write_bytes(kernel_image(package.read('boot.img')))
+            boot = package.read('boot.img')
+            (directory / 'zImage').write_bytes(kernel_image(boot))
     prepare_settings(archive.parent.parent)
     args = Path('/proc/cmdline').read_text().split()
     roots = [arg for arg in args if arg.startswith('root=')]
     require(roots in (['root=/dev/mmcblk0p6'], ['root=/dev/mmcblk0p7']), 'Ambiguous source slot')
-    require(not any(arg.startswith(('k2_maintenance=', 'k2_update_trial=')) for arg in args), 'Pending update')
+    require(not any(arg.startswith(('k2_maintenance=', 'k2_update_trial=', 'k2_hw=', 'k2_archive=')) for arg in args), 'Pending update')
     outer = Path('/.k2-slot')
     device = Path(roots[0].split('=', 1)[1])
     require(outer.is_mount() and outer.stat().st_dev == device.stat().st_rdev,
@@ -117,8 +120,10 @@ def load(directory, archive, digest):
     tree = Path('/sys/firmware/fdt').read_bytes()
     require(tree[:4] == b'\xd0\x0d\xfe\xed' and len(tree) == struct.unpack_from('>I', tree, 4)[0],
             'Invalid live device tree')
-    # Preserve the qualified board and the secure firmware reservations across kexec.
     verify_reservations(tree)
+    tree, token = validation.prepare(archive.parent.parent, boot, tree, args)
+    verify_reservations(tree)
+    args.append('k2_hw=' + token)
     (directory / 'board.dtb').write_bytes(tree)
     subprocess.run(['kexec', '--load', '--type=zImage', '--dtb=' + str(directory / 'board.dtb'),
                     '--initrd=' + str(directory / 'installer.cpio.gz'), '--command-line=' + ' '.join(args),
@@ -147,7 +152,13 @@ def execute():
 
 if __name__ == '__main__':
     import sys
-    if sys.argv[1:] == ['execute']:
+    if len(sys.argv) == 3 and sys.argv[1] == '--verify-package':
+        with zipfile.ZipFile(sys.argv[2]) as package:
+            boot = package.read('boot.img')
+            kernel_image(boot)
+            for candidate in validation.candidate_trees(boot).values():
+                verify_reservations(candidate)
+    elif sys.argv[1:] == ['execute']:
         execute()
     else:
-        load(Path(__file__).parent, Path(sys.argv[1]), sys.argv[2])
+        load(Path(sys.argv[0]).parent, Path(sys.argv[1]), sys.argv[2])

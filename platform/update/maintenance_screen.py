@@ -13,7 +13,8 @@ import textwrap
 
 HEADINGS = {"checking": "Checking the kernel", "preparing": "Preparing firmware upgrade",
             "writing": "Writing firmware", "verifying": "Verifying firmware"}
-REASONS = {"boot-request": "The one-time boot request could not be verified.",
+REASONS = {"hardware": "Hardware check failed. See K2-update-report.txt on UDISK.",
+           "boot-request": "The one-time boot request could not be verified.",
            "authenticate-installer": "The installer could not be authenticated.",
            "load-runner": "The maintenance program could not start.",
            "read-installed": "The installed firmware identity could not be verified.",

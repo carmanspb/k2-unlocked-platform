@@ -3,7 +3,9 @@
 import argparse
 import gzip
 import hashlib
+import io
 import json
+import subprocess
 from pathlib import Path
 import runpy
 import stat
@@ -13,6 +15,51 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 SHARED = HERE.parents[1] / 'shared'
 PACK = runpy.run_path(str(HERE / 'pack-maintenance-initramfs.py'))
+
+
+TRIAL = HERE.parents[1] / 'compatibility-check/runtime'
+COMMON = [HERE / 'firmware_validation.py', SHARED / 'baseline.py', SHARED / 'device_tree.py']
+
+
+def launcher():
+    # The installed service extracts just the first CPIO member and runs python3 -IB.
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, 'w') as app:
+        for path in [HERE / 'firmware_handoff.py', *COMMON]:
+            name = '__main__.py' if path.name == 'firmware_handoff.py' else path.name
+            info = zipfile.ZipInfo(name)
+            app.writestr(info, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+    if output.tell() > 65536:
+        raise ValueError('Handoff exceeds installed launcher limit')
+    return output.getvalue()
+
+
+def probe_script():
+    source = (TRIAL / 'shared-trial/init').read_text()
+    chunks = []
+    for name in ('touchscreen_found', 'chamber_check'):
+        start = source.index(name + '() (\n')
+        chunks.append(source[start:source.index('\n)\n', start) + 3])
+    return (''.join(chunks) + """
+case "$1" in
+    touch) touchscreen_found && echo found ;;
+    k2-plus|k2-pro) expected=$1; chamber_check ;;
+    *) exit 1 ;;
+esac
+""").encode()
+
+
+def diagnostic_entries():
+    for path in [*COMMON, HERE / 'firmware_probes.py', TRIAL / 'shared_transaction.py',
+                 TRIAL / 'progress_display.py']:
+        yield ('installer/' + path.name, stat.S_IFREG | 0o644, path.read_bytes(), 0, 0)
+    yield ('installer/probes', stat.S_IFREG | 0o644, probe_script(), 0, 0)
+    yield ('bin/timeout', stat.S_IFLNK | 0o777, b'busybox', 0, 0)
+    with tempfile.TemporaryDirectory() as work:
+        binary = Path(work) / 'k2-splash'
+        subprocess.run(['arm-linux-gnueabihf-gcc', '-static', '-O2', '-s', '-DK2_SPLASH_ONLY',
+                        '-o', binary, TRIAL / 'diagnostic/peripherals.c'], check=True)
+        yield ('bin/k2-splash', stat.S_IFREG | 0o755, binary.read_bytes(), 0, 0)
 
 
 def firmware_info(archive):
@@ -62,10 +109,14 @@ def pack(rootfs, archive, output):
             SHARED / 'pair_transaction.py', SHARED / 'pair_storage.py']:
         entries.append(('installer/' + path.name, stat.S_IFREG | 0o644, path.read_bytes(), 0, 0))
     entries.extend(calibration_entries(rootfs))
+    entries.extend(diagnostic_entries())
     # The installed launcher reads just this first member after signature verification.
-    first = ('handoff.py', stat.S_IFREG | 0o600, (HERE / 'firmware_handoff.py').read_bytes(), 0, 0)
+    first = ('handoff.py', stat.S_IFREG | 0o600, launcher(), 0, 0)
+    archive_data = gzip.compress(PACK['CPIO']([first, *sorted(entries)]), mtime=0)
+    if len(archive_data) > 64 << 20:
+        raise ValueError('Updater exceeds installed download limit')
     with output.open('xb') as stream:
-        stream.write(gzip.compress(PACK['CPIO']([first, *sorted(entries)]), mtime=0))
+        stream.write(archive_data)
 
 
 if __name__ == '__main__':
