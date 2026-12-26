@@ -8,6 +8,9 @@ runs:
       run: |
         source platform/build/host-tools.sh
         ensure_packages busybox dropbear-bin python3-pil squashfs-tools e2fsprogs gcc-arm-linux-gnueabihf libc6-dev-armhf-cross python3-coverage
+    - name: Check standalone hardware inventory
+      shell: bash
+      run: python3 shared/sync_inventory.py --check
     - name: Python maintainability
       shell: bash
       run: python3 .github/scripts/check-code-quality.py

@@ -71,25 +71,8 @@ def running_mcu_versions(package):
     """Query the versions reported by connected MCUs without taking over their ports."""
     try:
         port = stock_workflow.read_json(package / 'qualification.json').get('moonraker_port', 7125)
-        if type(port) is not int or port not in (7125, 7126):
-            return {}
-        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
-        try:
-            conn.request('GET', '/printer/objects/query?mcu=mcu_version&mcu%20nozzle_mcu=mcu_version')
-            response = conn.getresponse()
-            if response.status != 200:
-                return {}
-            status = json.loads(response.read(8192))['result']['status']
-        finally:
-            conn.close()
-        versions = {}
-        for name in ('mcu', 'mcu nozzle_mcu'):
-            item = status.get(name)
-            version = item.get('mcu_version') if isinstance(item, dict) else None
-            if isinstance(version, str) and re.fullmatch(r'[a-zA-Z0-9._+-]{1,96}', version):
-                versions[name] = version
-        return versions
-    except (http.client.HTTPException, OSError, TypeError, ValueError, KeyError, AttributeError, RecursionError):
+        return baseline.local_mcu_versions(port)
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
         return {}
 
 
@@ -97,31 +80,7 @@ RS485_GROUPS = baseline.RS485_GROUPS
 stock_rs485 = baseline.stock_rs485
 
 
-def stock_peripherals(stock):
-    """Read the stock MCU query results. Never contend with Klipper for a UART."""
-    versions = {}
-    try:
-        data = json.loads(stock.read('/tmp/.mcu_version', 8192))
-        for role in ('mcu0', 'noz0', 'bed0', 'extruder'):
-            record = data.get(role) if isinstance(data, dict) else None
-            version = record.get('version') if isinstance(record, dict) else None
-            if isinstance(version, str) and re.fullmatch(
-                    r'(?:mcu0|noz0|bed0|mot[0-9])_\d{3}_[A-Z]\d{2}-(?:mcu0|noz0|bed0|mot[0-9])_\d{3}_\d{3}', version):
-                versions[role] = version
-    except (OSError, ValueError, RecursionError):
-        pass
-    result = {'stock_mcu_versions': versions}
-    try:
-        cameras = json.loads(stock.read('/tmp/.cam_version', 8192))
-        for role in ('main_cam', 'sub_cam'):
-            item = cameras.get(role) if isinstance(cameras, dict) else None
-            if isinstance(item, dict):
-                result[role] = {key: item[key] for key in ('manufactory', 'cur_version')
-                                if isinstance(item.get(key), str) and
-                                re.fullmatch(r'[A-Za-z0-9_.-]{1,32}', item[key])}
-    except (OSError, ValueError, RecursionError):
-        pass
-    return result
+stock_peripherals = baseline.stock_peripherals
 
 
 def collect_devices(stock, nodes, devices):
@@ -451,7 +410,7 @@ def describe_buses(hw, lines, value):
         lines.append('Stock ' + bus.upper() + ': ' + (', '.join(sorted(found)) or 'unknown'))
 
 
-def describe_hardware_devices(result, hw, lines, value):
+def describe_hardware_devices(result, hw, lines, value, trial_only=False):
     details = hw.get('details', {})
     for label in ('Running kernel', 'eMMC manufacturer', 'eMMC revision', 'eMMC sectors'):
         if label in details:
@@ -459,7 +418,8 @@ def describe_hardware_devices(result, hw, lines, value):
     compatible = details.get('Device tree compatible', '')
     if re.fullmatch(r'[a-zA-Z0-9_,. +-]{1,360}', compatible):
         lines.append('Stock device tree compatible: ' + compatible)
-    describe_buses(hw, lines, value)
+    if not trial_only:
+        describe_buses(hw, lines, value)
     for device in result.get('trial_devices', []):
         if re.fullmatch(r'[A-Za-z0-9:._+-]{1,100} driver=[A-Za-z0-9_.-]{1,40}'
                         r'(?: at (?:[0-9a-fA-F]{6,8}\.usb/[0-9.]{1,20}|[0-9]{1,3}-[0-9a-f]{4}))?', device):
@@ -468,7 +428,7 @@ def describe_hardware_devices(result, hw, lines, value):
         lines.append('Partial device inventory')
 
 
-def hardware_summary(result):
+def hardware_summary(result, snapshot=None):
     """Publish selected hardware fields only. Never copy paths or raw logs."""
     hw = result.get('stock_hardware', {})
     checks = result.get('checks', {})
@@ -496,6 +456,11 @@ def hardware_summary(result):
     capture = result.get('chamber_capture', '')
     if re.fullmatch(r'uvc-capture-summary [0-9]{1,3} frames [0-9]{1,6} errors [0-9]{1,6} ms', capture):
         lines.append(capture)
+    if snapshot and 'model' in snapshot and snapshot['model'] != 'unknown':
+        # Only fresh, allowlisted values. Never echo arbitrary stored report fields.
+        lines.extend(baseline.inventory_lines(snapshot))
+        describe_hardware_devices(result, {}, lines, value, trial_only=True)
+        return lines + baseline.report_footer()
     describe_hardware_devices(result, hw, lines, value)
     for group, keys in (('stock_mcu_versions', ('mcu0', 'noz0', 'bed0', 'extruder')),
                         ('connected_mcu_versions', ('mcu', 'mcu nozzle_mcu')),
@@ -505,16 +470,16 @@ def hardware_summary(result):
     for group in RS485_GROUPS:
         versions = result.get('stock_rs485', {}).get(group, [])
         lines.append(group + ' (stock scan): ' + (', '.join(map(value, versions)) or 'unknown'))
-    lines.extend([
-        '--- End hardware report ---',
-        '',
-        'Help us track which hardware works and which needs support.',
-        'Please submit a compatibility report on GitHub, even if everything worked.',
-        'https://github.com/carmanspb/k2-unlocked/issues/new?template=printer_compatibility.yml',
-        'Review the block above and paste it into the Hardware report field.',
-        'GitHub issues are public. Keep full logs, ZIP files and backups private.',
-    ])
-    return lines
+    return lines + baseline.report_footer()
+
+
+def report_inventory(result):
+    # The qualified Moonraker endpoint can differ from the standalone default.
+    # Reuse its captured values through the collector's normal field validation.
+    stock = baseline.Stock()
+    if 'connected_mcu_versions' in result:
+        stock.reported_versions = lambda: result['connected_mcu_versions']
+    return baseline.support_snapshot(stock)
 
 
 def show_report(result, *, restored=False, color=False, output=None):
@@ -554,7 +519,7 @@ def show_report(result, *, restored=False, color=False, output=None):
 
     show_report_checks(result, restored, emphasize, output)
     if 'stock_hardware' in result or 'model' in result:
-        for line in hardware_summary(result):
+        for line in hardware_summary(result, report_inventory(result)):
             output(line)
 
 

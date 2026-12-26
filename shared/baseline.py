@@ -68,6 +68,9 @@ class Stock:
             raise ValueError('Inventory command exceeds its bound')
         return result.stdout.decode().strip()
 
+    def reported_versions(self):
+        return local_mcu_versions()
+
     def paths(self, pattern):
         return sorted(Path('/').glob(pattern.lstrip('/')))
 
@@ -295,6 +298,7 @@ def hardware_details(stock):
     fields = {}
     for label, path, pattern in (
             ('Running kernel', '/proc/sys/kernel/osrelease', r'[0-9][A-Za-z0-9_.+-]{1,79}'),
+            ('eMMC product', '/sys/block/mmcblk0/device/name', r'[A-Za-z0-9_-]{1,12}'),
             ('eMMC manufacturer', '/sys/block/mmcblk0/device/manfid', r'0x[0-9a-fA-F]{1,8}'),
             ('eMMC revision', '/sys/block/mmcblk0/device/hwrev', r'0x[0-9a-fA-F]{1,8}'),
             ('eMMC sectors', '/sys/block/mmcblk0/size', r'[0-9]{1,12}')):
@@ -319,7 +323,7 @@ def bus_location(node, bus, stock):
         return ''
     path = node.resolve(strict=True)
     controller = next((p.name for p in path.parents if re.fullmatch(
-        r'[0-9a-fA-F]{6,8}\.usb', p.name)), None)
+        r'[0-9a-fA-F]{6,8}\.(?:usb|(?:ehci|ohci)[0-9]-controller)', p.name)), None)
     port = path.parent if ':' in path.name else path
     if not controller or not re.fullmatch(r'[0-9]+-[0-9]{1,2}(?:\.[0-9]{1,2}){0,6}', port.name):
         return ''
@@ -339,6 +343,8 @@ def support_devices(stock, bus):
     for node in nodes[:64]:
         try:
             alias = stock.read(str(node / 'modalias'), 128)
+            if bus == 'i2c' and alias.startswith('of:'):
+                alias = 'i2c:' + stock.read(str(node / 'name'), 48)
             match = re.fullmatch(r'(sdio:c[0-9a-fA-F]{2}v[0-9a-fA-F]{4}d[0-9a-fA-F]{4}|'
                                  r'i2c:[A-Za-z0-9_.-]{1,48}|usb:v[0-9A-F]{4}p[0-9A-F]{4}d[0-9A-F]{4})'
                                  r'(?:dc[0-9A-F]{2}dsc[0-9A-F]{2}dp[0-9A-F]{2}ic[0-9A-F]{2}'
@@ -359,12 +365,12 @@ def support_devices(stock, bus):
 RS485_GROUPS = ('Motors', 'Belts', 'RFIDs', 'CFSs')
 
 
-def stock_rs485(stock):
+def stock_rs485(stock, *, addresses=False):
     """Read only firmware identifiers from the last stock mcu_util_485 scan."""
-    try:
-        data = json.loads(stock.read('/tmp/.485_mcu_version', 16384))
-    except (OSError, ValueError, RecursionError):
-        return {}
+    return rs485_records(inventory_cache(stock, '/tmp/.485_mcu_version'), addresses)
+
+
+def rs485_records(data, addresses):
     versions = {}
     for group in RS485_GROUPS:
         records = data.get(group) if isinstance(data, dict) else None
@@ -380,6 +386,9 @@ def stock_rs485(stock):
             if isinstance(version, str) and re.fullmatch(
                     r'(?:(?:mot|bet|rfd|cfs)[0-9]_[0-9]{3}_[A-Z][0-9]{2}-)?'
                     r'(?:mot|bet|rfd|cfs)[0-9]_[0-9]{3}_[0-9]{3}', version):
+                address = record.get('addr')
+                if addresses and group == 'Motors' and isinstance(address, (int, str)) and re.fullmatch(r'[0-9]{1,3}', str(address)):
+                    version = 'addr ' + str(address) + ' ' + version
                 found.append(version)
         if found:
             versions[group] = found[:16]
@@ -394,9 +403,105 @@ def cfs_warning(snapshot):
                 'Creality before relying on CFS status.')
 
 
+def local_mcu_versions(port=7125):
+    """Read Klipper's reported versions over loopback without opening serial ports."""
+    import http.client
+    if type(port) is not int or port not in (7125, 7126):
+        return {}
+    conn = http.client.HTTPConnection('127.0.0.1', port, timeout=2)
+    try:
+        conn.request('GET', '/printer/objects/query?mcu=mcu_version&mcu%20nozzle_mcu=mcu_version')
+        response = conn.getresponse()
+        if response.status != 200:
+            return {}
+        data = response.read(8193)
+        if len(data) > 8192:
+            return {}
+        status = json.loads(data)['result']['status']
+        versions = {}
+        for key in ('mcu', 'mcu nozzle_mcu'):
+            value = status.get(key, {}).get('mcu_version')
+            if isinstance(value, str) and re.fullmatch(r'[a-zA-Z0-9._+-]{1,96}', value):
+                versions[key] = value
+        return versions
+    except (http.client.HTTPException, OSError, TypeError, ValueError, KeyError, AttributeError, RecursionError):
+        return {}
+    finally:
+        conn.close()
+
+
+def inventory_cache(stock, path):
+    result = optional_detail(lambda: json.loads(stock.read(path, 16384)))
+    return result if isinstance(result, dict) else {}
+
+
+def camera_details(stock, item):
+    if not isinstance(item, dict):
+        return 'no stock record'
+    details = [item[k] for k in ('manufactory', 'cur_version')
+               if isinstance(item.get(k), str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,32}', item[k])]
+    node = item.get('video_node')
+    if isinstance(node, str) and re.fullmatch(r'/dev/(?:v4l/by-id/(?:main|sub)-)?video[0-9]{1,2}', node):
+        device = optional_detail(lambda: str(Path(node).resolve(strict=True)))
+        if re.fullmatch(r'/dev/video[0-9]{1,2}', device):
+            details.append(device)
+            formats = optional_detail(lambda: stock.command(['/usr/bin/v4l2-ctl', '-d', device, '--list-formats']))
+            codes = re.findall(r"^\s*\[\d+\]: '([A-Z0-9 ]{4})'", formats, re.M)
+            details.append('/'.join(codes[:16]) or 'formats unavailable')
+    return ', '.join(details) or 'unavailable'
+
+
+def stock_peripherals(stock, cameras=None):
+    """Read the stock MCU query results. Never contend with Klipper for a UART."""
+    versions = {}
+    try:
+        data = json.loads(stock.read('/tmp/.mcu_version', 8192))
+        for role in ('mcu0', 'noz0', 'bed0', 'extruder'):
+            record = data.get(role) if isinstance(data, dict) else None
+            version = record.get('version') if isinstance(record, dict) else None
+            if isinstance(version, str) and re.fullmatch(
+                    r'(?:mcu0|noz0|bed0|mot[0-9])_\d{3}_[A-Z]\d{2}-(?:mcu0|noz0|bed0|mot[0-9])_\d{3}_\d{3}', version):
+                versions[role] = version
+    except (OSError, ValueError, RecursionError):
+        pass
+    result = {'stock_mcu_versions': versions}
+    try:
+        if cameras is None:
+            cameras = inventory_cache(stock, '/tmp/.cam_version')
+        for role in ('main_cam', 'sub_cam'):
+            item = cameras.get(role) if isinstance(cameras, dict) else None
+            if isinstance(item, dict):
+                result[role] = {key: item[key] for key in ('manufactory', 'cur_version')
+                                if isinstance(item.get(key), str) and
+                                re.fullmatch(r'[A-Za-z0-9_.-]{1,32}', item[key])}
+    except (OSError, ValueError, RecursionError):
+        pass
+    return result
+
+
+def peripheral_details(stock):
+    fields = {}
+    cameras = inventory_cache(stock, '/tmp/.cam_version')
+    versions = stock_peripherals(stock, cameras)['stock_mcu_versions']
+    live = optional_detail(lambda: stock.reported_versions())
+    for key, label, api in (('mcu0', 'Main MCU', 'mcu'), ('noz0', 'Nozzle MCU', 'mcu nozzle_mcu'),
+                            ('bed0', 'Bed MCU', None), ('extruder', 'Extruder motor', None)):
+        cached = versions.get(key)
+        value = live.get(api) if isinstance(live, dict) else None
+        if cached:
+            fields[label + ' (stock cache)'] = cached
+        if isinstance(value, str) and re.fullmatch(r'[a-zA-Z0-9._+-]{1,96}', value):
+            fields[label + ' (Klipper)'] = value
+        elif label + ' (stock cache)' not in fields:
+            fields[label] = 'unavailable'
+    for role, label in [('main_cam', 'Chamber camera'), ('sub_cam', 'Nozzle camera')]:
+        fields[label + ' (stock cache)'] = optional_detail(lambda: camera_details(stock, cameras.get(role)))
+    return fields
+
+
 def support_snapshot(stock):
     snapshot = optional_detail(lambda: _support_snapshot(stock))
-    return snapshot if isinstance(snapshot, dict) else {'Hardware inventory': 'unavailable'}
+    return snapshot if isinstance(snapshot, dict) else {'Hardware information': 'unavailable'}
 
 
 def _support_snapshot(stock):
@@ -412,10 +517,17 @@ def _support_snapshot(stock):
     values['Root slot'] = support_value(lambda: stock.read('/proc/cmdline'),
                                         r'(?:^|\s)root=/dev/mmcblk0p([67])(?=\s|$)')
     values['Root slot'] = {'6': 'A', '7': 'B'}.get(values['Root slot'], 'unknown')
-    peripherals = optional_detail(lambda: stock_rs485(stock))
+    cache = inventory_cache(stock, '/tmp/.485_mcu_version')
+    peripherals = optional_detail(lambda: rs485_records(cache, addresses=True))
     if isinstance(peripherals, dict):
         for group, versions in peripherals.items():
             values[group + ' (stock cache)'] = ', '.join(versions)
+    details = optional_detail(lambda: peripheral_details(stock))
+    if isinstance(details, dict):
+        values.update(details)
+    for group in RS485_GROUPS:
+        if not isinstance(peripherals, dict) or group not in peripherals:
+            values[group + ' (stock cache)'] = 'no entries' if cache.get(group) in ([], {}) else 'unavailable'
     values.update(hardware_details(stock))
     for bus in ('sdio', 'usb', 'i2c'):
         values[bus.upper()] = optional_detail(lambda: support_devices(stock, bus))
@@ -430,11 +542,20 @@ def support_report(snapshot, outcome, error=None):
         fields = ('panel', 'firmware version', 'sdio', 'wi-fi', 'broadcom', 'aic', 'filament',
                   'model', 'partition', 'root slot', 'boot', 'storage', 'checksum', 'package')
         lines.append('Check: ' + next((field for field in fields if field in text), 'other'))
-    lines.extend(f'{key}: {value}' for key, value in snapshot.items())
+    lines.extend(inventory_lines(snapshot))
+    return '\n'.join(lines + report_footer())
+
+
+def inventory_lines(snapshot):
+    lines = [f'{key}: {value}' for key, value in snapshot.items()]
     warning = cfs_warning(snapshot)
     if warning:
         lines.append(warning)
-    lines.extend([
+    return lines
+
+
+def report_footer():
+    return [
         '--- End hardware report ---',
         '',
         'Help us track which hardware works and which needs support.',
@@ -442,8 +563,7 @@ def support_report(snapshot, outcome, error=None):
         'https://github.com/carmanspb/k2-unlocked/issues/new?template=printer_compatibility.yml',
         'Review the block above and paste it into the Hardware report field.',
         'GitHub issues are public. Keep full logs, ZIP files and backups private.',
-    ])
-    return '\n'.join(lines)
+    ]
 
 
 def wireless_status(stock, interface=Path('/sys/class/net/wlan0')):
@@ -475,4 +595,4 @@ def running_report(stock):
     if Path('/etc/k2-unlocked').is_dir():
         fields.pop('Creality firmware', None)
         fields['K2 Unlocked Wi-Fi'] = wireless_status(stock)
-    return support_report(fields, 'Read-only inventory (no installation or trial requested)')
+    return support_report(fields, 'Hardware report only')
