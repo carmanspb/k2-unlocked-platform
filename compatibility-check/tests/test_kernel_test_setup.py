@@ -489,6 +489,27 @@ class KernelTestSetup(unittest.TestCase):
         self.assert_report_display(backend)
         return installed, shared_bundle, backend
 
+    def check_qualified_snapshot(self, backend, bundle):
+        package = self.directory / 'qualified'
+        package.mkdir()
+        (package / 'qualification.json').write_text(json.dumps({'moonraker_port': 7126}))
+        manifest = dict(bundle, files={**bundle['files'], 'qualification.json': 'fixture'})
+        inventory = backend.baseline
+        with mock.patch.object(self.runner, 'PACKAGE', package), \
+                mock.patch.object(sys, 'argv', ['kernel-test', '--start']), \
+                mock.patch.object(self.runner, 'package_manifest', return_value=manifest), \
+                mock.patch.object(self.runner, 'workflow', return_value=backend), \
+                mock.patch.object(self.runner, 'load_baseline', return_value=inventory), \
+                mock.patch.object(self.runner, 'checked_target', return_value='k2-plus'), \
+                mock.patch.object(self.runner, 'check_bundle_preflight'), \
+                mock.patch.object(self.runner, 'run_locked', return_value=0) as start, \
+                mock.patch.object(inventory, 'support_snapshot', side_effect=lambda stock: stock.reported_versions()), \
+                mock.patch.object(inventory, 'local_mcu_versions', return_value={'mcu': 'fixture'}) as query, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.runner.main(), 0)
+        query.assert_called_once_with(7126)
+        self.assertEqual(start.call_args.args[2], {'mcu': 'fixture'})
+
     def save_initial_assessment(self, backend, state, result):
         initial = {'model': 'F008', 'Main MCU (Klipper)': 'v1.2.3', 'Nozzle MCU (Klipper)': 'v4.5.6',
                    'CFS T1 (Klipper)': 'connected, firmware 1.5.3', 'Main MCU interface': '/dev/ttyS2'}
@@ -596,6 +617,7 @@ class KernelTestSetup(unittest.TestCase):
         self.verify_unqualified_bundle(kernel, trial, name, image, digest, rootfs_name, rootfs,
                                        trial_record, trial_manifest)
         installed, shared_bundle, backend = self.verify_qualified_bundle(kernel, trial, version)
+        self.check_qualified_snapshot(backend, shared_bundle)
         state, serial, archive = self.verify_result_archive(installed, backend, version)
         self.verify_archive_cleanup(installed, backend, version, serial, state, archive, shared_bundle)
         trial_record['kernel_sha256'] = '0' * 64
