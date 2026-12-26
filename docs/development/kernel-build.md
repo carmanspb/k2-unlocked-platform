@@ -180,3 +180,28 @@ image selection, early kernel startup, root mounting, and service startup.
 | K2 driver code | [Kernel drivers](../../kernel/drivers/) contains board-specific driver source. |
 | Changes to upstream Linux | [Linux 6.18.66 patches](../../kernel/patches/6.18.66/) contains the patches applied by the [support script](../../kernel/build/apply-kernel-support.py). |
 | Developer diagnostics | [diagnostic_defconfig](../../kernel/configs/diagnostic_defconfig) supplies the base for `diagnostic` and `minimal-ssh`. The [minimal Linux fragment](../../kernel/configs/minimal_linux.fragment) adds the options specific to `minimal-ssh`. The compatibility bundle uses the standard shared kernel. |
+
+## Scribbler boot and camera checks
+
+Open [Test kernel boot compatibility (ARM emulation)](https://github.com/carmanspb/k2-unlocked-platform/actions/workflows/kernel-audit.yml)
+to see the results or run it manually. The workflow also runs on pull requests to
+`develop` and `main` and on pushes to `develop` that change kernel, compatibility,
+shared boot or audit code. It runs separately from firmware assembly.
+
+The run summary shows clean first attempts for each model. Download
+`scribbler-kernel-report` for the image SHA-256, per-panel JSON results and
+serial logs. A flagged first frame triggers one retry. Yellow means the retry
+passed. A repeated error, a later bad frame or incorrect interrupt batching
+fails the job.
+
+The [Scribbler probe](https://github.com/carmanspb/scribbler/tree/f239b56fff5c2981cafbd3345b14758093a4aaa1/tools/k2-kernel)
+injects five K2 Plus and two K2 Pro panel names. Each boot checks the selected
+driver, framebuffer and touch input registration. Boots with USB devices also
+check serial ports, both camera paths and Pro SDIO enumeration.
+
+Separate streaming tests attach the same synthetic H.264 camera to each USB
+controller in turn. They check 60 frames per transfer mode and confirm the
+kernel logs batching only on the chamber controller. The secondary controller
+is a negative control. These tests cannot verify the real nozzle camera's
+MJPEG stream, display output, touch response, Wi-Fi association or physical
+interrupt rates. See [hardware validation](kernel-validation.md) for printer tests.

@@ -1,13 +1,28 @@
 name: Test kernel boot compatibility (ARM emulation)
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [develop, main]
+    paths: &inputs
+      - 'kernel/**'
+      - 'compatibility-check/**'
+      - 'shared/**'
+      - 'platform/build/build-kernel.sh'
+      - 'platform/build/build-artifacts.py'
+      - '.github/actions/platform-layer/**'
+      - '.github/scripts/scribbler/**'
+      - '.github/workflows/kernel-audit.yml'
+      - '!**/*.md'
+  push:
+    branches: [develop]
+    paths: *inputs
 permissions:
   contents: read
   actions: read
 jobs:
   audit:
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -35,3 +50,26 @@ jobs:
         uses: ./.github/actions/platform-layer
         with:
           layer: kernel
+      - name: Check out the pinned Scribbler K2 probe
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: carmanspb/scribbler
+          ref: f239b56fff5c2981cafbd3345b14758093a4aaa1
+          path: work/ci/scribbler/fork
+          sparse-checkout: tools/k2-kernel
+          persist-credentials: false
+      - name: Prepare Scribbler and the ARM capture probe
+        run: |
+          source platform/build/host-tools.sh
+          ensure_packages binutils-arm-linux-gnueabihf gcc-arm-linux-gnueabihf libc6-dev-armhf-cross device-tree-compiler cpio
+          bash .github/scripts/scribbler/prepare.sh
+      - name: Test K2 Plus and Pro boot, camera streams and interrupt isolation
+        timeout-minutes: 20
+        run: python3 .github/scripts/scribbler/matrix.py kernel/artifacts/*/*.img
+      - name: Save Scribbler report and serial logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: scribbler-kernel-report
+          path: work/ci/scribbler/results/
+          if-no-files-found: warn
