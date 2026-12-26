@@ -133,7 +133,7 @@ def shared_payloads(package, manifest, normal_slot):
 
 def workflow(manifest):
     required = {'shared_workflow.py', 'shared_transaction.py', 'pair_transaction.py', 'pair_storage.py',
-                'stock_helpers.py', 'baseline.py', 'boot-selection.py', 'fw_env.config', 'root_slot_evidence.py',
+                'stock_helpers.py', 'baseline.py', 'device_tree.py', 'boot-selection.py', 'fw_env.config', 'root_slot_evidence.py',
                 'stock-boot-template', 'WARNING.txt', 'rootfs.squashfs'}
     if (manifest.get('trial_kind') != 'shared-kernel-rootfs' or
             manifest.get('workflow_qualified') is not True or not required <= manifest.get('files', {}).keys()):

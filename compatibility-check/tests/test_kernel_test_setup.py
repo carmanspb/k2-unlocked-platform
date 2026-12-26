@@ -452,6 +452,7 @@ class KernelTestSetup(unittest.TestCase):
         installed = self.directory / 'bundle'
         shared_bundle = self.installer.unpack_bundle(qualified / 'kernel-test.zip', installed,
                                                      'v-test', 'example/kernel-project')
+        self.assertEqual((installed / 'device_tree.py').read_bytes(), (ROOT / 'shared/device_tree.py').read_bytes())
         self.assertEqual(shared_bundle['trial_kind'], 'shared-kernel-rootfs')
         self.assertEqual(shared_bundle['trial_models'], ['k2-plus', 'k2-pro'])
         self.assertEqual(shared_bundle['recovery_url'],

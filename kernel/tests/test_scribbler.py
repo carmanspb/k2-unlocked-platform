@@ -61,3 +61,37 @@ class ScribblerTests(unittest.TestCase):
             row = matrix.run_case(self, 'panel', 'iso', 'secondary')
         self.assertEqual(row['status'], 'FAIL')
         trial.assert_called_once()
+
+
+class ScribblerTriggers(unittest.TestCase):
+    def test_automatic_runs_follow_kernel_inputs(self):
+        import fnmatch
+        import re
+        import runpy
+        import sys
+
+        root = SCRIPT.parents[3]
+        workflow = (root / '.github/workflows/kernel-audit.yml').read_text()
+        self.assertIn('workflow_dispatch:', workflow)
+        self.assertIn('paths: *inputs', workflow)
+        patterns = re.findall(r"^      - '([^']+)'$", workflow.split('permissions:')[0], re.M)
+
+        def matches(path):
+            selected = False
+            for pattern in patterns:
+                if fnmatch.fnmatchcase(path, pattern.lstrip('!')):
+                    selected = not pattern.startswith('!')
+            return selected
+
+        with patch.object(sys, 'path', list(sys.path)):
+            sources = runpy.run_path(str(root / 'platform/build/build-artifacts.py'))['SOURCES']['kernel']
+        for source in sources:
+            self.assertTrue(matches(source if source.endswith(('.py', '.sh')) else source + '/input'), source)
+        for path in ('kernel/dts/board.dts', 'shared/device_tree.py', 'kernel/tests/audit-shared-boot.py',
+                     '.github/scripts/scribbler/capture.c', 'platform/build/host-tools.sh'):
+            self.assertTrue(matches(path), path)
+        for path in ('compatibility-check/installer/install.py', 'compatibility-check/runtime/kernel_test.py',
+                     'compatibility-check/tests/test_kernel_test_setup.py', 'platform/slot-trial/k2-install.py',
+                     'shared/baseline.py', 'shared/sync_inventory.py', 'kernel/tests/test_scribbler.py',
+                     'kernel/drivers/README.md', '.github/actions/platform-tests/action.yml'):
+            self.assertFalse(matches(path), path)
