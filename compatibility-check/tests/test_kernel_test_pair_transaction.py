@@ -58,9 +58,9 @@ class PairFixture:
         patch.start()
         self.addCleanup(patch.stop)
 
-    def guard(self):
+    def guard(self, *, names=None):
         return {'normal_slot': self.normal, 'serial_number': '00000000000001',
-                'layout_sha256': '0' * 64, 'payload_sha256': self.tx.inventory_hashes()}
+                'layout_sha256': '0' * 64, 'payload_sha256': self.tx.inventory_hashes() if names is None else self.tx.inventory_hashes(names=names)}
 
     def candidates(self):
         result = {}
@@ -98,6 +98,49 @@ class PairFixture:
 
 
 class PairTransaction(PairFixture, unittest.TestCase):
+    def test_change_during_combined_backup_blocks_both_writes(self):
+        self.tx.prepare(self.state, self.guard, initial=self.guard(), immediate_stage=True)
+        with self.files['rootfsB'].open('r+b') as stream:
+            stream.write(b'x')
+        with self.assertRaisesRegex(ValueError, 'Payload changed before staging'):
+            self.tx.stage(self.state, self.guard, self.candidates(), selected_guard=self.guard)
+        self.assertEqual(self.writes, [])
+        self.assertFalse((self.state / 'pair-stage-intent.json').exists())
+        self.assertTrue((self.state / 'pair-backup/verified.json').is_file())
+
+    def test_untouched_rootfs_change_stops_second_write(self):
+        self.tx.prepare(self.state, self.guard)
+        def changed(**kwargs):
+            with self.files['rootfsB'].open('r+b') as stream:
+                stream.write(b'x')
+            return self.guard(**kwargs)
+        with self.assertRaisesRegex(ValueError, 'Protected or untouched'):
+            self.tx.stage(self.state, self.guard, self.candidates(), selected_guard=changed)
+        self.assertEqual(self.writes, ['bootB'])
+        self.assertFalse((self.state / 'pair-stage-verified.json').exists())
+
+    def test_active_rootfs_change_blocks_boot_after_readback(self):
+        self.tx.prepare(self.state, self.guard)
+        def changed(**kwargs):
+            if len(self.writes) == 2:
+                with self.files['rootfsA'].open('r+b') as stream:
+                    stream.write(b'x')
+            return self.guard(**kwargs)
+        with self.assertRaisesRegex(ValueError, 'Protected or untouched'):
+            self.tx.stage(self.state, self.guard, self.candidates(), selected_guard=changed)
+        self.assertEqual(self.writes, ['bootB', 'rootfsB'])
+        self.assertFalse((self.state / 'pair-stage-verified.json').exists())
+
+    def test_missing_selected_hash_blocks_staging(self):
+        self.tx.prepare(self.state, self.guard)
+        def incomplete(**kwargs):
+            sample = self.guard(**kwargs)
+            del sample['payload_sha256']['bootA']
+            return sample
+        with self.assertRaisesRegex(ValueError, 'Protected or untouched'):
+            self.tx.stage(self.state, self.guard, self.candidates(), selected_guard=incomplete)
+        self.assertEqual(self.writes, ['bootB'])
+
     def test_restage_retains_the_first_backup_for_normal_recovery(self):
         self.tx.prepare(self.state, self.guard)
         candidates = self.candidates()
@@ -183,6 +226,15 @@ class PairTransaction(PairFixture, unittest.TestCase):
         self.assertEqual(self.writes, before)
         self.assertEqual(set(self.writes), set(self.storage.pair(self.normal)))
 
+    def start_and_check_reads(self, shared, candidates, model, release, arm, panel):
+        with mock.patch.object(self.tx, 'inventory_hashes', wraps=self.tx.inventory_hashes) as scans:
+            shared.start(self.state, self.guard, candidates, model, release, arm, panel=panel,
+                         selected_guard=self.guard)
+        active = {'boot' + self.normal, 'rootfs' + self.normal}
+        pending = active | {self.storage.pair(self.normal)[1]}
+        self.assertEqual([set(call.kwargs.get('names', self.storage.PAYLOADS)) for call in scans.call_args_list],
+                         [set(self.storage.PAYLOADS), set(self.storage.PAYLOADS), pending, active])
+
     def shared_cycle(self, model):
         with mock.patch.dict(sys.modules, pair_storage=self.storage, pair_transaction=self.tx):
             shared = load('shared_transaction_integration', 'shared_transaction.py')
@@ -223,7 +275,7 @@ class PairTransaction(PairFixture, unittest.TestCase):
             boot['restore_one_shot'](intent, template, **options)
 
         panel = 'gc9503cv_ue_480_800' if model == 'k2-plus' else 'nv3049_mipi_tjc39_480_800'
-        shared.start(self.state, self.guard, candidates, model, release, arm, panel=panel)
+        self.start_and_check_reads(shared, candidates, model, release, arm, panel)
         self.assertEqual(boot['selected'](environment), self.normal)
         self.assertEqual(rtc['value'], '0x5f')
         with self.assertRaisesRegex(ValueError, 'still active'):

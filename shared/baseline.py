@@ -164,7 +164,7 @@ def partition_inventory(stock):
     return partitions, errors
 
 
-def capture_storage_network(stock, result):
+def capture_storage_network(stock, result, *, hash_boot=True):
     result['network'] = {}
     for entry in stock.paths('/sys/class/net/*'):
         name = entry.name
@@ -185,6 +185,8 @@ def capture_storage_network(stock, result):
             result['errors'].append('boot_settings.' + name)
     result['partitions'], partition_errors = partition_inventory(stock)
     result['errors'].extend(partition_errors)
+    if not hash_boot:
+        return
     result['kernel_sha256'] = {}
     for name in ('bootA', 'bootB'):
         try:
@@ -204,7 +206,7 @@ def capture_bound_devices(stock, result):
         result['bound_devices'][bus] = sorted(pairs)
 
 
-def capture(stock=None, include_regulatory=False):
+def capture(stock=None, include_regulatory=False, *, hash_boot=True):
     stock = stock or Stock()
     result = {'schema': 2, 'runtime': {'python_version': list(sys.version_info[:3]),
               'pointer_bytes': struct.calcsize('P'), 'implementation': sys.implementation.name}, 'captured_at_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -229,7 +231,7 @@ def capture(stock=None, include_regulatory=False):
     if result['serial_number'] is not None and not re.fullmatch('[0-9A-Fa-f]{14}', result['serial_number']):
         result['serial_number'] = None
         result['errors'].append('serial_number')
-    capture_storage_network(stock, result)
+    capture_storage_network(stock, result, hash_boot=hash_boot)
     capture_bound_devices(stock, result)
     if include_regulatory:
         result['wifi_regulatory'] = wifi_regulatory(stock)
