@@ -32,8 +32,13 @@ on:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: kernel-audit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   audit:
+    outputs:
+      version: ${{ steps.semantic.outputs.kernel-version }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
@@ -63,6 +68,22 @@ jobs:
         uses: ./.github/actions/platform-layer
         with:
           layer: kernel
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: audited-kernel
+          path: |
+            kernel/artifacts/*/*.img
+            kernel/artifacts/*/modules.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  emulator:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - name: Check out the pinned Scribbler K2 probe
         uses: actions/checkout@v7.0.1
         with:
@@ -76,7 +97,47 @@ jobs:
           ensure_packages binutils-arm-linux-gnueabihf gcc-arm-linux-gnueabihf libc6-dev-armhf-cross device-tree-compiler cpio \
             ninja-build meson libglib2.0-dev libpixman-1-dev libfdt-dev python3-venv
           bash .github/scripts/scribbler/prepare.sh
+      - name: Share the emulator and probe inputs
+        working-directory: work/ci/scribbler
+        run: |
+          tar czf probes.tgz arm/build-arm/qemu-system-arm capture.cpio stub \
+            fork/tools/k2-kernel fork/host/core/parts fork/host/core/src
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: kernel-probe-tools
+          path: work/ci/scribbler/probes.tgz
+          retention-days: 1
+          if-no-files-found: error
+
+  probes:
+    needs: [audit, emulator]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [peripherals, cameras]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: audited-kernel
+          path: kernel/artifacts
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: kernel-probe-tools
+          path: work/ci/scribbler
+      - name: Load the shared probes
+        run: |
+          source platform/build/host-tools.sh
+          ensure_packages binutils-arm-linux-gnueabihf gcc-arm-linux-gnueabihf libc6-dev-armhf-cross device-tree-compiler cpio libfdt1 libpixman-1-0
+          cd work/ci/scribbler
+          tar xzf probes.tgz
+          arm/build-arm/qemu-system-arm --version
       - name: Check board profiles, SDIO, UARTs, RS-485, Ethernet, eMMC and USB
+        if: matrix.group == 'peripherals'
         id: devices
         timeout-minutes: 15
         run: |
@@ -88,13 +149,46 @@ jobs:
         if: always() && steps.devices.outcome != 'skipped'
         run: cat work/ci/scribbler/results/hardware/hardware.md >> "$GITHUB_STEP_SUMMARY"
       - name: Test K2 Plus and Pro boot, camera streams and interrupt isolation
-        if: "!cancelled() && steps.devices.outcome != 'skipped'"
+        if: matrix.group == 'cameras'
         timeout-minutes: 20
         run: python3 .github/scripts/scribbler/matrix.py kernel/artifacts/*/*.img
       - name: Save Scribbler report and serial logs
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: scribbler-kernel-report
+          name: kernel-results-${{ matrix.group }}
           path: work/ci/scribbler/results/
-          if-no-files-found: warn
+          if-no-files-found: error
+
+  report:
+    needs: [audit, probes]
+    if: always() && !cancelled()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          pattern: kernel-results-*
+          merge-multiple: true
+          path: results
+      - name: Consolidate both reports for the same kernel
+        if: always()
+        env:
+          VERSION: ${{ needs.audit.outputs.version }}
+          PROBES: ${{ needs.probes.result }}
+        run: python3 .github/scripts/scribbler/summary.py
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: kernel-validation
+          path: results/kernel-validation.md
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: scribbler-kernel-report
+          path: results/
+          if-no-files-found: error

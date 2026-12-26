@@ -144,3 +144,31 @@ class RadioPackages(unittest.TestCase):
                     self.assertEqual(len(radios.driver_matches(path, observations)), 4)
                     with self.assertRaises(ValueError):
                         radios.driver_matches(path, {**observations, 'ap6212a-cis': {'sdio:c00vFFFEd0001'}})
+
+
+class CombinedReport(unittest.TestCase):
+    def test_both_reports_must_describe_one_kernel(self):
+        import json
+        import runpy
+        import tempfile
+        combine = runpy.run_path(str(SCRIPT.with_name('summary.py')))['combine']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'hardware').mkdir()
+            text, passed = combine(root, 'test', 'failure')
+            self.assertFalse(passed)
+            self.assertIn('Incomplete', text)
+            case = dict(model='Plus', panel='panel', host='chamber', mode='iso', status='WARN')
+            camera = dict(sha256='a' * 64, cases=[case])
+            (root / 'results.json').write_text(json.dumps(camera))
+            (root / 'summary.md').write_text('Camera checks')
+            (root / 'hardware/hardware.md').write_text('Device checks')
+            for digest, status, jobs, expected in [('b', 'PASS', 'success', False),
+                                                   ('a', 'FAIL', 'success', False),
+                                                   ('a', 'PASS', 'failure', False),
+                                                   ('a', 'PASS', 'success', True)]:
+                devices = dict(sha256=digest * 64, cases=[dict(status=status)])
+                (root / 'hardware/hardware.json').write_text(json.dumps(devices))
+                text, passed = combine(root, 'test', jobs)
+                self.assertEqual(passed, expected)
+                self.assertIn('Retried', text)
