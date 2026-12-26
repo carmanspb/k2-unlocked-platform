@@ -96,10 +96,22 @@ class ScribblerTriggers(unittest.TestCase):
                      'kernel/drivers/README.md', '.github/actions/platform-tests/action.yml'):
             self.assertFalse(matches(path), path)
 
+
 class RadioPackages(unittest.TestCase):
-    def test_missing_module_and_wrong_alias_fail_even_when_card_enumerates(self):
+    @staticmethod
+    def archive(path, files, skip):
         import io
         import tarfile
+
+        with tarfile.open(path, 'w') as bundle:
+            for name, data in files.items():
+                if name == skip:
+                    continue
+                item = tarfile.TarInfo('lib/modules/test/' + name)
+                item.size = len(data)
+                bundle.addfile(item, io.BytesIO(data))
+
+    def test_missing_module_and_wrong_alias_fail_even_when_card_enumerates(self):
         import tempfile
 
         spec = importlib.util.spec_from_file_location('radios', SCRIPT.with_name('radios.py'))
@@ -113,12 +125,7 @@ class RadioPackages(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'modules.tar'
             for skip in ('', 'brcmfmac.ko', 'aic8800_bsp.ko', 'aic8800_fdrv.ko', 'modules.alias'):
-                with tarfile.open(path, 'w') as bundle:
-                    for name, data in files.items():
-                        if name != skip:
-                            item = tarfile.TarInfo('lib/modules/test/' + name)
-                            item.size = len(data)
-                            bundle.addfile(item, io.BytesIO(data))
+                self.archive(path, files, skip)
                 if skip:
                     with self.assertRaises(ValueError):
                         radios.driver_matches(path, observations)
