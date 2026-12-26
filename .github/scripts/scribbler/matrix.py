@@ -41,13 +41,14 @@ def feed(sock):
         return
 
 
-def stream_command(root, panel, pro, mode, bus, handoff):
+def stream_command(root, panel, pro, mode, bus, handoff, base=False):
     args = root / 'args'
     args.write_bytes(handoff(panel))
     if pro:
         cmdline = subprocess.check_output(['fdtget', args, '/chosen', 'bootargs'], text=True)
+        model = ' k2_compat_model=k2' if base else ''
         subprocess.run(['fdtput', '-t', 's', args, '/chosen', 'bootargs',
-                        cmdline.strip() + ' K2_PRO=1'], check=True)
+                        cmdline.strip() + ' K2_CAPTURE_720P=1' + model], check=True)
     init = WORK / 'capture.cpio'
     for name, offset in [('start', 0), ('end', init.stat().st_size)]:
         subprocess.run(['fdtput', '-t', 'x', args, '/chosen', 'linux,initrd-' + name,
@@ -118,7 +119,21 @@ def stream_errors(log, host, mode, pro):
     return errors
 
 
-def trial(check, panel, mode, host, path):
+def base_boot_errors(log, panel):
+    errors = []
+    # K2 is also a prefix of both other model names.
+    if re.findall(r'Machine model: ([^\r\n]+)', log) != ['Creality K2']:
+        errors.append('wrong base K2 device tree')
+    if set(re.findall(r'k2-panel-enabled=(\S+)', log)) != {panel}:
+        errors.append('panel enable')
+    for item in ('fb0: sun4i-drmdrmfb', 'input: Goodix Capacitive TouchScreen',
+                 '4101000.usb: EHCI Host Controller', '4200000.usb: EHCI Host Controller'):
+        if item not in log:
+            errors.append(item)
+    return errors
+
+
+def trial(check, panel, mode, host, base, path):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for name in ('stub', 'z'):
@@ -127,51 +142,58 @@ def trial(check, panel, mode, host, path):
             log, errors = check.probe(QEMU, root, panel, 15, None if mode == 'plain' else mode)
         else:
             pro = panel in check.PRO
-            cmd = stream_command(root, panel, pro, mode, HOSTS[host][1], check.handoff)
+            cmd = stream_command(root, panel, pro, mode, HOSTS[host][1], check.handoff, base)
             log, exited = capture(root, cmd)
             errors = stream_errors(log, host, mode, pro)
+            if base:
+                errors.extend(base_boot_errors(log, panel))
             if exited:
                 errors.append('unexpected emulator exit')
         path.write_text(log)
         return errors
 
 
-def run_case(check, panel, mode, host):
-    name = f'{panel}-{host}-{mode}'
+def run_case(check, panel, mode, host, base=False):
+    model = 'K2' if base else 'Pro' if panel in check.PRO else 'Plus'
+    name = f'{model}-{panel}-{host}-{mode}'
     retried = False
     try:
-        errors = trial(check, panel, mode, host, LOGS / (name + '.log'))
+        errors = trial(check, panel, mode, host, base, LOGS / (name + '.log'))
         if errors == [STARTUP]:
             retried = True
-            errors = trial(check, panel, mode, host, LOGS / (name + '-retry.log'))
+            errors = trial(check, panel, mode, host, base, LOGS / (name + '-retry.log'))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         errors = [str(exc)]
     status = 'FAIL' if errors else 'WARN' if retried else 'PASS'
     print(name, status, *errors, flush=True)
-    return dict(model='Pro' if panel in check.PRO else 'Plus', panel=panel, host=host,
+    return dict(model=model, panel=panel, host=host,
                 mode=mode, status=status, retried=retried, errors=errors)
 
 
 def report(rows, digest):
     summary = ['## Scribbler ARM emulation', f'Image SHA-256 `{digest}`', '',
-               '| Probe | K2 Plus | K2 Pro |', '|---|---|---|']
+               '| Probe | K2 Plus | K2 Pro | K2 |', '|---|---|---|---|']
     for host, mode in dict.fromkeys((row['host'], row['mode']) for row in rows):
         cells = [f'{host.title()} {mode}']
-        for model in ('Plus', 'Pro'):
+        for model in ('Plus', 'Pro', 'K2'):
             results = [r['status'] for r in rows if (r['host'], r['mode'], r['model']) == (host, mode, model)]
+            if not results:
+                cells.append('—')
+                continue
             icon = '🔴' if 'FAIL' in results else '🟡' if 'WARN' in results else '🟢'
             cells.append(f"{icon} {results.count('PASS')}/{len(results)}")
         summary.append('| ' + ' | '.join(cells) + ' |')
     summary += ['', 'Counts show clean first attempts. Yellow indicates a frame-zero error followed '
                 'by a clean retry. Red indicates a failure.', '',
                 'Boot checks cover panel selection, framebuffer and Goodix registration. Bulk and iso '
-                'boots also check UARTs, UVC binding and Pro SDIO enumeration. Streaming checks use '
+                'boots also check UARTs, UVC binding and Pro SDIO enumeration. The capture runs include '
+                'base K2 boot checks on both DSI panels. Each stream checks '
                 '60 synthetic H.264 frames and driver logs for batching, without measuring IRQ rates.', '']
     for row in rows:
         if row['status'] != 'PASS':
             note = ', '.join(row['errors']) or STARTUP
             retry = ' (retried)' if row['retried'] else ''
-            summary.append(f"- {row['status']} {row['panel']} {row['host']} {row['mode']} — {note}{retry}")
+            summary.append(f"- {row['status']} {row['model']} {row['panel']} {row['host']} {row['mode']} — {note}{retry}")
     return '\n'.join(summary) + '\n'
 
 
@@ -188,6 +210,8 @@ def merge(root):
             panels = {(r['model'], r['panel']) for r in cases}
         modes = ('plain', *MODES) if host == 'boot' else MODES
         expected = {(m, p, host, mode) for m, p in panels for mode in modes}
+        if host in HOSTS:
+            expected.update(('K2', p, host, mode) for m, p in panels if m == 'Pro' for mode in modes)
         actual = {(r['model'], r['panel'], r['host'], r['mode']) for r in cases}
         if not panels or actual != expected or len(cases) != len(expected):
             raise ValueError(f'Incomplete or duplicate {host} results')
@@ -217,6 +241,9 @@ def main():
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(run_case, check, panel, mode, host)
                    for host, mode in cases for panel in check.PLUS + check.PRO]
+        # These boards share both DSI panels. Select F021 explicitly in the handoff.
+        futures.extend(pool.submit(run_case, check, panel, mode, host, True)
+                       for host, mode in cases if host in HOSTS for panel in check.PRO)
         rows = [future.result() for future in futures]
     (LOGS / f'results{suffix}.json').write_text(json.dumps(dict(sha256=digest, cases=rows), indent=2))
     summary = report(rows, digest)

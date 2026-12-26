@@ -217,9 +217,11 @@ def apply(source):
     cpufreq_target = source / "drivers/cpufreq/cpufreq-dt-platdev.c"
     cpufreq_text = cpufreq_target.read_text()
     anchor = "static const struct of_device_id blocklist[] __initconst = {"
-    addition = '\n#if IS_ENABLED(CONFIG_K2_BOARD_SUPPORT)\n\t{ .compatible = "creality,k2plus", },\n\t{ .compatible = "creality,k2pro", },\n#endif'
-    cpufreq_text = cpufreq_text.replace(
-        addition.replace('CONFIG_K2_BOARD_SUPPORT', 'CONFIG_K2_CPUFREQ'), addition)
+    addition = '\n#if IS_ENABLED(CONFIG_K2_BOARD_SUPPORT)\n\t{ .compatible = "creality,k2plus", },\n\t{ .compatible = "creality,k2pro", },\n\t{ .compatible = "creality,k2", },\n#endif'
+    previous = addition.replace('\n\t{ .compatible = "creality,k2", },', '')
+    for block in (previous, addition):
+        cpufreq_text = cpufreq_text.replace(block.replace('CONFIG_K2_BOARD_SUPPORT', 'CONFIG_K2_CPUFREQ'), addition)
+    cpufreq_text = cpufreq_text.replace(previous, addition)
     if addition not in cpufreq_text:
         if cpufreq_text.count(anchor) != 1:
             raise ValueError("Unexpected cpufreq platform-device source")
@@ -227,7 +229,9 @@ def apply(source):
     machine_target = source / "arch/arm/mach-sunxi/sunxi.c"
     machine_text = machine_target.read_text()
     machine_anchor = "static const char * const sun8i_board_dt_compat[] = {"
-    machine_addition = '\n#ifdef CONFIG_K2_BOARD_SUPPORT\n\t"creality,k2plus",\n\t"creality,k2pro",\n#endif'
+    machine_addition = '\n#ifdef CONFIG_K2_BOARD_SUPPORT\n\t"creality,k2plus",\n\t"creality,k2pro",\n\t"creality,k2",\n#endif'
+    machine_text = machine_text.replace(
+        machine_addition.replace('\n\t"creality,k2",', ''), machine_addition)
     if machine_addition not in machine_text:
         if machine_text.count(machine_anchor) != 1:
             raise ValueError("Unexpected sunxi machine source")

@@ -33,7 +33,7 @@ def combine(root, version, jobs):
         if title == 'Boot and cameras':
             sections.append('\n'.join(['### Individual boot and stream results', '',
                 '| Model | Panel | USB path | Transfer | Result |', '|---|---|---|---|---|'] +
-                [f"| K2 {r['model']} | {r['panel']} | {r['host']} | {r['mode']} | {r['status']} |"
+                [f"| {'Base K2' if r['model'] == 'K2' else 'K2 ' + r['model']} | {r['panel']} | {r['host']} | {r['mode']} | {r['status']} |"
                  for r in record['cases']]))
     if len(hashes) > 1:
         errors.append('The jobs used different kernel images')

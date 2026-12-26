@@ -32,10 +32,13 @@ class ScribblerTests(unittest.TestCase):
                 modes = ('plain', *matrix.MODES) if host == 'boot' else matrix.MODES
                 rows = [dict(model=model, panel=model, host=host, mode=mode, status='PASS')
                         for model in ('Plus', 'Pro') for mode in modes]
+                if host != 'boot':
+                    rows.extend(dict(model='K2', panel='Pro', host=host, mode=mode, status='PASS')
+                                for mode in modes)
                 path = root / f'results-{host}.json'
                 path.write_text(json.dumps(dict(sha256='a', cases=rows)))
             matrix.merge(root)
-            self.assertEqual(len(json.loads((root / 'results.json').read_text())['cases']), 14)
+            self.assertEqual(len(json.loads((root / 'results.json').read_text())['cases']), 18)
             for digest, cases in [('b', rows), ('a', rows[:-1]), ('a', rows + rows)]:
                 path.write_text(json.dumps(dict(sha256=digest, cases=cases)))
                 with self.assertRaises(ValueError):
@@ -53,6 +56,20 @@ class ScribblerTests(unittest.TestCase):
                     cmd = matrix.stream_command(Path(tmp), 'panel', False, mode, 0, lambda _: b'')
                     self.assertEqual('-icount' in cmd, mode == 'iso')
                     self.assertEqual('shift=3,sleep=off' in cmd, mode == 'iso')
+
+    def test_base_identification_requires_exact_model_and_panel(self):
+        log = """Machine model: Creality K2
+k2-panel-enabled=panel
+fb0: sun4i-drmdrmfb
+input: Goodix Capacitive TouchScreen
+4101000.usb: EHCI Host Controller
+4200000.usb: EHCI Host Controller
+"""
+        self.assertEqual(matrix.base_boot_errors(log, 'panel'), [])
+        self.assertIn('panel enable', matrix.base_boot_errors(log, 'other'))
+        for suffix in (' Pro', ' Plus'):
+            self.assertIn('wrong base K2 device tree', matrix.base_boot_errors(
+                log.replace('Creality K2', 'Creality K2' + suffix), 'panel'))
 
     def test_batching_follows_controller_not_bus_number(self):
         self.assertEqual(matrix.stream_errors(CHAMBER, 'chamber', 'bulk', False), [])
@@ -83,7 +100,7 @@ class ScribblerTests(unittest.TestCase):
                 row = matrix.run_case(self, 'panel', 'iso', 'secondary')
             self.assertEqual(row['status'], status)
             self.assertNotEqual(trial.call_args_list[0].args[-1], trial.call_args_list[1].args[-1])
-            self.assertIn(f'{status} panel', matrix.report([row], 'abc'))
+            self.assertIn(f'{status} Pro panel', matrix.report([row], 'abc'))
 
     def test_isolation_failure_cannot_be_retried_away(self):
         with patch.object(matrix, 'trial', return_value=[matrix.STARTUP, 'wrong UVC controller']) as trial:

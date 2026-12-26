@@ -27,9 +27,10 @@ def properties(blob):
 
 
 def hardware_digest(blob):
-    # Ignore bootloader/runtime values and the embedded alternate board.
+    # The ARM selector strips the embedded trees from the active Plus tree.
+    embedded = {('/', 'creality,k2pro-dtb'), ('/', 'creality,k2-dtb')}
     items = [(path, key, value.hex()) for (path, key), value in properties(blob).items()
-             if path != '/chosen' and (path, key) != ('/', 'creality,k2pro-dtb')]
+             if path != '/chosen' and (path, key) not in embedded]
     return hashlib.sha256(json.dumps(items).encode()).hexdigest()
 
 

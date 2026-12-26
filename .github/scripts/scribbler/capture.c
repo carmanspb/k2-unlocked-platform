@@ -10,15 +10,15 @@
 
 #define REQUIRE(expr) do { if (!(expr)) { perror(#expr); for (;;) pause(); } } while (0)
 
-static void configure(int fd, int pro)
+static void configure(int fd, int hd720)
 {
     struct v4l2_format fmt = { .type = V4L2_BUF_TYPE_VIDEO_CAPTURE };
     struct v4l2_streamparm param = { .type = fmt.type };
     struct v4l2_pix_format *pix = &fmt.fmt.pix;
     struct v4l2_fract *rate = &param.parm.capture.timeperframe;
 
-    pix->width = pro ? 1280 : 1920;
-    pix->height = pro ? 720 : 1080;
+    pix->width = hd720 ? 1280 : 1920;
+    pix->height = hd720 ? 720 : 1080;
     pix->pixelformat = V4L2_PIX_FMT_H264;
     REQUIRE(ioctl(fd, VIDIOC_S_FMT, &fmt) == 0);
     REQUIRE(pix->pixelformat == V4L2_PIX_FMT_H264);
@@ -70,7 +70,7 @@ int main(void)
         fd = open("/dev/video0", O_RDWR);
     }
     REQUIRE(fd >= 0);
-    configure(fd, getenv("K2_PRO") != NULL);
+    configure(fd, getenv("K2_CAPTURE_720P") != NULL);
     stream(fd);
     for (;;) pause();
 }
