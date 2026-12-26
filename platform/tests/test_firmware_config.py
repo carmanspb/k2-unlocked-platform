@@ -115,6 +115,35 @@ class ConfigBackup(unittest.TestCase):
         with tarfile.open(next(self.backups.glob('*.tar.gz'))) as archive:
             self.assertEqual(archive.extractfile('config/printer.cfg').read(), old)
 
+    def test_update_replays_only_known_choices_and_keeps_legacy_preferences(self):
+        old = self.config / 'printer-overrides.cfg'
+        old.write_bytes(b'[include cartographer.cfg] # custom\n# [include dxc2.cfg]\n[include old.cfg]\n')
+        template = self.udisk / old.name
+        template.write_bytes(b'# New\n[include dxc2.cfg]\n# [include cartographer.cfg]\n# [include future.cfg]\n')
+        prefs = self.services / 'touchscreen-preferences.cfg'
+        prefs.write_bytes(b'[preferences]\nfirst_run_complete = true\n')
+        saved = cfg.backup(self.udisk)
+        result = cfg.merge_overrides(self.udisk, saved, self.udisk)
+        cfg.reset(self.udisk, saved, overrides=result)
+        self.assertEqual(old.read_bytes(), b'# New\n# [include dxc2.cfg]\n[include cartographer.cfg]\n# [include future.cfg]\n')
+        self.assertIn(b'first_run_complete = true', prefs.read_bytes())
+        self.assertEqual(stat.S_IMODE(old.stat().st_mode), 0o660)
+
+    def test_conflicting_selection_stops_before_firmware_write(self):
+        (self.config / 'printer-overrides.cfg').write_bytes(b'[include dxc2.cfg]\n# [include dxc2.cfg]\n')
+        (self.udisk / 'printer-overrides.cfg').write_bytes(b'# [include dxc2.cfg]\n')
+        merge = cfg.merge_overrides
+        with patch.object(cfg, 'merge_overrides', side_effect=lambda root, saved: merge(root, saved, self.udisk)):
+            with self.assertRaisesRegex(ValueError, 'Ambiguous hardware selection'):
+                self.install(Mock(), Mock(), Mock())
+        self.assertFalse((self.udisk / '.k2-firmware-update/pending.json').exists())
+
+    def test_hardware_choices_keep_new_comments_and_ignore_retired_settings(self):
+        old = b'[include dxc2.cfg]\n[include micro-swiss-flowtech.cfg]\n[unknown]\nkey: value\n'
+        new = b'# [include dxc2.cfg] # updated\n# [include micro-swiss-flowtech.cfg]\n'
+        self.assertEqual(cfg.hardware_settings(old, new),
+                         b'[include dxc2.cfg] # updated\n[include micro-swiss-flowtech.cfg]\n')
+
     def test_missing_platform_directory_rejected_before_handoff_and_writes(self):
         handoff.prepare_settings(self.udisk)
         self.platform.rename(self.platform.with_name('missing'))
@@ -253,6 +282,9 @@ class CalibrationPacking(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 list(entries(root))
             (profiles / 'K2Pro.cfg').write_bytes(b'pro')
+            with self.assertRaises(FileNotFoundError):
+                list(entries(root))
+            (profiles / 'printer-overrides.cfg').write_bytes(b'overrides')
             self.assertEqual({name: data for name, _, data, _, _ in entries(root)},
                              {'installer/settings': b'merge-printer', 'installer/K2Plus.cfg': b'plus',
-                              'installer/K2Pro.cfg': b'pro'})
+                              'installer/K2Pro.cfg': b'pro', 'installer/printer-overrides.cfg': b'overrides'})

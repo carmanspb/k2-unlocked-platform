@@ -166,7 +166,7 @@ class FirmwareRAM(unittest.TestCase):
             folder.mkdir(mode=0o700)
             actions = []
             self.config.backup.side_effect = lambda path: actions.append(('backup', path))
-            self.config.reset.side_effect = lambda path, saved, printer: actions.append(('reset', path))
+            self.config.reset.side_effect = lambda path, saved, printer, overrides: actions.append(('reset', path))
             storage = Mock()
             storage.default_slot.return_value = fallback
             storage.write_and_verify.side_effect = lambda dest, name, *_: actions.append((dest, name))
