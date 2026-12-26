@@ -190,7 +190,12 @@ device trees, the ARM boot audit or the Scribbler workflow and probes.
 Installer, hardware report and Python unit test changes use the regular
 Platform verification suite. Firmware assembly runs separately.
 
-The run summary shows clean first attempts for each model. Download
+The kernel and emulator build in parallel. The probe cache tracks the pinned
+Scribbler revision and build inputs. Up to four runners check peripherals,
+boot, chamber streaming and secondary USB streaming using the same kernel. Each runner tests two configurations
+at a time. The combined report checks both image hashes and shows clean first
+attempts for each model. Download `kernel-validation` for the combined Markdown
+report or
 `scribbler-kernel-report` for the image SHA-256, per-panel JSON results and
 serial logs. A flagged first frame triggers one retry. Yellow means the retry
 passed. A repeated error, a later bad frame or incorrect interrupt batching

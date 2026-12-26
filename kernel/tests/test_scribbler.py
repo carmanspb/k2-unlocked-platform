@@ -1,5 +1,7 @@
 """Verify synthetic USB capture verdicts independently from the emulator."""
 import importlib.util
+import json
+import tempfile
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -23,6 +25,22 @@ PROBE frames=60 errors=0
 
 
 class ScribblerTests(unittest.TestCase):
+    def test_merge_checks_image_and_coverage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for host in ('boot', *matrix.HOSTS):
+                modes = ('plain', *matrix.MODES) if host == 'boot' else matrix.MODES
+                rows = [dict(model=model, panel=model, host=host, mode=mode, status='PASS')
+                        for model in ('Plus', 'Pro') for mode in modes]
+                path = root / f'results-{host}.json'
+                path.write_text(json.dumps(dict(sha256='a', cases=rows)))
+            matrix.merge(root)
+            self.assertEqual(len(json.loads((root / 'results.json').read_text())['cases']), 14)
+            for digest, cases in [('b', rows), ('a', rows[:-1]), ('a', rows + rows)]:
+                path.write_text(json.dumps(dict(sha256=digest, cases=cases)))
+                with self.assertRaises(ValueError):
+                    matrix.merge(root)
+
     PRO = ("panel",)
 
     def test_periodic_usb_uses_instruction_clock(self):
@@ -144,3 +162,31 @@ class RadioPackages(unittest.TestCase):
                     self.assertEqual(len(radios.driver_matches(path, observations)), 4)
                     with self.assertRaises(ValueError):
                         radios.driver_matches(path, {**observations, 'ap6212a-cis': {'sdio:c00vFFFEd0001'}})
+
+
+class CombinedReport(unittest.TestCase):
+    def test_both_reports_must_describe_one_kernel(self):
+        import json
+        import runpy
+        import tempfile
+        combine = runpy.run_path(str(SCRIPT.with_name('summary.py')))['combine']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'hardware').mkdir()
+            text, passed = combine(root, 'test', 'failure')
+            self.assertFalse(passed)
+            self.assertIn('Incomplete', text)
+            case = dict(model='Plus', panel='panel', host='chamber', mode='iso', status='WARN')
+            camera = dict(sha256='a' * 64, cases=[case])
+            (root / 'results.json').write_text(json.dumps(camera))
+            (root / 'summary.md').write_text('Camera checks')
+            (root / 'hardware/hardware.md').write_text('Device checks')
+            for digest, status, jobs, expected in [('b', 'PASS', 'success', False),
+                                                   ('a', 'FAIL', 'success', False),
+                                                   ('a', 'PASS', 'failure', False),
+                                                   ('a', 'PASS', 'success', True)]:
+                devices = dict(sha256=digest * 64, cases=[dict(status=status)])
+                (root / 'hardware/hardware.json').write_text(json.dumps(devices))
+                text, passed = combine(root, 'test', jobs)
+                self.assertEqual(passed, expected)
+                self.assertIn('Retried', text)

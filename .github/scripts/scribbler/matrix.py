@@ -175,23 +175,52 @@ def report(rows, digest):
     return '\n'.join(summary) + '\n'
 
 
+def merge(root):
+    rows = []
+    digest = panels = None
+    for host in ('boot', *HOSTS):
+        shard = json.loads((root / f'results-{host}.json').read_text())
+        if not shard['sha256'] or (digest and digest != shard['sha256']):
+            raise ValueError('Mismatched kernel images')
+        digest = shard['sha256']
+        cases = shard['cases']
+        if panels is None:
+            panels = {(r['model'], r['panel']) for r in cases}
+        modes = ('plain', *MODES) if host == 'boot' else MODES
+        expected = {(m, p, host, mode) for m, p in panels for mode in modes}
+        actual = {(r['model'], r['panel'], r['host'], r['mode']) for r in cases}
+        if not panels or actual != expected or len(cases) != len(expected):
+            raise ValueError(f'Incomplete or duplicate {host} results')
+        rows.extend(cases)
+    (root / 'results.json').write_text(json.dumps(dict(sha256=digest, cases=rows), indent=2))
+    (root / 'summary.md').write_text(report(rows, digest))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', type=Path)
-    image = parser.parse_args().image.read_bytes()
+    parser.add_argument('--group', choices=('boot', *HOSTS))
+    parser.add_argument('--merge', action='store_true')
+    args = parser.parse_args()
+    if args.merge:
+        return merge(args.image)
+    suffix = '-' + args.group if args.group else ''
+    image = args.image.read_bytes()
     sys.path.insert(0, str(WORK / 'fork/tools/k2-kernel'))
     import check
     LOGS.mkdir(exist_ok=True)
     (WORK / 'z').write_bytes(check.payload(image))
     digest = hashlib.sha256(image).hexdigest()
     cases = [('boot', 'plain')] + [(host, mode) for host in ('boot', *HOSTS) for mode in MODES]
+    if args.group:
+        cases = [case for case in cases if case[0] == args.group]
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(run_case, check, panel, mode, host)
                    for host, mode in cases for panel in check.PLUS + check.PRO]
         rows = [future.result() for future in futures]
-    (LOGS / 'results.json').write_text(json.dumps(dict(sha256=digest, cases=rows), indent=2))
+    (LOGS / f'results{suffix}.json').write_text(json.dumps(dict(sha256=digest, cases=rows), indent=2))
     summary = report(rows, digest)
-    (LOGS / 'summary.md').write_text(summary)
+    (LOGS / f'summary{suffix}.md').write_text(summary)
     if 'GITHUB_STEP_SUMMARY' in os.environ:
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
             output.write(summary)
