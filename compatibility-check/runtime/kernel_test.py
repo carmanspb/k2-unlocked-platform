@@ -257,7 +257,9 @@ def checked_target(module, stock, *, allow_base):
     if len(records) != 1 or records[0] not in models:
         raise ValueError('Factory model is missing, ambiguous, or unsupported')
     model = models[records[0]]
-    if model == 'k2' and not allow_base:
+    if model == 'k2' and allow_base:
+        return model
+    if model == 'k2':
         raise ValueError('Use --preflight for a read-only base K2 report.')
     module.require_stock_version(model, stock.command(['fw_printenv', '-n', 'version']))
     return model
@@ -381,14 +383,13 @@ def execute(args, parser):
                 raise ValueError('Stock baseline module is missing from the verified package')
             inventory = load_baseline()
             stock = inventory.Stock()
+            snapshot = inventory.support_snapshot(stock)
             if checked_target(inventory, stock, allow_base=True) == 'k2':
                 require_stock_firmware()
-                snapshot = inventory.support_snapshot(stock)
                 print(inventory.support_report(snapshot, 'Inventory only (base K2)'))
                 print('Base K2 has no supported kernel trial or installation. No slot was staged. '
                       'Select Inventory only and Read-only hardware report on GitHub.')
                 return 0
-            snapshot = inventory.support_snapshot(stock)
             check_bundle_preflight(manifest)
             if args.start:
                 warning = inventory.cfs_warning(snapshot)

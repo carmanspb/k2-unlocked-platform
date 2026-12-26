@@ -8,8 +8,12 @@ provides the owner commands. The guide lives in [the website Markdown source](ht
 ## Stock firmware requirements
 
 The kernel trial and installer both require K2 Plus 1.1.5.5 or later, or K2 Pro
-1.1.8.3 or later. On base K2 (F021) 1.1.7.1 or later, the compatibility tool only prints
+1.1.8.3 or later. On base K2 (F021) with any stock version, the compatibility tool only prints
 a hardware report. It leaves both boot slots untouched. Installation stays blocked.
+
+Run `python3 kernel-test.py --hardware-report` on any stock version for a
+read-only inventory without a download. Blocked stock checks also print the
+report. Use `--report` separately to restore a trial.
 
 | Sampled stock package | Included CFS0 firmware | Normal status payload (0x0A) |
 | --- | --- | --- |
@@ -51,7 +55,7 @@ For base K2, 1.1.7.1 is the earliest sample in this comparison with a verified
 F021 configuration and six-byte CFS0 replies. Its configuration uses ttyS2
 and ttyS3. The 1.1.8.9 selector also recognizes a second F021 configuration.
 There is no dedicated F021 firmware directory in these images. Do not assign
-the Pro MCU versions to base K2. This threshold permits inventory only.
+the Pro MCU versions to base K2. This sample does not set a minimum for inventory.
 Earlier intermediate releases may also work but remain unqualified.
 
 ### Qualify an earlier K2 Pro stock version

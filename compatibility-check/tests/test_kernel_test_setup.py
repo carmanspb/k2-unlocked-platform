@@ -56,26 +56,36 @@ class KernelTestSetup(unittest.TestCase):
                 self.runner.run_locked({}, SimpleNamespace(report=True, start=False, reuse_staged=False))
         workflow.assert_not_called()
 
-    def test_base_k2_launcher_only_offers_preflight(self):
-        with mock.patch.object(sys, 'argv', ['kernel-test.py']), \
-                mock.patch.object(subprocess, 'check_output', side_effect=['model = F021', '1.1.7.1']), \
-                mock.patch.object(self.installer, 'launcher_lock'), \
-                mock.patch.object(self.installer, 'install', return_value=({'release': 'v-test'}, self.directory)), \
-                contextlib.redirect_stdout(io.StringIO()) as output:
-            self.installer.main()
-        self.assertIn('--preflight', output.getvalue())
-        self.assertNotIn('--start', output.getvalue())
-
-    def test_stock_floor_before_launcher_lock(self):
-        cases = [('F008', '1.1.5.4'), ('F012', '1.1.8.2'), ('F021', '1.1.7.0'), ('F021', 'unknown')]
+    def test_inventory_before_launcher_lock(self):
+        cases = [('F008', '1.1.5.4'), ('F012', '1.1.8.2'), ('F021', '1.1.0.53'), ('F012', 'unknown')]
         for model, version in cases:
-            for action in ([], ['--start'], ['--preflight']):
+            for action in ([], ['--start'], ['--preflight'], ['--hardware-report']):
                 with self.subTest(model=model, action=action), mock.patch.object(sys, 'argv', ['check', *action]), \
                         mock.patch.object(subprocess, 'check_output', side_effect=['model = ' + model, version]), \
                         mock.patch.object(self.installer, 'launcher_lock') as lock, \
-                        contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                    self.installer.main()
+                        mock.patch.object(self.installer.Stock, 'command', side_effect=[
+                            'model = ' + model, 'board = CR0CN200400C10', 'struct_ver = 0', version]), \
+                        mock.patch.object(self.installer.Stock, 'read', side_effect=OSError('secret-path-fixture')), \
+                        contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.check_inventory_exit(model, action)
                 lock.assert_not_called()
+                self.assertIn('model: ' + model, out.getvalue())
+                self.assertIn('printer_compatibility.yml', out.getvalue())
+                self.assertNotIn('secret-path-fixture', out.getvalue())
+
+    def check_inventory_exit(self, model, action):
+        if model == 'F021' or action == ['--hardware-report']:
+            self.installer.main()
+        else:
+            with self.assertRaises(SystemExit) as stopped:
+                self.installer.main()
+            self.assertEqual(stopped.exception.code, 1)
+
+    def test_standalone_report_matches_shared_inventory(self):
+        source = (ROOT / 'shared/baseline.py').read_text()
+        launcher = (ROOT / 'compatibility-check/installer/install.py').read_text()
+        self.assertIn(source[source.index('class Stock:'):source.index('    def sha256(self')], launcher)
+        self.assertIn(source[source.index('def support_value('):source.index('def wireless_status(')], launcher)
 
     def test_setup_shows_start_and_report_commands(self):
         with mock.patch.object(sys, 'argv', ['kernel-test.py', '--directory', str(self.directory / 'bundle')]), \
@@ -537,7 +547,7 @@ class KernelTestSetup(unittest.TestCase):
         self.enterContext(mock.patch.object(self.runner, 'PACKAGE', ROOT / 'shared'))
         module = self.runner.load_baseline()
         device = self.enterContext(mock.patch.object(module, 'Stock')).return_value
-        device.command.side_effect = ['model = F021', '1.1.7.1'] * 2
+        device.command.side_effect = ['model = F021'] * 2
         manifest = {'files': {'baseline.py': 'fixture'}, 'kernel': {}}
         for action in ('--start', '--preflight'):
             with self.subTest(action=action), mock.patch.object(sys, 'argv', ['kernel-test', action]), \
