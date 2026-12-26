@@ -11,6 +11,8 @@ import subprocess
 import time
 import zipfile
 
+import firmware_probes
+import firmware_validation as validation
 import firmware_config
 import firmware_network
 import pair_storage
@@ -280,7 +282,22 @@ def main():
     target['model'] = models[0]
     mount_udisk()
     log.start(STAGE.parent)
+    report = validation.resume(STAGE.parent, system.read('/proc/cmdline'))
+    report['checks']['Candidate kernel'] = target['kernel']
+    report['checks']['Printer model'] = target['model']
+    validation.save(STAGE.parent, report, 'Candidate started, checking storage and display')
     network = firmware_network.start(log)
+    try:
+        validate_and_install(system, target, slot, fallback, report)
+    except Exception:
+        if report['status'] != 'Blocked before installation':
+            report['checks'][log.reason] = 'failed'
+            validation.save(STAGE.parent, report, 'Update interrupted. Check K2-upgrade.log')
+        raise
+    firmware_network.stop(network, log)
+
+
+def validate_storage(system, slot, fallback):
     log.record(f'Checking display and boot settings for slot {slot}')
     display = Path('/dev/fb0').stat()
     require(stat.S_ISCHR(display.st_mode) and display.st_rdev == os.makedev(29, 0), 'Display unavailable')
@@ -301,11 +318,25 @@ def main():
     BOOT['validate_stock_route'](route)
     BOOT['boot_device_identity'](BOOT['CONFIG'])
     check_installation(slot, fallback, STAGE)
+    return storage, original
+
+
+def validate_and_install(system, target, slot, fallback, report):
+    storage, original = validate_storage(system, slot, fallback)
+    report['checks']['Storage and fallback identity'] = 'passed'
+    log.reason = 'hardware'
+    firmware_probes.validate(report, STAGE.parent, target['model'])
+    log.reason = 'preflight'
     log.record('Both slots identified, extracting firmware')
     extract(STAGE, target)
+    report['checks']['Firmware contents'] = 'passed'
+    validation.save(STAGE.parent, report, 'Checks complete, installation in progress')
     log.record('Payloads verified, preparing configuration backup')
     install(storage, STAGE, target, slot, original, BOOT['promote'], arm_trial)
-    firmware_network.stop(network, log)
+    try:
+        validation.save(STAGE.parent, report, 'Firmware written and verified, first boot pending')
+    except OSError:
+        log.record('Could not save final report')
 
 
 if __name__ == '__main__':
