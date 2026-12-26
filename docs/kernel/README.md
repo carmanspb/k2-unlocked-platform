@@ -122,6 +122,14 @@ handling from other kernel work. Tracing and USB monitoring remain disabled.
 
 ## Display mixer routing
 
+On K2 Pro the DSI module clock comes from TCON TOP. Its driver registers
+the gate when DRM binds the display components. If DSI requests the clock
+during probe, it cannot join that group and the framebuffer never appears.
+The [D1 DSI patch](../../kernel/patches/6.18.66/0020-drm-d1-dsi-clock-at-bind.patch)
+requests the module clock at bind time, before creating the encoder. The
+bus clock stays in probe. The Pro device tree still uses the hardware gate.
+K2 Plus uses the RGB path.
+
 The D1/T113 TCON TOP block selects which display output receives each mixer.
 K2 uses DE0 for LCD0. During initialization, the kernel routes the unused DE1
 mixer to output 2, leaving DE0 on LCD0. This sets `TCON_TOP_PORT_SEL_REG` to
