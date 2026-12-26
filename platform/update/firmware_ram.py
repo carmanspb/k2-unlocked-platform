@@ -242,6 +242,7 @@ def install(storage, stage, target, slot, original, select, trial):
     log.record('Configuration backup verified')
     log.reason = 'calibration'
     printer = firmware_config.merge_printer(stage.parent, saved, target['model'])
+    overrides = firmware_config.merge_overrides(stage.parent, saved)
     log.record('Saved calibration merged' if printer else 'No saved calibration')
     transaction.save(stage, 'pending.json', {'slot': slot, 'default': original,
                                             'assembly': target['assembly'], 'kernel': target['kernel']})
@@ -259,7 +260,7 @@ def install(storage, stage, target, slot, original, select, trial):
     show('verifying')
     require(storage.default_slot() == fallback, 'Fallback changed after readback')
     log.reason = 'config-reset'
-    firmware_config.reset(stage.parent, saved, printer)
+    firmware_config.reset(stage.parent, saved, printer, overrides)
     log.record('Configuration reset complete')
     log.reason = 'arm-trial'
     transaction.save(stage, 'verified.json', {'assembly': target['assembly']})
