@@ -475,6 +475,18 @@ def legacy_assessment(result):
         version = value(result.get('connected_mcu_versions', {}).get(key))
         if version != 'unknown':
             lines.append(name + ' (Klipper): ' + version)
+    cached = result.get('stock_mcu_versions', {})
+    if isinstance(cached, dict):
+        for key, label in (('mcu0', 'Main MCU'), ('noz0', 'Nozzle MCU'), ('bed0', 'Bed MCU'),
+                           ('extruder', 'Extruder motor')):
+            if key in cached:
+                lines.append(label + ' (stock cache): ' + value(cached[key]))
+    for key, label in (('main_cam', 'Chamber camera'), ('sub_cam', 'Nozzle camera')):
+        camera = result.get(key)
+        if isinstance(camera, dict):
+            fields = [value(camera[k]) for k in ('manufactory', 'cur_version') if k in camera]
+            if fields:
+                lines.append(label + ' (stock cache): ' + ', '.join(fields))
     for group in RS485_GROUPS:
         versions = result.get('stock_rs485', {}).get(group, [])
         if versions:
@@ -724,6 +736,18 @@ def remove_finished_state(state):
         storage.sync_directory(retired.parent)
 
 
+def read_saved_result(archive):
+    try:
+        with zipfile.ZipFile(archive) as bundle:
+            storage.require(bundle.getinfo('result.json').file_size <= 16384, 'Invalid saved result')
+            result = json.loads(bundle.read('result.json'))
+            if ASSESSMENT in bundle.namelist() and bundle.getinfo(ASSESSMENT).file_size <= 16384:
+                result['initial_assessment'] = validated_assessment(json.loads(bundle.read(ASSESSMENT)))
+    except (zipfile.BadZipFile, KeyError) as error:
+        raise ValueError('Invalid saved compatibility results archive') from error
+    return result
+
+
 def report_saved_trial(package, state, keep_staged, progress, release=None):
     storage.require(not keep_staged, 'No staged compatibility trial was found')
     if ((package / 'bundle_setup.py').is_file()
@@ -741,14 +765,7 @@ def report_saved_trial(package, state, keep_staged, progress, release=None):
         if archives:
             progress('Found a saved report. Reading the results archive…')
             archive = archives[-1]
-            try:
-                with zipfile.ZipFile(archive) as bundle:
-                    storage.require(bundle.getinfo('result.json').file_size <= 16384, 'Invalid saved result')
-                    result = json.loads(bundle.read('result.json'))
-                    if ASSESSMENT in bundle.namelist() and bundle.getinfo(ASSESSMENT).file_size <= 16384:
-                        result['initial_assessment'] = validated_assessment(json.loads(bundle.read(ASSESSMENT)))
-            except (zipfile.BadZipFile, KeyError) as error:
-                raise ValueError('Invalid saved compatibility results archive') from error
+            result = read_saved_result(archive)
             show_report(result, color=sys.stdout.isatty() and 'NO_COLOR' not in os.environ)
             progress(f'Results saved to {archive}')
             return 0 if result['status'] == 'passed' else 1

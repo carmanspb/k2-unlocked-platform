@@ -351,6 +351,15 @@ class KernelTestSetup(unittest.TestCase):
             backend.show_report(result, output=lines.append)
         query.assert_not_called()
         self.assertIn('Main MCU (Klipper): qualified-7126', lines)
+        old = dict(result, stock_mcu_versions={'noz0': 'noz0_021_000', 'serial': 'secret'},
+                   main_cam={'manufactory': 'STD-9613V2', 'cur_version': '20240727V003', 'sn': 'secret'},
+                   sub_cam={'manufactory': 'XWF-1080p6', 'cur_version': '/private/path'})
+        summary = '\n'.join(backend.legacy_assessment(old))
+        self.assertIn('Nozzle MCU (stock cache): noz0_021_000', summary)
+        self.assertIn('STD-9613V2, 20240727V003', summary)
+        self.assertIn('XWF-1080p6', summary)
+        self.assertNotIn('secret', summary)
+        self.assertNotIn('/private', summary)
         self.assertNotIn('invalid/private', str(lines))
 
     def assert_report_display(self, backend):
@@ -478,6 +487,15 @@ class KernelTestSetup(unittest.TestCase):
         self.assert_report_display(backend)
         return installed, shared_bundle, backend
 
+    def save_initial_assessment(self, backend, state, result):
+        initial = {'model': 'F008', 'Main MCU (Klipper)': 'v1.2.3', 'Nozzle MCU (Klipper)': 'v4.5.6',
+                   'CFS T1 (Klipper)': 'connected, firmware 1.5.3', 'Main MCU interface': '/dev/ttyS2'}
+        backend.save_assessment(state, dict(initial, private='secret'))
+        result['initial_assessment'] = backend.read_assessment(state)
+        self.assertEqual(result['initial_assessment'], initial)
+        self.check_assessment_replay(backend, result, initial)
+        return initial
+
     def verify_result_archive(self, installed, backend, version):
         state = installed / 'state'
         state.mkdir(mode=0o700)
@@ -487,12 +505,7 @@ class KernelTestSetup(unittest.TestCase):
         state.mkdir(mode=0o700)
         result = {'status': 'passed', 'reason': 'shared-kernel-startup-confirmed', 'stock_restored': True}
         backend.transaction.save(state, 'shared-trial-result.json', result)
-        initial = {'model': 'F008', 'Main MCU (Klipper)': 'v1.2.3', 'Nozzle MCU (Klipper)': 'v4.5.6',
-                   'CFS T1 (Klipper)': 'connected, firmware 1.5.3', 'Main MCU interface': '/dev/ttyS2'}
-        backend.save_assessment(state, dict(initial, private='secret'))
-        result['initial_assessment'] = backend.read_assessment(state)
-        self.assertEqual(result['initial_assessment'], initial)
-        self.check_assessment_replay(backend, result, initial)
+        initial = self.save_initial_assessment(backend, state, result)
         backend.discard_unstarted(state)
         self.assertTrue(state.exists())
         backend.transaction.save(state, 'shared-trial-request.json', {'slot': 'B', 'mode': 'compatibility-k2-plus'})
@@ -530,6 +543,7 @@ class KernelTestSetup(unittest.TestCase):
             for identifier in (serial.encode(), b'aa:bb:cc:dd:ee:ff', b'112233445566'):
                 for filename in ('startup.log', 'early-startup.log', 'device-tree-checkpoint.log'):
                     self.assertNotIn(identifier, bundle.read(filename))
+        self.assertEqual(backend.read_saved_result(archive)['initial_assessment'], initial)
         return state, serial, archive
 
     def check_assessment_replay(self, backend, result, initial):
