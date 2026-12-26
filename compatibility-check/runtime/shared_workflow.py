@@ -93,34 +93,8 @@ def running_mcu_versions(package):
         return {}
 
 
-RS485_GROUPS = ('Motors', 'Belts', 'RFIDs', 'CFSs')
-
-
-def stock_rs485(stock):
-    """Read only firmware identifiers from the last stock mcu_util_485 scan."""
-    try:
-        data = json.loads(stock.read('/tmp/.485_mcu_version', 16384))
-    except (OSError, ValueError, RecursionError):
-        return {}
-    versions = {}
-    for group in RS485_GROUPS:
-        records = data.get(group) if isinstance(data, dict) else None
-        if not isinstance(records, (list, dict)):
-            continue
-        if isinstance(records, dict):
-            records = records.values()
-        found = []
-        for record in records:
-            if not isinstance(record, dict):
-                continue
-            version = record.get('version') or record.get('cur_ver') or record.get('app_ver')
-            if isinstance(version, str) and re.fullmatch(
-                    r'(?:(?:mot|bet|rfd|cfs)[0-9]_[0-9]{3}_[A-Z][0-9]{2}-)?'
-                    r'(?:mot|bet|rfd|cfs)[0-9]_[0-9]{3}_[0-9]{3}', version):
-                found.append(version)
-        if found:
-            versions[group] = found[:16]
-    return versions
+RS485_GROUPS = baseline.RS485_GROUPS
+stock_rs485 = baseline.stock_rs485
 
 
 def stock_peripherals(stock):

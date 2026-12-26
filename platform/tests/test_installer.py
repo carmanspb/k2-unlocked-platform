@@ -835,6 +835,8 @@ class Installer(unittest.TestCase):
                 ('model = F012', b'creality,k2pro\0', [plus_panel]),
                 ('model = F008', b'creality,k2plus\0', [plus_panel, plus_panel]),
                 ('model = F008', b'creality,k2plus\0', ['lcm_id=unknown']),
+                ('model = F021', b'allwinner,t113_i', [panel]),
+                ('model = F021\nmodel = F012', b'allwinner,t113_i', [panel]),
                 ('model = F013', b'creality,k2pro\0', [panel])):
             with self.subTest(rejected=factory, compatible=compatible, arguments=arguments):
                 stock = Mock(command=Mock(return_value=factory), read=Mock(return_value=compatible))

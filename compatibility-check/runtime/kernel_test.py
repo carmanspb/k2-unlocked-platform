@@ -285,6 +285,7 @@ def show_info(manifest):
         print('This bundle is for setup only. It cannot start a kernel trial.')
         return
 
+    print('Base K2 collects a hardware report only. It does not stage a trial or reboot.')
     print('Checks whether the kernel starts, selects the correct device tree, and mounts the test filesystem.')
     print('Start from stock Creality. The check backs up the inactive slot and uses it for one boot.')
     print('Your current slot stays the default. After stock returns, run --report to restore the inactive slot.')
@@ -300,6 +301,7 @@ def check_bundle_preflight(manifest):
         baseline = load_baseline()
         stock = baseline.Stock()
         model = shared_preflight(manifest, stock)
+        baseline.require_stock_version(model, stock.command(['fw_printenv', '-n', 'version']))
         if 'trial_rootfs' in manifest:
             from pair_storage import validate_partition_map
 
@@ -365,7 +367,17 @@ def execute(args, parser):
                 raise ValueError('Stock baseline module is missing from the verified package')
             inventory = load_baseline()
             snapshot = inventory.support_snapshot(inventory.Stock())
+            if snapshot.get('model') == 'F021':
+                require_stock_firmware()
+                print(inventory.support_report(snapshot, 'Inventory only (base K2)'))
+                print('Base K2 has no supported kernel trial or installation. No slot was staged. '
+                      'Select Inventory only and Read-only hardware report on GitHub.')
+                return 0
             check_bundle_preflight(manifest)
+            if args.start:
+                warning = inventory.cfs_warning(snapshot)
+                if warning:
+                    print(warning, flush=True)
             if args.preflight:
                 print(inventory.support_report(snapshot, 'Preflight passed (hardware trial not run)'))
                 print('Preflight passed.')
