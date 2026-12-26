@@ -84,6 +84,7 @@ class KernelTestSetup(unittest.TestCase):
     def test_standalone_report_matches_shared_inventory(self):
         source = (ROOT / 'shared/baseline.py').read_text()
         launcher = (ROOT / 'compatibility-check/installer/install.py').read_text()
+        self.assertIn('# BEGIN GENERATED INVENTORY (shared/baseline.py)\nclass Stock:', launcher)
         self.assertIn(source[source.index('class Stock:'):source.index('    def sha256(self')], launcher)
         self.assertIn(source[source.index('def support_value('):source.index('def wireless_status(')].rstrip(), launcher)
 

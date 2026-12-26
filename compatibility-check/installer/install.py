@@ -502,7 +502,7 @@ def launch_existing(args, parser):
         sys.exit(130)
 
 
-# BEGIN GENERATED INVENTORY (shared/baseline.py)
+# BEGIN GENERATED TRIAL CHECKS (shared/baseline.py)
 MINIMUM_STOCK_VERSION = {'k2-plus': (1, 1, 5, 5), 'k2-pro': (1, 1, 8, 3)}
 
 
@@ -572,6 +572,7 @@ def base_trial_profile(stock, *, check_version=True):
         require_stock_version('k2', stock.command(['fw_printenv', '-n', 'version']), base_trial=True)
 
 
+# BEGIN GENERATED INVENTORY (shared/baseline.py)
 class Stock:
     def read(self, path, limit=4096, binary=False):
         with open(path, 'rb') as stream:
