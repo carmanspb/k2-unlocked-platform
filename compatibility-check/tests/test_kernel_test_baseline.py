@@ -42,6 +42,19 @@ class StockFixture:
 
 
 class BaselineTests(unittest.TestCase):
+    def test_layout_capture_skips_payload_reads_only_when_requested(self):
+        from unittest.mock import patch
+        stock = StockFixture()
+        with patch.object(stock, 'sha256', wraps=stock.sha256) as digest:
+            layout = baseline.capture(stock, hash_boot=False)
+            digest.assert_not_called()
+            full = baseline.capture(stock)
+            self.assertEqual(digest.call_count, 2)
+        self.assertNotIn('kernel_sha256', layout)
+        for key in ('partitions', 'boot_settings', 'model', 'root', 'serial_number', 'errors'):
+            self.assertEqual(layout[key], full[key])
+
+
     def regulatory(self, global_country='00', firmware='CN (CN/38)'):
         stock = StockFixture()
         original = stock.command
