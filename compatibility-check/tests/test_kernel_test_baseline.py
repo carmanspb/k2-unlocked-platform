@@ -266,6 +266,13 @@ class SupportSnapshot(unittest.TestCase):
             self.assertEqual(baseline.wireless_status(stock, root), 'aicwf_sdio bound, disconnected')
             stock.read = lambda *args: 'sdio:c00v02D0dA9BF'
             self.assertEqual(baseline.wireless_status(stock, root), 'unexpected driver binding')
+            (root / 'device/driver').unlink()
+            (root / 'brcmfmac').mkdir()
+            (root / 'device/driver').symlink_to(root / 'brcmfmac')
+            stock.read = lambda *args: 'sdio:c00v02D0dA9A6'
+            stock.paths = lambda path: [root / 'device']
+            self.assertEqual(baseline.wireless_status(stock, root), 'brcmfmac bound, disconnected')
+            self.assertIn('AP6212A candidate', baseline.support_devices(stock, 'sdio'))
 
 
 class UnifiedInventory(unittest.TestCase):

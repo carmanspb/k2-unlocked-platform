@@ -35,6 +35,11 @@ UDISK = Path('/mnt/UDISK')
 STATE = UDISK / '.k2-unlocked-minimal-trial'
 SLOT_OFFSETS = {'bootA': '94208', 'bootB': '126976', 'rootfsA': '159744', 'rootfsB': '774144'}
 RADIO_FILES = ('brcmfmac43456-sdio.bin', 'brcmfmac43456-sdio.txt')
+AP6212_FILES = ('brcmfmac43430-sdio.bin', 'brcmfmac43430-sdio.txt')
+BROADCOM = {
+    'sdio:c00v02D0dA9BF': (RADIO_FILES, 'fw_bcm43456c5_ag.bin', 'nvram_ap6256.txt', 'AP6256'),
+    'sdio:c00v02D0dA9A6': (AP6212_FILES, 'fw_bcm43438a1.bin', 'nvram_ap6212a.txt', 'AP6212A'),
+}
 ACKNOWLEDGMENT = 'I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE'
 RECOVERY_URL = 'https://github.com/carmanspb/k2-unlocked-platform/blob/main/docs/user-guide/kernel-compatibility.md#recovery'
 FLASHING_URL = 'https://wiki.creality.com/en/k2-flagship-series/k2-plus/firmware-flashing'
@@ -162,14 +167,15 @@ def stock_command(args):
                           text=True, timeout=12).stdout
 
 
-def radio_files(stock, iw, seeds, mac):
+def radio_files(stock, iw, seeds, mac, alias):
+    names, binary, calibration, board = BROADCOM[alias]
     firmware = stock.read('/sys/module/firmware_class/parameters/path', 4096)
     roots = [Path('/lib/firmware/brcm'), Path('/usr/lib/firmware/brcm')]
     if firmware.startswith('/'):
         roots.insert(0, Path(firmware) / 'brcm')
     standard = {
         name: next((root / name for root in roots if (root / name).is_file()), None)
-        for name in RADIO_FILES
+        for name in names
     }
     standard_pair = all(standard.values())
     require(standard_pair or not any(standard.values()), 'The local Broadcom firmware pair is incomplete')
@@ -185,20 +191,20 @@ def radio_files(stock, iw, seeds, mac):
         for name, path in standard.items():
             seeds[name] = read_private(path, 4 * 1024 * 1024)
     else:
-        stock_firmware = Path('/lib/firmware/fw_bcm43456c5_ag.bin')
-        stock_nvram = Path('/lib/firmware/nvram_ap6256.txt')
+        stock_firmware = Path('/lib/firmware') / binary
+        stock_nvram = Path('/lib/firmware') / calibration
         require(stock_firmware.is_file() and stock_nvram.is_file(),
                 'Cannot locate the active Broadcom firmware and calibration files')
         nvram = read_private(stock_nvram, 65536)
-        require(nvram.startswith(b'#') and b'AP6256_NVRAM' in nvram,
-                'Expected AP6256 stock calibration')
+        require(nvram.startswith(b'#') and (board + '_NVRAM').encode() in nvram,
+                f'Expected {board} stock calibration')
         # Preserve board calibration and use the active radio identity and country mapping.
         lines = [line for line in nvram.splitlines()
                  if not re.match(rb'\s*(macaddr|ccode|regrev)\s*=', line)]
         lines.extend((b'macaddr=' + mac.encode(), b'ccode=' + mapping[2].encode(),
                       b'regrev=' + mapping[3].encode()))
-        seeds[RADIO_FILES[0]] = read_private(stock_firmware, 4 * 1024 * 1024)
-        seeds[RADIO_FILES[1]] = b'\n'.join(lines) + b'\n'
+        seeds[names[0]] = read_private(stock_firmware, 4 * 1024 * 1024)
+        seeds[names[1]] = b'\n'.join(lines) + b'\n'
 
 
 AIC_RADIOS = {'C08D': 'aic8800dc', '0082': 'aic8800D80'}
@@ -256,9 +262,9 @@ def wifi_radio(stock):
         seeds.update(aic_radio_files(match[1].upper()))
     else:
         detected = alias if re.fullmatch(r'sdio:c[0-9a-fA-F]{2}v[0-9a-fA-F]{4}d[0-9a-fA-F]{4}', alias) else 'unknown'
-        require(alias == 'sdio:c00v02D0dA9BF', f'Unsupported SDIO radio {detected}. '
-                'Expected Broadcom 02D0:A9BF or AIC C8A1:C08D or C8A1:0082. Share the SDIO ID for review.')
-        radio_files(stock, iw, seeds, mac)
+        require(alias in BROADCOM, f'Unsupported SDIO radio {detected}. '
+                'Expected Broadcom 02D0:A9BF or 02D0:A9A6 or AIC C8A1:C08D or C8A1:0082. Share the SDIO ID for review.')
+        radio_files(stock, iw, seeds, mac, alias)
     return seeds
 
 
@@ -408,7 +414,8 @@ def prepare_radio_inputs(stock, manifest):
         return target, {}
     print('Preparing Wi-Fi firmware and settings...', flush=True)
     seeds = wifi_radio(stock)
-    if developer and "aic-device" in seeds:
+    # The minimal developer image only carries the AP6256 provisioning path.
+    if developer and ("aic-device" in seeds or AP6212_FILES[0] in seeds):
         return target, {}
     if developer and seeds:
         connection = stock_wifi.connection_profile(seeds['country'].strip(), required=False)

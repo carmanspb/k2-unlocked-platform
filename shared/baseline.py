@@ -450,6 +450,8 @@ def support_devices(stock, bus):
             driver = (node / 'driver').resolve(strict=True).name if (node / 'driver').is_symlink() else 'unbound'
             if re.fullmatch(r'[a-zA-Z0-9_.-]{1,48}', driver):
                 location = optional_detail(lambda: bus_location(node, bus, stock))
+                if bus == 'sdio' and alias == 'sdio:c00v02D0dA9A6':
+                    location = ' BCM43430 family (AP6212A candidate)'
                 devices.add(f'{match[1]} ({driver})' + (location if location != 'unknown' else ''))
         except (OSError, RuntimeError, ValueError):
             continue
@@ -945,7 +947,8 @@ def wireless_status(stock, interface=Path('/sys/class/net/wlan0')):
         driver = (interface / 'device/driver').resolve(strict=True).name
     except (OSError, ValueError, RuntimeError):
         return 'interface or driver unavailable'
-    expected = {'sdio:c00v02D0dA9BF': 'brcmfmac', 'sdio:c07vC8A1dC08D': 'aicwf_sdio',
+    expected = {'sdio:c00v02D0dA9BF': 'brcmfmac', 'sdio:c00v02D0dA9A6': 'brcmfmac',
+                'sdio:c07vC8A1dC08D': 'aicwf_sdio',
                 'sdio:c07vC8A1d0082': 'aicwf_sdio'}.get(alias)
     if expected is None:
         return 'unrecognized SDIO device'
