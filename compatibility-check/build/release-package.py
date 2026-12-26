@@ -108,7 +108,8 @@ def build(release, repository, output=None, *, kernel=None, trial_rootfs=None, t
     if output is not None and (output.exists() or output.is_symlink()):
         raise ValueError('Use a fresh release output directory')
     contents = {name: (ROOT / 'runtime' / name).read_bytes() for name in FILES}
-    contents['baseline.py'] = (ROOT.parent / 'shared/baseline.py').read_bytes()
+    for name in ('baseline.py', 'device_tree.py'):
+        contents[name] = (ROOT.parent / 'shared' / name).read_bytes()
     manifest = {'schema': 1, 'tool': 'kernel-test', 'bundle_layout': 1, 'release': release, 'repository': repository,
                 'workflow_qualified': False, 'trial_kind': 'kernel-only', 'warning_version': 3, 'recovery_wait_seconds': 600,
                 'files': {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}}

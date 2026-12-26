@@ -44,7 +44,7 @@ PAIR = ('shared/pair_storage.py', 'shared/pair_transaction.py')
 SOURCES = {
     'kernel': ('kernel/build', 'kernel/boot', 'kernel/configs', 'kernel/drivers',
                'kernel/dts', 'kernel/external', 'kernel/patches', 'kernel/validate', 'kernel/tests/audit-shared-boot.py',
-               'compatibility-check/support/prepare-diagnostic.py', 'shared/baseline.py', 'shared/boot_image.py',
+               'compatibility-check/support/prepare-diagnostic.py', 'shared/device_tree.py', 'shared/boot_image.py',
                'shared/build_cache.py', IDENTITY, 'platform/build/build-kernel.sh'),
     'alpine': ('platform/rootfs/profiles/system/alpine.lock.json',
                'platform/rootfs/profiles/system/media-runtime.lock.json',

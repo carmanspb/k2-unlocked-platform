@@ -137,7 +137,7 @@ def build(args):
                          for name in ('compatibility-check/developer/prepare-minimal-boot.py', 'compatibility-check/support/prepare-diagnostic.py',
                                       'kernel/validate/minimal-kernel-profile.py', 'compatibility-check/support/minimal-rootfs-common.py',
                                       'compatibility-check/developer/wireless-diagnostic.py', 'shared/pair_image.py',
-                                      'shared/baseline.py')},
+                                      'shared/baseline.py', 'shared/device_tree.py')},
               'files': {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
               'scope': 'Offline boot layout only. Requires kernel-test paired boot/recovery qualification; A-default Plus only.'}
     (output / 'manifest.json').write_text(json.dumps(result, indent=2) + '\n')

@@ -4,9 +4,22 @@ on:
   pull_request:
     branches: [develop, main]
     paths: &inputs
-      - 'kernel/**'
-      - 'compatibility-check/**'
-      - 'shared/**'
+      # Keep these aligned with SOURCES['kernel'] in platform/build/build-artifacts.py.
+      - 'kernel/boot/**'
+      - 'kernel/build/**'
+      - 'kernel/configs/**'
+      - 'kernel/drivers/**'
+      - 'kernel/dts/**'
+      - 'kernel/external/**'
+      - 'kernel/patches/**'
+      - 'kernel/validate/**'
+      - 'kernel/tests/audit-shared-boot.py'
+      - 'compatibility-check/support/prepare-diagnostic.py'
+      - 'shared/boot_image.py'
+      - 'shared/device_tree.py'
+      - 'shared/build_cache.py'
+      - 'shared/build_identity.py'
+      - 'platform/build/host-tools.sh'
       - 'platform/build/build-kernel.sh'
       - 'platform/build/build-artifacts.py'
       - '.github/actions/platform-layer/**'
