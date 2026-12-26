@@ -687,7 +687,7 @@ class Installer(unittest.TestCase):
                       'filament_switch_sensor filament_sensor': {'filament_detected': detected}}
             response = Mock(read=Mock(return_value=json.dumps({'result': {'status': status}}).encode()))
             with (self.subTest(detected=detected),
-                  patch.object(guard.__globals__['urllib'].request, 'urlopen',
+                  patch('urllib.request.urlopen',
                                return_value=nullcontext(response)) as query):
                 if detected is False:
                     guard()
@@ -700,6 +700,26 @@ class Installer(unittest.TestCase):
             self.assertIn('filament_detected', query.call_args.args[0])
             self.assertEqual(query.call_args.kwargs['timeout'], 5)
 
+    def test_openklipper_filament_check_preserves_the_gate_on_both_ports(self):
+        with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
+            guard = runpy.run_path(str(TOOLS / 'k2-install.py'))['require_unloaded_filament']
+        for loaded in (True, False):
+            status = {'webhooks': {'state': 'ready'},
+                      'filament_switch_sensor filament_sensor': {'filament_detected': loaded}}
+            response = io.BytesIO(json.dumps({'result': {'status': status}}).encode())
+            with patch('urllib.request.urlopen', side_effect=[ConnectionRefusedError(), response]) as query:
+                if loaded:
+                    with self.assertRaisesRegex(ValueError, 'Filament is loaded'):
+                        guard()
+                else:
+                    guard()
+                self.assertEqual([c.args[0].split('/')[2] for c in query.call_args_list],
+                                 ['127.0.0.1:7125', '127.0.0.1:7126'])
+        with patch('urllib.request.urlopen', side_effect=ConnectionRefusedError()) as query:
+            with self.assertRaisesRegex(ValueError, 'Cannot verify'):
+                guard()
+            self.assertEqual(query.call_count, 2)
+
     def test_filament_guard_stops_on_unavailable_or_invalid_status(self):
         with patch.object(sys, 'path', [str(TOOLS), *sys.path]):
             guard = runpy.run_path(str(TOOLS / 'k2-install.py'))['require_unloaded_filament']
@@ -707,10 +727,10 @@ class Installer(unittest.TestCase):
                      json.dumps({'result': {'status': {'webhooks': {'state': 'shutdown'}}}}).encode()):
             with self.subTest(data=data[:40]):
                 response = Mock(read=Mock(return_value=data))
-                with patch.object(guard.__globals__['urllib'].request, 'urlopen', return_value=nullcontext(response)):
+                with patch('urllib.request.urlopen', return_value=nullcontext(response)):
                     with self.assertRaisesRegex(ValueError, 'Cannot verify.*same installation command again'):
                         guard()
-        with patch.object(guard.__globals__['urllib'].request, 'urlopen', side_effect=OSError('offline')):
+        with patch('urllib.request.urlopen', side_effect=OSError('offline')):
             with self.assertRaisesRegex(ValueError, 'Cannot verify'):
                 guard()
 

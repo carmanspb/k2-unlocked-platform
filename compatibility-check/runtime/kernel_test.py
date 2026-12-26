@@ -385,6 +385,8 @@ def execute(args, parser):
                 raise ValueError('Stock baseline module is missing from the verified package')
             inventory = load_baseline()
             stock = inventory.Stock()
+            if 'qualification.json' in manifest['files']:
+                stock.moonraker_port = workflow(manifest).report_port(PACKAGE)
             snapshot = inventory.support_snapshot(stock)
             if checked_target(inventory, stock, allow_base=True) == 'k2':
                 require_stock_firmware()

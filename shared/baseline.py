@@ -337,6 +337,98 @@ def bus_location(node, bus, stock):
         ' ' + speed + ' Mbps' if speed != 'unknown' else '')
 
 
+def moonraker_open(connect, port=7125):
+    """Retry a refused stock connection only. Never retry a status or validation failure."""
+    import urllib.error
+    if type(port) is not int or port not in (7125, 7126):
+        raise ValueError('Unqualified local Moonraker status port')
+    try:
+        return connect(port)
+    except OSError as error:
+        reason = error.reason if isinstance(error, urllib.error.URLError) else error
+        if port != 7125 or not isinstance(reason, ConnectionRefusedError):
+            raise
+    return connect(7126)
+
+
+def moonraker_connection(port):
+    import http.client
+    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=2)
+    connection.connect()
+    return connection
+
+
+def openklipper_status(port, query, limit):
+    """Request published Klipper fields only. Never wake motors or query the bus."""
+    conn = moonraker_open(moonraker_connection, port)
+    try:
+        if conn.port != 7126:
+            return {}
+        conn.request('GET', '/printer/objects/query?' + query)
+        response = conn.getresponse()
+        if response.status != 200:
+            return {}
+        data = response.read(limit + 1)
+        if len(data) > limit:
+            return {}
+        status = json.loads(data)['result']['status']
+        return status if isinstance(status, dict) else {}
+    finally:
+        conn.close()
+
+
+def openklipper_details(status):
+    fields = {}
+    motors = status.get('k2_motor_bus')
+    if isinstance(motors, dict) and type(motors.get('motors_ready')) is bool:
+        ready = 'ready' if motors['motors_ready'] else 'not ready'
+        axes = motors.get('motors')
+        if isinstance(axes, dict):
+            started = [axis.upper() for axis in ('x', 'y', 'z', 'z1', 'e') if axes.get(axis) is True]
+            if started:
+                ready += ', initialized ' + ', '.join(started)
+        fields['Motor controller (Klipper)'] = 'K2 OpenKlipper, ' + ready
+    cfs = status.get('k2_cfs')
+    if isinstance(cfs, dict) and type(cfs.get('online')) is bool:
+        # OpenKlipper exposes one CFS at bus address 0x01. Cached firmware
+        # may survive a disconnect, so only publish it while online.
+        value = 'no connection reported'
+        if cfs['online']:
+            version = cfs.get('firmware')
+            valid = isinstance(version, str) and re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{1,3}){2,3}', version)
+            value = 'connected, firmware ' + (version if valid else 'not reported')
+        fields['CFS T1 (Klipper)'] = value
+    belts = status.get('k2_belt_tension')
+    if isinstance(belts, dict):
+        for axis in ('x', 'y'):
+            sample = belts.get(axis)
+            value = 'configured, no saved reading'
+            if isinstance(sample, dict) and all(isinstance(sample.get(k), str) and
+                    re.fullmatch('[0-9a-fA-F]{4}', sample[k]) for k in ('hw', 'sw')):
+                value = 'last reading, hardware ' + sample['hw'] + ', firmware ' + sample['sw']
+            fields['Belt ' + axis.upper() + ' (Klipper)'] = value
+    return fields
+
+
+def add_openklipper_details(stock, values):
+    query = 'k2_motor_bus=motors_ready,motors&k2_cfs=online,firmware&k2_belt_tension=x,y'
+    status = optional_detail(lambda: openklipper_status(stock.moonraker_port, query, 32768))
+    if not isinstance(status, dict):
+        return
+    fields = openklipper_details(status)
+    if not fields:
+        return
+    values.update(fields)
+    values.pop('Live peripherals', None)
+    if 'CFS T1 (Klipper)' in fields and values.get('CFSs (stock cache)') in ('no entries', 'unavailable', 'no valid scan data'):
+        values.pop('CFSs (stock cache)', None)
+    if 'Motor controller (Klipper)' in fields:
+        config = optional_detail(lambda: openklipper_status(
+            7126, 'configfile=config', 512 * 1024)['configfile']['config']['k2_motor_bus']['serial'])
+        if isinstance(config, str) and re.fullmatch('/dev/ttyS[0-9]{1,2}', config):
+            values['RS-485 interface'] = config
+
+
 def support_devices(stock, bus):
     """Only expose product IDs and driver names. USB paths can contain serials."""
     try:
@@ -416,7 +508,10 @@ def local_status(port, query, limit=8192):
     import http.client
     if type(port) is not int or port not in (7125, 7126):
         return {}
-    conn = http.client.HTTPConnection('127.0.0.1', port, timeout=2)
+    try:
+        conn = moonraker_open(moonraker_connection, port)
+    except (OSError, http.client.HTTPException):
+        return {}
     try:
         conn.request('GET', '/printer/objects/query?' + query)
         response = conn.getresponse()
@@ -749,6 +844,7 @@ def _support_snapshot(stock):
     values.update(hardware_details(stock))
     for bus in ('sdio', 'usb', 'i2c'):
         values[bus.upper()] = optional_detail(lambda: support_devices(stock, bus))
+    add_openklipper_details(stock, values)
     return values
 
 
