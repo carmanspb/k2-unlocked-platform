@@ -28,6 +28,29 @@ class OpenKlipper(unittest.TestCase):
                 self.assertEqual(baseline.local_mcu_versions(port), {})
                 connect.assert_called_once_with('127.0.0.1', port, timeout=2)
 
+    def test_stock_never_receives_openklipper_queries(self):
+        stock = Mock(port=7125)
+        with patch.object(baseline, 'moonraker_connection', return_value=stock) as connect:
+            baseline.add_openklipper_details(baseline.Stock(), {})
+        connect.assert_called_once_with(7125)
+        stock.request.assert_not_called()
+        stock.close.assert_called_once_with()
+
+    def test_openklipper_queries_stay_on_fallback_port(self):
+        client = Mock(port=7126)
+        response = client.getresponse.return_value
+        response.status = 200
+        response.read.side_effect = [
+            b'{"result":{"status":{"k2_motor_bus":{"motors_ready":true}}}}',
+            b'{"result":{"status":{"configfile":{"config":{"k2_motor_bus":{"serial":"/dev/ttyS5"}}}}}}']
+        fields = {}
+        with patch.object(baseline, 'moonraker_connection',
+                          side_effect=[ConnectionRefusedError(), client, client]) as connect:
+            baseline.add_openklipper_details(baseline.Stock(), fields)
+        self.assertEqual([call.args[0] for call in connect.call_args_list], [7125, 7126, 7126])
+        self.assertEqual(fields['RS-485 interface'], '/dev/ttyS5')
+        self.assertEqual(fields['Motor controller (Klipper)'], 'K2 OpenKlipper, ready')
+
     def test_report_only_uses_allowlisted_published_data(self):
         status = {'k2_motor_bus': {'motors_ready': True, 'motors': {'x': True, 'e': True, 'private': True}},
                   'k2_cfs': {'online': True, 'firmware': '1.5.3', 'sn': 'private'},

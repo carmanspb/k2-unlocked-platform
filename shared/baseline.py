@@ -360,6 +360,8 @@ def openklipper_status(port, query, limit):
     """Request published Klipper fields only. Never wake motors or query the bus."""
     conn = moonraker_open(moonraker_connection, port)
     try:
+        if conn.port != 7126:
+            return {}
         conn.request('GET', '/printer/objects/query?' + query)
         response = conn.getresponse()
         if response.status != 200:
@@ -420,7 +422,7 @@ def add_openklipper_details(stock, values):
         values.pop('CFSs (stock cache)', None)
     if 'Motor controller (Klipper)' in fields:
         config = optional_detail(lambda: openklipper_status(
-            stock.moonraker_port, 'configfile=config', 512 * 1024)['configfile']['config']['k2_motor_bus']['serial'])
+            7126, 'configfile=config', 512 * 1024)['configfile']['config']['k2_motor_bus']['serial'])
         if isinstance(config, str) and re.fullmatch('/dev/ttyS[0-9]{1,2}', config):
             values['RS-485 interface'] = config
 
