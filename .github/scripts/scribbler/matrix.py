@@ -14,7 +14,7 @@ import threading
 import time
 
 WORK = Path('work/ci/scribbler').resolve()
-QEMU = WORK / 'squashfs-root/usr/bin/qemu/qemu-system-arm'
+QEMU = WORK / 'arm/build-arm/qemu-system-arm'
 LOGS = WORK / 'results'
 HOSTS = {'chamber': ('4101000', 0), 'secondary': ('4200000', 2)}
 MODES = ('bulk', 'iso')
@@ -177,7 +177,7 @@ def main():
     image = parser.parse_args().image.read_bytes()
     sys.path.insert(0, str(WORK / 'fork/tools/k2-kernel'))
     import check
-    LOGS.mkdir()
+    LOGS.mkdir(exist_ok=True)
     (WORK / 'z').write_bytes(check.payload(image))
     digest = hashlib.sha256(image).hexdigest()
     cases = [('boot', 'plain')] + [(host, mode) for host in ('boot', *HOSTS) for mode in MODES]

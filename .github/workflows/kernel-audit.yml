@@ -67,16 +67,27 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: carmanspb/scribbler
-          ref: f239b56fff5c2981cafbd3345b14758093a4aaa1
+          ref: 369d62f9fa1cfbdffbf4da285e0b8d61672a5286
           path: work/ci/scribbler/fork
-          sparse-checkout: tools/k2-kernel
           persist-credentials: false
       - name: Prepare Scribbler and the ARM capture probe
         run: |
           source platform/build/host-tools.sh
-          ensure_packages binutils-arm-linux-gnueabihf gcc-arm-linux-gnueabihf libc6-dev-armhf-cross device-tree-compiler cpio
+          ensure_packages binutils-arm-linux-gnueabihf gcc-arm-linux-gnueabihf libc6-dev-armhf-cross device-tree-compiler cpio \
+            ninja-build meson libglib2.0-dev libpixman-1-dev libfdt-dev python3-venv
           bash .github/scripts/scribbler/prepare.sh
+      - name: Check board profiles, SDIO, UARTs, RS-485, Ethernet, eMMC and USB
+        id: devices
+        timeout-minutes: 15
+        run: |
+          work=work/ci/scribbler
+          python3 "$work/fork/tools/k2-kernel/hardware.py" "$work/arm/build-arm/qemu-system-arm" \
+            kernel/artifacts/*/*.img "$work/results/hardware"
+      - name: Summarize peripheral results
+        if: always() && steps.devices.outcome != 'skipped'
+        run: cat work/ci/scribbler/results/hardware/hardware.md >> "$GITHUB_STEP_SUMMARY"
       - name: Test K2 Plus and Pro boot, camera streams and interrupt isolation
+        if: "!cancelled() && steps.devices.outcome != 'skipped'"
         timeout-minutes: 20
         run: python3 .github/scripts/scribbler/matrix.py kernel/artifacts/*/*.img
       - name: Save Scribbler report and serial logs
