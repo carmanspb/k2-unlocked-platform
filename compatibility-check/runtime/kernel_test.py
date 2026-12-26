@@ -200,7 +200,7 @@ def save_consent(state, receipt):
         os.close(descriptor)
 
 
-def start(manifest, engine, *, reuse_staged=False):
+def start(manifest, engine, *, reuse_staged=False, snapshot=None):
     engine.check_logging_parent(PACKAGE)
     state = PACKAGE / 'state'
     engine.discard_unstarted(state)
@@ -238,6 +238,8 @@ def start(manifest, engine, *, reuse_staged=False):
     if reuse_staged:
         engine.prepare_reuse(PACKAGE, state)
     save_consent(state, receipt)
+    if snapshot is not None:
+        engine.save_assessment(state, snapshot)
     if reuse_staged:
         return engine.start(PACKAGE, state, receipt, reuse_staged=True)
     return engine.start(PACKAGE, state, receipt)
@@ -338,7 +340,7 @@ def check_bundle_preflight(manifest):
         raise ValueError(f'Shared kernel preflight failed: {error}') from error
 
 
-def run_locked(manifest, args):
+def run_locked(manifest, args, snapshot=None):
     require_stock_firmware()
     engine = workflow(manifest)
     descriptor = os.open(PACKAGE / 'kernel-test.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -348,9 +350,9 @@ def run_locked(manifest, args):
         except BlockingIOError:
             raise ValueError('Another kernel-test operation is running')
         if args.reuse_staged:
-            return start(manifest, engine, reuse_staged=True)
+            return start(manifest, engine, reuse_staged=True, snapshot=snapshot)
         if args.start:
-            return start(manifest, engine)
+            return start(manifest, engine, snapshot=snapshot)
         if args.keep_staged:
             return engine.report(PACKAGE, PACKAGE / 'state', manual_recovery=args.manual_recovery,
                                  keep_staged=True)
@@ -401,7 +403,7 @@ def execute(args, parser):
                 print(inventory.support_report(snapshot, 'Preflight passed (hardware trial not run)'))
                 print('Preflight passed.')
                 return 0
-        return run_locked(manifest, args)
+        return run_locked(manifest, args, snapshot)
     except KeyboardInterrupt:
         parser.exit(130, '\nKernel test interrupted. If staging began, run --report from stock Creality.\n')
     except (OSError, ValueError, KeyError, EOFError, subprocess.SubprocessError) as error:
