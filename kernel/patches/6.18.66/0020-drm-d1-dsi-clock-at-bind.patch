@@ -1,0 +1,34 @@
+Acquire the D1/T113 DSI module clock when DRM binds its components.
+The TCON TOP component registers the clock provider during bind. Waiting
+for that clock before component_add prevents the entire group from binding.
+Keep the bus clock and the A31 exclusive rate handling in probe.
+Source: https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.66.tar.xz
+SPDX-License-Identifier: GPL-2.0-or-later
+
+--- a/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c
++++ b/drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c
+@@ -1054,6 +1054,14 @@
+ 	struct sun6i_dsi *dsi = dev_get_drvdata(dev);
+ 	int ret;
+
++	/* The D1 TCON TOP gate is registered during component bind. */
++	if (of_device_is_compatible(dev->of_node, "allwinner,sun20i-d1-mipi-dsi")) {
++		dsi->mod_clk = devm_clk_get(dev, "mod");
++		if (IS_ERR(dsi->mod_clk))
++			return dev_err_probe(dev, PTR_ERR(dsi->mod_clk),
++					     "Failed to get TCON TOP DSI clock\n");
++	}
++
+ 	drm_encoder_helper_add(&dsi->encoder,
+ 			       &sun6i_dsi_enc_helper_funcs);
+ 	ret = drm_simple_encoder_init(drm, &dsi->encoder,
+@@ -1152,7 +1160,8 @@
+ 	if (ret)
+ 		return ret;
+
+-	if (variant->has_mod_clk) {
++	if (variant->has_mod_clk &&
++	    !of_device_is_compatible(dev->of_node, "allwinner,sun20i-d1-mipi-dsi")) {
+ 		dsi->mod_clk = devm_clk_get(dev, "mod");
+ 		if (IS_ERR(dsi->mod_clk)) {
+ 			dev_err(dev, "Couldn't get the DSI mod clock\n");

@@ -309,6 +309,17 @@ class SourceIntegration(unittest.TestCase):
         self.assertEqual(machine.count('creality,k2plus'), 1)
         self.assertEqual(machine.count('creality,k2pro'), 1)
 
+    def test_dsi_waits_for_tcon_top_at_bind_on_d1_only(self):
+        self.support.apply(self.source)
+        driver = self.source / 'drivers/gpu/drm/sun4i/sun6i_mipi_dsi.c'
+        bind, probe = driver.read_text().split('drm_encoder_helper_add', 1)
+        match = 'of_device_is_compatible(dev->of_node, "allwinner,sun20i-d1-mipi-dsi")'
+        self.assertIn('if (' + match + ')', bind)
+        self.assertIn('return dev_err_probe', bind)
+        self.assertIn('!' + match, probe)
+        for block in (bind, probe):
+            self.assertEqual(block.count('devm_clk_get(dev, "mod")'), 1)
+
     def test_changed_emac_context_preserves_all_sources(self):
         path = self.source / 'drivers/net/ethernet/stmicro/stmmac/dwmac-sun8i.c'
         path.write_text('unexpected upstream driver')
