@@ -24,7 +24,7 @@ STAGED_RESULT = 'shared-staged-result.json'
 
 
 def start(state, guard, candidates, model, kernel_release, arm, *, progress=None, timings=None, reuse_staged=False,
-          panel=None):
+          panel=None, selected_guard=None):
     """Back up and verify both writes before allowing the one-time boot request."""
     if model not in ('k2-plus', 'k2-pro'):
         raise ValueError('Unsupported compatibility model')
@@ -47,15 +47,13 @@ def start(state, guard, candidates, model, kernel_release, arm, *, progress=None
         if progress:
             progress('Reusing the original test slot backup. Its checksums will be verified before staging.')
     else:
-        transaction.prepare(state, guard, initial=original, progress=progress)
+        transaction.prepare(state, guard, initial=original, progress=progress, immediate_stage=True)
     if timings is not None:
         timings['backup_seconds'] = round(time.monotonic() - started, 2)
     announce(START_STAGES, 'stage', progress)
     started = time.monotonic()
-    if reuse_staged:
-        transaction.stage(state, guard, candidates, progress=progress, staged_baseline=original)
-    else:
-        transaction.stage(state, guard, candidates, progress=progress)
+    transaction.stage(state, guard, candidates, progress=progress, selected_guard=selected_guard,
+                      staged_baseline=original if reuse_staged else None)
     if timings is not None:
         timings['staging_seconds'] = round(time.monotonic() - started, 2)
     if progress:

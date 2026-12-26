@@ -52,8 +52,8 @@ class SharedTransaction(unittest.TestCase):
         shared.start(self.state, self.guard, self.candidates, 'k2-plus', self.release, self.backend.arm,
                      progress=progress)
         self.assertEqual(self.backend.mock_calls, [
-            call.prepare(self.state, self.guard, initial=self.guard.return_value, progress=progress),
-            call.stage(self.state, self.guard, self.candidates, progress=progress),
+            call.prepare(self.state, self.guard, initial=self.guard.return_value, progress=progress, immediate_stage=True),
+            call.stage(self.state, self.guard, self.candidates, progress=progress, selected_guard=None, staged_baseline=None),
             call.save(self.state, 'shared-trial-request.json', {'slot': 'B', 'mode': 'compatibility-k2-plus', 'kernel_release': self.release}),
             call.arm('B', 'compatibility-k2-plus'),
         ])

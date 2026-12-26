@@ -138,9 +138,9 @@ def stock_hardware(stock):
     return result
 
 
-def guard(package, state, model, *, inventory=True):
+def guard(package, state, model, *, inventory=True, names=None):
     stock = baseline.Stock()
-    current = baseline.capture(stock)
+    current = baseline.capture(stock, hash_boot=False)
     original = transaction.load(state, 'shared-stock.json')
     expected = original['stock']
     storage.require(not current['errors'] and all(current[key] == expected[key]
@@ -161,8 +161,8 @@ def guard(package, state, model, *, inventory=True):
     sample = dict(normal_slot=layout['normal_slot'], serial_number=current['serial_number'],
                   layout_sha256=layout['layout_sha256'])
     if inventory:
-        signatures = transaction.inventory_hashes(progress=stock_workflow.trial_progress)
-        storage.require(signatures['boot' + layout['normal_slot']] == expected['active_boot_sha256'],
+        signatures = transaction.inventory_hashes(progress=stock_workflow.trial_progress, names=names)
+        storage.require(signatures.get('boot' + layout['normal_slot']) == expected['active_boot_sha256'],
                         'Original boot payload changed')
         sample['payload_sha256'] = signatures
     return sample
@@ -208,8 +208,9 @@ def preflight(package, state):
                      'hardware': stock_hardware(baseline.Stock()),
                      'normal_slot': normal, 'stock': snapshot, 'environment_sha256': boot['environment_digest'](config_values)})
     stock_workflow.trial_progress('Verifying the stock firmware and slot layout before asking for approval…')
-    guard(package, state, model)
-    kernel_test.shared_payloads(package, release, normal)
+    # The launcher already checked both candidate files. The first full
+    # partition inventory belongs after consent, immediately before backup.
+    guard(package, state, model, inventory=False)
     return dict(safe_to_trial=True, normal_slot=normal, model=model, serial_number=stock['serial_number'],
                 mac_address=stock['network']['wlan0']['address'], kernel_build=release['kernel']['release'])
 
@@ -237,7 +238,6 @@ def reuse_preflight(package, state):
     values = boot['environment'](command=stock_boot_command, config=config)
     storage.require(boot['selected'](values) == original['normal_slot'], 'Original slot is no longer the default')
     transaction.guard_context(state, lambda: guard(package, state, model))
-    kernel_test.shared_payloads(package, release, original['normal_slot'])
     stock = baseline.Stock()
     mac = stock.read('/sys/class/net/wlan0/address').strip()
     return dict(safe_to_trial=True, normal_slot=original['normal_slot'], model=model, serial_number=original['serial_number'],
@@ -323,9 +323,9 @@ def start(package, state, receipt, *, reuse_staged=False):
                         boot['environment_digest'](boot['environment'](command=stock_boot_command, config=config)) == original['environment_sha256'],
                         'Stock boot environment or one-time request changed')
 
-    def check():
+    def check(*, names=None):
         check_logging_parent(package)
-        sample = guard(package, state, model)
+        sample = guard(package, state, model, names=names)
         check_boot_settings()
         return sample
 
@@ -340,7 +340,7 @@ def start(package, state, receipt, *, reuse_staged=False):
         panel = 'gc9503cv_ue_480_800'
     shared_transaction.start(state, check, candidates,
                              model, release['kernel']['release'], arm, progress=progress, timings=timings,
-                             reuse_staged=reuse_staged, panel=panel)
+                             reuse_staged=reuse_staged, panel=panel, selected_guard=check)
     progress('One-time boot request verified.')
     progress('Restarting the printer now.')
     subprocess.Popen(['/sbin/reboot'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
