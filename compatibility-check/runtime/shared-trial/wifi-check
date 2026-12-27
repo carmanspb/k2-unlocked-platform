@@ -1,0 +1,87 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+# No interface activation, scans, association, or user network settings.
+set -eu
+export PATH=/bin:/sbin
+primary=
+secondary=
+chip=
+driver=
+unknown=0
+for node in /sys/bus/sdio/devices/*; do
+    [ -r "$node/modalias" ] || continue
+    alias=$(cat "$node/modalias")
+    case "${node##*:}:$alias" in
+        1:sdio:c00v02D0dA9BF) found=ap6256; driver=brcmfmac ;;
+        1:sdio:c00v02D0dA9A6) found=ap6212a; driver=brcmfmac ;;
+        1:sdio:c07vC8A1dC08D) found=aic8800dc; driver=aicwf_sdio ;;
+        1:sdio:c07vC8A1d0082) found=aic8800d80; driver=aicwf_sdio ;;
+        2:sdio:c07vC8A1dC18D|2:sdio:c07vC8A1dC08D|2:sdio:c07vC8A1d0182|2:sdio:c07vC8A1d0082|2:sdio:c02v02D0dA9BF|2:sdio:c02v02D0dA9A6|2:sdio:c00v02D0dA9BF|2:sdio:c00v02D0dA9A6)
+            [ -z "$secondary" ] || { printf 'wifi-check=ambiguous\n'; exit 0; }
+            secondary=$node; secondary_alias=$alias; continue ;;
+        *) unknown=1; continue ;;
+    esac
+    [ -z "$primary" ] || { printf 'wifi-check=ambiguous\n'; exit 0; }
+    chip=$found
+    primary=$node
+    primary_alias=$alias
+done
+if [ -z "$primary" ]; then
+    if [ "$unknown" = 1 ] || [ -n "$secondary" ]; then printf 'wifi-check=unsupported\n'
+    else printf 'wifi-check=no-radio\n'; fi
+    exit 0
+fi
+printf 'wifi-radio=%s\n' "$chip"
+printf 'wifi-primary=%s\n' "$primary_alias"
+case "$chip:${secondary_alias:-}" in
+    aic8800dc:sdio:c07vC8A1dC18D|aic8800dc:sdio:c07vC8A1dC08D|aic8800d80:sdio:c07vC8A1d0182|aic8800d80:sdio:c07vC8A1d0082)
+        expected_secondary_driver=aicbsp_sdio ;;
+    ap6256:sdio:c02v02D0dA9BF|ap6256:sdio:c00v02D0dA9BF|ap6212a:sdio:c02v02D0dA9A6|ap6212a:sdio:c00v02D0dA9A6)
+        expected_secondary_driver=brcmfmac ;;
+    *) printf 'wifi-check=secondary-missing\n'; exit 0 ;;
+esac
+[ "$secondary" = "${primary%:*}:2" ] || { printf 'wifi-check=ambiguous\n'; exit 0; }
+printf 'wifi-secondary=%s\n' "$secondary_alias"
+if ! /bin/k2-wifi-firmware "$chip"; then
+    printf 'wifi-check=firmware-unavailable\n'
+    exit 0
+fi
+parameter=/sys/module/firmware_class/parameters/path
+prior=$(cat "$parameter") || { printf 'wifi-check=firmware-unavailable\n'; exit 0; }
+trap 'printf "%s\n" "$prior" >"$parameter" || :' EXIT
+printf '%s\n' /run/wifi-fw >"$parameter" || { printf 'wifi-check=firmware-unavailable\n'; exit 0; }
+case "$chip" in
+    ap6256|ap6212a) module=brcmfmac ;;
+    *) module=aic8800_fdrv ;;
+esac
+if ! modprobe "$module" >/run/wifi-module.log 2>&1; then
+    head -c 512 /run/wifi-module.log || :
+    printf "\n"
+    printf 'wifi-check=module-load-failed\n'
+    exit 0
+fi
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    primary_driver=$(cd -P "$primary/driver" 2>/dev/null && pwd -P) || primary_driver=
+    wlan_device=$(cd -P /sys/class/net/wlan0/device 2>/dev/null && pwd -P) || wlan_device=
+    primary_device=$(cd -P "$primary" 2>/dev/null && pwd -P) || primary_device=
+    if [ "${primary_driver##*/}" = "$driver" ] && [ -n "$wlan_device" ] &&
+        [ "$wlan_device" = "$primary_device" ]; then
+        if [ -n "$secondary" ]; then
+            secondary_driver=$(cd -P "$secondary/driver" 2>/dev/null && pwd -P) || secondary_driver=
+            [ "${secondary_driver##*/}" = "$expected_secondary_driver" ] || { sleep 1; continue; }
+        fi
+        # A newly registered interface must remain administratively down.
+        flags=$(cat /sys/class/net/wlan0/flags) || break
+        if [ "$((flags & 1))" -ne 0 ]; then
+            ifconfig wlan0 down >/dev/null 2>&1 || :
+            printf 'wifi-check=interface-unexpected-up\n'
+            exit 0
+        fi
+        printf 'wifi-check=registered-down\n'
+        exit 0
+    fi
+    sleep 1
+done
+printf 'wifi-check=bind-or-registration-failed\n'

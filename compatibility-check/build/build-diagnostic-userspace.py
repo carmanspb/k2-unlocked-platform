@@ -16,7 +16,7 @@ import tarfile
 ROOT = Path(__file__).resolve().parents[2]
 SHA256 = '3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4'
 APPLETS = {'ash', 'cat', 'dmesg', 'echo', 'grep', 'head', 'httpd', 'ifconfig',
-           'ln', 'mkdir', 'mount', 'printf', 'route', 'sh', 'sleep', 'tee', 'test', 'tr',
+           'ln', 'mkdir', 'modprobe', 'mount', 'printf', 'route', 'sh', 'sleep', 'tee', 'test', 'tr',
            'udhcpc', 'uname', 'timeout', 'reboot', 'rm', 'nslookup', 'wget'}
 
 
@@ -176,7 +176,9 @@ def build(args):
 def check_config(text):
     settings = set(text.splitlines())
     for required in ('CONFIG_STATIC=y', 'CONFIG_HEAD=y', 'CONFIG_FEATURE_FANCY_HEAD=y', 'CONFIG_TIMEOUT=y',
-                     'CONFIG_FEATURE_SH_MATH=y', 'CONFIG_FEATURE_SH_MATH_BASE=y'):
+                     'CONFIG_FEATURE_SH_MATH=y', 'CONFIG_FEATURE_SH_MATH_BASE=y',
+                     'CONFIG_MODPROBE=y', 'CONFIG_DEFAULT_MODULES_DIR="/lib/modules"',
+                     'CONFIG_DEFAULT_DEPMOD_FILE="modules.dep"'):
         if required not in settings:
             raise ValueError('Diagnostic BusyBox requires ' + required)
 

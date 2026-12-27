@@ -41,6 +41,16 @@ If you skip the targets, touch input remains inconclusive. The recorded
 count cannot distinguish a skipped tap from an unregistered attempt, and
 the optional tap check does not change the kernel verdict.
 
+The trial identifies SDIO Wi-Fi hardware and, for a recognized radio,
+checks driver loading, binding, and registration of a down `wlan0` interface.
+The check uses only matching radio firmware and board data from the same
+printer's read-only stock root, in temporary RAM. It does not read saved
+network credentials, activate the interface, scan, associate, or test
+connectivity. Unsupported or absent radios, missing radio files, timeouts,
+and failed driver initialization are reported separately; the remaining
+compatibility checks continue. A registration pass does not qualify Wi-Fi
+connection or reconnection.
+
 The trial checks whether UDISK mounts read-only with journal replay
 disabled. The report shows whether the storage check passed or failed.
 

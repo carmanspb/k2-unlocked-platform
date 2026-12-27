@@ -178,6 +178,38 @@ if [ "$last_evidence_failed" -eq 1 ]; then
     screen_stage logcontinue "$evidence_reason"
     sleep 2
 fi
+# Wi-Fi is optional. A failed module init must not block the remaining checks.
+# Do not wait indefinitely for an uninterruptible kernel module probe.
+wifi_parameter=/sys/module/firmware_class/parameters/path
+wifi_prior=$(cat "$wifi_parameter" 2>/dev/null) || wifi_prior=
+/bin/k2-wifi-firmware probe >/run/wifi-check.log 2>/dev/null &
+wifi_pid=$!
+wifi_status=timeout
+for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
+    if ! kill -0 "$wifi_pid" 2>/dev/null; then
+        if wait "$wifi_pid"; then wifi_status=completed; else wifi_status=error; fi
+        break
+    fi
+    sleep 1
+done
+if [ "$wifi_status" = completed ]; then
+    head -c 1024 /run/wifi-check.log >>"$log"
+    grep -q '^wifi-check=' /run/wifi-check.log || printf '%s\n' 'wifi-check=probe-error' >>"$log"
+else
+    # The helper owns its process group; do not wait after killing it.
+    if [ "$wifi_status" = timeout ]; then
+        kill -9 -- "-$wifi_pid" 2>/dev/null || kill -9 "$wifi_pid" 2>/dev/null || :
+    fi
+    grep -E '^wifi-(radio|primary|secondary)=' /run/wifi-check.log | head -c 512 >>"$log" || :
+    printf 'wifi-check=probe-%s\n' "$wifi_status" >>"$log"
+fi
+wifi_current=$(cat "$wifi_parameter" 2>/dev/null) || wifi_current=$wifi_prior
+if [ "$wifi_current" != "$wifi_prior" ] && [ -w "$wifi_parameter" ]; then
+    printf '%s\n' "$wifi_prior" >"$wifi_parameter" || :
+fi
+/bin/k2-wifi-firmware cleanup >/dev/null 2>&1 || :
+# Record Wi-Fi evidence before waiting for physical touch targets.
+persist_snapshot shared-device-tree
 screen_stage touchdetect
 
 touchscreen_found() (

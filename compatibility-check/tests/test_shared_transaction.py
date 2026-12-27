@@ -140,6 +140,18 @@ class SharedTransaction(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'exceeds its bound'):
             shared.assess(request, bytes(133 * 1024), stock_restored=True)
 
+        for marker, expected in shared.WIFI_OUTCOMES.items():
+            result = shared.assess(request, output + f'wifi-check={marker}\n'.encode(),
+                                   stock_restored=True)
+            self.assertEqual(result['checks']['wifi_registration'], expected)
+            self.assertEqual(result['status'], 'passed')
+        result = shared.assess(request, output + b'wifi-check=no-radio\n', stock_restored=True)
+        shared.compare_stock_wifi(result, {'sdio': [{'modalias': 'sdio:c07vC8A1dC08D'}]})
+        self.assertEqual(result['wifi_status'], 'enumeration-failed')
+        self.assertEqual(result['wifi_radio'], 'aic8800dc')
+        self.assertEqual(result['checks']['wifi_registration'], 'failed')
+        self.assertEqual(result['status'], 'passed')
+
         journal_state = 'mounted-read-only-journal-recovery-required'
         for mount, verdict in (('mounted-read-only', 'passed'), (journal_state, 'passed'),
                                ('read-only-mount-failed', 'inconclusive')):

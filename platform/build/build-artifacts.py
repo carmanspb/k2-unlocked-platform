@@ -67,6 +67,7 @@ SOURCES = {
     'diagnostic-userspace': ('platform/build/build-diagnostics.sh', 'compatibility-check/build/build-diagnostic-userspace.py',
                              'compatibility-check/runtime/diagnostic', 'compatibility-check/support', 'shared'),
     'compatibility-rootfs': ('compatibility-check/build/build-shared-trial-rootfs.py',
+                             'compatibility-check/build/wifi-modules.py',
                              'compatibility-check/build/release-package.py',
                              'compatibility-check/support', 'compatibility-check/runtime', 'compatibility-check/assets',
                              'shared'),

@@ -205,6 +205,49 @@ def chamber_capture(model, lines, result):
     return 'passed'
 
 
+WIFI_OUTCOMES = {
+    'registered-down': 'passed',
+    'secondary-missing': 'failed',
+    'module-load-failed': 'failed',
+    'bind-or-registration-failed': 'failed',
+    'interface-unexpected-up': 'failed',
+    'probe-error': 'unknown',
+    'probe-timeout': 'unknown',
+    'firmware-unavailable': 'unknown',
+    'no-radio': 'unknown',
+    'unsupported': 'unknown',
+    'ambiguous': 'unknown',
+}
+
+
+def wifi_registration(lines, result):
+    statuses = [line.partition('=')[2] for line in lines if line.startswith('wifi-check=')]
+    if len(statuses) != 1 or statuses[0] not in WIFI_OUTCOMES:
+        return 'unknown'
+    result['wifi_status'] = statuses[0]
+    radios = [line.partition('=')[2] for line in lines if line.startswith('wifi-radio=')]
+    if len(radios) == 1 and radios[0] in ('ap6256', 'ap6212a', 'aic8800dc', 'aic8800d80'):
+        result['wifi_radio'] = radios[0]
+    return WIFI_OUTCOMES[statuses[0]]
+
+
+def compare_stock_wifi(result, hardware):
+    """A missing trial radio is not proof that a stock radio is absent."""
+    if result.get('wifi_status') != 'no-radio':
+        return
+    known = {
+        'sdio:c00v02D0dA9BF': 'ap6256', 'sdio:c00v02D0dA9A6': 'ap6212a',
+        'sdio:c07vC8A1dC08D': 'aic8800dc', 'sdio:c07vC8A1d0082': 'aic8800d80',
+    }
+    radios = {known[item['modalias']] for item in hardware.get('sdio', [])
+              if isinstance(item, dict) and isinstance(item.get('modalias'), str)
+              and item['modalias'] in known}
+    if len(radios) == 1:
+        result['wifi_radio'] = radios.pop()
+        result['wifi_status'] = 'enumeration-failed'
+        result['checks']['wifi_registration'] = 'failed'
+
+
 def assess(request, log, *, stock_restored):
     """Classify bounded trial output after stock restoration has been verified."""
     if stock_restored is not True:
@@ -247,6 +290,7 @@ def assess(request, log, *, stock_restored):
     devices = trial_devices(lines)
     if devices:
         result['trial_devices'] = devices
+    checks['wifi_registration'] = wifi_registration(lines, result)
     checks['chamber_camera'] = chamber_capture(expected['model'], lines, result)
     checks['panel'] = check_panel(request, lines, result)
     add_trial_details(result, checks, lines)

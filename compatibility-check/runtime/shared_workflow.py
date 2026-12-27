@@ -359,6 +359,7 @@ def show_report_checks(result, restored, emphasize, output):
         'kernel_version': 'K2 Unlocked kernel started',
         'test_filesystem': 'Test filesystem mounted read-only',
         'device_tree': 'Correct device tree selected',
+        'wifi_registration': 'Wi-Fi driver and interface registration (no connection)',
         'chamber_camera': 'Chamber camera captured 30 frames at 1080p or 720p',
         'panel': 'LCD driver enabled for ' + (result.get('panel') or 'unidentified panel'),
         'touchscreen_found': 'Touchscreen found',
@@ -382,6 +383,21 @@ def show_report_checks(result, restored, emphasize, output):
                 description = f'{count}/5 target taps registered'
             else:
                 description = 'Not recorded' if checks.get('boot') == 'passed' else 'Not run'
+        if key == 'wifi_registration':
+            description = {
+                'registered-down': 'Registered; no connection attempted',
+                'secondary-missing': 'Expected secondary SDIO function missing',
+                'module-load-failed': 'Driver module failed to load',
+                'bind-or-registration-failed': 'Driver binding or interface registration failed',
+                'interface-unexpected-up': 'Interface unexpectedly active',
+                'probe-error': 'Probe did not complete',
+                'probe-timeout': 'Probe timed out',
+                'firmware-unavailable': 'Matching stock radio files unavailable',
+                'no-radio': 'No SDIO radio detected',
+                'enumeration-failed': 'Stock radio did not enumerate in the trial',
+                'unsupported': 'Unrecognized SDIO radio',
+                'ambiguous': 'Ambiguous SDIO radio',
+            }.get(result.get('wifi_status'), description)
         output('  ' + emphasize(f'{mark} {label} ({description})', line_status))
     if checks['default_slot'] == 'passed' and checks['inactive_slot'] == 'passed':
         output('Original default boot slot preserved. Inactive slot restored and verified.')
@@ -843,6 +859,7 @@ def report(package, state, manual_recovery=False, keep_staged=False):
     restored = (state / 'pair-restore-verified.json').is_file()
     if 'hardware' in original:
         hw = result['stock_hardware'] = dict(original['hardware'])
+        shared_transaction.compare_stock_wifi(result, hw)
         while len(json.dumps(result, indent=2)) > 15800:
             bus = max(('usb', 'i2c', 'sdio'), key=lambda key: len(hw.get(key, [])))
             if not hw.get(bus):
