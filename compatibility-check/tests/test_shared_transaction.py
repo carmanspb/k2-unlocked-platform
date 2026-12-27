@@ -114,6 +114,26 @@ class SharedTransaction(unittest.TestCase):
         self.assertEqual(missing['reason'], 'touchscreen-not-found')
         self.assertEqual(missing['checks']['touchscreen_found'], 'failed')
 
+    def test_wifi_outcomes_do_not_change_startup_verdict(self):
+        request = {'slot': 'B', 'mode': 'compatibility-k2-plus',
+                   'kernel_release': self.release, 'panel': 'st7701_9bit_spi_dc_480_800'}
+        output = (b'touchscreen=found\nphysical-touch-targets-result 5/5\nphysical-touch-targets-passed\n'
+                  b'[   1.4] panel: k2-panel-enabled=st7701_9bit_spi_dc_480_800\n'
+                  b'K2 compatibility check booted\nmodel=k2-plus\n'
+                  b'kernel=6.18.66-k2unlocked-0.1.0\nroot=/dev/mmcblk0p7\n'
+                  b'Compatibility startup checks completed.\n')
+        for marker, expected in shared.WIFI_OUTCOMES.items():
+            result = shared.assess(request, output + f'wifi-check={marker}\n'.encode(),
+                                   stock_restored=True)
+            self.assertEqual(result['checks']['wifi_registration'], expected)
+            self.assertEqual(result['status'], 'passed')
+        result = shared.assess(request, output + b'wifi-check=no-radio\n', stock_restored=True)
+        shared.compare_stock_wifi(result, {'sdio': [{'modalias': 'sdio:c07vC8A1dC08D'}]})
+        self.assertEqual(result['wifi_status'], 'enumeration-failed')
+        self.assertEqual(result['wifi_radio'], 'aic8800dc')
+        self.assertEqual(result['checks']['wifi_registration'], 'failed')
+        self.assertEqual(result['status'], 'passed')
+
     def test_report_requires_verified_stock_and_complete_matching_output(self):
         request = {'slot': 'B', 'mode': 'compatibility-k2-plus',
                    'kernel_release': '6.18.66-k2unlocked-0.1.0'}
@@ -139,18 +159,6 @@ class SharedTransaction(unittest.TestCase):
                 self.assertEqual(shared.assess(request, log, stock_restored=True)['status'], status)
         with self.assertRaisesRegex(ValueError, 'exceeds its bound'):
             shared.assess(request, bytes(133 * 1024), stock_restored=True)
-
-        for marker, expected in shared.WIFI_OUTCOMES.items():
-            result = shared.assess(request, output + f'wifi-check={marker}\n'.encode(),
-                                   stock_restored=True)
-            self.assertEqual(result['checks']['wifi_registration'], expected)
-            self.assertEqual(result['status'], 'passed')
-        result = shared.assess(request, output + b'wifi-check=no-radio\n', stock_restored=True)
-        shared.compare_stock_wifi(result, {'sdio': [{'modalias': 'sdio:c07vC8A1dC08D'}]})
-        self.assertEqual(result['wifi_status'], 'enumeration-failed')
-        self.assertEqual(result['wifi_radio'], 'aic8800dc')
-        self.assertEqual(result['checks']['wifi_registration'], 'failed')
-        self.assertEqual(result['status'], 'passed')
 
         journal_state = 'mounted-read-only-journal-recovery-required'
         for mount, verdict in (('mounted-read-only', 'passed'), (journal_state, 'passed'),

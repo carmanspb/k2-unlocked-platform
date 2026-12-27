@@ -11,6 +11,18 @@ DRIVERS = ('brcmfmac', 'brcmfmac-wcc', 'aic8800_bsp', 'aic8800_fdrv')
 LIMIT = 8 * 1024 * 1024
 
 
+def module_members(bundle, prefix):
+    members = {}
+    for member in bundle:
+        name = member.name.removeprefix('./')
+        if name.startswith(prefix) and member.isfile():
+            path = name[len(prefix):]
+            if not path or '..' in PurePosixPath(path).parts or path.startswith('/') or path in members:
+                raise ValueError('Unsafe or duplicate module archive path')
+            members[path] = member
+    return members
+
+
 def install(tree, kernel, release):
     archive = kernel / 'modules.tar'
     manifest = json.loads((kernel / 'manifest.json').read_text())
@@ -19,14 +31,7 @@ def install(tree, kernel, release):
             raise ValueError('Module archive differs from shared kernel manifest')
     with tarfile.open(archive) as bundle:
         prefix = f'lib/modules/{release}/'
-        members = {}
-        for member in bundle:
-            name = member.name.removeprefix('./')
-            if name.startswith(prefix) and member.isfile():
-                path = name[len(prefix):]
-                if not path or '..' in PurePosixPath(path).parts or path.startswith('/') or path in members:
-                    raise ValueError('Unsafe or duplicate module archive path')
-                members[path] = member
+        members = module_members(bundle, prefix)
         def contents(path):
             return bundle.extractfile(members[path]).read()
 

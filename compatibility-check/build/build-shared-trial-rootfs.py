@@ -33,6 +33,20 @@ def populate_trial_tree(tree, busybox, release, init):
     (tree / 'sbin/init').chmod(0o755)
 
 
+def install_wifi(tree, kernel, release, cc, prepare):
+    wifi_modules = runpy.run_path(str(HERE / 'wifi-modules.py'))['install'](tree, kernel, release)
+    (tree / 'sbin/modprobe').symlink_to('../bin/busybox')
+    wifi = HERE.parent / 'runtime/shared-trial/wifi-check'
+    (tree / 'bin/k2-wifi-check').write_bytes(wifi.read_bytes())
+    (tree / 'bin/k2-wifi-check').chmod(0o755)
+    firmware_helper = HERE.parent / 'runtime/shared-trial/wifi-firmware.c'
+    firmware_binary = tree / 'bin/k2-wifi-firmware'
+    subprocess.run([cc, '-static', '-O2', '-Wall', '-Wextra', '-Werror', '-s',
+                    '-o', str(firmware_binary), str(firmware_helper)], check=True)
+    prepare['check_static_arm'](firmware_binary.read_bytes())
+    return wifi_modules
+
+
 def build(kernel, userspace, output, cc='arm-linux-gnueabihf-gcc'):
     release_builder = runpy.run_path(str(HERE / 'release-package.py'))
     _, _, kernel_digest, release = release_builder['read_shared_kernel'](kernel)
@@ -50,16 +64,7 @@ def build(kernel, userspace, output, cc='arm-linux-gnueabihf-gcc'):
     with tempfile.TemporaryDirectory(prefix='shared-trial-') as temporary:
         tree = Path(temporary)
         populate_trial_tree(tree, busybox, release, init)
-        wifi_modules = runpy.run_path(str(HERE / 'wifi-modules.py'))['install'](tree, kernel, release)
-        (tree / 'sbin/modprobe').symlink_to('../bin/busybox')
-        wifi = HERE.parent / 'runtime/shared-trial/wifi-check'
-        (tree / 'bin/k2-wifi-check').write_bytes(wifi.read_bytes())
-        (tree / 'bin/k2-wifi-check').chmod(0o755)
-        firmware_helper = HERE.parent / 'runtime/shared-trial/wifi-firmware.c'
-        firmware_binary = tree / 'bin/k2-wifi-firmware'
-        subprocess.run([cc, '-static', '-O2', '-Wall', '-Wextra', '-Werror', '-s',
-                        '-o', str(firmware_binary), str(firmware_helper)], check=True)
-        prepare['check_static_arm'](firmware_binary.read_bytes())
+        wifi_modules = install_wifi(tree, kernel, release, cc, prepare)
         logger_binary = tree / 'bin/k2-persist'
         subprocess.run([cc, '-static', '-O2', '-s', '-o', str(logger_binary), str(logger)], check=True)
         prepare['check_static_arm'](logger_binary.read_bytes())

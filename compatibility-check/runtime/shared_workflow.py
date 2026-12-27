@@ -346,6 +346,23 @@ def start(package, state, receipt, *, reuse_staged=False):
     return 0
 
 
+def wifi_description(status, description):
+    return {
+        'registered-down': 'Registered; no connection attempted',
+        'secondary-missing': 'Expected secondary SDIO function missing',
+        'module-load-failed': 'Driver module failed to load',
+        'bind-or-registration-failed': 'Driver binding or interface registration failed',
+        'interface-unexpected-up': 'Interface unexpectedly active',
+        'probe-error': 'Probe did not complete',
+        'probe-timeout': 'Probe timed out',
+        'firmware-unavailable': 'Matching stock radio files unavailable',
+        'no-radio': 'No SDIO radio detected',
+        'enumeration-failed': 'Stock radio did not enumerate in the trial',
+        'unsupported': 'Unrecognized SDIO radio',
+        'ambiguous': 'Ambiguous SDIO radio',
+    }.get(status, description)
+
+
 def show_report_checks(result, restored, emphasize, output):
     checks = {'default_slot': 'passed', 'inactive_slot': 'passed' if restored else 'unknown'}
     if result.get('reason') == 'shared-kernel-startup-confirmed':
@@ -384,20 +401,7 @@ def show_report_checks(result, restored, emphasize, output):
             else:
                 description = 'Not recorded' if checks.get('boot') == 'passed' else 'Not run'
         if key == 'wifi_registration':
-            description = {
-                'registered-down': 'Registered; no connection attempted',
-                'secondary-missing': 'Expected secondary SDIO function missing',
-                'module-load-failed': 'Driver module failed to load',
-                'bind-or-registration-failed': 'Driver binding or interface registration failed',
-                'interface-unexpected-up': 'Interface unexpectedly active',
-                'probe-error': 'Probe did not complete',
-                'probe-timeout': 'Probe timed out',
-                'firmware-unavailable': 'Matching stock radio files unavailable',
-                'no-radio': 'No SDIO radio detected',
-                'enumeration-failed': 'Stock radio did not enumerate in the trial',
-                'unsupported': 'Unrecognized SDIO radio',
-                'ambiguous': 'Ambiguous SDIO radio',
-            }.get(result.get('wifi_status'), description)
+            description = wifi_description(result.get('wifi_status'), description)
         output('  ' + emphasize(f'{mark} {label} ({description})', line_status))
     if checks['default_slot'] == 'passed' and checks['inactive_slot'] == 'passed':
         output('Original default boot slot preserved. Inactive slot restored and verified.')
