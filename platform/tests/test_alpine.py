@@ -374,6 +374,66 @@ class AlpineBuild(unittest.TestCase):
                 runpy.run_path(str(ROOT / 'platform/build/build-linux-base.py'), run_name='__main__')
             self.assertIn(source, layer.call_args.args[-1])
 
+    def test_camera_roles_follow_host_and_usb_port(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for folder in ('dev', 'run', 'sys/class/video4linux', 'sys/bus/usb/drivers/uvcvideo'):
+                (root / folder).mkdir(parents=True)
+            hook = (ROOT / 'platform/rootfs/profiles/system/devices/k2-video-device').read_text()
+            hook = hook.replace('/sys/', temporary + '/sys/').replace('/dev/', temporary + '/dev/')
+            hook = hook.replace('/run/', temporary + '/run/').replace('[ -c ', '[ -f ')
+            for index, host, port in [(0, 4200000, '1.2'), (1, 4200000, '1.3'), (2, 4101000, '1')]:
+                video = root / 'sys/class/video4linux' / f'video{index}'
+                video.mkdir()
+                (root / 'dev' / video.name).touch()
+                (video / 'index').write_text('0')
+                usb = root / 'sys' / f'{host}.usb' / port
+                (usb / 'interface').mkdir(parents=True)
+                (usb / 'interface/driver').symlink_to(root / 'sys/bus/usb/drivers/uvcvideo')
+                (video / 'device').symlink_to(usb / 'interface')
+                (usb / 'idVendor').write_text('32e6' if index == 0 else '1d6c')
+                (usb / 'idProduct').write_text('9221' if index == 0 else '0103')
+                (usb / 'devpath').write_text(port)
+            subprocess.run(['sh', '-c', hook], check=True)
+            self.assertEqual((root / 'dev/k2-chamber-camera').resolve(), root / 'dev/video2')
+            nozzle = root / 'dev/k2-nozzle-camera'
+            self.assertEqual(nozzle.resolve(), root / 'dev/video0')
+            subprocess.run(['sh', '-c', 'ACTION=remove MDEV=video0\n' + hook], check=True)
+            self.assertFalse(nozzle.is_symlink())
+            (root / 'sys/4200000.usb/1.2/idProduct').write_text('0001')
+            subprocess.run(['sh', '-c', hook], check=True)
+            self.assertFalse(nozzle.is_symlink())
+            (root / 'dev/video1').unlink()
+            subprocess.run(['sh', '-c', hook], check=True)
+            self.assertEqual((root / 'dev/k2-chamber-camera').resolve(), root / 'dev/video2')
+            self.check_pro_modes(root, hook, nozzle)
+
+    def check_pro_modes(self, root, hook, nozzle):
+        dt = root / 'sys/firmware/devicetree/base'
+        dt.mkdir(parents=True)
+        (dt / 'compatible').write_bytes(b'creality,k2pro\0')
+        host = root / 'sys/4101000.usb/1'
+        (host / 'speed').write_text('480')
+        (host / 'idProduct').write_text('abcd')
+        modes = root / 'sys/class/video4linux/video2/k2_camera_modes'
+        modes.write_text('h264-1080p15 ')
+        subprocess.run(['sh', '-c', hook], check=True)
+        self.assertFalse((root / 'dev/k2-chamber-camera').is_symlink())
+        modes.write_text('h264-720p15 ')
+        (root / 'sys/class/video4linux/video0/k2_camera_modes').write_text('mjpg-1200p')
+        subprocess.run(['sh', '-c', hook], check=True)
+        self.assertEqual((root / 'dev/k2-chamber-camera').resolve(), root / 'dev/video2')
+        self.assertEqual(nozzle.resolve(), root / 'dev/video0')
+        (host / 'idProduct').write_text('0103')
+        (root / 'dev/video0').unlink()
+        (root / 'sys/4101000.usb').rename(root / 'sys/other.usb')
+        link = root / 'sys/class/video4linux/video2/device'
+        link.unlink()
+        link.symlink_to(root / 'sys/other.usb/1/interface')
+        subprocess.run(['sh', '-c', hook], check=True)
+        self.assertEqual((root / 'dev/k2-chamber-camera').resolve(), root / 'dev/video2')
+        self.assertFalse(nozzle.is_symlink())
+
     def test_linux_base_installs_and_tracks_cartographer_hotplug_hook(self):
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary)

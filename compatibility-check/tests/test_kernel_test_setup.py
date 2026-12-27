@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import importlib.util
 import io
+from itertools import product
 import json
 from pathlib import Path
 import shutil
@@ -20,6 +21,11 @@ from unittest import mock
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def stock_fixture(source):
+    return source.replace('import subprocess\n', 'import subprocess\nfrom unittest.mock import Mock\n'
+                          'subprocess.check_output = Mock(side_effect=["model = F008", "1.1.5.5"])\n', 1)
 
 
 def load(name, filename):
@@ -51,13 +57,46 @@ class KernelTestSetup(unittest.TestCase):
                 self.runner.run_locked({}, SimpleNamespace(report=True, start=False, reuse_staged=False))
         workflow.assert_not_called()
 
+    def test_inventory_before_launcher_lock(self):
+        cases = [('F008', '1.1.5.4'), ('F012', '1.1.8.2'), ('F021', '1.1.0.53'), ('F012', 'unknown')]
+        for model, version in cases:
+            for action in ([], ['--start'], ['--preflight'], ['--hardware-report']):
+                with self.subTest(model=model, action=action), mock.patch.object(sys, 'argv', ['check', *action]), \
+                        mock.patch.object(subprocess, 'check_output', side_effect=['model = ' + model, version]), \
+                        mock.patch.object(self.installer, 'launcher_lock') as lock, \
+                        mock.patch.object(self.installer.Stock, 'command', side_effect=[
+                            'model = ' + model, 'board = CR0CN200400C10', 'struct_ver = 0', version]), \
+                        mock.patch.object(self.installer.Stock, 'read', side_effect=OSError('secret-path-fixture')), \
+                        contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.check_inventory_exit(model, action)
+                lock.assert_not_called()
+                self.assertIn('model: ' + model, out.getvalue())
+                self.assertIn('printer_compatibility.yml', out.getvalue())
+                self.assertNotIn('secret-path-fixture', out.getvalue())
+
+    def check_inventory_exit(self, model, action):
+        if model == 'F021' or action == ['--hardware-report']:
+            self.installer.main()
+        else:
+            with self.assertRaises(SystemExit) as stopped:
+                self.installer.main()
+            self.assertEqual(stopped.exception.code, 1)
+
+    def test_standalone_report_matches_shared_inventory(self):
+        source = (ROOT / 'shared/baseline.py').read_text()
+        launcher = (ROOT / 'compatibility-check/installer/install.py').read_text()
+        self.assertIn('# BEGIN GENERATED INVENTORY (shared/baseline.py)\nclass Stock:', launcher)
+        self.assertIn(source[source.index('class Stock:'):source.index('    def sha256(self')], launcher)
+        self.assertIn(source[source.index('def support_value('):source.index('def wireless_status(')].rstrip(), launcher)
+
     def test_setup_shows_start_and_report_commands(self):
         with mock.patch.object(sys, 'argv', ['kernel-test.py', '--directory', str(self.directory / 'bundle')]), \
                 mock.patch.object(self.installer, 'install', return_value=(
                     {'release': 'v-test', 'workflow_qualified': True,
                      'trial_kind': 'shared-kernel-rootfs'}, self.directory)), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
-            self.installer.main()
+            with mock.patch.object(subprocess, 'check_output', side_effect=['model = F008', '1.1.5.5']):
+                self.installer.main()
         self.assertIn('python3 kernel-test.py --start', output.getvalue())
         self.assertIn('python3 kernel-test.py --report', output.getvalue())
 
@@ -109,7 +148,7 @@ class KernelTestSetup(unittest.TestCase):
                 boot, 'config', stock, 'A', values), restored)
             qualify.assert_called_with(stock['partitions'], stock['partitions'], 'A',
                                        '/dev/mmcblk0p6', values, {'mounted'}, {'held'})
-            idle.assert_called_once_with()
+            idle.assert_not_called()
             clear.assert_called_once_with('A', 'A', command=workflow.stock_boot_command,
                                           config='config', runtime='/tmp')
 
@@ -146,7 +185,7 @@ class KernelTestSetup(unittest.TestCase):
         owner = self.directory / 'kernel-test'
         owner.mkdir(mode=0o700)
         launcher = owner / 'kernel-test.py'
-        shutil.copyfile(self.assets / launcher.name, launcher)
+        launcher.write_text(stock_fixture((self.assets / launcher.name).read_text()))
         bundle = owner / 'bundle'
         archive = self.assets / 'kernel-test.zip'
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -197,6 +236,52 @@ class KernelTestSetup(unittest.TestCase):
         trial_manifest.write_text(json.dumps(trial_record))
         return kernel, trial, version, name, image, digest, rootfs_name, rootfs, manifest, path, trial_record, trial_manifest
 
+    def test_guide_launcher_downloads_complete_qualified_report_bundle(self):
+        kernel, trial, *_, record, manifest = self.prepare_bundle_inputs()
+        record['splash'] = {'renderer_sha256': '1' * 64, 'artwork_sha256': '2' * 64}
+        record['slot_evidence_source_sha256'] = '3' * 64
+        manifest.write_text(json.dumps(record))
+        assets = self.directory / 'guide-download'
+        self.builder.build('compat-' + 'a' * 64, self.installer.DEFAULT_REPOSITORY, assets,
+                           kernel=kernel, trial_rootfs=trial, trial_model='all')
+        destination = self.directory / 'downloaded'
+        received = []
+
+        def fetch(url, target, limit):
+            name = url.split('/')[-1]
+            received.append(name)
+            self.assertIn('/releases/download/v2.0.4/', url)
+            shutil.copyfile(assets / name, target)
+
+        with mock.patch.object(self.installer, 'latest_release', return_value='v2.0.4'), \
+                mock.patch.object(self.installer, 'download', side_effect=fetch):
+            release, _ = self.installer.install(None, self.installer.DEFAULT_REPOSITORY, destination)
+        self.assertEqual(received, ['kernel-test.zip.sha256', 'kernel-test.zip'])
+        self.assertTrue(release['workflow_qualified'])
+        self.assertEqual((destination / 'baseline.py').read_bytes(), (ROOT / 'shared/baseline.py').read_bytes())
+        for name in ('kernel-test', 'kernel_test.py', 'shared_workflow.py', 'rootfs.squashfs',
+                     release['kernel']['filename']):
+            self.assertTrue((destination / name).is_file(), name)
+        self.assertIn('Hardware report only', (assets / 'kernel-test.py').read_text())
+        self.assertFalse((destination / 'state').exists())
+
+    def test_offline_release_verification_without_stock_commands(self):
+        kernel, trial, *_, record, manifest = self.prepare_bundle_inputs()
+        record['splash'] = {'renderer_sha256': '1' * 64, 'artwork_sha256': '2' * 64}
+        record['slot_evidence_source_sha256'] = '3' * 64
+        manifest.write_text(json.dumps(record))
+        bundle = self.directory / 'offline'
+        self.builder.build('v-test', self.installer.DEFAULT_REPOSITORY, bundle,
+                           kernel=kernel, trial_rootfs=trial, trial_model='all')
+        spec = importlib.util.spec_from_file_location('ci_bundle', ROOT / 'platform/build/build-artifacts.py')
+        ci = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, 'path', list(sys.path)):
+            spec.loader.exec_module(ci)
+            ci.verify_compatibility_bundle(bundle, release='v-test')
+            (bundle / 'kernel-test.zip').write_bytes(b'corrupt')
+            with self.assertRaisesRegex(ValueError, 'checksum differs'):
+                ci.verify_compatibility_bundle(bundle, release='v-test')
+
     def verify_unqualified_bundle(self, kernel, trial, name, image, digest, rootfs_name, rootfs, trial_record, trial_manifest):
         package = self.directory / 'shared'
         with self.assertRaisesRegex(ValueError, 'missing the compatibility splash'):
@@ -223,7 +308,65 @@ class KernelTestSetup(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'checksum differs'):
             self.runner.shared_payloads(target, bundled, 'A')
 
+    def check_versions(self, backend):
+        stock = mock.Mock()
+        with mock.patch.object(backend.stock_workflow, 'read_json', return_value={}), \
+                mock.patch.object(backend.http.client, 'HTTPConnection') as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps({'result': {'status': {
+                'mcu': {'mcu_version': 'v0.12.0'},
+                'mcu nozzle_mcu': {'mcu_version': 'noz0_021_000'},
+                'unrelated': {'mcu_version': 'private'},
+            }}}).encode()
+            self.assertEqual(backend.running_mcu_versions(self.directory),
+                             {'mcu': 'v0.12.0', 'mcu nozzle_mcu': 'noz0_021_000'})
+            response.status = 503
+            self.assertEqual(backend.running_mcu_versions(self.directory), {})
+        stock.read.side_effect = [json.dumps({'mcu0': {'version': 'mcu0_140_G32-mcu0_022_000',
+                                                      'serial': 'private'}, 'noz0': {'version': 'private'}}),
+                                  '{"main_cam":{"manufactory":"STD-8126V2","video_node":"private"}}']
+        evidence = backend.stock_peripherals(stock)
+        self.assertEqual(evidence['main_cam'], {'manufactory': 'STD-8126V2'})
+        self.assertEqual(evidence['stock_mcu_versions'], {'mcu0': 'mcu0_140_G32-mcu0_022_000'})
+        stock.read.side_effect = [OSError(), OSError()]
+        self.assertEqual(backend.stock_peripherals(stock), {'stock_mcu_versions': {}})
+        stock.read.side_effect = [json.dumps({
+            'Motors': [{'version': 'mot0_022_C30-mot2_002_081', 'uuid': 'private'}],
+            'Belts': {'private': {'app_ver': 'bet0_000_001'}},
+            'RFIDs': [{'version': 'private'}], 'CFSs': [None]}), OSError()]
+        self.assertEqual(backend.stock_rs485(stock), {
+            'Motors': ['mot0_022_C30-mot2_002_081'], 'Belts': ['bet0_000_001']})
+        self.assertEqual(backend.stock_rs485(stock), {})
+        stock.command.assert_not_called()
+
+    def check_qualified_inventory(self, backend):
+        result = {'model': 'k2-plus', 'status': 'passed', 'checks': {}, 'reason': 'shared-kernel-startup-confirmed',
+                  'connected_mcu_versions': {
+            'mcu': 'qualified-7126', 'mcu nozzle_mcu': 'invalid/private'}}
+        with mock.patch.object(backend.baseline.Stock, 'command', side_effect=[
+                'model = F008', 'board = CR0123456', 'struct_ver = 0', '1.1.8.2']), \
+                mock.patch.object(backend.baseline.Stock, 'paths', return_value=[]), \
+                mock.patch.object(backend.baseline.Stock, 'read', side_effect=OSError), \
+                mock.patch.object(backend.baseline, 'local_mcu_versions') as query:
+            lines = []
+            backend.show_report(result, output=lines.append)
+        query.assert_not_called()
+        self.assertIn('Main MCU (Klipper): qualified-7126', lines)
+        old = dict(result, stock_mcu_versions={'noz0': 'noz0_021_000', 'serial': 'secret'},
+                   main_cam={'manufactory': 'STD-9613V2', 'cur_version': '20240727V003', 'sn': 'secret'},
+                   sub_cam={'manufactory': 'XWF-1080p6', 'cur_version': '/private/path'})
+        summary = '\n'.join(backend.legacy_assessment(old))
+        self.assertIn('Nozzle MCU (stock cache): noz0_021_000', summary)
+        self.assertIn('STD-9613V2, 20240727V003', summary)
+        self.assertIn('XWF-1080p6', summary)
+        self.assertNotIn('secret', summary)
+        self.assertNotIn('/private', summary)
+        self.assertNotIn('invalid/private', str(lines))
+
     def assert_report_display(self, backend):
+        self.check_versions(backend)
+        self.check_qualified_inventory(backend)
         with mock.patch.object(backend.stock_workflow, 'trial_progress') as progress:
             backend.show_report({'status': 'failed', 'reason': 'missing-trial-evidence',
                                  'checks': {'staged': 'passed'}}, restored=True, color=True)
@@ -238,6 +381,25 @@ class KernelTestSetup(unittest.TestCase):
 
         self.assertIn('– Printer storage (UDISK) (Unverified)', report)
 
+        self.check_archive_summary(backend)
+
+    def check_report_routes(self, backend, result):
+        result['trial_devices'] = backend.shared_transaction.trial_devices([
+            'device=/private/4101000.usb/usb1/1-1/1-1:1.0 driver=uvcvideo modalias=usb:v1D6Cp0103',
+            'device=/private/4200000.usb/usb2/2-1/2-1.2/2-1.2:1.0 driver=uvcvideo modalias=usb:v32E6p9221',
+            'device=/private/i2c-2/2-005d driver=goodix modalias=i2c:gt911'])
+        result['last_checkpoint'] = 'ram-workspace'
+        summary = backend.hardware_summary(result)
+        self.assertIn('Trial usb:v1D6Cp0103 driver=uvcvideo at 4101000.usb/1', summary)
+        self.assertTrue(any('Trial nozzle camera: 32e6:9221' in line for line in summary))
+        self.assertIn('Trial i2c:gt911 driver=goodix at 2-005d', summary)
+        self.assertNotIn('/private/', '\n'.join(summary))
+        invite = summary[summary.index('--- End hardware report ---') + 1:]
+        self.assertIn('Please submit a compatibility report on GitHub', '\n'.join(invite))
+        self.assertIn('https://github.com/carmanspb/k2-unlocked/issues/new?template=printer_compatibility.yml', invite)
+        self.assertTrue(any(line.startswith('Last startup checkpoint: ') for line in summary))
+
+    def check_archive_summary(self, backend):
         for outcome, status, reason, line in (
                 ('passed', 'passed', 'shared-kernel-startup-confirmed', '✓ Printer storage (UDISK) (Passed)'),
                 ('failed', 'inconclusive', 'udisk-not-verified',
@@ -248,6 +410,16 @@ class KernelTestSetup(unittest.TestCase):
             backend.show_report(result, restored=True, output=report.append)
             self.assertEqual([item.strip() for item in report if 'storage' in item], [line])
 
+            stock = mock.Mock()
+            stock.command.side_effect = ['V1.1.6.1', 'struct_ver = 0', '[sst] board = CR0CN240319C13']
+            stock.paths.return_value = []
+            result['stock_hardware'] = backend.stock_hardware(stock)
+            self.check_report_routes(backend, result)
+            result['stock_hardware']['sdio'] = [
+                {'modalias': 'sdio:c07vC8A1d0082', 'driver': 'aicwf_sdio', 'path': '/private/secret'},
+                {'modalias': 'secret', 'driver': 'bad\nsecret'}]
+            result['chamber_device'] = 'chamber-usb=1d6c:0103 rev=0100 mode=h264-1080p15'
+            result['chamber_capture'] = 'uvc-capture-summary 30 frames 0 errors 2100 ms'
             legacy_log = (
                 b'K2 compatibility check booted\n'
                 b'udisk=mounted-read-only-journal-recovery-required\n'
@@ -261,6 +433,15 @@ class KernelTestSetup(unittest.TestCase):
                 saved = json.loads(bundle.read('result.json'))
                 self.assertEqual(saved['checks']['udisk'], outcome)
                 self.assertNotIn('udisk_mount', saved)
+                summary = bundle.read('summary.txt')
+                self.assertIn(b'Stock structure: 0', summary)
+                self.assertIn(b'1d6c:0103 rev=0100 mode=h264-1080p15', summary)
+                self.assertIn(b'30 frames 0 errors 2100 ms', summary)
+                self.assertIn(b'sdio:c07vC8A1d0082 (aicwf_sdio)', summary)
+                self.assertNotIn(b'secret', summary)
+                self.assertNotIn(b'0123456789ABCD', summary)
+                self.assertEqual(saved['stock_hardware']['board'], 'CR0CN240319C13')
+                self.assertEqual(saved['stock_hardware']['firmware'], 'V1.1.6.1')
                 self.assertIn(line.encode(), bundle.read('summary.txt'))
                 for name in ('startup.log', 'early-startup.log', 'device-tree-checkpoint.log'):
                     self.assertEqual(bundle.read(name), b'K2 compatibility check booted\n')
@@ -284,6 +465,7 @@ class KernelTestSetup(unittest.TestCase):
         installed = self.directory / 'bundle'
         shared_bundle = self.installer.unpack_bundle(qualified / 'kernel-test.zip', installed,
                                                      'v-test', 'example/kernel-project')
+        self.assertEqual((installed / 'device_tree.py').read_bytes(), (ROOT / 'shared/device_tree.py').read_bytes())
         self.assertEqual(shared_bundle['trial_kind'], 'shared-kernel-rootfs')
         self.assertEqual(shared_bundle['trial_models'], ['k2-plus', 'k2-pro'])
         self.assertEqual(shared_bundle['recovery_url'],
@@ -309,6 +491,36 @@ class KernelTestSetup(unittest.TestCase):
         self.assert_report_display(backend)
         return installed, shared_bundle, backend
 
+    def check_qualified_snapshot(self, backend, bundle):
+        package = self.directory / 'qualified'
+        package.mkdir()
+        (package / 'qualification.json').write_text(json.dumps({'moonraker_port': 7126}))
+        manifest = dict(bundle, files={**bundle['files'], 'qualification.json': 'fixture'})
+        inventory = backend.baseline
+        with mock.patch.object(self.runner, 'PACKAGE', package), \
+                mock.patch.object(sys, 'argv', ['kernel-test', '--start']), \
+                mock.patch.object(self.runner, 'package_manifest', return_value=manifest), \
+                mock.patch.object(self.runner, 'workflow', return_value=backend), \
+                mock.patch.object(self.runner, 'load_baseline', return_value=inventory), \
+                mock.patch.object(self.runner, 'checked_target', return_value='k2-plus'), \
+                mock.patch.object(self.runner, 'check_bundle_preflight'), \
+                mock.patch.object(self.runner, 'run_locked', return_value=0) as start, \
+                mock.patch.object(inventory, 'support_snapshot', side_effect=lambda stock: stock.reported_versions()), \
+                mock.patch.object(inventory, 'local_mcu_versions', return_value={'mcu': 'fixture'}) as query, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.runner.main(), 0)
+        query.assert_called_once_with(7126)
+        self.assertEqual(start.call_args.args[2], {'mcu': 'fixture'})
+
+    def save_initial_assessment(self, backend, state, result):
+        initial = {'model': 'F008', 'Main MCU (Klipper)': 'v1.2.3', 'Nozzle MCU (Klipper)': 'v4.5.6',
+                   'CFS T1 (Klipper)': 'connected, firmware 1.5.3', 'Main MCU interface': '/dev/ttyS2'}
+        backend.save_assessment(state, dict(initial, private='secret'))
+        result['initial_assessment'] = backend.read_assessment(state)
+        self.assertEqual(result['initial_assessment'], initial)
+        self.check_assessment_replay(backend, result, initial)
+        return initial
+
     def verify_result_archive(self, installed, backend, version):
         state = installed / 'state'
         state.mkdir(mode=0o700)
@@ -318,6 +530,7 @@ class KernelTestSetup(unittest.TestCase):
         state.mkdir(mode=0o700)
         result = {'status': 'passed', 'reason': 'shared-kernel-startup-confirmed', 'stock_restored': True}
         backend.transaction.save(state, 'shared-trial-result.json', result)
+        initial = self.save_initial_assessment(backend, state, result)
         backend.discard_unstarted(state)
         self.assertTrue(state.exists())
         backend.transaction.save(state, 'shared-trial-request.json', {'slot': 'B', 'mode': 'compatibility-k2-plus'})
@@ -340,8 +553,10 @@ class KernelTestSetup(unittest.TestCase):
         with zipfile.ZipFile(archive) as bundle:
             self.assertEqual(set(bundle.namelist()), {
                 'result.json', 'summary.txt', 'startup.log', 'early-startup.log', 'device-tree-checkpoint.log',
-                'boot-state-before-restore.json',
+                'boot-state-before-restore.json', 'initial-hardware.json',
             })
+            self.assertEqual(json.loads(bundle.read('initial-hardware.json')), initial)
+            self.assertNotIn('initial_assessment', json.loads(bundle.read('result.json')))
             self.assertEqual(json.loads(bundle.read('boot-state-before-restore.json')), {
                 'default_slot_before_trial': 'A', 'trial_slot': 'B', 'rtc_request': 'clear',
                 'boot_environment': 'matches-stock', 'temporary_route_matches_request': False,
@@ -353,7 +568,22 @@ class KernelTestSetup(unittest.TestCase):
             for identifier in (serial.encode(), b'aa:bb:cc:dd:ee:ff', b'112233445566'):
                 for filename in ('startup.log', 'early-startup.log', 'device-tree-checkpoint.log'):
                     self.assertNotIn(identifier, bundle.read(filename))
+        self.assertEqual(backend.read_saved_result(archive)['initial_assessment'], initial)
         return state, serial, archive
+
+    def check_assessment_replay(self, backend, result, initial):
+        section = '\n'.join(backend.baseline.inventory_lines(initial))
+        for outcome in ('Hardware report only', 'Installation stopped', 'Compatibility check stopped'):
+            self.assertIn(section, backend.baseline.support_report(initial, outcome))
+        with mock.patch.object(backend.baseline, 'support_snapshot', side_effect=AssertionError('re-scan')):
+            for status in ('passed', 'failed', 'inconclusive'):
+                report = '\n'.join(backend.hardware_summary(dict(result, status=status,
+                                  checks={'mcu_versions': 'unknown'})))
+                self.assertEqual(report.count(section), 1)
+                self.assertEqual(report.count('Kernel compatibility result:'), 1)
+                self.assertNotIn('Stock Klipper reported', report)
+                self.assertNotIn('MCU', report.split('END KERNEL COMPATIBILITY')[0])
+                self.assertNotIn('secret', report)
 
     def verify_archive_cleanup(self, installed, backend, version, serial, state, archive, shared_bundle):
         with self.assertRaisesRegex(ValueError, 'restoration must verify'):
@@ -389,6 +619,7 @@ class KernelTestSetup(unittest.TestCase):
         self.verify_unqualified_bundle(kernel, trial, name, image, digest, rootfs_name, rootfs,
                                        trial_record, trial_manifest)
         installed, shared_bundle, backend = self.verify_qualified_bundle(kernel, trial, version)
+        self.check_qualified_snapshot(backend, shared_bundle)
         state, serial, archive = self.verify_result_archive(installed, backend, version)
         self.verify_archive_cleanup(installed, backend, version, serial, state, archive, shared_bundle)
         trial_record['kernel_sha256'] = '0' * 64
@@ -402,6 +633,7 @@ class KernelTestSetup(unittest.TestCase):
             self.builder.build('v-test', 'example/kernel-project', self.directory / 'bad', kernel=kernel)
 
     def test_shared_preflight_requires_factory_and_panel_agreement(self):
+        self.enterContext(mock.patch.object(self.runner, 'PACKAGE', ROOT / 'shared'))
         release = '6.18.66-k2unlocked-0.1.0'
         name = release + '.img'
         digest = 'f' * 64
@@ -411,6 +643,11 @@ class KernelTestSetup(unittest.TestCase):
         panel = 'lcm_id=st7701_9bit_mipi_tjc_480_800'
         for code, compatible, command, expected in (
             ('F008', b'allwinner,t113_i', '', 'k2-plus'),
+            ('F008', b'allwinner,t113_i', 'lcm_id=unknown', None),
+            ('F012', b'allwinner,t113_i', 'lcm_id=nv3049_mipi_tjc39_480_800', 'k2-pro'),
+            ('F008', b'allwinner,t113_i', 'lcm_id=nv3049_mipi_tjc39_480_800', None),
+            ('F008', b'allwinner,t113_i', 'lcm_id=st7701_9bit_spi_dc_480_800', 'k2-plus'),
+            ('F012', b'allwinner,t113_i', 'lcm_id=st7701_9bit_spi_dc_480_800', None),
             ('F012', b'allwinner,t113_i', panel, 'k2-pro'),
             ('F021', b'allwinner,t113_i', '', None),
             ('F012', b'creality,k2pro', '', None),
@@ -431,6 +668,97 @@ class KernelTestSetup(unittest.TestCase):
                         self.runner.shared_preflight(manifest, stock)
                 stock.command.assert_called_once_with(['/usr/bin/keybox', '-r', 'model'])
 
+    def test_base_trial_rejects_kernel_missing_declared_tree(self):
+        (self.directory / 'manifest.json').write_text(json.dumps({'device_trees': ['k2']}))
+        with self.assertRaisesRegex(ValueError, 'base K2 device tree'):
+            self.builder.kernel_models(self.directory, bytes(4096))
+
+    def test_base_only_accepts_verified_factory_profiles(self):
+        self.enterContext(mock.patch.object(self.runner, 'PACKAGE', ROOT / 'shared'))
+        release = '6.18.66-k2unlocked-1.7.1'
+        name = release + '.img'
+        manifest = {'files': {name: 'f' * 64},
+                    'kernel': {'filename': name, 'release': release, 'sha256': 'f' * 64,
+                               'models': ['k2-plus', 'k2-pro', 'k2']}}
+        st = 'lcm_id=st7701_9bit_mipi_tjc_480_800'
+        nv = 'lcm_id=nv3049_mipi_tjc39_480_800'
+        stock = mock.Mock()
+        baseline = self.runner.load_baseline()
+        profile = dict(model='F021', board='CR0CN200400C10', struct_ver='0', version='1.1.8.9',
+                       tree=b'allwinner,t113_i\0arm,sun8iw20p1\0', panel=st)
+        stock.command.side_effect = lambda args: (values['version'] if args[-1] == 'version'
+                                                  else args[-1] + ' = ' + values[args[-1]])
+        stock.read.side_effect = lambda path, **kw: values['tree' if kw else 'panel']
+        for changes in ({}, dict(panel=nv), dict(struct_ver='1'), dict(struct_ver='1', panel=nv)):
+            values = dict(profile, **changes)
+            self.assertEqual(self.runner.shared_preflight(manifest, stock), 'k2')
+            baseline.base_trial_profile(stock)
+        for changes in (dict(struct_ver='2'), dict(board='unknown'), dict(tree=b'creality,k2pro\0'),
+                        dict(model='F021\nmodel = F021'), dict(panel=st+' k2_compat_model=k2'),
+                        dict(panel=''), dict(panel=st+' '+nv), dict(struct_ver='0\nstruct_ver = 1')):
+            values = dict(profile, **changes)
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.runner.shared_preflight(manifest, stock)
+        older = ('1.1.7.1', '1.1.8.3', '1.1.8.8')
+        for structure, panel, version in product(('0', '1'), (st, nv), older):
+            values = dict(profile, struct_ver=structure, panel=panel, version=version)
+            for source in (baseline, self.installer):
+                with self.subTest(structure=structure, panel=panel, version=version, source=source.__name__):
+                    with self.assertRaisesRegex(ValueError, 'requires Creality firmware version 1[.]1[.]8[.]9'):
+                        source.base_trial_profile(stock)
+
+    def test_base_k2_collects_only_inventory_on_both_entry_points(self):
+        self.enterContext(mock.patch.object(self.runner, 'PACKAGE', ROOT / 'shared'))
+        module = self.runner.load_baseline()
+        device = self.enterContext(mock.patch.object(module, 'Stock')).return_value
+        device.command.side_effect = ['model = F021'] * 2
+        manifest = {'files': {'baseline.py': 'fixture'}, 'kernel': {}}
+        for action in ('--start', '--preflight'):
+            with self.subTest(action=action), mock.patch.object(sys, 'argv', ['kernel-test', action]), \
+                    mock.patch.object(self.runner, 'package_manifest', return_value=manifest), \
+                    mock.patch.object(self.runner, 'load_baseline', return_value=module), \
+                    mock.patch.object(module, 'support_snapshot', return_value={'model': 'F021'}), \
+                    mock.patch.object(self.runner, 'require_stock_firmware') as stock, \
+                    mock.patch.object(self.runner, 'check_bundle_preflight') as trial, \
+                    mock.patch.object(self.runner, 'run_locked') as lock, \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(self.runner.main(), 0)
+                stock.assert_called_once()
+                trial.assert_not_called()
+                lock.assert_not_called()
+                self.assertIn('Hardware report only (base K2)', output.getvalue())
+                self.assertIn('printer_compatibility.yml', output.getvalue())
+                self.assertNotIn('Preflight passed', output.getvalue())
+
+    def test_shared_trial_minimum_before_partition_checks(self):
+        self.enterContext(mock.patch.object(self.runner, 'PACKAGE', ROOT / 'shared'))
+        module = self.runner.load_baseline()
+        self.enterContext(mock.patch.object(self.runner, 'load_baseline', return_value=module))
+        stock = self.enterContext(mock.patch.object(module, 'Stock')).return_value
+        for model, version, accepted in [('k2-plus', '1.1.5.2', False), ('k2-plus', 'V1.1.5.5', True),
+                                         ('k2-pro', '1.1.7.9', False), ('k2-pro', '1.1.8.2', False), ('k2-pro', '1.1.8.3', True),
+                                         ('k2-plus', 'unknown', False)]:
+            with self.subTest(model=model, version=version), \
+                    mock.patch.object(self.runner, 'shared_preflight', return_value=model):
+                stock.command.return_value = version
+                if accepted:
+                    self.runner.check_bundle_preflight({})
+                else:
+                    with self.assertRaisesRegex(ValueError, 'firmware version'):
+                        self.runner.check_bundle_preflight({})
+                stock.command.assert_called_with(['fw_printenv', '-n', 'version'])
+
+    def test_old_cfs_status_warning_uses_only_cached_cfs0_versions(self):
+        self.enterContext(mock.patch.object(self.runner, 'PACKAGE', ROOT / 'shared'))
+        module = self.runner.load_baseline()
+        for version in ('cfs0_000_113', 'cfs0_050_G32-cfs0_000_122', 'cfs0_000_142', 'cfs6_000_113'):
+            stock = mock.Mock()
+            stock.read.return_value = json.dumps({'CFSs': [{'version': version}, {'version': 'private'}]})
+            cache = module.stock_rs485(stock)
+            self.assertEqual(cache, {'CFSs': [version]})
+            message = module.cfs_warning({'CFSs (stock cache)': version})
+            self.assertEqual(bool(message), version.startswith('cfs0') and not version.endswith('142'))
+
     def test_missing_inactive_slot_blocks_preflight_and_start_before_staging(self):
         manifest = {'files': {'baseline.py': 'fixture'}, 'kernel': {},
                     'trial_rootfs': 'rootfs.squashfs'}
@@ -442,8 +770,11 @@ class KernelTestSetup(unittest.TestCase):
             for number, size, name in ((4, 16, 'bootA'), (6, 300, 'rootfsA'),
                                         (7, 300, 'rootfsB'))
         }
-        baseline = SimpleNamespace(Stock=mock.Mock(),
+        baseline = SimpleNamespace(Stock=mock.Mock(), require_stock_version=mock.Mock(),
+                                   support_snapshot=mock.Mock(return_value={'model': 'F008'}),
+                                   support_report=mock.Mock(return_value='Copy for printer compatibility'),
                                    partition_inventory=mock.Mock(return_value=(partitions, [])))
+        baseline.Stock.return_value.command.side_effect = ['model = F008', '1.1.5.5', '1.1.5.5'] * 2
         for action in ('--preflight', '--start'):
             with self.subTest(action=action), \
                     mock.patch.object(sys, 'argv', ['kernel-test', action]), \
@@ -457,6 +788,8 @@ class KernelTestSetup(unittest.TestCase):
                 self.runner.main()
             self.assertEqual(stopped.exception.code, 1)
             self.assertIn('Missing partitions: bootB', errors.getvalue())
+            baseline.support_report.assert_called_once_with({'model': 'F008'}, 'Compatibility check stopped', mock.ANY)
+            baseline.support_report.reset_mock()
             workflow.assert_not_called()
 
     def test_latest_selects_only_stable_published_test_bundles(self):
@@ -538,7 +871,7 @@ class KernelTestSetup(unittest.TestCase):
         archive = (self.assets / 'kernel-test.zip').read_bytes()
         digest = hashlib.sha256(archive).hexdigest()
         target = self.directory / 'stdin-package'
-        command = ['python3', '-B', '-c', (ROOT / 'compatibility-check/installer/install.py').read_text(),
+        command = ['python3', '-B', '-c', stock_fixture((ROOT / 'compatibility-check/installer/install.py').read_text()),
                    '--release', 'v-test', '--repository', 'example/kernel-project',
                    '--archive', '-', '--sha256', digest, '--directory', str(target)]
         result = subprocess.run(command, input=archive, capture_output=True)
@@ -549,7 +882,7 @@ class KernelTestSetup(unittest.TestCase):
         self.assertFalse((target / 'state').exists())
 
     def test_short_bootstrap_reads_installer_then_preserves_archive_stdin(self):
-        source = (ROOT / 'compatibility-check/installer/install.py').read_bytes()
+        source = stock_fixture((ROOT / 'compatibility-check/installer/install.py').read_text()).encode()
         archive = (self.assets / 'kernel-test.zip').read_bytes()
         digest = hashlib.sha256(archive).hexdigest()
         # Some stock SSH servers reject a command containing the full source.
@@ -663,6 +996,8 @@ class KernelTestSetup(unittest.TestCase):
         self.builder.build(identity, 'example/kernel-project', folder)
         archive = folder / 'kernel-test.zip'
         sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+        launcher = folder / 'kernel-test.py'
+        launcher.write_text(stock_fixture(launcher.read_text()))
         for tag in ('v1.0.0', 'v1.1.0'):
             target = self.directory / tag
             subprocess.run([sys.executable, folder / 'kernel-test.py', '--release', tag,

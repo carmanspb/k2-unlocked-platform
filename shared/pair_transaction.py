@@ -127,10 +127,13 @@ def guard_context(state, guard, untouched=(), all_payloads=False, *, staged_base
     return context
 
 
-def inventory_hashes(*, progress=None):
-    """Read all four payloads without loading a rootfs partition into RAM."""
+def inventory_hashes(*, progress=None, names=None):
+    """Read the requested partitions. Full inventory remains the default."""
+    names = tuple(storage.PAYLOADS if names is None else names)
+    require(names and len(set(names)) == len(names) and set(names) <= storage.PAYLOADS.keys(),
+            'Invalid partition selection')
     result = {}
-    total = sum(size for _, size in storage.PAYLOADS.values())
+    total = sum(storage.PAYLOADS[name][1] for name in names)
     offset = 0
     meter = storage.byte_progress('Calculating slot checksums', progress) if progress else None
 
@@ -139,14 +142,15 @@ def inventory_hashes(*, progress=None):
 
     if meter:
         meter(0, total)
-    for name, (_, size) in storage.PAYLOADS.items():
+    for name in names:
+        size = storage.PAYLOADS[name][1]
         with os.fdopen(storage.block_open(name), 'rb') as stream:
             result[name] = storage.stream_digest(stream, size, advance=advance if meter else None)
         offset += size
     return result
 
 
-def prepare(state, guard, *, initial=None, progress=None):
+def prepare(state, guard, *, initial=None, progress=None, immediate_stage=False):
     """Back up both inactive payloads; publish readiness only after readback."""
     state = state_directory(state)
     require(not (state / 'pair-context.json').exists(), 'Pair transaction already exists; report/recover it first')
@@ -158,11 +162,13 @@ def prepare(state, guard, *, initial=None, progress=None):
     normal = initial['normal_slot']
     storage.backup_pair(state / 'pair-backup', normal, initial['serial_number'], initial['layout_sha256'],
                         {name: initial['payload_sha256'][name] for name in storage.pair(normal)}, progress=progress)
-    if progress:
-        progress('Backups verified. Checking that both slots stayed unchanged during backup…')
-    # The saved hashes describe the slots before the copy. Confirm they still match.
-    current = checked_sample(guard())
-    require(initial == current, 'Payload or guarded stock state changed during backup')
+    # In the combined compatibility flow stage() checks all four partitions
+    # against this context after verifying the backups and before write intent.
+    # Standalone preparation must verify the slots before returning to its caller.
+    if not immediate_stage:
+        if progress:
+            progress('Backups verified. Checking that both slots stayed unchanged during backup…')
+        require(initial == checked_sample(guard()), 'Payload or guarded stock state changed during backup')
     save(state, 'pair-context.json', initial)
     return initial
 
@@ -260,7 +266,22 @@ def verify_candidate_files(names, candidates):
         os.close(descriptor)
 
 
-def stage(state, guard, candidates, *, progress=None, staged_baseline=None):
+def verify_staging_boundary(state, guard, selected_guard, untouched, staged_baseline):
+    """The active pair stays protected throughout. A written target has its own readback."""
+    if selected_guard is None:
+        guard_context(state, guard, untouched=untouched, staged_baseline=staged_baseline)
+        return
+    context = checked_sample(load(state, 'pair-context.json'))
+    identity, expected = protected(context)
+    reference = context if staged_baseline is None else checked_sample(staged_baseline)
+    for name in untouched:
+        expected[name] = reference['payload_sha256'][name]
+    current = selected_guard(names=tuple(expected))
+    require(current == dict(identity, payload_sha256=expected),
+            'Protected or untouched payload, identity or layout changed; retain backups')
+
+
+def stage(state, guard, candidates, *, progress=None, staged_baseline=None, selected_guard=None):
     """Stage a pair with durable intent before the first device write; never boot."""
     state = state_directory(state)
     intent_path = state / 'pair-stage-intent.json'
@@ -294,7 +315,7 @@ def stage(state, guard, candidates, *, progress=None, staged_baseline=None):
         if index:
             if progress:
                 progress(f'Verifying the original slot and untouched {kind} before the next write…')
-            guard_context(state, guard, untouched=names[index:], staged_baseline=staged_baseline)
+            verify_staging_boundary(state, guard, selected_guard, names[index:], staged_baseline)
         if progress:
             progress(f'Staging the test {kind}…')
         save(state, 'pair-write-' + name + '.json', {'started': True})
@@ -303,7 +324,7 @@ def stage(state, guard, candidates, *, progress=None, staged_baseline=None):
                       progress=progress)
     if progress:
         progress('Both test files passed readback. Verifying that the original slot is unchanged…')
-    guard_context(state, guard)
+    verify_staging_boundary(state, guard, selected_guard, (), staged_baseline)
     save(state, 'pair-stage-verified.json', {'verified': True})
 
 

@@ -57,6 +57,15 @@ def check_config(image, payload, tree):
             raise ValueError(f'Artifact digest does not match the build manifest: {name}')
 
 
+def check_camera_hosts(expect, tree, model):
+    for address in ('4101000', '4200000'):
+        host = '/soc/usb@' + address
+        expect(host, 'status', b'okay\0')
+        expect(host, 'k2,log2-irq-threshold', struct.pack('>I', 0))
+        if ((host, 'k2,chamber-camera') in tree) != (address == '4101000'):
+            raise ValueError(f'{model}: unexpected camera role at {host}')
+
+
 def check_board(tree, model, panel, panel_supplies):
     def expect(path, prop, value):
         if tree.get((path, prop)) != value:
@@ -69,20 +78,24 @@ def check_board(tree, model, panel, panel_supplies):
         expect(path, prop, phandle)
 
     expected_board = ('creality,' + model).encode()
-    other_board = b'creality,k2pro' if model == 'k2plus' else b'creality,k2plus'
+    boards = {b'creality,k2plus', b'creality,k2pro', b'creality,k2'}
     compatible = tree['/', 'compatible'].split(b'\0')
-    if expected_board not in compatible or other_board in compatible:
+    if boards.intersection(compatible) != {expected_board}:
         raise ValueError(f'{model}: invalid board identity')
     check_decoder(tree, model)
+    if model == 'k2plus' and (panel, 'creality,stock-gc9503-rgb') in tree:
+        raise ValueError('Diagnostic RGB override blocks shared SPI panel selection')
     emmc = '/soc/mmc@4022000'
     expect('/aliases', 'mmc0', emmc.encode() + b'\0')
     expect(emmc, 'status', b'okay\0')
     expect(emmc, 'non-removable', b'')
+    check_peripheral_buses(expect, tree)
     expect(emmc, 'bus-width', struct.pack('>I', 4))
     if b'allwinner,sun20i-d1-emmc' not in tree[emmc, 'compatible'].split(b'\0'):
         raise ValueError(f'{model}: unexpected eMMC controller')
     supply(emmc, 'vmmc-supply', '/regulator-3v3')
     supply(emmc, 'vqmmc-supply', '/regulator-1v8')
+    check_camera_hosts(expect, tree, model)
     bus = '/soc/i2c@2502c00'
     touch = bus + '/touchscreen@14'
     expect(bus, 'status', b'okay\0')
@@ -90,13 +103,27 @@ def check_board(tree, model, panel, panel_supplies):
     expect(touch, 'reg', struct.pack('>I', 0x14))
     expect(touch, 'interrupts', struct.pack('>3I', 4, 15, 2))
     gpio = tree['/soc/pinctrl@2000000', 'phandle']
+    if model in ('k2pro', 'k2'):
+        expect(panel, 'nv-reset-gpios', gpio + struct.pack('>3I', 3, 19, 0))
     expect(touch, 'interrupt-parent', gpio)
     expect(touch, 'reset-gpios', gpio + struct.pack('>3I', 4, 14, 0))
     supply(touch, 'AVDD28-supply', '/regulator-3v3')
     supply(touch, 'VDDIO-supply', '/regulator-3v3')
-    expect(panel, 'compatible', expected_board + b'-panel\0')
+    panel_board = b'creality,k2pro' if model == 'k2' else expected_board
+    expect(panel, 'compatible', panel_board + b'-panel\0')
     for prop in panel_supplies:
         supply(panel, prop, '/regulator-3v3')
+
+
+def check_peripheral_buses(expect, tree):
+    for port in (2, 3, 5):
+        uart = f'/soc/serial@{0x2500000 + 0x400 * port:x}'
+        expect('/aliases', 'serial' + str(port), uart.encode() + b'\0')
+        expect(uart, 'status', b'okay\0')
+    sdio = '/soc/mmc@4021000'
+    expect(sdio, 'status', b'okay\0')
+    expect(sdio, 'cap-sdio-irq', b'')
+    expect(sdio, 'mmc-pwrseq', tree['/wifi-pwrseq', 'phandle'])
 
 
 def check_decoder(tree, model):
@@ -167,29 +194,42 @@ def emulate_selection(payload, incoming, end, passed, symbols):
     return selected_bytes
 
 
-def audit_selection_cases(tree, embedded, payload, end, prepare, passed, symbols, parse_tree):
-    if tree.count(embedded) != 1:
-        raise ValueError('Cannot isolate the embedded K2 Pro tree')
-    # Keep the enclosing FDT valid while making its embedded FDT claim absent bytes.
-    truncated = embedded[:4] + struct.pack('>I', len(embedded) + 1) + embedded[8:]
-    malformed = payload[:end] + tree.replace(embedded, truncated, 1)
+def audit_selection_cases(tree, embedded, base, payload, end, prepare, passed, symbols, parse_tree):
+    def truncate(blob):
+        if tree.count(blob) != 1:
+            raise ValueError('Cannot isolate embedded device tree')
+        # Keep the parent valid while its embedded FDT claims absent bytes.
+        invalid = blob[:4] + struct.pack('>I', len(blob) + 1) + blob[8:]
+        return payload[:end] + tree.replace(blob, invalid, 1)
+
     cases = (
-        ('Plus handoff', tree, '', 'creality,k2plus', payload),
+        ('F021 compatible', base, '', 'creality,k2', payload),
+        ('F021 ST7701', tree, ' k2_compat_model=k2 ' + PRO_PANEL, 'creality,k2', payload),
+        ('F021 NV3049', tree, ' k2_compat_model=k2 lcm_id=nv3049_mipi_tjc39_480_800', 'creality,k2', payload),
+        ('near-match model', tree, ' xk2_compat_model=k2 ' + PRO_PANEL, 'creality,k2pro', payload),
+        ('Pro model suffix', tree, ' k2_compat_model=k2-pro ' + PRO_PANEL, 'creality,k2pro', payload),
+        ('truncated F021 tree', tree, ' k2_compat_model=k2', None, truncate(base)),
+        ('Plus handoff', tree, ' k2_compat_model=k2-plus', 'creality,k2plus', payload),
+        ('GC9503 handoff', tree, ' lcm_id=gc9503cv_ue_480_800', 'creality,k2plus', payload),
+        ('ST7701 Pro handoff', embedded, ' ' + PRO_PANEL, 'creality,k2pro', payload),
+        *((variant, tree, f' lcm_id=st7701_9bit_spi_{variant}_480_800', 'creality,k2plus', payload)
+          for variant in ('dc', 'tjc', 'tjc_lc', 'tjc_lc6')),
+        ('NV3049 handoff', tree, ' lcm_id=nv3049_mipi_tjc39_480_800', 'creality,k2pro', payload),
         ('unknown panel', tree, ' lcm_id=unrecognized', 'creality,k2plus', payload),
         ('near-match panel token', tree, ' x' + PRO_PANEL, 'creality,k2plus', payload),
-        ('Plus identity with Pro panel', tree, ' ' + PRO_PANEL, 'creality,k2pro', payload),
+        ('Plus identity with Pro panel', tree, ' k2_compat_model=k2-plus ' + PRO_PANEL, 'creality,k2pro', payload),
         ('Pro identity with non-Pro panel', embedded, ' lcm_id=unrecognized', 'creality,k2pro', payload),
-        ('truncated embedded Pro tree', tree, ' ' + PRO_PANEL, None, malformed),
+        ('truncated embedded Pro tree', tree, ' ' + PRO_PANEL, None, truncate(embedded)),
     )
     for label, incoming_tree, panel, expected, test_payload in cases:
         command = ('root=/dev/mmcblk0p7 rootfstype=squashfs init=/sbin/init '
-                   'k2_compatibility=1 k2_compat_model=k2-plus k2_slot_log=1' + panel)
+                   'k2_compatibility=1 k2_slot_log=1' + panel)
         incoming = add_test_reservations(
             prepare['appended_slot_log_tree'](incoming_tree, command_line=command))
         selected_bytes = emulate_selection(test_payload, incoming, end, passed, symbols)
         if expected is None:
-            if selected_bytes != malformed[end:]:
-                raise ValueError('Invalid Pro tree changed the default appended tree')
+            if selected_bytes != test_payload[end:]:
+                raise ValueError('Invalid tree changed the default appended tree')
             print(f'{label}: selector left the appended tree unchanged')
             continue
         missing = set(memory_reservations(incoming)) - set(memory_reservations(selected_bytes))
@@ -198,7 +238,7 @@ def audit_selection_cases(tree, embedded, payload, end, prepare, passed, symbols
         selected = properties(parse_tree(selected_bytes))
         if (expected.encode() not in selected[('/', 'compatible')].split(b'\0') or
                 selected.get(('/chosen', 'bootargs')) != command.encode() + b'\0' or
-                ('/', 'creality,k2pro-dtb') in selected):
+                ('/', 'creality,k2pro-dtb') in selected or ('/', 'creality,k2-dtb') in selected):
             raise ValueError(f'Unexpected selection or boot arguments for {label}')
         repeated = emulate_selection(test_payload, selected_bytes, end, passed, symbols)
         if memory_reservations(repeated) != memory_reservations(selected_bytes):
@@ -226,22 +266,33 @@ def audit(image, compressed_elf):
     if symbols['_edata'] != end:
         raise ValueError('ARM appended device-tree boundary differs from the build')
     prepare = runpy.run_path(str(ROOT / 'compatibility-check/support/prepare-diagnostic.py'))
-    baseline = runpy.run_path(str(ROOT / 'shared/baseline.py'))
-    parse_tree = baseline['tree_description']
+    parse_tree = runpy.run_path(str(ROOT / 'shared/device_tree.py'))['tree_description']
     plus = properties(parse_tree(tree))
     embedded = plus['/', 'creality,k2pro-dtb']
+    base = plus['/', 'creality,k2-dtb']
     pro = properties(parse_tree(embedded))
-    for name, compiled in (('Plus', tree), ('Pro', embedded)):
+    for name, compiled in (('Plus', tree), ('Pro', embedded), ('K2', base)):
         if (0x41900000, 0x700000) not in memory_reservations(compiled):
             raise ValueError(f'{name}: missing stock secure-firmware RAM reservation')
     check_board(plus, 'k2plus', '/panel', ('power-supply',))
     dsi = '/soc/dsi@5450000'
     if pro.get((dsi, 'status')) != b'okay\0':
         raise ValueError('K2 Pro DSI controller is disabled')
+    top = pro['/soc/tcon-top@5460000', 'phandle']
+    ccu = pro['/soc/clock-controller@2001000', 'phandle']
+    clocks = ccu + struct.pack('>I', 111) + top + struct.pack('>I', 2)
+    if (pro.get((dsi, 'clock-names')) != b'bus\0mod\0' or
+            pro.get((dsi, 'clocks')) != clocks):
+        raise ValueError('K2 Pro DSI needs its bus clock and the TCON TOP DSI gate')
     check_board(pro, 'k2pro', dsi + '/panel@0', ('VCC-supply', 'IOVCC-supply'))
-    print('Both compiled device trees match the expected board wiring')
+    k2 = properties(parse_tree(base))
+    check_board(k2, 'k2', dsi + '/panel@0', ('VCC-supply', 'IOVCC-supply'))
+    expected = {**pro, ('/', 'model'): b'Creality K2\0', ('/', 'compatible'): b'creality,k2\0allwinner,sun8i-t113s\0'}
+    if k2 != expected:
+        raise ValueError('F021 wiring differs from the shared DSI board')
+    print('All compiled device trees match the expected board wiring')
 
-    audit_selection_cases(tree, embedded, payload, end, prepare, passed, symbols, parse_tree)
+    audit_selection_cases(tree, embedded, base, payload, end, prepare, passed, symbols, parse_tree)
 
 
 if __name__ == '__main__':

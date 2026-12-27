@@ -58,9 +58,9 @@ class PairFixture:
         patch.start()
         self.addCleanup(patch.stop)
 
-    def guard(self):
+    def guard(self, *, names=None):
         return {'normal_slot': self.normal, 'serial_number': '00000000000001',
-                'layout_sha256': '0' * 64, 'payload_sha256': self.tx.inventory_hashes()}
+                'layout_sha256': '0' * 64, 'payload_sha256': self.tx.inventory_hashes() if names is None else self.tx.inventory_hashes(names=names)}
 
     def candidates(self):
         result = {}
@@ -98,6 +98,49 @@ class PairFixture:
 
 
 class PairTransaction(PairFixture, unittest.TestCase):
+    def test_change_during_combined_backup_blocks_both_writes(self):
+        self.tx.prepare(self.state, self.guard, initial=self.guard(), immediate_stage=True)
+        with self.files['rootfsB'].open('r+b') as stream:
+            stream.write(b'x')
+        with self.assertRaisesRegex(ValueError, 'Payload changed before staging'):
+            self.tx.stage(self.state, self.guard, self.candidates(), selected_guard=self.guard)
+        self.assertEqual(self.writes, [])
+        self.assertFalse((self.state / 'pair-stage-intent.json').exists())
+        self.assertTrue((self.state / 'pair-backup/verified.json').is_file())
+
+    def test_untouched_rootfs_change_stops_second_write(self):
+        self.tx.prepare(self.state, self.guard)
+        def changed(**kwargs):
+            with self.files['rootfsB'].open('r+b') as stream:
+                stream.write(b'x')
+            return self.guard(**kwargs)
+        with self.assertRaisesRegex(ValueError, 'Protected or untouched'):
+            self.tx.stage(self.state, self.guard, self.candidates(), selected_guard=changed)
+        self.assertEqual(self.writes, ['bootB'])
+        self.assertFalse((self.state / 'pair-stage-verified.json').exists())
+
+    def test_active_rootfs_change_blocks_boot_after_readback(self):
+        self.tx.prepare(self.state, self.guard)
+        def changed(**kwargs):
+            if len(self.writes) == 2:
+                with self.files['rootfsA'].open('r+b') as stream:
+                    stream.write(b'x')
+            return self.guard(**kwargs)
+        with self.assertRaisesRegex(ValueError, 'Protected or untouched'):
+            self.tx.stage(self.state, self.guard, self.candidates(), selected_guard=changed)
+        self.assertEqual(self.writes, ['bootB', 'rootfsB'])
+        self.assertFalse((self.state / 'pair-stage-verified.json').exists())
+
+    def test_missing_selected_hash_blocks_staging(self):
+        self.tx.prepare(self.state, self.guard)
+        def incomplete(**kwargs):
+            sample = self.guard(**kwargs)
+            del sample['payload_sha256']['bootA']
+            return sample
+        with self.assertRaisesRegex(ValueError, 'Protected or untouched'):
+            self.tx.stage(self.state, self.guard, self.candidates(), selected_guard=incomplete)
+        self.assertEqual(self.writes, ['bootB'])
+
     def test_restage_retains_the_first_backup_for_normal_recovery(self):
         self.tx.prepare(self.state, self.guard)
         candidates = self.candidates()
@@ -164,8 +207,10 @@ class PairTransaction(PairFixture, unittest.TestCase):
     def verify_shared_report(self, rtc, shared, model, release, reconcile, environment, original):
         rtc['value'] = '0x0'
         root = '7' if self.normal == 'A' else '6'
+        panel = 'gc9503cv_ue_480_800' if model == 'k2-plus' else 'nv3049_mipi_tjc39_480_800'
         self.tx.publish(self.state, 'shared-trial.log',
-                        (f'K2 compatibility check booted\nmodel={model}\nkernel={release}\n'
+                        (f'k2-panel-enabled={panel}\ntouchscreen=found\nphysical-touch-targets-result 5/5\nphysical-touch-targets-passed\n'
+                         f'K2 compatibility check booted\nmodel={model}\nkernel={release}\n'
                          f'root=/dev/mmcblk0p{root}\nCompatibility startup checks completed.\n').encode())
 
         def verify():
@@ -180,6 +225,15 @@ class PairTransaction(PairFixture, unittest.TestCase):
         self.assertEqual(shared.report(self.state, self.guard, reconcile, verify), result)
         self.assertEqual(self.writes, before)
         self.assertEqual(set(self.writes), set(self.storage.pair(self.normal)))
+
+    def start_and_check_reads(self, shared, candidates, model, release, arm, panel):
+        with mock.patch.object(self.tx, 'inventory_hashes', wraps=self.tx.inventory_hashes) as scans:
+            shared.start(self.state, self.guard, candidates, model, release, arm, panel=panel,
+                         selected_guard=self.guard)
+        active = {'boot' + self.normal, 'rootfs' + self.normal}
+        pending = active | {self.storage.pair(self.normal)[1]}
+        self.assertEqual([set(call.kwargs.get('names', self.storage.PAYLOADS)) for call in scans.call_args_list],
+                         [set(self.storage.PAYLOADS), set(self.storage.PAYLOADS), pending, active])
 
     def shared_cycle(self, model):
         with mock.patch.dict(sys.modules, pair_storage=self.storage, pair_transaction=self.tx):
@@ -220,7 +274,8 @@ class PairTransaction(PairFixture, unittest.TestCase):
             self.assertEqual((intent['slot'], intent['mode']), (slot, mode))
             boot['restore_one_shot'](intent, template, **options)
 
-        shared.start(self.state, self.guard, candidates, model, release, arm)
+        panel = 'gc9503cv_ue_480_800' if model == 'k2-plus' else 'nv3049_mipi_tjc39_480_800'
+        self.start_and_check_reads(shared, candidates, model, release, arm, panel)
         self.assertEqual(boot['selected'](environment), self.normal)
         self.assertEqual(rtc['value'], '0x5f')
         with self.assertRaisesRegex(ValueError, 'still active'):
@@ -234,6 +289,13 @@ class PairTransaction(PairFixture, unittest.TestCase):
     def test_shared_trial_from_b_to_a_and_back(self):
         self.normal = 'B'
         self.shared_cycle('k2-pro')
+
+    def test_base_trial_from_a_to_b_and_back(self):
+        self.shared_cycle('k2')
+
+    def test_base_trial_from_b_to_a_and_back(self):
+        self.normal = 'B'
+        self.shared_cycle('k2')
 
     def fail_second_chunk(self, name):
         original_write = os.pwrite

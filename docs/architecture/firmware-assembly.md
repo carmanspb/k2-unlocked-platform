@@ -162,9 +162,13 @@ last. This replaces the writable layer without saving a copy. Extra packages
 and local changes in that layer are lost.
 
 After both images pass readback, the installer rechecks the archive and
-the live file list. It clears only the files it archived so the next boot
-can seed new defaults and run setup. It leaves existing backups, excluded
-secrets and other UDISK data in place. If a reset stops partway through,
+the live file list. It merges saved calibration into the new model profile.
+For matching hardware includes in `printer-overrides.cfg`, it carries the
+enabled or disabled selection into the new template. New options keep their
+shipped defaults. Other custom override lines remain in the backup.
+It keeps touchscreen preferences so the backend can migrate a completed
+wizard. The next boot seeds the remaining defaults. Existing backups, excluded
+secrets and other UDISK data stay in place. If a reset stops partway through,
 recover settings from the verified archive. No automatic restore runs.
 
 The trial reuses the MMC one-shot route and device-bound boot journal.

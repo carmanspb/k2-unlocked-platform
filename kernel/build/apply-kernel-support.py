@@ -95,6 +95,16 @@ def apply_ehci_controller_threshold_patch(source):
     subprocess.run(command, check=True, capture_output=True)
 
 
+def apply_driver_patch(source, name):
+    patch = PATCH_DIRECTORY / name
+    command = ['patch', '--batch', '--force', '--fuzz=0', '-p1', '-d', str(source), '-i', str(patch)]
+    if subprocess.run(command + ['--dry-run', '--reverse'], capture_output=True).returncode == 0:
+        return
+    if subprocess.run(command + ['--dry-run'], capture_output=True).returncode:
+        raise ValueError('Unexpected driver source for ' + name)
+    subprocess.run(command, check=True, capture_output=True)
+
+
 def apply_cedrus_sram_patch(source):
     patch = PATCH_DIRECTORY / '0015-media-cedrus-allow-fixed-sram.patch'
     command = ['patch', '--batch', '--force', '--fuzz=0', '-p1', '-d', str(source), '-i', str(patch)]
@@ -129,8 +139,12 @@ def apply_tcon_route_patch(source):
 def apply_board_patches(source):
     apply_emac_clock_patch(source)
     apply_tcon_route_patch(source)
+    apply_driver_patch(source, '0020-drm-d1-dsi-clock-at-bind.patch')
     apply_ehci_threshold_patch(source)
     apply_ehci_controller_threshold_patch(source)
+    apply_driver_patch(source, '0017-uvc-chamber-packet-batching.patch')
+    apply_driver_patch(source, '0018-uvc-chamber-bulk-irq.patch')
+    apply_driver_patch(source, '0019-uvc-camera-modes.patch')
     apply_cedrus_sram_patch(source)
     stage_boot_device_tree_selection(source)
     apply_rtc_epoch_patch(source)
@@ -203,9 +217,11 @@ def apply(source):
     cpufreq_target = source / "drivers/cpufreq/cpufreq-dt-platdev.c"
     cpufreq_text = cpufreq_target.read_text()
     anchor = "static const struct of_device_id blocklist[] __initconst = {"
-    addition = '\n#if IS_ENABLED(CONFIG_K2_BOARD_SUPPORT)\n\t{ .compatible = "creality,k2plus", },\n\t{ .compatible = "creality,k2pro", },\n#endif'
-    cpufreq_text = cpufreq_text.replace(
-        addition.replace('CONFIG_K2_BOARD_SUPPORT', 'CONFIG_K2_CPUFREQ'), addition)
+    addition = '\n#if IS_ENABLED(CONFIG_K2_BOARD_SUPPORT)\n\t{ .compatible = "creality,k2plus", },\n\t{ .compatible = "creality,k2pro", },\n\t{ .compatible = "creality,k2", },\n#endif'
+    previous = addition.replace('\n\t{ .compatible = "creality,k2", },', '')
+    for block in (previous, addition):
+        cpufreq_text = cpufreq_text.replace(block.replace('CONFIG_K2_BOARD_SUPPORT', 'CONFIG_K2_CPUFREQ'), addition)
+    cpufreq_text = cpufreq_text.replace(previous, addition)
     if addition not in cpufreq_text:
         if cpufreq_text.count(anchor) != 1:
             raise ValueError("Unexpected cpufreq platform-device source")
@@ -213,7 +229,9 @@ def apply(source):
     machine_target = source / "arch/arm/mach-sunxi/sunxi.c"
     machine_text = machine_target.read_text()
     machine_anchor = "static const char * const sun8i_board_dt_compat[] = {"
-    machine_addition = '\n#ifdef CONFIG_K2_BOARD_SUPPORT\n\t"creality,k2plus",\n\t"creality,k2pro",\n#endif'
+    machine_addition = '\n#ifdef CONFIG_K2_BOARD_SUPPORT\n\t"creality,k2plus",\n\t"creality,k2pro",\n\t"creality,k2",\n#endif'
+    machine_text = machine_text.replace(
+        machine_addition.replace('\n\t"creality,k2",', ''), machine_addition)
     if machine_addition not in machine_text:
         if machine_text.count(machine_anchor) != 1:
             raise ValueError("Unexpected sunxi machine source")

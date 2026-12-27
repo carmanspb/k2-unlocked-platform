@@ -72,7 +72,7 @@ def firmware_network(rootfs, output, copy):
         copy(name)
     modules, = (rootfs / "lib/modules").iterdir()
     drivers = {"brcmutil.ko", "brcmfmac.ko", "cfg80211.ko", "brcmfmac-cyw.ko",
-               "brcmfmac-wcc.ko", "brcmfmac-bca.ko"}
+               "brcmfmac-wcc.ko", "brcmfmac-bca.ko", "aic8800_bsp.ko", "aic8800_fdrv.ko"}
     for path in modules.rglob("*"):
         if path.is_file() and (path.name.startswith("modules.") or path.name in drivers):
             copy(path.relative_to(rootfs).as_posix())

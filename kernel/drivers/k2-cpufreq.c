@@ -112,7 +112,8 @@ static int __init k2_cpufreq_device_init(void)
 	int ret;
 
 	if (!of_machine_is_compatible("creality,k2plus") &&
-	    !of_machine_is_compatible("creality,k2pro"))
+	    !of_machine_is_compatible("creality,k2pro") &&
+	    !of_machine_is_compatible("creality,k2"))
 		return 0;
 	ret = platform_driver_register(&k2_cpufreq_driver);
 	if (ret)

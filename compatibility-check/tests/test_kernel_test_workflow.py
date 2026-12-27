@@ -12,6 +12,7 @@ import struct
 import sys
 import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 import zipfile
 
@@ -62,6 +63,34 @@ class WorkflowTests(unittest.TestCase):
             del sample['motion_report']['live_extruder_velocity']
             with self.assertRaisesRegex(ValueError, 'telemetry'):
                 engine.idle()
+
+    def test_openklipper_idle_retries_refusal_only(self):
+        status = {'webhooks': {'state': 'ready'}, 'print_stats': {'state': 'standby'},
+                  'idle_timeout': {'state': 'Ready'},
+                  'motion_report': {'live_velocity': 0.0, 'live_extruder_velocity': 0.0},
+                  'extruder': {'target': 0}, 'heater_bed': {'target': 0},
+                  'heater_generic chamber_heater': {'target': 0}}
+        def response():
+            return io.BytesIO(json.dumps({'result': {'status': status}}).encode())
+        refused = urllib.error.URLError(ConnectionRefusedError())
+        with mock.patch('urllib.request.urlopen', side_effect=[refused, response()]) as query:
+            self.engine.idle()
+            self.assertEqual([call.args[0].split('/')[2] for call in query.call_args_list],
+                             ['127.0.0.1:7125', '127.0.0.1:7126'])
+        status['print_stats']['state'] = 'printing'
+        with mock.patch('urllib.request.urlopen', side_effect=[response(), response()]) as query:
+            with self.assertRaisesRegex(ValueError, 'printing'):
+                self.engine.idle()
+            self.assertEqual(query.call_count, 1)
+        with mock.patch('urllib.request.urlopen', side_effect=[refused, response()]):
+            with self.assertRaisesRegex(ValueError, 'printing'):
+                self.engine.idle()
+        for failure in (TimeoutError(), ConnectionResetError(), urllib.error.URLError(TimeoutError()),
+                        urllib.error.HTTPError('local', 401, 'unauthorized', {}, io.BytesIO()), io.BytesIO(b'{')):
+            with mock.patch('urllib.request.urlopen', side_effect=[failure, response()]) as query:
+                with self.assertRaises((OSError, ValueError)):
+                    self.engine.idle()
+                self.assertEqual(query.call_count, 1)
 
     def test_qualified_status_port_preserves_heater_guard_and_never_falls_back(self):
         engine = self.engine

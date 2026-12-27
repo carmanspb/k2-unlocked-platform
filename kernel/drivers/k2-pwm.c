@@ -161,7 +161,8 @@ static int k2_pwm_probe(struct platform_device *pdev)
 	int ret;
 
 	if (!of_machine_is_compatible("creality,k2plus") &&
-	    !of_machine_is_compatible("creality,k2pro"))
+	    !of_machine_is_compatible("creality,k2pro") &&
+	    !of_machine_is_compatible("creality,k2"))
 		return -ENODEV;
 	if (IS_ENABLED(CONFIG_K2_PWM_BACKLIGHT_ONLY) &&
 	    !of_machine_is_compatible("creality,k2plus"))

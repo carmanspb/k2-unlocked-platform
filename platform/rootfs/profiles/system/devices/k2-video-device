@@ -1,12 +1,23 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
 # Source: https://github.com/carmanspb/k2-unlocked-platform
-# Rebuild the chamber-camera link on video-device add and remove.
+# Rebuild the camera links on video-device add and remove.
 set -eu
 exec 9>/run/k2-video-device.lock
 flock -x 9
 
-rm -f /dev/k2-chamber-camera
+rm -f /dev/k2-chamber-camera /dev/k2-nozzle-camera
+nozzles=0
+nozzle=
+mode=
+if [ -r /sys/firmware/devicetree/base/compatible ]; then
+    case "$(tr '\000' '\n' </sys/firmware/devicetree/base/compatible)" in
+        *creality,k2pro*) mode=h264-720p15 ;;
+        *creality,k2plus*) mode=h264-1080p15 ;;
+    esac
+fi
+preferred=0
+primary=
 matches=0
 selected=
 for video in /sys/class/video4linux/video[0-9]*; do
@@ -16,17 +27,53 @@ for video in /sys/class/video4linux/video[0-9]*; do
     [ -c "/dev/$name" ] || continue
     [ "$(cat "$video/index" 2>/dev/null)" = 0 ] || continue
     parent=$(readlink -f "$video/device") || continue
+    [ "$(readlink -f "$parent/driver")" = /sys/bus/usb/drivers/uvcvideo ] || continue
     while [ "$parent" != /sys ] && [ "$parent" != / ]; do
         [ ! -f "$parent/idVendor" ] || break
         parent=${parent%/*}
     done
     [ -f "$parent/idVendor" ] || continue
+    # Use the physical host and port, independent of USB bus numbering.
+    modes=$(cat "$video/k2_camera_modes" 2>/dev/null || :)
+    case "$parent:$(cat "$parent/devpath")" in
+        */4200000.usb/*:1.2)
+            case "$modes" in
+                *mjpg-1200p*) ;;
+                *) [ "$(cat "$parent/idVendor")" = 32e6 ] &&
+                   [ "$(cat "$parent/idProduct")" = 9221 ] || continue ;;
+            esac
+            nozzles=$((nozzles + 1))
+            nozzle=$name
+            continue ;;
+        */4101000.usb/*:1)
+            # Other UVC revisions must advertise the model's stream mode.
+            if [ -n "$mode" ] && [ "$(cat "$parent/speed" 2>/dev/null)" = 480 ]; then
+                case " $modes " in
+                    *" $mode "*)
+                        preferred=$((preferred + 1))
+                        primary=$name
+                        continue ;;
+                esac
+            fi ;;
+    esac
     [ "$(cat "$parent/idVendor")" = 1d6c ] || continue
     [ "$(cat "$parent/idProduct")" = 0103 ] || continue
+    case "$parent" in
+        */4101000.usb/*)
+            preferred=$((preferred + 1))
+            primary=$name ;;
+    esac
     matches=$((matches + 1))
     selected=$name
 done
 
-if [ "$matches" -eq 1 ]; then
+# Preserve the original unique VID:PID fallback outside the nozzle port.
+if [ "$preferred" -eq 1 ]; then
+    ln -s "$primary" /dev/k2-chamber-camera
+elif [ "$preferred" -eq 0 ] && [ "$matches" -eq 1 ]; then
     ln -s "$selected" /dev/k2-chamber-camera
+fi
+
+if [ "$nozzles" -eq 1 ]; then
+    ln -s "$nozzle" /dev/k2-nozzle-camera
 fi

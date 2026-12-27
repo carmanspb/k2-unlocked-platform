@@ -17,7 +17,6 @@ import struct
 import subprocess
 import sys
 import tempfile
-import urllib.request
 
 sys.dont_write_bytecode = True
 
@@ -28,7 +27,7 @@ if 'BUNDLED_BOOT_SOURCE' not in globals():
 import baseline
 import pair_storage as storage
 import pair_transaction as transaction
-from stock_helpers import idle
+from stock_helpers import idle, query_status
 import stock_wifi
 import installation_files
 
@@ -36,8 +35,12 @@ UDISK = Path('/mnt/UDISK')
 STATE = UDISK / '.k2-unlocked-minimal-trial'
 SLOT_OFFSETS = {'bootA': '94208', 'bootB': '126976', 'rootfsA': '159744', 'rootfsB': '774144'}
 RADIO_FILES = ('brcmfmac43456-sdio.bin', 'brcmfmac43456-sdio.txt')
+AP6212_FILES = ('brcmfmac43430-sdio.bin', 'brcmfmac43430-sdio.txt')
+BROADCOM = {
+    'sdio:c00v02D0dA9BF': (RADIO_FILES, 'fw_bcm43456c5_ag.bin', 'nvram_ap6256.txt', 'AP6256'),
+    'sdio:c00v02D0dA9A6': (AP6212_FILES, 'fw_bcm43438a1.bin', 'nvram_ap6212a.txt', 'AP6212A'),
+}
 ACKNOWLEDGMENT = 'I ACCEPT THE RISKS, INCLUDING POTENTIAL DAMAGE'
-MINIMUM_STOCK_VERSION = (1, 1, 8, 0)
 RECOVERY_URL = 'https://github.com/carmanspb/k2-unlocked-platform/blob/main/docs/user-guide/kernel-compatibility.md#recovery'
 FLASHING_URL = 'https://wiki.creality.com/en/k2-flagship-series/k2-plus/firmware-flashing'
 PRO_RECOVERY_URL = (RECOVERY_URL.removesuffix('#recovery') +
@@ -54,15 +57,11 @@ def check_passed(message):
 
 
 def require_unloaded_filament():
-    endpoint = ('http://127.0.0.1:7125/printer/objects/query?webhooks=state'
-                '&filament_switch_sensor%20filament_sensor=filament_detected')
+    query = 'webhooks=state&filament_switch_sensor%20filament_sensor=filament_detected'
     unavailable = ('Cannot verify that filament is unloaded. Check that stock Creality firmware '
                    'is ready and its filament sensor is working, then run the same installation command again.')
     try:
-        with urllib.request.urlopen(endpoint, timeout=5) as response:
-            data = response.read(128 * 1024 + 1)
-        require(len(data) <= 128 * 1024, unavailable)
-        status = json.loads(data)['result']['status']
+        status = query_status(query)
         require(status['webhooks']['state'] == 'ready', unavailable)
         detected = status['filament_switch_sensor filament_sensor']['filament_detected']
         require(type(detected) is bool, unavailable)
@@ -160,19 +159,23 @@ def read_private(path, limit):
 
 def stock_command(args):
     executable = shutil.which(Path(args[0]).name, path='/usr/sbin:/usr/bin:/sbin:/bin')
-    require(executable is not None, 'Boot environment command is unavailable')
+    name = Path(args[0]).name
+    purpose = {'wl': 'read Broadcom Wi-Fi settings', 'reboot': 'restart the printer'}.get(
+        name, 'access the boot environment')
+    require(executable is not None, f'Missing stock command {name} needed to {purpose}')
     return subprocess.run([executable, *args[1:]], check=True, capture_output=True,
                           text=True, timeout=12).stdout
 
 
-def radio_files(stock, iw, seeds, mac):
+def radio_files(stock, iw, seeds, mac, alias):
+    names, binary, calibration, board = BROADCOM[alias]
     firmware = stock.read('/sys/module/firmware_class/parameters/path', 4096)
     roots = [Path('/lib/firmware/brcm'), Path('/usr/lib/firmware/brcm')]
     if firmware.startswith('/'):
         roots.insert(0, Path(firmware) / 'brcm')
     standard = {
         name: next((root / name for root in roots if (root / name).is_file()), None)
-        for name in RADIO_FILES
+        for name in names
     }
     standard_pair = all(standard.values())
     require(standard_pair or not any(standard.values()), 'The local Broadcom firmware pair is incomplete')
@@ -188,20 +191,51 @@ def radio_files(stock, iw, seeds, mac):
         for name, path in standard.items():
             seeds[name] = read_private(path, 4 * 1024 * 1024)
     else:
-        stock_firmware = Path('/lib/firmware/fw_bcm43456c5_ag.bin')
-        stock_nvram = Path('/lib/firmware/nvram_ap6256.txt')
+        stock_firmware = Path('/lib/firmware') / binary
+        stock_nvram = Path('/lib/firmware') / calibration
         require(stock_firmware.is_file() and stock_nvram.is_file(),
                 'Cannot locate the active Broadcom firmware and calibration files')
         nvram = read_private(stock_nvram, 65536)
-        require(nvram.startswith(b'#') and b'AP6256_NVRAM' in nvram,
-                'Expected AP6256 stock calibration')
+        require(nvram.startswith(b'#') and (board + '_NVRAM').encode() in nvram,
+                f'Expected {board} stock calibration')
         # Preserve board calibration and use the active radio identity and country mapping.
         lines = [line for line in nvram.splitlines()
                  if not re.match(rb'\s*(macaddr|ccode|regrev)\s*=', line)]
         lines.extend((b'macaddr=' + mac.encode(), b'ccode=' + mapping[2].encode(),
                       b'regrev=' + mapping[3].encode()))
-        seeds[RADIO_FILES[0]] = read_private(stock_firmware, 4 * 1024 * 1024)
-        seeds[RADIO_FILES[1]] = b'\n'.join(lines) + b'\n'
+        seeds[names[0]] = read_private(stock_firmware, 4 * 1024 * 1024)
+        seeds[names[1]] = b'\n'.join(lines) + b'\n'
+
+
+AIC_RADIOS = {'C08D': 'aic8800dc', '0082': 'aic8800D80'}
+
+
+def aic_radio_files(device, root=Path('/lib/firmware')):
+    """Keep only the selected stock radio's local firmware and board data."""
+    folder = root / AIC_RADIOS[device]
+    chip = folder.name[3:].lower()
+    required = {'aic_userconfig_' + chip + '.txt', 'fw_adid_' + chip + '_u02.bin',
+                'fw_patch_' + chip + '_u02.bin', 'fw_patch_table_' + chip + '_u02.bin'}
+    if device == 'C08D':
+        required.update({'fmacfw_patch_8800dc_u02.bin', 'fmacfw_patch_tbl_8800dc_u02.bin',
+                         'fmacfw_calib_8800dc_u02.bin'})
+    else:
+        required.add('fmacfw_8800d80_u02.bin')
+    require(folder.is_dir() and not folder.is_symlink(), f'Stock AIC firmware directory unavailable for {folder.name}')
+    seeds = {'aic-device': device.encode() + b'\n'}
+    total = 0
+    for path in sorted(folder.iterdir()):
+        if not re.fullmatch(r'(?:fw|fmacfw|lmacfw|aic)_[a-z0-9_]*' + chip +
+                            r'[a-z0-9_]*\.(?:bin|txt)', path.name):
+            continue
+        data = read_private(path, 4 * 1024 * 1024)
+        total += len(data)
+        require(total <= 16 * 1024 * 1024 and len(seeds) <= 32, 'Stock AIC bundle too large')
+        seeds[path.name] = data
+    missing = sorted(required - seeds.keys())
+    require(not missing, f'Incomplete AIC firmware or calibration files for {folder.name}. Missing ' +
+            ', '.join(missing) + '. Check the stock firmware installation before retrying.')
+    return seeds
 
 
 def wifi_radio(stock):
@@ -222,7 +256,15 @@ def wifi_radio(stock):
         'expected_mac': mac.encode() + b'\n',
         'country': countries[0] + b'\n',
     }
-    radio_files(stock, iw, seeds, mac)
+    alias = stock.read('/sys/class/net/wlan0/device/modalias', 128)
+    match = re.fullmatch(r'sdio:c[0-9A-Fa-f]{2}vC8A1d(C08D|0082)', alias, re.I)
+    if match:
+        seeds.update(aic_radio_files(match[1].upper()))
+    else:
+        detected = alias if re.fullmatch(r'sdio:c[0-9a-fA-F]{2}v[0-9a-fA-F]{4}d[0-9a-fA-F]{4}', alias) else 'unknown'
+        require(alias in BROADCOM, f'Unsupported SDIO radio {detected}. '
+                'Expected Broadcom 02D0:A9BF or 02D0:A9A6 or AIC C8A1:C08D or C8A1:0082. Share the SDIO ID for review.')
+        radio_files(stock, iw, seeds, mac, alias)
     return seeds
 
 
@@ -243,6 +285,7 @@ def verify_udisk(stock, expected=None, model='k2-plus'):
 
 def detect_model(stock, command):
     compatible = stock.read('/proc/device-tree/compatible', binary=True).split(b'\0')
+    require(b'creality,k2' not in compatible, 'Base K2 installation is unavailable.')
     tree_models = {model for identity, model in ((b'creality,k2plus', 'k2-plus'),
                                                   (b'creality,k2pro', 'k2-pro'))
                    if identity in compatible}
@@ -254,18 +297,22 @@ def detect_model(stock, command):
         model = next(iter(tree_models))
     else:
         factory = stock.command(['/usr/bin/keybox', '-r', 'model'])
-        records = re.findall(r'(?m)^(?:\[sst\] )?model = (F008|F012)$', factory)
+        records = re.findall(r'(?m)^(?:\[sst\] )?model = ([A-Za-z0-9_-]{1,64})$', factory)
+        require(records != ['F021'], 'Base K2 supports compatibility checks only. Installation is unavailable. '
+                'Run python3 k2-install.py --hardware-report to see your hardware details.')
+        require(all(code in ('F008', 'F012') for code in records), 'Factory model is unsupported')
         require(len(records) == 1, 'Factory model is missing, ambiguous, or unsupported')
         model = {'F008': 'k2-plus', 'F012': 'k2-pro'}[records[0]]
         require(not tree_models or model in tree_models,
                 'Factory model disagrees with the stock device tree')
-    panels = [arg for arg in command if arg.startswith('lcm_id=')]
-    plus_panel = ['lcm_id=gc9503cv_ue_480_800']
-    pro_panel = ['lcm_id=st7701_9bit_mipi_tjc_480_800']
-    require(panels in ([], plus_panel, pro_panel),
-            'Unsupported or ambiguous stock panel selector')
-    require((model == 'k2-pro') == (panels == pro_panel),
-            'Factory model disagrees with the stock panel selector')
+    try:
+        selected = baseline.panel_model(command)
+    except ValueError as error:
+        supported = sorted(baseline.PLUS_PANELS) if model == 'k2-plus' else [
+            'st7701_9bit_mipi_tjc_480_800', 'nv3049_mipi_tjc39_480_800']
+        raise ValueError(f'{error} for {model}. Expected one of ' + ', '.join(supported) +
+                         '. Share the stock LCD identifier before retrying.') from error
+    require(model == selected, f'Factory model {model} disagrees with the stock panel selector for {selected}')
     return model
 
 
@@ -368,6 +415,9 @@ def prepare_radio_inputs(stock, manifest):
         return target, {}
     print('Preparing Wi-Fi firmware and settings...', flush=True)
     seeds = wifi_radio(stock)
+    # The minimal developer image only carries the AP6256 provisioning path.
+    if developer and ("aic-device" in seeds or AP6212_FILES[0] in seeds):
+        return target, {}
     if developer and seeds:
         connection = stock_wifi.connection_profile(seeds['country'].strip(), required=False)
         if not connection:
@@ -514,8 +564,6 @@ def restore_boot_intent(boot, config, template, normal):
 
 def clear_boot_once(boot, config, template):
     values, layout = inventory(baseline.Stock(), boot, config, for_write=True)
-    if not Path('/etc/k2-unlocked/minimal-linux').is_file():
-        idle()
     normal = layout['normal_slot']
     if values.get('boot_fastboot') != boot['STOCK_FASTBOOT'] or any(key in values for key in boot['STOCK_RUN_KEYS']):
         restore_boot_intent(boot, config, template, normal)
@@ -588,12 +636,7 @@ def eligibility():
         values, layout = inventory(stock, boot, config)
     check_passed(f'Boot environment and running slot {layout["running_slot"]}')
     version = values.get('version')
-    require(isinstance(version, str) and re.fullmatch(r'V?[0-9]+(?:\.[0-9]+){2,3}', version),
-            'Cannot determine the stock Creality firmware version')
-    parts = tuple(map(int, version.removeprefix('V').split('.')))
-    normalized = parts + (0,) if len(parts) == 3 else parts
-    require(normalized >= MINIMUM_STOCK_VERSION,
-            f'Unsupported stock Creality firmware version: {version}')
+    baseline.require_stock_version(layout['model'], version)
     check_passed(f'Supported stock firmware version: {version}')
     require_unloaded_filament()
     check_passed('Filament is unloaded')
@@ -625,6 +668,8 @@ def execute(args):
 def main():
     parser = argparse.ArgumentParser(description='Install K2 firmware into the inactive A/B slot.')
     action = parser.add_mutually_exclusive_group()
+    action.add_argument('--hardware-report', action='store_true',
+                        help='Show shareable hardware details without installing or rebooting')
     action.add_argument('--boot-once', action='store_true', help='Install into the inactive slot; reboot once without changing the default')
     action.add_argument('--clear-boot-once', action='store_true',
                         help='Clear a consumed developer boot handler without installing, switching, or rebooting')
@@ -634,11 +679,22 @@ def main():
     args = parser.parse_args()
     if args.sha256 is not None and not re.fullmatch('[0-9a-f]{64}', args.sha256):
         parser.error('Supply a valid manifest SHA-256')
+    if args.hardware_report:
+        print(baseline.running_report(baseline.Stock()))
+        return
+    snapshot = None
     try:
+        if not args.clear_boot_once and os.geteuid() == 0:
+            snapshot = baseline.support_snapshot(baseline.Stock())
+            warning_text = baseline.cfs_warning(snapshot)
+            if warning_text:
+                print(warning_text, flush=True)
         execute(args)
     except (EOFError, KeyboardInterrupt):
         print('\nInstallation canceled.')
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, struct.error) as error:
+        if snapshot is not None:
+            print(baseline.support_report(snapshot, 'Installation stopped', error), flush=True)
         parser.exit(1, f'Installation stopped: {error}\n')
 
 

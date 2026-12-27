@@ -61,27 +61,26 @@ def shared_preflight(manifest, stock):
     if (not isinstance(release, str) or
             not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-k2unlocked-[0-9]+\.[0-9]+\.[0-9]+', release) or
             kernel.get('filename') != release + '.img' or
-            kernel.get('models') != ['k2-plus', 'k2-pro'] or
+            kernel.get('models') not in (['k2-plus', 'k2-pro'], ['k2-plus', 'k2-pro', 'k2']) or
             manifest['files'].get(release + '.img') != kernel.get('sha256') or
             release + '.img' not in manifest['files']):
         raise ValueError('Invalid shared kernel identity')
 
     factory = stock.command(['/usr/bin/keybox', '-r', 'model'])
     records = re.findall(r'(?m)^(?:\[sst\] )?model = ([A-Za-z0-9_-]{1,64})$', factory)
-    model = {'F008': 'k2-plus', 'F012': 'k2-pro'}.get(records[0]) if len(records) == 1 else None
-    if model is None:
+    model = {'F008': 'k2-plus', 'F012': 'k2-pro', 'F021': 'k2'}.get(records[0]) if len(records) == 1 else None
+    if model not in kernel['models']:
         raise ValueError('Factory model is missing, ambiguous, or unsupported')
+    if model == 'k2':
+        load_baseline().base_trial_profile(stock, check_version=False)
+        return model
 
     compatible = stock.read('/proc/device-tree/compatible', binary=True).split(b'\0')
     plus = b'creality,k2plus' in compatible
     pro = b'creality,k2pro' in compatible
-    panel = [arg for arg in stock.read('/proc/cmdline').split() if arg.startswith('lcm_id=')]
-    if len(panel) > 1:
-        raise ValueError('Stock boot arguments identify multiple panels')
-    # The shared image may supply the bootloader control tree. Verify the
-    # panel argument independently of the currently running stock tree.
-    selector = 'k2-pro' if panel == ['lcm_id=st7701_9bit_mipi_tjc_480_800'] else 'k2-plus'
-    if (plus and model != 'k2-plus') or (pro and model != 'k2-pro') or selector != model:
+    selector = load_baseline().panel_model(stock.read('/proc/cmdline').split())
+    if (b'creality,k2' in compatible or (plus and model != 'k2-plus') or
+            (pro and model != 'k2-pro') or selector != model):
         raise ValueError('Factory model disagrees with the stock device tree or kernel boot selector')
     return model
 
@@ -138,7 +137,7 @@ def shared_payloads(package, manifest, normal_slot):
 
 def workflow(manifest):
     required = {'shared_workflow.py', 'shared_transaction.py', 'pair_transaction.py', 'pair_storage.py',
-                'stock_helpers.py', 'baseline.py', 'boot-selection.py', 'fw_env.config', 'root_slot_evidence.py',
+                'stock_helpers.py', 'baseline.py', 'device_tree.py', 'boot-selection.py', 'fw_env.config', 'root_slot_evidence.py',
                 'stock-boot-template', 'WARNING.txt', 'rootfs.squashfs'}
     if (manifest.get('trial_kind') != 'shared-kernel-rootfs' or
             manifest.get('workflow_qualified') is not True or not required <= manifest.get('files', {}).keys()):
@@ -205,7 +204,7 @@ def save_consent(state, receipt):
         os.close(descriptor)
 
 
-def start(manifest, engine, *, reuse_staged=False):
+def start(manifest, engine, *, reuse_staged=False, snapshot=None):
     engine.check_logging_parent(PACKAGE)
     state = PACKAGE / 'state'
     engine.discard_unstarted(state)
@@ -213,7 +212,7 @@ def start(manifest, engine, *, reuse_staged=False):
         if state.exists() or state.is_symlink():
             raise ValueError('A run already exists. Use --report before starting another check.')
         state.mkdir(mode=0o700)
-    notice('Checking the current boot slot and printer readiness…')
+    notice('Checking the current boot slot and storage layout…')
     baseline = (engine.reuse_preflight(PACKAGE, state) if reuse_staged else engine.preflight(PACKAGE, state))
     if baseline.get('safe_to_trial') is not True:
         print('BLOCKED: preflight did not establish eligibility for a trial.')
@@ -243,6 +242,8 @@ def start(manifest, engine, *, reuse_staged=False):
     if reuse_staged:
         engine.prepare_reuse(PACKAGE, state)
     save_consent(state, receipt)
+    if snapshot is not None:
+        engine.save_assessment(state, snapshot)
     if reuse_staged:
         return engine.start(PACKAGE, state, receipt, reuse_staged=True)
     return engine.start(PACKAGE, state, receipt)
@@ -255,9 +256,25 @@ def load_baseline():
     return module
 
 
+def checked_target(module, stock, *, allow_base):
+    factory = stock.command(['/usr/bin/keybox', '-r', 'model'])
+    records = re.findall(r'(?m)^(?:\[sst\] )?model = (.*)$', factory)
+    models = {'F008': 'k2-plus', 'F012': 'k2-pro', 'F021': 'k2'}
+    if len(records) != 1 or records[0] not in models:
+        raise ValueError('Factory model is missing, ambiguous, or unsupported')
+    model = models[records[0]]
+    if model == 'k2' and allow_base:
+        return model
+    if model == 'k2':
+        raise ValueError('Run python3 kernel-test.py --hardware-report for a base K2 hardware report.')
+    module.require_stock_version(model, stock.command(['fw_printenv', '-n', 'version']))
+    return model
+
+
 def stock_baseline(verify=False):
     require_stock_firmware()
     module = load_baseline()
+    checked_target(module, module.Stock(), allow_base=False)
     directory = PACKAGE / 'baseline'
     if directory.is_symlink():
         raise ValueError('Unsafe baseline directory')
@@ -290,6 +307,8 @@ def show_info(manifest):
         print('This bundle is for setup only. It cannot start a kernel trial.')
         return
 
+    if 'k2' in manifest.get('trial_models', []):
+        print('Base K2 supports a one-time kernel check only. Installation remains unavailable.')
     print('Checks whether the kernel starts, selects the correct device tree, and mounts the test filesystem.')
     print('Start from stock Creality. The check backs up the inactive slot and uses it for one boot.')
     print('Your current slot stays the default. After stock returns, run --report to restore the inactive slot.')
@@ -305,6 +324,10 @@ def check_bundle_preflight(manifest):
         baseline = load_baseline()
         stock = baseline.Stock()
         model = shared_preflight(manifest, stock)
+        if model == 'k2':
+            baseline.base_trial_profile(stock)
+        else:
+            baseline.require_stock_version(model, stock.command(['fw_printenv', '-n', 'version']))
         if 'trial_rootfs' in manifest:
             from pair_storage import validate_partition_map
 
@@ -325,7 +348,7 @@ def check_bundle_preflight(manifest):
         raise ValueError(f'Shared kernel preflight failed: {error}') from error
 
 
-def run_locked(manifest, args):
+def run_locked(manifest, args, snapshot=None):
     require_stock_firmware()
     engine = workflow(manifest)
     descriptor = os.open(PACKAGE / 'kernel-test.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -335,9 +358,9 @@ def run_locked(manifest, args):
         except BlockingIOError:
             raise ValueError('Another kernel-test operation is running')
         if args.reuse_staged:
-            return start(manifest, engine, reuse_staged=True)
+            return start(manifest, engine, reuse_staged=True, snapshot=snapshot)
         if args.start:
-            return start(manifest, engine)
+            return start(manifest, engine, snapshot=snapshot)
         if args.keep_staged:
             return engine.report(PACKAGE, PACKAGE / 'state', manual_recovery=args.manual_recovery,
                                  keep_staged=True)
@@ -347,6 +370,7 @@ def run_locked(manifest, args):
 
 
 def execute(args, parser):
+    snapshot = None
     try:
         if args.start:
             announce(START_STAGES, 'verify')
@@ -367,14 +391,32 @@ def execute(args, parser):
         if args.preflight or (args.start and 'kernel' in manifest):
             if 'baseline.py' not in manifest['files']:
                 raise ValueError('Stock baseline module is missing from the verified package')
+            inventory = load_baseline()
+            stock = inventory.Stock()
+            if 'qualification.json' in manifest['files']:
+                stock.moonraker_port = workflow(manifest).report_port(PACKAGE)
+            snapshot = inventory.support_snapshot(stock)
+            if checked_target(inventory, stock, allow_base=True) == 'k2':
+                require_stock_firmware()
+                if 'k2' not in manifest.get('trial_models', []):
+                    print(inventory.support_report(snapshot, 'Hardware report only (base K2)'))
+                    print('This bundle has no base K2 trial. No slot was staged.')
+                    return 0
             check_bundle_preflight(manifest)
+            if args.start:
+                warning = inventory.cfs_warning(snapshot)
+                if warning:
+                    print(warning, flush=True)
             if args.preflight:
+                print(inventory.support_report(snapshot, 'Preflight passed (hardware trial not run)'))
                 print('Preflight passed.')
                 return 0
-        return run_locked(manifest, args)
+        return run_locked(manifest, args, snapshot)
     except KeyboardInterrupt:
         parser.exit(130, '\nKernel test interrupted. If staging began, run --report from stock Creality.\n')
     except (OSError, ValueError, KeyError, EOFError, subprocess.SubprocessError) as error:
+        if snapshot is not None:
+            print(inventory.support_report(snapshot, 'Compatibility check stopped', error), flush=True)
         parser.exit(1, 'Kernel test stopped: ' + str(error) + '\n')
 
 
@@ -382,8 +424,8 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
-    action.add_argument('--baseline', action='store_true', help='Capture read-only stock inventory; no trial')
-    action.add_argument('--verify-baseline', action='store_true', help='Compare a second stock inventory; no trial')
+    action.add_argument('--baseline', action='store_true', help='Collect stock hardware information without starting a trial')
+    action.add_argument('--verify-baseline', action='store_true', help='Compare stock hardware information without starting a trial')
     action.add_argument('--info', action='store_true', help='Show what this bundle checks and what it changes')
     action.add_argument('--preflight', action='store_true', help='Check shared kernel model and boot selector without staging')
     action.add_argument('--start', action='store_true', help='Capture stock baseline, preflight and request a trial')

@@ -9,6 +9,7 @@ import json
 import os
 import platform as host_platform
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -42,8 +43,8 @@ IDENTITY = 'shared/build_identity.py'
 PAIR = ('shared/pair_storage.py', 'shared/pair_transaction.py')
 SOURCES = {
     'kernel': ('kernel/build', 'kernel/boot', 'kernel/configs', 'kernel/drivers',
-               'kernel/dts', 'kernel/patches', 'kernel/validate', 'kernel/tests/audit-shared-boot.py',
-               'compatibility-check/support/prepare-diagnostic.py', 'shared/baseline.py', 'shared/boot_image.py',
+               'kernel/dts', 'kernel/external', 'kernel/patches', 'kernel/validate', 'kernel/tests/audit-shared-boot.py',
+               'compatibility-check/support/prepare-diagnostic.py', 'shared/device_tree.py', 'shared/boot_image.py',
                'shared/build_cache.py', IDENTITY, 'platform/build/build-kernel.sh'),
     'alpine': ('platform/rootfs/profiles/system/alpine.lock.json',
                'platform/rootfs/profiles/system/media-runtime.lock.json',
@@ -419,8 +420,11 @@ def verify_compatibility_bundle(bundle, release=None):
     with tempfile.TemporaryDirectory(prefix='platform-check-') as directory:
         target = Path(directory) / 'bundle'
         installer = [sys.executable, bundle / 'kernel-test.py', '--directory', target]
-        subprocess.run([*installer, '--archive', bundle / 'kernel-test.zip', '--sha256', checksum,
-                        '--release', release or f'v{release_version()}'], cwd=ROOT, check=True)
+        # CI has no printer identity. Exercise the shipped launcher's offline
+        # installer directly, keeping stock eligibility checks on the printer CLI.
+        launcher = runpy.run_path(str(bundle / 'kernel-test.py'))
+        launcher['install'](release or f'v{release_version()}', launcher['DEFAULT_REPOSITORY'],
+                            target, bundle / 'kernel-test.zip', checksum)
         manifest = read_json(target / 'release.json')
         if (manifest.get('workflow_qualified') is not True or
                 manifest.get('trial_kind') != 'shared-kernel-rootfs' or manifest.get('bundle_layout') != 1):

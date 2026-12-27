@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// F021 and F012 use the same T113 board. The Z switch is on the main MCU.
+/include/ "k2-pro.dts"
+
+/ {
+	model = "Creality K2";
+	compatible = "creality,k2", "allwinner,sun8i-t113s";
+};

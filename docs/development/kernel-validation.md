@@ -202,12 +202,21 @@ counters while another application owns the stream:
 python3 camera-usb-profile.py --seconds 30
 ```
 
-It requires Python 3, exactly one matching `CREALITY CAM` device
-(`1d6c:0103`), and an already mounted debugfs with one readable UVC statistics
+It requires Python 3, one high-speed UVC camera directly on port 1 of
+`4101000.usb`, and an already mounted debugfs with one readable UVC statistics
 file for that device. The collector discovers the device's current bus and
 address rather than assuming a fixed USB path. It does not open the stream,
 mount filesystems, or change configuration. An unavailable or ambiguous input
 is an error; it is not a zero measurement.
+
+Record the reported camera ID and revision alongside the board revision.
+On Plus use 1920×1080 H.264 and on Pro use 1280×720 H.264, both at 15 FPS.
+Check the kernel log for `K2 chamber bulk capture` or `K2 chamber capture`
+when the stream starts. Compare frames, errors, CPU and interrupts with the
+same workload on the previous kernel. The controller counter includes all
+its traffic. Verify that opening the nozzle stream or using the USB probe
+does not trigger a chamber batching message. A firmware default USB ID
+alone does not establish which camera shipped on a board.
 
 ### Interpret the measurements
 

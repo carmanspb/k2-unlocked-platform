@@ -8,6 +8,7 @@ import stat
 import sys
 import time
 
+import baseline
 import pair_storage as storage
 import pair_transaction as transaction
 from progress_display import START_STAGES, announce
@@ -20,11 +21,14 @@ CHECKPOINTS = {
     'device-tree': 'Verified the selected device tree',
 }
 STAGED_RESULT = 'shared-staged-result.json'
+TRIAL_MODELS = ('k2-plus', 'k2-pro', 'k2')
+TRIAL_MODES = tuple('compatibility-' + model for model in TRIAL_MODELS)
 
 
-def start(state, guard, candidates, model, kernel_release, arm, *, progress=None, timings=None, reuse_staged=False):
+def start(state, guard, candidates, model, kernel_release, arm, *, progress=None, timings=None, reuse_staged=False,
+          panel=None, selected_guard=None):
     """Back up and verify both writes before allowing the one-time boot request."""
-    if model not in ('k2-plus', 'k2-pro'):
+    if model not in TRIAL_MODELS:
         raise ValueError('Unsupported compatibility model')
     route = 'compatibility-' + model
     announce(START_STAGES, 'backup', progress)
@@ -45,15 +49,13 @@ def start(state, guard, candidates, model, kernel_release, arm, *, progress=None
         if progress:
             progress('Reusing the original test slot backup. Its checksums will be verified before staging.')
     else:
-        transaction.prepare(state, guard, initial=original, progress=progress)
+        transaction.prepare(state, guard, initial=original, progress=progress, immediate_stage=True)
     if timings is not None:
         timings['backup_seconds'] = round(time.monotonic() - started, 2)
     announce(START_STAGES, 'stage', progress)
     started = time.monotonic()
-    if reuse_staged:
-        transaction.stage(state, guard, candidates, progress=progress, staged_baseline=original)
-    else:
-        transaction.stage(state, guard, candidates, progress=progress)
+    transaction.stage(state, guard, candidates, progress=progress, selected_guard=selected_guard,
+                      staged_baseline=original if reuse_staged else None)
     if timings is not None:
         timings['staging_seconds'] = round(time.monotonic() - started, 2)
     if progress:
@@ -66,6 +68,8 @@ def start(state, guard, candidates, model, kernel_release, arm, *, progress=None
     # Staging has already verified the written files and checked the slots.
     # Journal the intended slot before changing the temporary boot route.
     request = {'slot': slot, 'mode': route, 'kernel_release': kernel_release}
+    if panel is not None:
+        request['panel'] = panel
     transaction.save(state, 'shared-trial-request.json', request)
     arm(slot, route)
 
@@ -75,9 +79,9 @@ def clear_trial_request(state, guard, reconcile, *, progress=None, check_layout=
     path = state / 'shared-trial-request.json'
     if path.exists():
         request = transaction.load(state, path.name)
-        if (not isinstance(request, dict) or set(request) != {'slot', 'mode', 'kernel_release'} or
+        if (not isinstance(request, dict) or set(request) - {'panel'} != {'slot', 'mode', 'kernel_release'} or
                 request['slot'] not in ('A', 'B') or
-                request['mode'] not in ('compatibility-k2-plus', 'compatibility-k2-pro')):
+                request['mode'] not in TRIAL_MODES):
             raise ValueError('Invalid compatibility boot request')
         if progress:
             progress('Checking the boot slot and storage layout before clearing the test request…')
@@ -115,6 +119,10 @@ def classify_trial(log, lines, checks, fault, fields, udisk):
         status, reason = 'inconclusive', 'touchscreen-not-found'
     elif any(checks[key] == 'unknown' for key in ('boot', 'startup', *fields.values())):
         status, reason = 'inconclusive', 'incomplete-trial-evidence'
+    elif checks['panel'] != 'passed':
+        status, reason = 'inconclusive', 'panel-not-verified'
+    elif checks.get('touchscreen') != 'passed' or checks['touchscreen_found'] != 'passed':
+        status, reason = 'inconclusive', 'touch-not-verified'
     elif udisk and checks['udisk'] != 'passed':
         status, reason = 'inconclusive', 'udisk-not-verified'
     else:
@@ -122,12 +130,29 @@ def classify_trial(log, lines, checks, fault, fields, udisk):
     return status, reason
 
 
+def check_panel(request, lines, result):
+    panel = request.get('panel')
+    if not isinstance(panel, str) or not panel:
+        return 'unknown'
+    try:
+        model = baseline.panel_model(['lcm_id=' + panel], base=request['mode'] == 'compatibility-k2')
+    except ValueError:
+        return 'failed'
+    if request['mode'] != 'compatibility-' + model:
+        return 'failed'
+    result['panel'] = panel
+    enabled = {match[1] for line in lines
+               if (match := re.search(r'\bk2-panel-enabled=([a-z0-9_]+)$', line))}
+    return 'passed' if enabled == {panel} else 'failed' if enabled else 'unknown'
+
+
 def add_trial_details(result, checks, lines):
     touch_counts = [int(match[1]) for line in lines
                     if (match := re.fullmatch(r'physical-touch-targets-result ([0-5])/5', line))]
     if len(touch_counts) == 1:
         result['touch_targets'] = touch_counts[0]
-        if touch_counts[0] == 5:
+        if (touch_counts[0] == 5 and lines.count('physical-touch-targets-passed') == 1
+                and 'touch-target-check-unavailable' not in lines):
             checks['touchscreen'] = 'passed'
     checkpoints = [line.partition('=')[2] for line in lines if line.startswith('checkpoint=')]
     last = next((name for name in reversed(checkpoints) if name in CHECKPOINTS), None)
@@ -137,12 +162,54 @@ def add_trial_details(result, checks, lines):
 
 
 
+def device_location(path):
+    # Publish physical routing, never arbitrary components of a sysfs path.
+    usb = re.search(r'/([0-9a-fA-F]{6,8}\.usb)/.*/[0-9]+-([0-9]{1,2}(?:\.[0-9]{1,2}){0,6})(?::[0-9]+\.[0-9]+)?$', path)
+    if usb:
+        return ' at ' + usb[1] + '/' + usb[2]
+    i2c = re.search(r'/([0-9]{1,3}-[0-9a-f]{4})$', path)
+    return ' at ' + i2c[1] if i2c else ''
+
+
+def trial_devices(lines):
+    devices = set()
+    for line in lines:
+        match = re.match(r'device=\S+ driver=([A-Za-z0-9_.-]{1,40}) modalias='
+                         r'(sdio:c\w{2}v\w{4}d\w{4}|i2c:[a-zA-Z0-9_.-]{1,48}|usb:v[0-9A-F]{4}p[0-9A-F]{4})', line)
+        if match:
+            path = line.split(' ', 1)[0].removeprefix('device=')
+            devices.add(match[2] + ' driver=' + match[1] + device_location(path))
+    return sorted(devices)[:48]
+
+
+def chamber_capture(model, lines, result):
+    resolution = '720p' if model in ('k2-pro', 'k2') else '1080p'
+    markers = [line for line in lines if line in ('uvc-1080p-repeated-capture-passed',
+                                                   'uvc-720p-repeated-capture-passed')]
+    devices = [line for line in lines if line.startswith('chamber-usb=')]
+    samples = [line for line in lines if line.startswith('uvc-capture-summary ')]
+    if len(devices) != 1 or not re.fullmatch(
+            r'chamber-usb=[0-9a-fA-F]{4}:[0-9a-fA-F]{4} rev=[0-9a-fA-F]{4} mode=h264-' + resolution + '15',
+            devices[0]):
+        return 'unknown'
+    result['chamber_device'] = devices[0]
+    if len(samples) != 1:
+        return 'unknown'
+    sample = re.fullmatch(r'uvc-capture-summary ([0-9]{1,3}) frames ([0-9]{1,6}) errors ([0-9]{1,6}) ms', samples[0])
+    if not sample:
+        return 'unknown'
+    result['chamber_capture'] = samples[0]
+    if ('chamber-check-unavailable' in lines or sample.group(1, 2) != ('30', '0') or
+            markers != [f'uvc-{resolution}-repeated-capture-passed']):
+        return 'unknown'
+    return 'passed'
+
+
 def assess(request, log, *, stock_restored):
     """Classify bounded trial output after stock restoration has been verified."""
     if stock_restored is not True:
         raise ValueError('Stock restoration must verify before reporting a trial result')
-    if request['slot'] not in ('A', 'B') or request['mode'] not in (
-            'compatibility-k2-plus', 'compatibility-k2-pro'):
+    if request['slot'] not in ('A', 'B') or request['mode'] not in TRIAL_MODES:
         raise ValueError('Invalid shared trial request')
     if not isinstance(log, bytes) or len(log) > 132 * 1024:
         raise ValueError('Shared trial log exceeds its bound')
@@ -176,9 +243,14 @@ def assess(request, log, *, stock_restored):
     checks['udisk'] = udisk_statuses.get(udisk[0], 'unknown') if len(udisk) == 1 else 'unknown'
     if tree_mismatch:
         checks['device_tree'] = 'failed'
-    status, reason = classify_trial(log, lines, checks, fault, fields, udisk)
-    result = {'status': status, 'reason': reason, 'checks': checks}
+    result = {'checks': checks}
+    devices = trial_devices(lines)
+    if devices:
+        result['trial_devices'] = devices
+    checks['chamber_camera'] = chamber_capture(expected['model'], lines, result)
+    checks['panel'] = check_panel(request, lines, result)
     add_trial_details(result, checks, lines)
+    result['status'], result['reason'] = classify_trial(log, lines, checks, fault, fields, udisk)
     return result
 
 
@@ -220,7 +292,7 @@ def read_trial_result(state, progress):
 
 
 def report(state, guard, reconcile, verify_stock, *, manual_recovery=False, keep_staged=False,
-           progress=None, check_layout=None):
+           progress=None, check_layout=None, collect=None):
     """Restore owned state and publish the result while the command holds its lock."""
     state = transaction.state_directory(state)
     name = STAGED_RESULT if keep_staged else 'shared-trial-result.json'
@@ -234,13 +306,15 @@ def report(state, guard, reconcile, verify_stock, *, manual_recovery=False, keep
                 (state / 'pair-restore-intent.json').exists()):
             raise ValueError('Keeping the test slot requires completed staging and no restoration in progress')
         clear_trial_request(state, guard, reconcile, progress=progress, check_layout=check_layout)
-    elif (state / 'pair-stage-intent.json').exists():
+    elif (state / 'pair-stage-intent.json').exists() or (state / 'pair-stage-intent.json').is_symlink():
         if saved is None:
             restore(state, guard, reconcile, progress=progress, check_layout=check_layout)
         else:
             if progress:
                 progress("Rechecking the previously restored slot against the saved hashes…")
             transaction.guard_context(state, guard, all_payloads=True)
+    else:
+        require_unstaged(state)
     if progress:
         progress('Verifying the original default and cleared temporary boot settings…' if keep_staged else
                  'Verifying recovery before preparing the report…')
@@ -260,33 +334,69 @@ def report(state, guard, reconcile, verify_stock, *, manual_recovery=False, keep
     result.update(stock_restored=not keep_staged, manual_recovery=bool(manual_recovery))
     if keep_staged:
         result.update(test_slot_kept=True, temporary_handler_cleared=True)
+    if collect and stock_checks['inactive_slot'] == 'passed':
+        collect(result)
     transaction.save(state, name, result)
     return result
 
 
-def discard_restored_backups(state, guard, *, check_layout=None):
-    """Remove only owned backup files after the durable verified report."""
-    state = transaction.state_directory(state)
-    if not (state / 'pair-stage-intent.json').is_file():
-        return
-    result = transaction.load(state, 'shared-trial-result.json')
-    if result.get('stock_restored') is not True or not (state / 'pair-restore-verified.json').is_file():
-        raise ValueError('Verified restoration and report required before deleting backups')
-    context = (transaction.guard_recovery_layout(state, check_layout) if check_layout
-               else transaction.guard_context(state, guard, all_payloads=True))
-    backup = state / 'pair-backup'
-    if not backup.exists() and not backup.is_symlink():
-        return
-    backup = transaction.state_directory(backup)
-    inactive = 'B' if context['normal_slot'] == 'A' else 'A'
-    allowed = {'boot' + inactive + '.backup', 'rootfs' + inactive + '.backup', 'verified.json'}
+def require_unstaged(state):
+    """A missing stage intent is safe only when no later write/boot markers exist."""
+    later = {'pair-stage-verified.json', 'pair-next-stage-intent.json', 'pair-restore-intent.json',
+             'pair-restore-verified.json', 'shared-trial-request.json', 'shared-boot-intent.json',
+             STAGED_RESULT, 'root-slot-evidence.json'}
+    for path in state.iterdir():
+        name = path.name
+        if name.startswith('.kernel-test-') and name.endswith('.pending'):
+            name = name[len('.kernel-test-'):-len('.pending')]
+        if name in later or name.startswith('pair-write-'):
+            raise ValueError('A later trial journal exists without its stage intent; retain backups')
+
+
+def remove_owned_backups(state, normal):
+    backup = transaction.state_directory(state / 'pair-backup')
+    allowed = {name + '.backup': storage.PAYLOADS[name][1] for name in storage.pair(normal)}
+    allowed['verified.json'] = 4096
     files = list(backup.iterdir())
     for path in files:
         info = path.lstat()
         if (path.name not in allowed or not stat.S_ISREG(info.st_mode) or
-                info.st_uid != os.geteuid() or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+                info.st_uid != os.geteuid() or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600 or
+                info.st_size > allowed[path.name]):
             raise ValueError('Unknown or unsafe shared trial backup file')
     for path in files:
         path.unlink()
+    storage.sync_directory(backup)
     backup.rmdir()
     storage.sync_directory(state)
+
+
+def discard_restored_backups(state, guard, *, check_layout=None, verify_stock=None):
+    """Remove only owned backup files after a durable report and verified stock state."""
+    state = transaction.state_directory(state)
+    backup = state / 'pair-backup'
+    intent = state / 'pair-stage-intent.json'
+    staged = intent.exists() or intent.is_symlink()
+    if not staged and not backup.exists() and not backup.is_symlink():
+        return
+    result = transaction.load(state, 'shared-trial-result.json')
+    if result.get('stock_restored') is not True:
+        raise ValueError('Verified restoration and report required before deleting backups')
+    if staged:
+        if not (state / 'pair-restore-verified.json').is_file():
+            raise ValueError('Verified restoration and report required before deleting backups')
+        context = (transaction.guard_recovery_layout(state, check_layout) if check_layout
+                   else transaction.guard_context(state, guard, all_payloads=True))
+    else:
+        # Backups are copied before the durable stage intent and no device is
+        # written until after it. A partial copy can therefore be removed after
+        # proving that the original stock topology and boot environment agree.
+        require_unstaged(state)
+        context = transaction.checked_sample(guard())
+        if verify_stock is None or verify_stock() is not True:
+            raise ValueError('Original stock boot settings did not verify; retain backups')
+        saved = state / 'pair-context.json'
+        if saved.exists() or saved.is_symlink():
+            transaction.guard_context(state, guard, all_payloads=True)
+    if backup.exists() or backup.is_symlink():
+        remove_owned_backups(state, context['normal_slot'])

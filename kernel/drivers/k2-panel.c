@@ -12,6 +12,23 @@
 #include <drm/drm_panel.h>
 #include <linux/media-bus-format.h>
 #include "panel-data.h"
+#include "k2-st7701.h"
+#include "k2-nv3049.h"
+
+#define NV3049_ID "nv3049_mipi_tjc39_480_800"
+
+/* The shared ARM image preserves the bootloader's chosen bootargs. */
+static const struct k2_spi_profile *boot_spi_panel;
+
+static bool boot_nv3049;
+
+static int __init k2_lcm_id(char *id)
+{
+	boot_spi_panel = k2_find_spi_panel(id);
+	boot_nv3049 = !strcmp(id, NV3049_ID);
+	return 1;
+}
+__setup("lcm_id=", k2_lcm_id);
 
 struct k2_panel {
 	struct drm_panel panel;
@@ -20,8 +37,10 @@ struct k2_panel {
 	struct regulator_bulk_data supplies[2];
 	unsigned int supply_count;
 	struct gpio_desc *reset, *scl, *sda, *cs, *aux;
+	struct gpio_desc *nv_reset;
 	bool powered;
 	bool stock_rgb;
+	const struct k2_spi_profile *spi;
 };
 
 static const struct drm_display_mode k2_plus_mode = {
@@ -34,6 +53,12 @@ static const struct drm_display_mode k2_stock_gc9503_rgb_mode = {
 	.clock = 25000,
 	.hdisplay = 480, .hsync_start = 490, .hsync_end = 500, .htotal = 510,
 	.vdisplay = 800, .vsync_start = 820, .vsync_end = 824, .vtotal = 844,
+	.flags = DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_NVSYNC,
+};
+static const struct drm_display_mode k2_lc6_mode = {
+	.clock = 30000,
+	.hdisplay = 480, .hsync_start = 522, .hsync_end = 534, .htotal = 576,
+	.vdisplay = 800, .vsync_start = 860, .vsync_end = 868, .vtotal = 870,
 	.flags = DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_NVSYNC,
 };
 static const struct drm_display_mode k2_pro_mode = {
@@ -72,11 +97,16 @@ static void k2_rgb_byte(struct k2_panel *ctx, bool data, u8 value)
 	}
 	gpiod_set_value_cansleep(ctx->cs, 0);
 	for (bit = 8; bit >= 0; bit--) {
-		gpiod_set_value_cansleep(ctx->scl, 0);
+		unsigned int delay = ctx->spi ? ctx->spi->half_period_us : 1;
+
+		if (!ctx->spi)
+			gpiod_set_value_cansleep(ctx->scl, 0);
 		gpiod_set_value_cansleep(ctx->sda, !!(frame & BIT(bit)));
-		udelay(1);
+		udelay(delay);
 		gpiod_set_value_cansleep(ctx->scl, 1);
-		udelay(1);
+		udelay(delay);
+		if (ctx->spi)
+			gpiod_set_value_cansleep(ctx->scl, 0);
 	}
 	gpiod_set_value_cansleep(ctx->cs, 1);
 }
@@ -101,11 +131,41 @@ static int k2_panel_command(struct k2_panel *ctx, u8 command)
 	return k2_panel_write(ctx, &command, 1);
 }
 
+static void k2_spi_prepare(struct k2_panel *ctx)
+{
+	usleep_range(5000, 6000);
+	gpiod_set_value_cansleep(ctx->sda, 0);
+	gpiod_set_value_cansleep(ctx->scl, 0);
+	if (ctx->spi->settle_ms)
+		msleep(ctx->spi->settle_ms);
+}
+
+static int k2_nv3049_reset(struct k2_panel *ctx)
+{
+	int ret;
+
+	gpiod_set_value_cansleep(ctx->reset, 1);
+	ret = gpiod_direction_output(ctx->nv_reset, 1);
+	if (ret)
+		return ret;
+	msleep(10);
+	gpiod_set_value_cansleep(ctx->nv_reset, 0);
+	msleep(10);
+	gpiod_set_value_cansleep(ctx->nv_reset, 1);
+	msleep(70);
+	return 0;
+}
+
 static int k2_panel_reset_and_select(struct k2_panel *ctx,
 			    const struct k2_panel_command **commands, size_t *count)
 {
 	int ret;
 
+	if (ctx->nv_reset) {
+		*commands = k2_nv3049_commands;
+		*count = ARRAY_SIZE(k2_nv3049_commands);
+		return k2_nv3049_reset(ctx);
+	}
 	if (ctx->dsi) {
 		msleep(20);
 		gpiod_set_value_cansleep(ctx->reset, 1);
@@ -126,8 +186,12 @@ static int k2_panel_reset_and_select(struct k2_panel *ctx,
 		gpiod_set_value_cansleep(ctx->reset, 0);
 		msleep(50);
 		gpiod_set_value_cansleep(ctx->reset, 1);
-		msleep(150);
-		if (ctx->stock_rgb) {
+		msleep(ctx->spi ? 180 : 150);
+		if (ctx->spi) {
+			k2_spi_prepare(ctx);
+			*commands = ctx->spi->commands;
+			*count = ctx->spi->count;
+		} else if (ctx->stock_rgb) {
 			ret = gpiod_direction_output(ctx->cs, 1);
 			if (!ret)
 				ret = gpiod_direction_output(ctx->scl, 1);
@@ -189,7 +253,18 @@ static int k2_panel_enable(struct drm_panel *panel)
 {
 	struct k2_panel *ctx = to_k2_panel(panel);
 
-	return ctx->stock_rgb ? 0 : k2_panel_command(ctx, 0x29);
+	const char *id = ctx->dsi ? "st7701_9bit_mipi_tjc_480_800" : "gc9503cv_ue_480_800";
+	int ret = 0;
+
+	if (ctx->spi)
+		id = ctx->spi->id;
+	else if (ctx->nv_reset)
+		id = NV3049_ID;
+	else if (!ctx->stock_rgb)
+		ret = k2_panel_command(ctx, 0x29);
+	if (!ret && ctx->powered)
+		dev_info(ctx->dev, "k2-panel-enabled=%s\n", id);
+	return ret;
 }
 
 static int k2_panel_disable(struct drm_panel *panel)
@@ -206,6 +281,10 @@ static int k2_panel_unprepare(struct drm_panel *panel)
 		return 0;
 	ret = k2_panel_command(ctx, 0x10);
 	msleep(120);
+	if (ctx->nv_reset) {
+		gpiod_set_value_cansleep(ctx->nv_reset, 0);
+		msleep(10);
+	}
 	gpiod_set_value_cansleep(ctx->reset, 0);
 	off_ret = regulator_bulk_disable(ctx->supply_count, ctx->supplies);
 	if (!off_ret)
@@ -219,8 +298,15 @@ static int k2_panel_get_modes(struct drm_panel *panel, struct drm_connector *con
 	struct drm_display_mode *mode;
 	u32 bus_format = MEDIA_BUS_FMT_RGB666_1X18;
 
-	mode = drm_mode_duplicate(connector->dev, ctx->dsi ? &k2_pro_mode :
-			  ctx->stock_rgb ? &k2_stock_gc9503_rgb_mode : &k2_plus_mode);
+	const struct drm_display_mode *timing = &k2_plus_mode;
+
+	if (ctx->dsi)
+		timing = &k2_pro_mode;
+	else if (ctx->spi && ctx->spi->commands == k2_lc6_commands)
+		timing = &k2_lc6_mode;
+	else if (ctx->stock_rgb || ctx->spi)
+		timing = &k2_stock_gc9503_rgb_mode;
+	mode = drm_mode_duplicate(connector->dev, timing);
 	if (!mode)
 		return -ENOMEM;
 	mode->type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED;
@@ -259,6 +345,13 @@ static int k2_panel_probe(struct device *dev, struct mipi_dsi_device *dsi)
 	ctx->stock_rgb = of_property_read_bool(dev->of_node, "creality,stock-gc9503-rgb");
 	if (ctx->stock_rgb && dsi)
 		return -EINVAL;
+	if (!dsi && !ctx->stock_rgb)
+		ctx->spi = boot_spi_panel;
+	if (dsi && boot_nv3049) {
+		ctx->nv_reset = devm_gpiod_get(dev, "nv-reset", GPIOD_ASIS);
+		if (IS_ERR(ctx->nv_reset))
+			return PTR_ERR(ctx->nv_reset);
+	}
 	ctx->supply_count = dsi ? 2 : 1;
 	ctx->supplies[0].supply = dsi ? "VCC" : "power";
 	ctx->supplies[1].supply = "IOVCC";

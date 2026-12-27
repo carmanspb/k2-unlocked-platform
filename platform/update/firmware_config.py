@@ -212,18 +212,54 @@ def preflight(udisk, saved):
         check_reinstall(base)
 
 
-def merge_printer(udisk, saved, model, installer=Path('/installer')):
-    # Use the target firmware's settings service before changing the boot slot.
-    profile = {'k2-plus': 'K2Plus.cfg', 'k2-pro': 'K2Pro.cfg'}[model]
-    record = saved[2].get('config/printer.cfg')
+def saved_config(udisk, saved, name):
+    record = saved[2].get('config/' + name)
     if record is None:
         return None
     with locations(udisk) as (config, _, _base):
-        info = os.stat('printer.cfg', dir_fd=config, follow_symlinks=False)
-        require(identity(info) == record[0] and info.st_size <= 8 << 20, 'Invalid printer.cfg')
-        with regular(config, 'printer.cfg', info) as source:
-            data = source.read((8 << 20) + 1)
-            require(hashlib.sha256(data).digest() == record[1], 'Printer configuration changed')
+        info = os.stat(name, dir_fd=config, follow_symlinks=False)
+        require(identity(info) == record[0] and info.st_size <= 8 << 20, 'Invalid printer settings')
+        with regular(config, name, info) as source:
+            data = source.read()
+            require(hashlib.sha256(data).digest() == record[1], 'Printer settings changed')
+            return data
+
+
+INCLUDE = re.compile(rb'([ \t]*)(#[ \t]*)?(\[include[ \t]+([\w.-]+\.cfg)\][ \t]*(?:[#;][^\r\n]*)?\r?\n?)')
+
+
+def hardware_settings(previous, template):
+    # Only the target template supplies executable configuration.
+    choices = {}
+    for line in previous.splitlines():
+        match = INCLUDE.fullmatch(line)
+        if match:
+            choices.setdefault(match[4], []).append(match[2] is None)
+    output = []
+    for line in template.splitlines(keepends=True):
+        match = INCLUDE.fullmatch(line)
+        if match and match[4] in choices:
+            selected = choices[match[4]]
+            require(len(selected) == 1, 'Ambiguous hardware selection')
+            line = match[1] + (b'' if selected[0] else b'# ') + match[3]
+        output.append(line)
+    return b''.join(output)
+
+
+def merge_overrides(udisk, saved, installer=Path('/installer')):
+    previous = saved_config(udisk, saved, 'printer-overrides.cfg')
+    if previous is None:
+        return None
+    template = (installer / 'printer-overrides.cfg').read_bytes()
+    return hardware_settings(previous, template)
+
+
+def merge_printer(udisk, saved, model, installer=Path('/installer')):
+    # Use the target firmware's settings service before changing the boot slot.
+    profile = {'k2-plus': 'K2Plus.cfg', 'k2-pro': 'K2Pro.cfg'}[model]
+    data = saved_config(udisk, saved, 'printer.cfg')
+    if data is None:
+        return None
     result = subprocess.run([installer / 'settings', '-merge-printer', installer / profile],
                             input=data, stdout=subprocess.PIPE, timeout=30, check=False)
     require(result.returncode == 0 and len(result.stdout) <= 8 << 20, 'Cannot merge printer calibration')
@@ -231,7 +267,7 @@ def merge_printer(udisk, saved, model, installer=Path('/installer')):
     return result.stdout or None
 
 
-def install_printer(config, content):
+def install_config(config, name, content):
     temp = '.printer-' + os.urandom(12).hex()
     fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=config)
     try:
@@ -241,13 +277,13 @@ def install_printer(config, content):
             os.fchown(fd, MOONRAKER_UID, CONFIG_GID)
             os.fchmod(fd, 0o660)
             os.fsync(fd)
-        os.replace(temp, 'printer.cfg', src_dir_fd=config, dst_dir_fd=config)
+        os.replace(temp, name, src_dir_fd=config, dst_dir_fd=config)
     except BaseException:
         os.unlink(temp, dir_fd=config)
         raise
 
 
-def reset(udisk, saved, printer=None):
+def reset(udisk, saved, printer=None, overrides=None):
     # Check again after both partition readbacks, before removing any settings.
     with locations(udisk) as (config, backups, base):
         verify_snapshot(config, backups, saved)
@@ -256,8 +292,13 @@ def reset(udisk, saved, printer=None):
         for parent, leaf, path, info in entries(config):
             if stat.S_ISREG(info.st_mode):
                 require(snapshot[path][0] == identity(info), 'Printer configuration changed during reset')
+                if path == 'config/k2-unlocked-services/touchscreen-preferences.cfg':
+                    # Older backends store setup completion here until first migration.
+                    continue
                 if path == 'config/printer.cfg' and printer:
-                    install_printer(parent, printer)
+                    install_config(parent, leaf, printer)
+                elif path == 'config/printer-overrides.cfg' and overrides:
+                    install_config(parent, leaf, overrides)
                 else:
                     os.unlink(leaf, dir_fd=parent)
                 os.fsync(parent)

@@ -106,6 +106,41 @@ class InstallationCleanup(unittest.TestCase):
             self.cleanup()
         self.assertTrue(self.receipt.is_file())
 
+    def test_cleanup_preserves_new_launcher_and_retires_old_receipt(self):
+        launcher = self.workspace / 'setup.py'
+        launcher.write_text('new launcher')
+        self.cleanup()
+        self.assertFalse(self.package.exists())
+        self.assertEqual(launcher.read_text(), 'new launcher')
+        self.assertEqual(FILES['load'](self.receipt)['phase'], 'cleaned')
+        self.cleanup()
+        self.assertEqual(launcher.read_text(), 'new launcher')
+
+    def test_cleanup_retries_after_removing_package_with_new_launcher_retained(self):
+        launcher = self.workspace / 'setup.py'
+        launcher.write_text('new launcher')
+        save = FILES['save']
+        def interrupted(path, value):
+            if value['phase'] == 'cleaned':
+                raise OSError('simulated interruption')
+            save(path, value)
+        with patch.dict(FILES['cleanup'].__globals__, save=interrupted), self.assertRaises(OSError):
+            self.cleanup()
+        self.assertEqual(FILES['load'](self.receipt)['phase'], 'cleaning')
+        self.assertFalse(self.package.exists())
+        self.cleanup()
+        self.assertEqual(launcher.read_text(), 'new launcher')
+        self.assertEqual(FILES['load'](self.receipt)['phase'], 'cleaned')
+
+    def test_modified_launcher_does_not_bypass_old_package_provenance(self):
+        launcher = self.workspace / 'setup.py'
+        launcher.write_text('new launcher')
+        (self.package / 'boot.img').write_bytes(b'wrong old image')
+        with self.assertRaisesRegex(ValueError, 'Installation file changed'):
+            self.cleanup()
+        self.assertTrue(self.package.exists())
+        self.assertEqual(launcher.read_text(), 'new launcher')
+
     def test_interrupted_deletion_can_resume_after_package_files_are_removed(self):
         unlink = Path.unlink
         def interrupted(path, *args, **kwargs):

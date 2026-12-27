@@ -16,7 +16,7 @@ import subprocess
 import bootstrap as trial
 
 ROOT = Path(__file__).resolve().parents[2]
-SHARED_HELPERS = ('baseline.py', 'pair_image.py', 'pair_storage.py', 'pair_transaction.py', 'stock_helpers.py')
+SHARED_HELPERS = ('baseline.py', 'device_tree.py', 'pair_image.py', 'pair_storage.py', 'pair_transaction.py', 'stock_helpers.py')
 DEVELOPER_HELPERS = ('workflow.py', 'pair_control.py', 'pair_recovery.py', 'pair_workflow.py')
 
 

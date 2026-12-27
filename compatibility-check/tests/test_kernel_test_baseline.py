@@ -6,6 +6,7 @@ import importlib.util
 from pathlib import Path
 import unittest
 import struct
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('baseline_test', ROOT / 'shared/baseline.py')
@@ -41,6 +42,19 @@ class StockFixture:
 
 
 class BaselineTests(unittest.TestCase):
+    def test_layout_capture_skips_payload_reads_only_when_requested(self):
+        from unittest.mock import patch
+        stock = StockFixture()
+        with patch.object(stock, 'sha256', wraps=stock.sha256) as digest:
+            layout = baseline.capture(stock, hash_boot=False)
+            digest.assert_not_called()
+            full = baseline.capture(stock)
+            self.assertEqual(digest.call_count, 2)
+        self.assertNotIn('kernel_sha256', layout)
+        for key in ('partitions', 'boot_settings', 'model', 'root', 'serial_number', 'errors'):
+            self.assertEqual(layout[key], full[key])
+
+
     def regulatory(self, global_country='00', firmware='CN (CN/38)'):
         stock = StockFixture()
         original = stock.command
@@ -181,3 +195,218 @@ class StockTreeFingerprint(unittest.TestCase):
         for blob in (self.tree(duplicate=True), self.tree()[:-1], b'not a device tree'):
             with self.assertRaises(ValueError):
                 baseline.tree_fingerprint(blob)
+
+
+class SupportSnapshot(unittest.TestCase):
+    def test_partial_inventory_does_not_publish_raw_errors(self):
+        stock = StockFixture()
+        snapshot = baseline.support_snapshot(stock)
+        self.assertEqual(snapshot['Root slot'], 'A')
+        self.assertEqual(snapshot['model'], 'unknown')
+        report = baseline.support_report(snapshot, 'Installation stopped', ValueError('panel private-path'))
+        self.assertIn('Check: panel', report)
+        for secret in ('must-not-be-retained', 'private-path', 'fixture-value'):
+            self.assertNotIn(secret, report)
+        self.assertNotIn('sn', [command[-1] for command in stock.commands])
+
+    def test_optional_reads_are_bounded_and_private(self):
+        stock = StockFixture()
+        def read(path, *args, **kwargs):
+            if path.endswith('compatible'):
+                return b'creality,k2plus\0allwinner,t113_i\0'
+            if path.endswith('manfid'):
+                return '0x000015'
+            if path.endswith('size'):
+                return '1234\nprivate'
+            raise PermissionError('private')
+        stock.read = read
+        fields = baseline.hardware_details(stock)
+        self.assertEqual(fields['Device tree compatible'], 'creality,k2plus, allwinner,t113_i')
+        self.assertEqual(fields['eMMC manufacturer'], '0x000015')
+        self.assertEqual(fields['eMMC sectors'], 'unknown')
+        self.assertEqual(fields['Running kernel'], 'unknown')
+        stock.command = lambda args: 123
+        self.assertEqual(baseline.support_snapshot(stock), {'Hardware information': 'unavailable'})
+
+    def test_camera_route_omits_private_paths(self):
+        with tempfile.TemporaryDirectory() as root:
+            node = Path(root) / 'private/4101000.usb/usb1/1-1.2/1-1.2:1.0'
+            node.mkdir(parents=True)
+            stock = StockFixture()
+            stock.read = lambda *args: '480'
+            self.assertEqual(baseline.bus_location(node, 'usb', stock), ' at 4101000.usb/1.2 480 Mbps')
+
+    def test_pro_without_broadcom_tools(self):
+        stock = StockFixture()
+        stock.command = lambda args: {'model': 'model = F012', 'board': '[sst] board = CR0CN200400C10',
+                                      'struct_ver': 'struct_ver = 0', 'version': '1.1.8.3'}[args[-1]]
+        stock.paths = lambda pattern: [Path('/missing/private')] if '/sdio/' in pattern else []
+        stock.read = lambda path, *args: ('sdio:c07vC8A1d0082' if path.endswith('modalias') else
+                                          'lcm_id=nv3049_mipi_tjc39_480_800 root=/dev/mmcblk0p7')
+        report = baseline.support_report(baseline.support_snapshot(stock), 'Compatibility check stopped')
+        for item in ('F012', 'CR0CN200400C10', '1.1.8.3', 'nv3049_mipi_tjc39_480_800', 'sdio:c07vC8A1d0082'):
+            self.assertIn(item, report)
+        self.assertNotIn('private', report.split('--- End hardware report')[0])
+        invitation = report.split('--- End hardware report ---')[1]
+        self.assertIn('Please submit a compatibility report on GitHub', invitation)
+        self.assertIn('issues/new?template=printer_compatibility.yml', invitation)
+
+
+    def test_wireless_status_never_exposes_peer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'device').mkdir()
+            (root / 'aicwf_sdio').mkdir()
+            (root / 'device/driver').symlink_to(root / 'aicwf_sdio')
+            stock = StockFixture()
+            stock.read = lambda *args: 'sdio:c07vC8A1d0082'
+            stock.command = lambda args: 'Connected to 00:11:22:33:44:55 (on wlan0)\nSSID: private'
+            self.assertEqual(baseline.wireless_status(stock, root), 'aicwf_sdio bound, associated')
+            stock.command = lambda args: 'Not connected.'
+            self.assertEqual(baseline.wireless_status(stock, root), 'aicwf_sdio bound, disconnected')
+            stock.read = lambda *args: 'sdio:c00v02D0dA9BF'
+            self.assertEqual(baseline.wireless_status(stock, root), 'unexpected driver binding')
+            (root / 'device/driver').unlink()
+            (root / 'brcmfmac').mkdir()
+            (root / 'device/driver').symlink_to(root / 'brcmfmac')
+            stock.read = lambda *args: 'sdio:c00v02D0dA9A6'
+            stock.paths = lambda path: [root / 'device']
+            self.assertEqual(baseline.wireless_status(stock, root), 'brcmfmac bound, disconnected')
+            self.assertIn('AP6212A candidate', baseline.support_devices(stock, 'sdio'))
+
+
+class UnifiedInventory(unittest.TestCase):
+    def test_models_share_inventory_even_when_optional_reads_fail(self):
+        from unittest.mock import Mock
+        for model in ('F008', 'F012', 'F021'):
+            with self.subTest(model=model):
+                stock = Mock()
+                stock.command.side_effect = ['model = ' + model, 'board = CR0123456', 'struct_ver = 0', '1.1.8.2']
+                stock.paths.side_effect = OSError('private')
+                stock.reported_versions.return_value = {'mcu': 'v1.2', 'mcu nozzle_mcu': 'v1.3'}
+                stock.read.side_effect = lambda path, *args, **kwargs: {
+                    '/tmp/.485_mcu_version': '{"Motors":[{"addr":"85","version":"mot2_002_081","uuid":"private"}],"CFSs":[]}',
+                    '/tmp/.mcu_version': '{}',
+                    '/tmp/.cam_version': '{"main_cam":{"manufactory":"STD-9613V2","cur_version":"20240727V003"}}',
+                }[path] if path.startswith('/tmp/.') else ''
+                snapshot = baseline.support_snapshot(stock)
+                self.assertEqual(snapshot['model'], model)
+                self.assertEqual(snapshot['Main MCU (Klipper)'], 'v1.2')
+                self.assertEqual(snapshot['Nozzle MCU (Klipper)'], 'v1.3')
+                self.assertIn('addr 85', snapshot['Motors (stock cache)'])
+                self.assertEqual(snapshot['CFSs (stock cache)'], 'no entries')
+                self.assertNotIn('private', str(snapshot))
+
+    def test_stock_bus_names_and_camera_formats(self):
+        from unittest.mock import Mock, patch
+        stock = Mock()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            usb = root / '4101000.ehci0-controller/usb3/3-1/3-1:1.0'
+            usb.mkdir(parents=True)
+            i2c = root / '3-0014'
+            i2c.mkdir()
+            (i2c / 'driver').symlink_to(root / 'gt9xxnew_ts')
+            (root / 'gt9xxnew_ts').mkdir()
+            stock.read.side_effect = ['usb:v1D6Cp0103d0200', '480', 'of:NctpTctpCallwinner,goodix', 'goodix']
+            stock.paths.return_value = [usb]
+            self.assertIn('4101000.ehci0-controller/1 480 Mbps', baseline.support_devices(stock, 'usb'))
+            stock.paths.return_value = [i2c]
+            self.assertIn('goodix (gt9xxnew_ts) at 3-0014', baseline.support_devices(stock, 'i2c'))
+        stock.command.return_value = "[0]: 'MJPG'\n[1]: 'H264'"
+        with patch.object(Path, 'resolve', return_value=Path('/dev/video0')):
+            details = baseline.camera_details(stock, {'video_node': '/dev/v4l/by-id/main-video0'})
+        self.assertIn('MJPG/H264', details)
+        baseline.camera_details(stock, {'video_node': '/private'})
+        stock.command.assert_called_once_with(['/usr/bin/v4l2-ctl', '-d', '/dev/video0', '--list-formats'])
+
+
+class LiveHardwareReport(unittest.TestCase):
+    def test_motor_matching_requires_unique_valid_prefix(self):
+        ids = {'x': list(range(8)), 'e': [], 'z': [0] * 8}
+        record = {'uuid': '00 01 02 03 04 05 06 07 08 09 0a 0b', 'addr': '87'}
+        self.assertEqual(baseline.motor_addresses(ids, {'Motors': [record]}), {'X': '87'})
+        self.assertEqual(baseline.motor_addresses(ids, {'Motors': [record, record]}), {})
+        self.assertEqual(baseline.motor_addresses(ids, {'Motors': []}), {})
+
+    def test_saved_belt_reply_must_match_axis(self):
+        command = {'type': 'command', 'message': 'BELT_MDL_INFO MDL_NAME=mdlx'}
+        def reply(text):
+            return {'type': 'response', 'message': '// ' + text}
+        data = [command, reply(r"halversion:b'\x01\x02'"), reply(r"softversion:b'\x03\x04'")]
+        self.assertEqual(baseline.belt_history(data + [reply('MDL_NAME: mdly')]), {})
+        self.assertEqual(baseline.belt_history(data + [command, reply('MDL_NAME: mdlx')]), {})
+        self.assertEqual(baseline.belt_history(data + [reply('MDL_NAME: mdlx')]),
+                         {'Belt X (last diagnostic)': 'hardware bytes 01 02, firmware bytes 03 04'})
+
+    def test_power_unknown_on_different_stock_script(self):
+        stock = StockFixture()
+        stock.read = lambda *args, **kwargs: b"unrecognized"
+        self.assertEqual(baseline.nozzle_camera_power(stock), {})
+
+    def test_live_status_completes_empty_stock_scan(self):
+        from unittest.mock import Mock, patch
+        stock = Mock(spec=baseline.Stock)
+        stock.moonraker_port = 7126
+        stock.reported_versions.return_value = {}
+        stock.paths.return_value = []
+        stock.command.return_value = ''
+        stock.read.side_effect = lambda path, *args: {
+            '/tmp/.485_mcu_version': '{"CFSs":[],"RFIDs":[{"addr":11,"version":"rfd0_000_010"}]}',
+            '/sys/class/net/wlan0/operstate': 'up',
+            '/sys/class/graphics/fb0/modes': 'U:480x800p-58',
+        }.get(path, '')
+        status = {'box': {'T1': {'state': 'connect', 'version': '1.5.3', 'sn': 'private'},
+                          'T2': {'state': None, 'version': -1}},
+                  'motor_control': {'motor_ready': True, 'dev_uuid': {'x': ['private'], 'e': []}},
+                  'belt_mdl mdlx': {'tension': 0}}
+        config = {'configfile': {'config': {'heater_bed': {'heater_pin': 'PC8', 'sensor_pin': 'PC4'},
+                                           'extruder': {'step_pin': 'nozzle_mcu:PB5', 'dir_pin': '!nozzle_mcu:PB4',
+                                                        'enable_pin': '!nozzle_mcu:PB2'},
+                                           'private': 'private'}}}
+        with patch.object(baseline, 'local_status', side_effect=[status, config]) as query:
+            data = baseline.support_snapshot(stock)
+        self.assertEqual([c.args[0] for c in query.call_args_list], [7126, 7126])
+        self.assertEqual(data['CFS T1 (Klipper)'], 'connected, firmware 1.5.3')
+        self.assertNotIn('CFSs (stock cache)', data)
+        self.assertIn('no connection', data['CFS T2 (Klipper)'])
+        self.assertIn('addr 11', data['RFIDs (stock cache)'])
+        self.assertIn('main MCU', data['Bed control (configuration)'])
+        self.assertNotIn('Bed MCU', data)
+        self.assertIn('nozzle_mcu:PB5', data['Extruder (configuration)'])
+        self.assertEqual(data['Motor IDs reported (Klipper)'], 'X')
+        self.assertEqual(data['Extruder motor ID (Klipper)'], 'not reported')
+        self.assertIn('unconfirmed', data['Belt X (Klipper)'])
+        self.assertEqual(data['wlan0 link'], 'up')
+        self.assertEqual(data['Framebuffer mode'], 'U:480x800p-58')
+        self.assertNotIn('private', str(data))
+
+    def test_partial_and_untrusted_data(self):
+        fields = baseline.controller_details({'box': {'T1': [], 'T3': {'state': 'connect', 'version': 'private'},
+                                                     'T4': {'state': 'connect', 'version': '1.2.2'}},
+                                             'motor_control': None}, {})
+        self.assertNotIn('private', str(fields))
+        self.assertIn('T4', baseline.cfs_warning(fields))
+        self.assertFalse(baseline.configured_routing({'heater_bed': {'heater_pin': 'bed:PC8', 'sensor_pin': 'PC4'}}))
+
+    def test_bounded_loopback_only(self):
+        from unittest.mock import patch
+        with patch('http.client.HTTPConnection') as client:
+            self.assertEqual(baseline.local_status(9999, 'box'), {})
+            client.assert_not_called()
+            response = client.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b' ' * 8193
+            self.assertEqual(baseline.local_status(7125, 'box'), {})
+            response.read.side_effect = TimeoutError('private')
+            self.assertIn('Live peripherals', baseline.live_details(7125))
+            client.assert_called_with('127.0.0.1', 7125, timeout=2)
+
+    def test_video_nodes_grouped_by_port_and_discovery_timeout_redacted(self):
+        from unittest.mock import Mock, patch
+        stock = Mock()
+        stock.paths.return_value = [Path('video0'), Path('video1'), Path('private')]
+        stock.read.return_value = 'private send ADDR_BELT\nsend msg timeout\nsend ADDR_CFS\nreceived reply\nsend msg timeout'
+        self.assertEqual(baseline.scan_timeouts(stock), {'BELT discovery (startup)': 'timeout recorded'})
+        with patch.object(baseline, 'bus_location', return_value=' at 4101000.ehci0-controller/1 480 Mbps'):
+            self.assertEqual(list(baseline.video_details(stock).values()), ['video0, video1'])

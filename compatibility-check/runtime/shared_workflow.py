@@ -3,6 +3,7 @@
 # Source: https://github.com/carmanspb/k2-unlocked-platform
 """Stock CLI adapter for a physically qualified shared-image trial."""
 import datetime
+import http.client
 import io
 import json
 import os
@@ -24,6 +25,8 @@ import root_slot_evidence
 import stock_helpers as stock_workflow
 from progress_display import KEEP_STAGED_REPORT_STAGES, REPORT_STAGES, announce
 
+ASSESSMENT = 'initial-hardware.json'
+ASSESSMENT_PENDING = '.kernel-test-' + ASSESSMENT + '.pending'
 PURPOSE = 'shared-kernel-compatibility-trial'
 BOOT_STATE = 'boot-state-before-restore.json'
 STAGING_DIAGNOSTICS = 'staging-diagnostics.json'
@@ -66,9 +69,78 @@ def check_stock_storage(package, partitions):
                     'Trial installation is outside the stock UDISK filesystem')
 
 
-def guard(package, state, model, *, inventory=True):
+def report_port(package):
+    try:
+        port = stock_workflow.read_json(package / 'qualification.json').get('moonraker_port', 7125)
+        return port if type(port) is int and port in (7125, 7126) else None
+    except FileNotFoundError:
+        return 7125
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
+        return None
+
+
+def running_mcu_versions(package):
+    return baseline.local_mcu_versions(report_port(package))
+
+
+RS485_GROUPS = baseline.RS485_GROUPS
+stock_rs485 = baseline.stock_rs485
+
+
+stock_peripherals = baseline.stock_peripherals
+
+
+def collect_devices(stock, nodes, devices):
+    for node in nodes[:64]:
+        try:
+            device = {'path': str(node.resolve(strict=True))}
+            if (node / 'driver').is_symlink():
+                device['driver'] = (node / 'driver').resolve(strict=True).name
+            devices.append(device)
+            for attr in ('modalias', 'idVendor', 'idProduct', 'bcdDevice', 'devpath', 'speed'):
+                if (node / attr).is_file():
+                    device[attr] = stock.read(str(node / attr), 128)
+        except (OSError, ValueError, RuntimeError):
+            continue
+
+
+def stock_hardware(stock):
+    """Best-effort diagnostics, separate from the recovery identity."""
+    result = {}
+    for key, command, pattern in (
+            ('firmware', ['fw_printenv', '-n', 'version'], r'V?[0-9.]{3,32}'),
+            ('structure', ['/usr/bin/keybox', '-r', 'struct_ver'], r'(?:\[sst\] )?struct_ver = ([0-9]{1,3})'),
+            ('board', ['/usr/bin/keybox', '-r', 'board'], r'(?:\[sst\] )?board = (CR[A-Z0-9]{6,24})')):
+        try:
+            match = re.fullmatch(pattern, stock.command(command).strip())
+            if match:
+                result[key] = match.groups()[0] if match.groups() else match.group()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    for bus in ('sdio', 'usb', 'i2c'):
+        devices = []
+        result[bus] = devices
+        try:
+            nodes = stock.paths('/sys/bus/' + bus + '/devices/*')
+        except OSError:
+            continue
+        collect_devices(stock, nodes, devices)
+    # Older baseline modules lack the optional installer inventory.
+    if hasattr(baseline, 'hardware_details'):
+        details = baseline.optional_detail(lambda: baseline.hardware_details(stock))
+        if isinstance(details, dict):
+            result['details'] = details
+    # Keep the optional inventory well below the 16 KiB transaction limit.
+    while len(json.dumps(result, indent=2)) > 8192:
+        largest = max(('usb', 'i2c', 'sdio'), key=lambda bus: len(result[bus]))
+        result[largest].pop()
+        result['truncated'] = True
+    return result
+
+
+def guard(package, state, model, *, inventory=True, names=None):
     stock = baseline.Stock()
-    current = baseline.capture(stock)
+    current = baseline.capture(stock, hash_boot=False)
     original = transaction.load(state, 'shared-stock.json')
     expected = original['stock']
     storage.require(not current['errors'] and all(current[key] == expected[key]
@@ -85,12 +157,11 @@ def guard(package, state, model, *, inventory=True):
                                     current['boot_settings'], mounted, held)
     storage.require(baseline.tree_fingerprint(Path('/sys/firmware/fdt').read_bytes())
                     == expected['tree_fingerprint'], 'Stock hardware tree changed')
-    stock_workflow.idle()
     sample = dict(normal_slot=layout['normal_slot'], serial_number=current['serial_number'],
                   layout_sha256=layout['layout_sha256'])
     if inventory:
-        signatures = transaction.inventory_hashes(progress=stock_workflow.trial_progress)
-        storage.require(signatures['boot' + layout['normal_slot']] == expected['active_boot_sha256'],
+        signatures = transaction.inventory_hashes(progress=stock_workflow.trial_progress, names=names)
+        storage.require(signatures.get('boot' + layout['normal_slot']) == expected['active_boot_sha256'],
                         'Original boot payload changed')
         sample['payload_sha256'] = signatures
     return sample
@@ -105,7 +176,6 @@ def check_logging_parent(package):
 def clear_consumed_developer_route(boot, config, stock, normal, values):
     mounted, held = storage.block_usage(baseline.Stock())
     storage.qualify_layout(stock['partitions'], stock['partitions'], normal, stock['root'], values, mounted, held)
-    stock_workflow.idle()
     restored = boot['clear_saved_developer_boot'](normal, normal, command=stock_boot_command,
                                                  config=config, runtime='/tmp')
     stock_workflow.trial_progress('Cleared a consumed developer boot handler.')
@@ -133,10 +203,12 @@ def preflight(package, state):
     storage.require(boot['RTC_FLAG'].read_text().strip() == '0x0',
                     'Unexpected stock one-time boot state')
     transaction.save(state, 'shared-stock.json', {'serial_number': stock['serial_number'],
+                     'hardware': stock_hardware(baseline.Stock()),
                      'normal_slot': normal, 'stock': snapshot, 'environment_sha256': boot['environment_digest'](config_values)})
     stock_workflow.trial_progress('Verifying the stock firmware and slot layout before asking for approval…')
-    guard(package, state, model)
-    kernel_test.shared_payloads(package, release, normal)
+    # The launcher already checked both candidate files. The first full
+    # partition inventory belongs after consent, immediately before backup.
+    guard(package, state, model, inventory=False)
     return dict(safe_to_trial=True, normal_slot=normal, model=model, serial_number=stock['serial_number'],
                 mac_address=stock['network']['wlan0']['address'], kernel_build=release['kernel']['release'])
 
@@ -164,7 +236,6 @@ def reuse_preflight(package, state):
     values = boot['environment'](command=stock_boot_command, config=config)
     storage.require(boot['selected'](values) == original['normal_slot'], 'Original slot is no longer the default')
     transaction.guard_context(state, lambda: guard(package, state, model))
-    kernel_test.shared_payloads(package, release, original['normal_slot'])
     stock = baseline.Stock()
     mac = stock.read('/sys/class/net/wlan0/address').strip()
     return dict(safe_to_trial=True, normal_slot=original['normal_slot'], model=model, serial_number=original['serial_number'],
@@ -182,12 +253,11 @@ def prepare_reuse(package, state):
     boot = runpy.run_path(str(package / 'boot-selection.py'))
     config = package / 'fw_env.config'
     boot['verify_devices'](config)
-    stock_workflow.idle()
     # A prior report may already have cleared the handler. The same recovery
     # helper verifies either state against the immutable original fingerprint.
     boot['restore_one_shot'](intent, template, command=stock_boot_command, config=config, runtime=str(state))
     stock_workflow.trial_progress('Previous temporary handler cleared. The original slot remains the default.')
-    for name in ('pair-stage-verified.json', 'consent.json', 'shared-boot-intent.json', 'shared-trial-request.json',
+    for name in (ASSESSMENT, ASSESSMENT_PENDING, 'pair-stage-verified.json', 'consent.json', 'shared-boot-intent.json', 'shared-trial-request.json',
                  STAGING_DIAGNOSTICS, BOOT_STATE, RECOVERY_TIMING, root_slot_evidence.JOURNAL,
                  shared_transaction.STAGED_RESULT, 'shared-trial-result.json',
                  *('pair-write-' + item + '.json' for item in storage.pair(original['normal_slot'])),
@@ -216,7 +286,6 @@ def arm_trial(package, state, original, candidates, boot, config, template, star
         **timings,
     })
     check_logging_parent(package)
-    stock_workflow.idle()
     check_boot_settings()
     progress('Reserving a small evidence area in the test slot…')
     root_slot_evidence.reserve(state, original['normal_slot'], candidates['rootfs' + slot])
@@ -250,9 +319,9 @@ def start(package, state, receipt, *, reuse_staged=False):
                         boot['environment_digest'](boot['environment'](command=stock_boot_command, config=config)) == original['environment_sha256'],
                         'Stock boot environment or one-time request changed')
 
-    def check():
+    def check(*, names=None):
         check_logging_parent(package)
-        sample = guard(package, state, model)
+        sample = guard(package, state, model, names=names)
         check_boot_settings()
         return sample
 
@@ -260,9 +329,16 @@ def start(package, state, receipt, *, reuse_staged=False):
         arm_trial(package, state, original, candidates, boot, config, template, started, timings,
                   progress, check_boot_settings, slot, mode)
 
+    if model == 'k2':
+        baseline.base_trial_profile(baseline.Stock())
+    command = baseline.Stock().read('/proc/cmdline').split()
+    storage.require(baseline.panel_model(command, base=model == 'k2') == model, 'Panel changed before staging')
+    panel = next((arg[7:] for arg in command if arg.startswith('lcm_id=')), '')
+    if not panel and model == 'k2-plus':
+        panel = 'gc9503cv_ue_480_800'
     shared_transaction.start(state, check, candidates,
                              model, release['kernel']['release'], arm, progress=progress, timings=timings,
-                             reuse_staged=reuse_staged)
+                             reuse_staged=reuse_staged, panel=panel, selected_guard=check)
     progress('One-time boot request verified.')
     progress('Restarting the printer now.')
     subprocess.Popen(['/sbin/reboot'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -272,7 +348,7 @@ def start(package, state, receipt, *, reuse_staged=False):
 
 def show_report_checks(result, restored, emphasize, output):
     checks = {'default_slot': 'passed', 'inactive_slot': 'passed' if restored else 'unknown'}
-    if result['reason'] == 'shared-kernel-startup-confirmed':
+    if result.get('reason') == 'shared-kernel-startup-confirmed':
         checks.update(dict.fromkeys(('boot', 'kernel_version', 'device_tree', 'test_filesystem', 'evidence_log'),
                                     'passed'))
     checks.update(result.get('checks', {}))
@@ -283,6 +359,8 @@ def show_report_checks(result, restored, emphasize, output):
         'kernel_version': 'K2 Unlocked kernel started',
         'test_filesystem': 'Test filesystem mounted read-only',
         'device_tree': 'Correct device tree selected',
+        'chamber_camera': 'Chamber camera captured 30 frames at 1080p or 720p',
+        'panel': 'LCD driver enabled for ' + (result.get('panel') or 'unidentified panel'),
         'touchscreen_found': 'Touchscreen found',
         'touchscreen': 'Touchscreen input verified',
         'udisk': 'Printer storage (UDISK)',
@@ -312,7 +390,139 @@ def show_report_checks(result, restored, emphasize, output):
         output('The test image and its backups were kept. Run --report to restore the test slot.')
 
 
-def show_report(result, *, restored=False, color=False, output=None):
+def describe_buses(hw, lines, value):
+    for bus in ('sdio', 'usb', 'i2c'):
+        found = set()
+        for node in hw.get(bus, []):
+            alias = node.get('modalias', '')
+            if bus == 'usb':
+                identity = node.get('idVendor', '') + ':' + node.get('idProduct', '')
+                if re.fullmatch(r'[0-9a-fA-F]{4}:[0-9a-fA-F]{4}', identity):
+                    identity += ' rev ' + value(node.get('bcdDevice'))
+                elif re.fullmatch(r'usb:v[0-9A-F]{4}p[0-9A-F]{4}.*', alias):
+                    identity = alias[5:9] + ':' + alias[10:14]
+                else:
+                    continue
+            elif re.fullmatch(r'sdio:c[0-9a-fA-F]{2}v[0-9a-fA-F]{4}d[0-9a-fA-F]{4}|i2c:[a-zA-Z0-9_.-]{1,48}', alias):
+                identity = alias
+            else:
+                continue
+            location = shared_transaction.device_location(node.get('path', ''))
+            if bus == 'usb' and node.get('speed') in ('1.5', '12', '480', '5000', '10000'):
+                location += ' ' + node['speed'] + ' Mbps'
+            found.add(identity + ' (' + value(node.get('driver')) + ')' + location)
+        lines.append('Stock ' + bus.upper() + ': ' + (', '.join(sorted(found)) or 'unknown'))
+
+
+def describe_hardware_devices(hw, lines, value):
+    details = hw.get('details', {})
+    for label in ('Running kernel', 'eMMC manufacturer', 'eMMC revision', 'eMMC sectors'):
+        if label in details:
+            lines.append(('Stock kernel' if label == 'Running kernel' else 'Stock ' + label) + ': ' + value(details[label]))
+    compatible = details.get('Device tree compatible', '')
+    if re.fullmatch(r'[a-zA-Z0-9_,. +-]{1,360}', compatible):
+        lines.append('Stock device tree compatible: ' + compatible)
+    describe_buses(hw, lines, value)
+    if hw.get('truncated'):
+        lines.append('Partial device inventory')
+
+
+def trial_devices(result, lines):
+    for device in result.get('trial_devices', []):
+        if re.fullmatch(r'[A-Za-z0-9:._+-]{1,100} driver=[A-Za-z0-9_.-]{1,40}'
+                        r'(?: at (?:[0-9a-fA-F]{6,8}\.usb/[0-9.]{1,20}|[0-9]{1,3}-[0-9a-f]{4}))?', device):
+            if device.lower() == 'usb:v32e6p9221 driver=uvcvideo at 4200000.usb/1.2':
+                lines.append('Trial nozzle camera: 32e6:9221 at 4200000.usb/1.2, uvcvideo bound, capture untested')
+            else:
+                lines.append('Trial ' + device)
+
+
+def hardware_summary(result, snapshot=None):
+    """Render the same two sections for live output and archive replay."""
+    lines = []
+    show_report(result, output=lines.append, snapshot=snapshot)
+    return lines
+
+
+def trial_details(result, output):
+    lines = []
+    checkpoint = shared_transaction.CHECKPOINTS.get(result.get('last_checkpoint'))
+    if checkpoint:
+        lines.append('Last startup checkpoint: ' + checkpoint)
+    if result.get('touch_targets') in range(6):
+        lines.append(f"Touch targets: {result['touch_targets']}/5")
+    device = result.get('chamber_device', '')
+    if re.fullmatch(r'chamber-usb=[0-9a-fA-F]{4}:[0-9a-fA-F]{4} rev=[0-9a-fA-F]{4} mode=h264-(720|1080)p15', device):
+        lines.append('Chamber port 4101000.usb/1 (480 Mbps): ' + device)
+    capture = result.get('chamber_capture', '')
+    if re.fullmatch(r'uvc-capture-summary [0-9]{1,3} frames [0-9]{1,6} errors [0-9]{1,6} ms', capture):
+        lines.append(capture)
+    trial_devices(result, lines)
+    for line in lines:
+        output(line)
+
+
+def legacy_assessment(result):
+    """Use only archived evidence for older trials, never the current printer."""
+    hw = result.get('stock_hardware', {})
+    lines = ['', '================ HARDWARE ASSESSMENT ================',
+             'Partial assessment from an earlier report.']
+    def value(item):
+        return item if isinstance(item, str) and re.fullmatch(r'[a-zA-Z0-9_.+-]{1,96}', item) else 'unknown'
+    for field in ('firmware', 'board', 'structure'):
+        lines.append('Stock ' + field + ': ' + value(hw.get(field)))
+    describe_hardware_devices(hw, lines, value)
+    for key, name in (('mcu', 'Main MCU'), ('mcu nozzle_mcu', 'Nozzle MCU')):
+        version = value(result.get('connected_mcu_versions', {}).get(key))
+        if version != 'unknown':
+            lines.append(name + ' (Klipper): ' + version)
+    cached = result.get('stock_mcu_versions', {})
+    if isinstance(cached, dict):
+        for key, label in (('mcu0', 'Main MCU'), ('noz0', 'Nozzle MCU'), ('bed0', 'Bed MCU'),
+                           ('extruder', 'Extruder motor')):
+            if key in cached:
+                lines.append(label + ' (stock cache): ' + value(cached[key]))
+    for key, label in (('main_cam', 'Chamber camera'), ('sub_cam', 'Nozzle camera')):
+        camera = result.get(key)
+        if isinstance(camera, dict):
+            fields = [value(camera[k]) for k in ('manufactory', 'cur_version') if k in camera]
+            if fields:
+                lines.append(label + ' (stock cache): ' + ', '.join(fields))
+    for group in RS485_GROUPS:
+        versions = result.get('stock_rs485', {}).get(group, [])
+        if versions:
+            lines.append(group + ' (stock scan): ' + ', '.join(map(value, versions)))
+    return lines + ['============== END HARDWARE ASSESSMENT ==============']
+
+
+def save_assessment(state, snapshot):
+    """Record the pre-boot scan independently of recovery and boot eligibility."""
+    if not isinstance(snapshot, dict):
+        return
+    try:
+        transaction.save(state, ASSESSMENT, validated_assessment(snapshot))
+    except (OSError, ValueError, TypeError):
+        stock_workflow.trial_progress('Could not save the hardware assessment. The kernel test can continue.')
+
+
+def read_assessment(state):
+    try:
+        return validated_assessment(transaction.load(state, ASSESSMENT))
+    except (ValueError, OSError, TypeError, RecursionError):
+        return {}
+
+
+def validated_assessment(snapshot):
+    if not isinstance(snapshot, dict):
+        return {}
+    return {key: value for group in baseline.assessment_fields(snapshot).values() for key, value in group.items()}
+
+
+def report_inventory(result):
+    return validated_assessment(result.get('initial_assessment'))
+
+
+def show_report(result, *, restored=False, color=False, output=None, snapshot=None):
     if output is None:
         output = stock_workflow.trial_progress
     colors = {'passed': '32', 'failed': '31', 'inconclusive': '38;5;208'}
@@ -320,6 +530,10 @@ def show_report(result, *, restored=False, color=False, output=None):
     def emphasize(text, status):
         return f'\033[{colors[status]}m{text}\033[0m' if color else text
 
+    output('--- Hardware report ---')
+    output('=============== KERNEL COMPATIBILITY ================')
+    if result.get('model') in ('k2-plus', 'k2-pro', 'k2'):
+        output('Printer: ' + {'k2-plus': 'K2 Plus', 'k2-pro': 'K2 Pro', 'k2': 'K2'}[result['model']])
     status = result['status']
     output('Kernel compatibility result: ' + emphasize(status.upper(), status))
     if result.get('kernel'):
@@ -334,18 +548,24 @@ def show_report(result, *, restored=False, color=False, output=None):
         'trial-fault-observed': 'The startup log reported a kernel fault.',
         'device-tree-not-verified': 'The test could not verify the expected device tree.',
         'udisk-not-verified': 'The printer storage check could not be completed.',
+        'panel-not-verified': 'The enabled LCD profile could not be matched to the stock panel.',
+        'touch-not-verified': 'Tap all five visible targets during the check to confirm display and touch input.',
         'touchscreen-not-found': 'The test kernel did not find a touchscreen input device.',
         'trial-identity-mismatch': 'The startup log reported an unexpected kernel or test slot.',
     }
-    if result['reason'] in reasons and not (
+    if result.get('reason') in reasons and not (
             result['reason'] == 'udisk-not-verified' and result.get('checks', {}).get('udisk') == 'failed'):
         prefix = emphasize('X', 'failed') + ' ' if status == 'failed' else ''
         output(prefix + reasons[result['reason']])
-    checkpoint = shared_transaction.CHECKPOINTS.get(result.get('last_checkpoint'))
-    if status != 'passed' and checkpoint:
-        output('Last recorded step: ' + checkpoint + '.')
-
-    show_report_checks(result, restored, emphasize, output)
+    show_report_checks(result, restored or result.get('stock_restored') is True, emphasize, output)
+    trial_details(result, output)
+    output('============= END KERNEL COMPATIBILITY ==============')
+    if snapshot is None:
+        snapshot = report_inventory(result)
+    for line in baseline.inventory_lines(snapshot) if snapshot else legacy_assessment(result):
+        output(line)
+    for line in baseline.report_footer():
+        output(line)
 
 
 def results_directory(package):
@@ -405,6 +625,9 @@ def build_results_archive(state, result, kernel, serial):
                         compress_type=zipfile.ZIP_DEFLATED)
         archived_result = dict(result, kernel=kernel)
         archived_result.pop('udisk_mount', None)
+        assessment = archived_result.pop('initial_assessment', None)
+        if assessment:
+            bundle.writestr(zipfile.ZipInfo(ASSESSMENT), json.dumps(assessment, sort_keys=True))
         bundle.writestr(zipfile.ZipInfo('result.json'),
                         json.dumps(archived_result, indent=2, sort_keys=True) + '\n',
                         compress_type=zipfile.ZIP_DEFLATED)
@@ -479,6 +702,7 @@ def discard_unstarted(state):
 def remove_finished_state(state):
     retired = state.with_name('.finished-state')
     allowed = {
+        ASSESSMENT, ASSESSMENT_PENDING,
         '.shared-checkpoint.log.tmp', '.shared-trial.log.tmp', 'consent.json', 'issue.zip',
         'pair-context.json', 'pair-restore-intent.json',
         'pair-restore-verified.json', 'pair-stage-intent.json', 'pair-stage-verified.json', 'pair-next-stage-intent.json',
@@ -513,6 +737,18 @@ def remove_finished_state(state):
         storage.sync_directory(retired.parent)
 
 
+def read_saved_result(archive):
+    try:
+        with zipfile.ZipFile(archive) as bundle:
+            storage.require(bundle.getinfo('result.json').file_size <= 16384, 'Invalid saved result')
+            result = json.loads(bundle.read('result.json'))
+            if ASSESSMENT in bundle.namelist() and bundle.getinfo(ASSESSMENT).file_size <= 16384:
+                result['initial_assessment'] = validated_assessment(json.loads(bundle.read(ASSESSMENT)))
+    except (zipfile.BadZipFile, KeyError) as error:
+        raise ValueError('Invalid saved compatibility results archive') from error
+    return result
+
+
 def report_saved_trial(package, state, keep_staged, progress, release=None):
     storage.require(not keep_staged, 'No staged compatibility trial was found')
     if ((package / 'bundle_setup.py').is_file()
@@ -530,12 +766,7 @@ def report_saved_trial(package, state, keep_staged, progress, release=None):
         if archives:
             progress('Found a saved report. Reading the results archive…')
             archive = archives[-1]
-            try:
-                with zipfile.ZipFile(archive) as bundle:
-                    storage.require(bundle.getinfo('result.json').file_size <= 16384, 'Invalid saved result')
-                    result = json.loads(bundle.read('result.json'))
-            except (zipfile.BadZipFile, KeyError) as error:
-                raise ValueError('Invalid saved compatibility results archive') from error
+            result = read_saved_result(archive)
             show_report(result, color=sys.stdout.isatty() and 'NO_COLOR' not in os.environ)
             progress(f'Results saved to {archive}')
             return 0 if result['status'] == 'passed' else 1
@@ -570,7 +801,8 @@ def recovery_callbacks(package, state, model, boot, config, original, template):
     return reconcile, check, check_layout, verify_stock
 
 
-def recover_shared_trial(state, boot, config, original, template, callbacks, manual_recovery, keep_staged, progress):
+def recover_shared_trial(state, boot, config, original, template, callbacks, manual_recovery, keep_staged, progress,
+                         package):
     reconcile, check, check_layout, verify_stock = callbacks
     # Capture the temporary route before recovery changes the evidence.
     progress('Checking the boot slot and storage layout before collecting diagnostics…')
@@ -604,12 +836,22 @@ def report(package, state, manual_recovery=False, keep_staged=False):
     original = transaction.load(state, 'shared-stock.json')
 
     callbacks = recovery_callbacks(package, state, model, boot, config, original, template)
-    _, check, check_layout, _ = callbacks
+    _, check, check_layout, verify_stock = callbacks
     result = recover_shared_trial(state, boot, config, original, template, callbacks,
-                                  manual_recovery, keep_staged, progress)
+                                  manual_recovery, keep_staged, progress, package)
     announce(REPORT_STAGES, 'archive', progress)
     restored = (state / 'pair-restore-verified.json').is_file()
+    if 'hardware' in original:
+        hw = result['stock_hardware'] = dict(original['hardware'])
+        while len(json.dumps(result, indent=2)) > 15800:
+            bus = max(('usb', 'i2c', 'sdio'), key=lambda key: len(hw.get(key, [])))
+            if not hw.get(bus):
+                break
+            hw[bus] = hw[bus][:-1]
+            hw['truncated'] = True
+    result['model'] = model
     result['kernel'] = release['kernel']['release']
+    result['initial_assessment'] = read_assessment(state)
     archive = save_results(package, state, result, release['kernel']['release'], original['serial_number'])
     if keep_staged:
         show_report(result, color=sys.stdout.isatty() and 'NO_COLOR' not in os.environ)
@@ -618,9 +860,10 @@ def report(package, state, manual_recovery=False, keep_staged=False):
     if (state / 'pair-backup').exists():
         progress('Results archived. Removing the verified recovery backups…')
     # Keep the backups until the ZIP is durably saved.
-    shared_transaction.discard_restored_backups(state, check, check_layout=check_layout)
+    shared_transaction.discard_restored_backups(state, check, check_layout=check_layout, verify_stock=verify_stock)
     progress('Removing temporary test files…')
-    transaction.discard_pending(state, 'pair-next-stage-intent.json')
+    for name in ('pair-context.json', 'pair-stage-intent.json', 'pair-next-stage-intent.json'):
+        transaction.discard_pending(state, name)
     lifecycle = prepare_bundle_cleanup(package, release, archive)
     remove_finished_state(state)
     show_report(result, restored=restored, color=sys.stdout.isatty() and 'NO_COLOR' not in os.environ)

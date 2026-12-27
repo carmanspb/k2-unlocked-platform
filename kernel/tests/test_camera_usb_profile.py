@@ -71,13 +71,26 @@ class CameraUSBProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Incomplete'):
             PROFILE['uvc_counters']('frames: 12\npackets: 90\n')
 
+    def camera(self, root, name, host='4101000.usb', port='1', driver='uvcvideo'):
+        device = root / 'sys/bus/usb/devices' / name
+        target = root / 'sys/devices/platform' / host / name
+        target.mkdir(parents=True)
+        device.parent.mkdir(parents=True, exist_ok=True)
+        device.symlink_to(target)
+        interface = target / (name + ':1.0')
+        interface.mkdir()
+        (interface / 'driver').symlink_to(root / 'sys/bus/usb/drivers' / driver)
+        for key, value in dict(idVendor='a108', idProduct='2240', busnum=name.split('-')[0],
+                               devnum='2', devpath=port, speed='480').items():
+            (device / key).write_text(value)
+        return device
+
     def test_statistics_follow_bus_and_device_numbers(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            device = root / 'sys/bus/usb/devices/3-1'
-            device.mkdir(parents=True)
-            for name, value in dict(idVendor='1d6c', idProduct='0103', busnum='3', devnum='2').items():
-                (device / name).write_text(value)
+            device = self.camera(root, '3-1')
+            self.camera(root, '1-1.2', '4200000.usb', '1.2')
+            self.camera(root, '2-1', '4200000.usb')
             stats = root / 'sys/kernel/debug/usb/uvcvideo/3-2-1/stats'
             stats.parent.mkdir(parents=True)
             stats.touch()
@@ -89,10 +102,15 @@ class CameraUSBProfileTests(unittest.TestCase):
     def test_ambiguous_camera_selection_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ('3-1', '3-2'):
-                device = root / 'sys/bus/usb/devices' / name
-                device.mkdir(parents=True)
-                (device / 'idVendor').write_text('1d6c')
-                (device / 'idProduct').write_text('0103')
+            self.camera(root, '3-1')
+            self.camera(root, '4-1')
+            with self.assertRaisesRegex(ValueError, 'exactly one'):
+                PROFILE['camera_paths'](root)
+
+    def test_no_automatic_fallback_to_hub_or_unrelated_interface(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.camera(root, '3-1.2', port='1.2')
+            self.camera(root, '4-1', driver='cdc_acm')
             with self.assertRaisesRegex(ValueError, 'exactly one'):
                 PROFILE['camera_paths'](root)

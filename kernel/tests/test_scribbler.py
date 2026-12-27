@@ -1,0 +1,209 @@
+"""Verify synthetic USB capture verdicts independently from the emulator."""
+import importlib.util
+import json
+import tempfile
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+SCRIPT = Path(__file__).resolve().parents[2] / '.github/scripts/scribbler/matrix.py'
+SPEC = importlib.util.spec_from_file_location('scribbler_matrix', SCRIPT)
+matrix = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(matrix)
+
+CHAMBER = """ehci-platform 4101000.usb: new USB bus registered, assigned bus number 3
+uvcvideo 3-1:1.0: Found UVC 1.10
+H264 1920x1080 1/15
+usb 3-1: K2 chamber bulk capture: IRQ every 5 buffers, 8 ms scan
+PROBE frames=60 errors=0
+"""
+SECONDARY = """ehci-platform 4200000.usb: new USB bus registered, assigned bus number 1
+uvcvideo 1-1:1.0: Found UVC 1.10
+H264 1280x720 1/15
+PROBE frames=60 errors=0
+"""
+
+
+class ScribblerTests(unittest.TestCase):
+    def test_merge_checks_image_and_coverage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for host in ('boot', *matrix.HOSTS):
+                modes = ('plain', *matrix.MODES) if host == 'boot' else matrix.MODES
+                rows = [dict(model=model, panel=model, host=host, mode=mode, status='PASS')
+                        for model in ('Plus', 'Pro') for mode in modes]
+                if host != 'boot':
+                    rows.extend(dict(model='K2', panel='Pro', host=host, mode=mode, status='PASS')
+                                for mode in modes)
+                path = root / f'results-{host}.json'
+                path.write_text(json.dumps(dict(sha256='a', cases=rows)))
+            matrix.merge(root)
+            self.assertEqual(len(json.loads((root / 'results.json').read_text())['cases']), 18)
+            for digest, cases in [('b', rows), ('a', rows[:-1]), ('a', rows + rows)]:
+                path.write_text(json.dumps(dict(sha256=digest, cases=cases)))
+                with self.assertRaises(ValueError):
+                    matrix.merge(root)
+
+    PRO = ("panel",)
+
+    def test_periodic_usb_uses_instruction_clock(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(matrix, 'WORK', Path(tmp)):
+            (Path(tmp) / 'capture.cpio').touch()
+            with patch.object(matrix.subprocess, 'run'):
+                for mode in ('iso', 'bulk'):
+                    cmd = matrix.stream_command(Path(tmp), 'panel', False, mode, 0, lambda _: b'')
+                    self.assertEqual('-icount' in cmd, mode == 'iso')
+                    self.assertEqual('shift=3,sleep=off' in cmd, mode == 'iso')
+
+    def test_base_identification_requires_exact_model_and_panel(self):
+        log = """Machine model: Creality K2
+k2-panel-enabled=panel
+fb0: sun4i-drmdrmfb
+input: Goodix Capacitive TouchScreen
+4101000.usb: EHCI Host Controller
+4200000.usb: EHCI Host Controller
+"""
+        self.assertEqual(matrix.base_boot_errors(log, 'panel'), [])
+        self.assertIn('panel enable', matrix.base_boot_errors(log, 'other'))
+        for suffix in (' Pro', ' Plus'):
+            self.assertIn('wrong base K2 device tree', matrix.base_boot_errors(
+                log.replace('Creality K2', 'Creality K2' + suffix), 'panel'))
+
+    def test_batching_follows_controller_not_bus_number(self):
+        self.assertEqual(matrix.stream_errors(CHAMBER, 'chamber', 'bulk', False), [])
+        self.assertEqual(matrix.stream_errors(SECONDARY, 'secondary', 'iso', True), [])
+        self.assertIn('wrong UVC controller', matrix.stream_errors(
+            CHAMBER.replace('3-1:', '1-1:'), 'chamber', 'bulk', False))
+        self.assertIn('missing chamber batching', matrix.stream_errors(
+            CHAMBER, 'chamber', 'iso', False))
+        self.assertIn('batching on secondary controller', matrix.stream_errors(
+            SECONDARY + 'K2 chamber capture: 64 packets per URB', 'secondary', 'iso', True))
+
+    def test_missing_evidence_and_kernel_faults_fail(self):
+        for log in (CHAMBER.replace('60', '59'), CHAMBER.replace('H264', 'MJPEG'),
+                    CHAMBER.replace('1920', '1280'), CHAMBER + 'Kernel panic'):
+            with self.subTest(log=log):
+                self.assertTrue(matrix.stream_errors(log, 'chamber', 'bulk', False))
+
+    def test_only_first_frame_can_trigger_retry(self):
+        log = SECONDARY.replace('errors=0', 'errors=1') + 'flag frame=0 bytes=4 flags=12041'
+        self.assertEqual(matrix.stream_errors(log, 'secondary', 'iso', True), [matrix.STARTUP])
+        later = log.replace('frame=0', 'frame=1')
+        self.assertEqual(matrix.stream_errors(later, 'secondary', 'iso', True),
+                         ['incomplete or corrupt capture'])
+
+    def test_retry_keeps_first_result_visible(self):
+        for second, status in [([], 'WARN'), ([matrix.STARTUP], 'FAIL')]:
+            with patch.object(matrix, 'trial', side_effect=[[matrix.STARTUP], second]) as trial:
+                row = matrix.run_case(self, 'panel', 'iso', 'secondary')
+            self.assertEqual(row['status'], status)
+            self.assertNotEqual(trial.call_args_list[0].args[-1], trial.call_args_list[1].args[-1])
+            self.assertIn(f'{status} Pro panel', matrix.report([row], 'abc'))
+
+    def test_isolation_failure_cannot_be_retried_away(self):
+        with patch.object(matrix, 'trial', return_value=[matrix.STARTUP, 'wrong UVC controller']) as trial:
+            row = matrix.run_case(self, 'panel', 'iso', 'secondary')
+        self.assertEqual(row['status'], 'FAIL')
+        trial.assert_called_once()
+
+
+class ScribblerTriggers(unittest.TestCase):
+    def test_automatic_runs_follow_kernel_inputs(self):
+        import fnmatch
+        import re
+        import runpy
+        import sys
+
+        root = SCRIPT.parents[3]
+        workflow = (root / '.github/workflows/kernel-audit.yml').read_text()
+        self.assertIn('workflow_dispatch:', workflow)
+        self.assertIn('paths: *inputs', workflow)
+        patterns = re.findall(r"^      - '([^']+)'$", workflow.split('permissions:')[0], re.M)
+
+        def matches(path):
+            selected = False
+            for pattern in patterns:
+                if fnmatch.fnmatchcase(path, pattern.lstrip('!')):
+                    selected = not pattern.startswith('!')
+            return selected
+
+        with patch.object(sys, 'path', list(sys.path)):
+            sources = runpy.run_path(str(root / 'platform/build/build-artifacts.py'))['SOURCES']['kernel']
+        for source in sources:
+            self.assertTrue(matches(source if source.endswith(('.py', '.sh')) else source + '/input'), source)
+        for path in ('kernel/dts/board.dts', 'shared/device_tree.py', 'kernel/tests/audit-shared-boot.py',
+                     '.github/scripts/scribbler/capture.c', 'platform/build/host-tools.sh'):
+            self.assertTrue(matches(path), path)
+        for path in ('compatibility-check/installer/install.py', 'compatibility-check/runtime/kernel_test.py',
+                     'compatibility-check/tests/test_kernel_test_setup.py', 'platform/slot-trial/k2-install.py',
+                     'shared/baseline.py', 'shared/sync_inventory.py', 'kernel/tests/test_scribbler.py',
+                     'kernel/drivers/README.md', '.github/actions/platform-tests/action.yml'):
+            self.assertFalse(matches(path), path)
+
+
+class RadioPackages(unittest.TestCase):
+    @staticmethod
+    def archive(path, files, skip):
+        import io
+        import tarfile
+
+        with tarfile.open(path, 'w') as bundle:
+            for name, data in files.items():
+                if name == skip:
+                    continue
+                item = tarfile.TarInfo('lib/modules/test/' + name)
+                item.size = len(data)
+                bundle.addfile(item, io.BytesIO(data))
+
+    def test_missing_module_and_wrong_alias_fail_even_when_card_enumerates(self):
+        import tempfile
+
+        spec = importlib.util.spec_from_file_location('radios', SCRIPT.with_name('radios.py'))
+        radios = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(radios)
+        observations = {'ap6256-cis': {'sdio:c00v02D0dA9BF'}, 'ap6212a-cis': {'sdio:c00v02D0dA9A6'},
+                        'aic8800dc': {'sdio:c07vC8A1dC08D'}, 'aic8800d80-cis': {'sdio:c07vC8A1d0082'}}
+        files = {'brcmfmac.ko': b'x', 'aic8800_bsp.ko': b'x', 'aic8800_fdrv.ko': b'x',
+                 'modules.alias': b'alias sdio:c*v02D0d* brcmfmac\nalias sdio:c07vC8A1d* aic8800_bsp\n'
+                                  b'alias sdio:c*vC8A1d* aic8800_fdrv\n'}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'modules.tar'
+            for skip in ('', 'brcmfmac.ko', 'aic8800_bsp.ko', 'aic8800_fdrv.ko', 'modules.alias'):
+                self.archive(path, files, skip)
+                if skip:
+                    with self.assertRaises(ValueError):
+                        radios.driver_matches(path, observations)
+                else:
+                    self.assertEqual(len(radios.driver_matches(path, observations)), 4)
+                    with self.assertRaises(ValueError):
+                        radios.driver_matches(path, {**observations, 'ap6212a-cis': {'sdio:c00vFFFEd0001'}})
+
+
+class CombinedReport(unittest.TestCase):
+    def test_both_reports_must_describe_one_kernel(self):
+        import json
+        import runpy
+        import tempfile
+        combine = runpy.run_path(str(SCRIPT.with_name('summary.py')))['combine']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'hardware').mkdir()
+            text, passed = combine(root, 'test', 'failure')
+            self.assertFalse(passed)
+            self.assertIn('Incomplete', text)
+            case = dict(model='Plus', panel='panel', host='chamber', mode='iso', status='WARN')
+            camera = dict(sha256='a' * 64, cases=[case])
+            (root / 'results.json').write_text(json.dumps(camera))
+            (root / 'summary.md').write_text('Camera checks')
+            (root / 'hardware/hardware.md').write_text('Device checks')
+            for digest, status, jobs, expected in [('b', 'PASS', 'success', False),
+                                                   ('a', 'FAIL', 'success', False),
+                                                   ('a', 'PASS', 'failure', False),
+                                                   ('a', 'PASS', 'success', True)]:
+                devices = dict(sha256=digest * 64, cases=[dict(status=status)])
+                (root / 'hardware/hardware.json').write_text(json.dumps(devices))
+                text, passed = combine(root, 'test', jobs)
+                self.assertEqual(passed, expected)
+                self.assertIn('Retried', text)

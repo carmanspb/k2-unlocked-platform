@@ -1,4 +1,5 @@
 # Unified diff context intentionally contains space-prefixed tabs and blank lines.
 kernel/patches/**/*.patch -whitespace
+kernel/external/**/*.patch -whitespace
 # Preserve the upstream license text verbatim.
 platform/rootfs/profiles/system/media-licenses/LGPL-2.1.txt -whitespace
