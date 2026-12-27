@@ -1,5 +1,11 @@
 name: Release Compatibility Check
 on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'compatibility-check/**'
+      - '.github/scripts/checker_release.py'
+      - '.github/workflows/release-checker.yml'
   push:
     branches: [develop]
     paths:
@@ -26,8 +32,8 @@ jobs:
   checker:
     if: github.repository == 'carmanspb/k2-unlocked-platform'
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
+    outputs:
+      artifact: ${{ steps.bundle.outputs.artifact-id }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
@@ -50,8 +56,31 @@ jobs:
           source platform/build/host-tools.sh
           ensure_packages python3-pil squashfs-tools gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
           python3 .github/scripts/checker_release.py --version "$VERSION" --platform "$PLATFORM" --output work/checker
+      - name: Save verified checker
+        id: bundle
+        if: hashFiles('work/checker/checker-release.json') != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: verified-checker
+          path: work/checker/
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: checker
+    if: inputs.publish && github.ref == 'refs/heads/main' && needs.checker.outputs.artifact != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: verified-checker
+          path: work/checker
       - name: Publish verified checker
-        if: inputs.publish && github.ref == 'refs/heads/main' && hashFiles('work/checker/checker-release.json') != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -60,5 +89,6 @@ jobs:
           kernel=$(jq -er .kernel_version work/checker/checker-release.json)
           gh release create "$tag" work/checker/* --target "$GITHUB_SHA" --draft --title "$tag" \
             --notes "Compatibility Check for K2 kernel $kernel."
-          gh release view "$tag" --json assets,targetCommitish,isDraft | python3 .github/scripts/checker_release.py --verify-upload work/checker
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$tag\")" | python3 .github/scripts/checker_release.py --verify-upload work/checker
           gh release edit "$tag" --draft=false --latest=false

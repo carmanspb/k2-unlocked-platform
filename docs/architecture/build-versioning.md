@@ -8,7 +8,7 @@ during firmware assembly.
 | Linux release | Upstream version and source digest pinned by the kernel builder. |
 | K2 kernel release | Semantic kernel version provides the K2 suffix after the Linux release. |
 | Platform version | CI advances this version for Alpine base or production kernel changes. See [Platform versioning](../development/platform-versioning.md#platform-and-kernel-versions) for release inputs. |
-| Compatibility Check | Internal semantic version that tracks its own inputs and kernel changes; included in every Platform release. |
+| Compatibility Check | Independent `compatibility-vX.Y.Z` release based on checker inputs and the published kernel. |
 | Firmware version | The main K2 Unlocked project assigns the distribution release version. |
 
 The kernel builder verifies the resolved Linux release and records artifact

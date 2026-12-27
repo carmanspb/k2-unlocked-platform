@@ -107,6 +107,7 @@ def prepare(work, output, version, expected):
     if not tag:
         print('Reusing', prior['tag_name'])
         return
+    output.parent.mkdir(parents=True, exist_ok=True)
     build(work, platform, metadata, output, tag)
     receipt = dict(tag=tag, source=git('rev-parse', 'HEAD'), input_sha256=key,
                    platform=platform['tag_name'], kernel_version=metadata['kernel_version'],
@@ -119,7 +120,8 @@ def verify_upload(directory, remote):
     expected = {p.name: 'sha256:' + layers.digest(p) for p in directory.iterdir()}
     actual = {a['name']: a.get('digest') for a in remote['assets'] if a['state'] == 'uploaded'}
     receipt = json.loads((directory / RECEIPT).read_text())
-    if not remote['isDraft'] or remote['targetCommitish'] != receipt['source'] or expected != actual:
+    if (not remote['draft'] or remote['prerelease'] or remote['tag_name'] != receipt['tag'] or
+            remote['target_commitish'] != receipt['source'] or expected != actual):
         raise ValueError('Uploaded draft differs from verified checker')
 
 
