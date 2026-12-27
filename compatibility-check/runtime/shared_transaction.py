@@ -306,13 +306,15 @@ def report(state, guard, reconcile, verify_stock, *, manual_recovery=False, keep
                 (state / 'pair-restore-intent.json').exists()):
             raise ValueError('Keeping the test slot requires completed staging and no restoration in progress')
         clear_trial_request(state, guard, reconcile, progress=progress, check_layout=check_layout)
-    elif (state / 'pair-stage-intent.json').exists():
+    elif (state / 'pair-stage-intent.json').exists() or (state / 'pair-stage-intent.json').is_symlink():
         if saved is None:
             restore(state, guard, reconcile, progress=progress, check_layout=check_layout)
         else:
             if progress:
                 progress("Rechecking the previously restored slot against the saved hashes…")
             transaction.guard_context(state, guard, all_payloads=True)
+    else:
+        require_unstaged(state)
     if progress:
         progress('Verifying the original default and cleared temporary boot settings…' if keep_staged else
                  'Verifying recovery before preparing the report…')
@@ -338,29 +340,63 @@ def report(state, guard, reconcile, verify_stock, *, manual_recovery=False, keep
     return result
 
 
-def discard_restored_backups(state, guard, *, check_layout=None):
-    """Remove only owned backup files after the durable verified report."""
-    state = transaction.state_directory(state)
-    if not (state / 'pair-stage-intent.json').is_file():
-        return
-    result = transaction.load(state, 'shared-trial-result.json')
-    if result.get('stock_restored') is not True or not (state / 'pair-restore-verified.json').is_file():
-        raise ValueError('Verified restoration and report required before deleting backups')
-    context = (transaction.guard_recovery_layout(state, check_layout) if check_layout
-               else transaction.guard_context(state, guard, all_payloads=True))
-    backup = state / 'pair-backup'
-    if not backup.exists() and not backup.is_symlink():
-        return
-    backup = transaction.state_directory(backup)
-    inactive = 'B' if context['normal_slot'] == 'A' else 'A'
-    allowed = {'boot' + inactive + '.backup', 'rootfs' + inactive + '.backup', 'verified.json'}
+def require_unstaged(state):
+    """A missing stage intent is safe only when no later write/boot markers exist."""
+    later = {'pair-stage-verified.json', 'pair-next-stage-intent.json', 'pair-restore-intent.json',
+             'pair-restore-verified.json', 'shared-trial-request.json', 'shared-boot-intent.json',
+             STAGED_RESULT, 'root-slot-evidence.json'}
+    for path in state.iterdir():
+        name = path.name
+        if name.startswith('.kernel-test-') and name.endswith('.pending'):
+            name = name[len('.kernel-test-'):-len('.pending')]
+        if name in later or name.startswith('pair-write-'):
+            raise ValueError('A later trial journal exists without its stage intent; retain backups')
+
+
+def remove_owned_backups(state, normal):
+    backup = transaction.state_directory(state / 'pair-backup')
+    allowed = {name + '.backup': storage.PAYLOADS[name][1] for name in storage.pair(normal)}
+    allowed['verified.json'] = 4096
     files = list(backup.iterdir())
     for path in files:
         info = path.lstat()
         if (path.name not in allowed or not stat.S_ISREG(info.st_mode) or
-                info.st_uid != os.geteuid() or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+                info.st_uid != os.geteuid() or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600 or
+                info.st_size > allowed[path.name]):
             raise ValueError('Unknown or unsafe shared trial backup file')
     for path in files:
         path.unlink()
+    storage.sync_directory(backup)
     backup.rmdir()
     storage.sync_directory(state)
+
+
+def discard_restored_backups(state, guard, *, check_layout=None, verify_stock=None):
+    """Remove only owned backup files after a durable report and verified stock state."""
+    state = transaction.state_directory(state)
+    backup = state / 'pair-backup'
+    intent = state / 'pair-stage-intent.json'
+    staged = intent.exists() or intent.is_symlink()
+    if not staged and not backup.exists() and not backup.is_symlink():
+        return
+    result = transaction.load(state, 'shared-trial-result.json')
+    if result.get('stock_restored') is not True:
+        raise ValueError('Verified restoration and report required before deleting backups')
+    if staged:
+        if not (state / 'pair-restore-verified.json').is_file():
+            raise ValueError('Verified restoration and report required before deleting backups')
+        context = (transaction.guard_recovery_layout(state, check_layout) if check_layout
+                   else transaction.guard_context(state, guard, all_payloads=True))
+    else:
+        # Backups are copied before the durable stage intent and no device is
+        # written until after it. A partial copy can therefore be removed after
+        # proving that the original stock topology and boot environment agree.
+        require_unstaged(state)
+        context = transaction.checked_sample(guard())
+        if verify_stock is None or verify_stock() is not True:
+            raise ValueError('Original stock boot settings did not verify; retain backups')
+        saved = state / 'pair-context.json'
+        if saved.exists() or saved.is_symlink():
+            transaction.guard_context(state, guard, all_payloads=True)
+    if backup.exists() or backup.is_symlink():
+        remove_owned_backups(state, context['normal_slot'])

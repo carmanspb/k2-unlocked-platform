@@ -220,8 +220,10 @@ def remove_files(udisk, workspace, receipt, record):
     entries = validate_cleanup(package, record) if package.exists() or package.is_symlink() else []
     require(entries or record['phase'] == 'cleaning', 'Installation package is missing')
     launcher = workspace / 'setup.py'
-    if launcher.exists() or launcher.is_symlink():
-        require(fingerprint(launcher) == record.get('setup_sha256'), 'Setup launcher changed; cleanup stopped')
+    # A newly downloaded launcher is not covered by this receipt. Keep it,
+    # but allow the verified old package to be removed for reinstallation.
+    owned_launcher = ((launcher.exists() or launcher.is_symlink()) and
+                      fingerprint(launcher) == record.get('setup_sha256'))
     downloads = download_workspaces(workspace, record)
     require({p.name for p in workspace.iterdir()} <= {'package', 'setup.py', *(path.name for path in downloads)},
             'Unexpected installation workspace content')
@@ -235,11 +237,15 @@ def remove_files(udisk, workspace, receipt, record):
         sync(path.parent)
     if package.exists():
         package.rmdir()
-    if launcher.exists():
+    if (owned_launcher and (launcher.exists() or launcher.is_symlink()) and
+            fingerprint(launcher) == record.get('setup_sha256')):
         launcher.unlink()
+    if launcher.exists():
+        print('Kept the setup launcher that was not recorded by this installation.', flush=True)
     sync(workspace)
-    workspace.rmdir()
-    sync(workspace.parent)
+    if not any(workspace.iterdir()):
+        workspace.rmdir()
+        sync(workspace.parent)
     save(receipt, {key: value for key, value in dict(record, phase='cleaned').items()
                    if key not in ('files', 'setup_sha256', 'downloads')})
 

@@ -312,6 +312,7 @@ class SharedTransaction(unittest.TestCase):
         self.backend.save.assert_called_once_with(self.state, 'shared-trial-result.json', recorded)
 
     def test_retries_use_saved_peripheral_versions(self):
+        (self.state / 'pair-stage-intent.json').touch()
         (self.state / 'pair-restore-verified.json').touch()
         self.backend.state_directory.return_value = self.state
         self.backend.load.side_effect = FileNotFoundError
@@ -349,6 +350,7 @@ class SharedTransaction(unittest.TestCase):
         self.backend.save.assert_called_once_with(self.state, shared.STAGED_RESULT, recorded)
 
     def test_report_uses_early_log_when_full_startup_log_is_missing(self):
+        (self.state / 'pair-stage-intent.json').touch()
         self.backend.state_directory.return_value = self.state
         self.backend.load.side_effect = [
             FileNotFoundError, {'slot': 'B', 'mode': 'compatibility-k2-plus', 'kernel_release': self.release},

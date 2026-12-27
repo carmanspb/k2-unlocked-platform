@@ -564,8 +564,6 @@ def restore_boot_intent(boot, config, template, normal):
 
 def clear_boot_once(boot, config, template):
     values, layout = inventory(baseline.Stock(), boot, config, for_write=True)
-    if not Path('/etc/k2-unlocked/minimal-linux').is_file():
-        idle()
     normal = layout['normal_slot']
     if values.get('boot_fastboot') != boot['STOCK_FASTBOOT'] or any(key in values for key in boot['STOCK_RUN_KEYS']):
         restore_boot_intent(boot, config, template, normal)
