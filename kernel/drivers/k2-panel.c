@@ -37,8 +37,9 @@ struct k2_panel {
 	struct regulator_bulk_data supplies[2];
 	unsigned int supply_count;
 	struct gpio_desc *reset, *scl, *sda, *cs, *aux;
-	struct gpio_desc *nv_reset;
+	struct gpio_desc *secondary_reset;
 	bool powered;
+	bool nv3049;
 	bool stock_rgb;
 	const struct k2_spi_profile *spi;
 };
@@ -145,14 +146,35 @@ static int k2_nv3049_reset(struct k2_panel *ctx)
 	int ret;
 
 	gpiod_set_value_cansleep(ctx->reset, 1);
-	ret = gpiod_direction_output(ctx->nv_reset, 1);
+	ret = gpiod_direction_output(ctx->secondary_reset, 1);
 	if (ret)
 		return ret;
 	msleep(10);
-	gpiod_set_value_cansleep(ctx->nv_reset, 0);
+	gpiod_set_value_cansleep(ctx->secondary_reset, 0);
 	msleep(10);
-	gpiod_set_value_cansleep(ctx->nv_reset, 1);
+	gpiod_set_value_cansleep(ctx->secondary_reset, 1);
 	msleep(70);
+	return 0;
+}
+
+/* Both DSI panel variants use PE13 and PD19; their pulse timings differ. */
+static int k2_tjc_reset(struct k2_panel *ctx)
+{
+	int ret;
+
+	msleep(50);
+	gpiod_set_value_cansleep(ctx->reset, 0);
+	msleep(50);
+	gpiod_set_value_cansleep(ctx->reset, 1);
+	msleep(20);
+	ret = gpiod_direction_output(ctx->secondary_reset, 1);
+	if (ret)
+		return ret;
+	msleep(30);
+	gpiod_set_value_cansleep(ctx->secondary_reset, 0);
+	msleep(30);
+	gpiod_set_value_cansleep(ctx->secondary_reset, 1);
+	msleep(150);
 	return 0;
 }
 
@@ -161,17 +183,15 @@ static int k2_panel_reset_and_select(struct k2_panel *ctx,
 {
 	int ret;
 
-	if (ctx->nv_reset) {
+	if (ctx->nv3049) {
 		*commands = k2_nv3049_commands;
 		*count = ARRAY_SIZE(k2_nv3049_commands);
 		return k2_nv3049_reset(ctx);
 	}
 	if (ctx->dsi) {
-		msleep(20);
-		gpiod_set_value_cansleep(ctx->reset, 1);
-		msleep(150);
 		*commands = k2_pro_commands;
 		*count = ARRAY_SIZE(k2_pro_commands);
+		return k2_tjc_reset(ctx);
 	} else {
 		if (!ctx->stock_rgb) {
 			ret = gpiod_direction_output(ctx->cs, 1);
@@ -223,7 +243,7 @@ static int k2_panel_prepare(struct drm_panel *panel)
 	if (ret)
 		return ret;
 	ctx->powered = true;
-	ret = gpiod_direction_output(ctx->reset, ctx->dsi ? 0 : 1);
+	ret = gpiod_direction_output(ctx->reset, ctx->nv3049 ? 0 : 1);
 	if (ret)
 		goto fail;
 	ret = k2_panel_reset_and_select(ctx, &commands, &count);
@@ -243,6 +263,8 @@ static int k2_panel_prepare(struct drm_panel *panel)
 	}
 	return 0;
 fail:
+	if (ctx->secondary_reset)
+		gpiod_direction_output(ctx->secondary_reset, 0);
 	gpiod_set_value_cansleep(ctx->reset, 0);
 	regulator_bulk_disable(ctx->supply_count, ctx->supplies);
 	ctx->powered = false;
@@ -258,7 +280,7 @@ static int k2_panel_enable(struct drm_panel *panel)
 
 	if (ctx->spi)
 		id = ctx->spi->id;
-	else if (ctx->nv_reset)
+	else if (ctx->nv3049)
 		id = NV3049_ID;
 	else if (!ctx->stock_rgb)
 		ret = k2_panel_command(ctx, 0x29);
@@ -281,8 +303,8 @@ static int k2_panel_unprepare(struct drm_panel *panel)
 		return 0;
 	ret = k2_panel_command(ctx, 0x10);
 	msleep(120);
-	if (ctx->nv_reset) {
-		gpiod_set_value_cansleep(ctx->nv_reset, 0);
+	if (ctx->secondary_reset) {
+		gpiod_set_value_cansleep(ctx->secondary_reset, 0);
 		msleep(10);
 	}
 	gpiod_set_value_cansleep(ctx->reset, 0);
@@ -347,10 +369,12 @@ static int k2_panel_probe(struct device *dev, struct mipi_dsi_device *dsi)
 		return -EINVAL;
 	if (!dsi && !ctx->stock_rgb)
 		ctx->spi = boot_spi_panel;
-	if (dsi && boot_nv3049) {
-		ctx->nv_reset = devm_gpiod_get(dev, "nv-reset", GPIOD_ASIS);
-		if (IS_ERR(ctx->nv_reset))
-			return PTR_ERR(ctx->nv_reset);
+	ctx->nv3049 = dsi && boot_nv3049;
+	if (dsi) {
+		/* Preserve the existing DT property name for the shared reset. */
+		ctx->secondary_reset = devm_gpiod_get(dev, "nv-reset", GPIOD_ASIS);
+		if (IS_ERR(ctx->secondary_reset))
+			return PTR_ERR(ctx->secondary_reset);
 	}
 	ctx->supply_count = dsi ? 2 : 1;
 	ctx->supplies[0].supply = dsi ? "VCC" : "power";

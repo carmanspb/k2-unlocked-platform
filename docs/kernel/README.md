@@ -133,6 +133,26 @@ does not replace physical validation of a model's connector wiring.
 Normal builds include IRQ-time accounting so CPU statistics distinguish interrupt
 handling from other kernel work. Tracing and USB monitoring remain disabled.
 
+## DSI panel reset and pin configuration
+
+K2 Pro and base K2 share a two-lane DSI connection. The board tree assigns
+PD0–PD5 to the DSI function, with 30 mA drive strength and bias disabled.
+Both DSI panel types use PE13 and PD19 for reset. The driver selects the
+panel-specific sequence from the bootloader's `lcm_id` argument, not from
+the presence of the secondary reset GPIO.
+
+The ST7701 TJC and NV3049 sequences are:
+
+| Panel | PE13 (primary) | PD19 (secondary) |
+| --- | --- | --- |
+| ST7701 TJC | High 50 ms, low 50 ms, high 20 ms | High 30 ms, low 30 ms, high 150 ms |
+| NV3049 | Low, then high | High 10 ms, low 10 ms, high 70 ms |
+
+The TJC reset sequence and DSI pin configuration match the shared board in
+[Creality firmware 1.1.8.3](https://file2-cdn.creality.com/file/40221eb2684f795cac326080ea3c0135/CR0CN200400C10_R_202610280949_ota_img_V1.1.8.3.img)
+and 1.1.8.9. The driver retains the RGB888 video format and existing command
+timing. The Plus RGB panel does not use PD19 as a secondary reset.
+
 ## Display mixer routing
 
 On K2 Pro and K2 the DSI module clock comes from TCON TOP. Its driver registers
