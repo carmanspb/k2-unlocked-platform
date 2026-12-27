@@ -153,6 +153,17 @@ class TrialOrder(unittest.TestCase):
         self.assertIn('touch-target-skipped=display-unavailable', final)
         self.assertIn('rebooted', result.stdout)
 
+    def test_missing_storage_and_camera_are_recorded_before_touch(self):
+        self.stub('k2-persist', 'echo "expected exactly one UDISK partition" >&2; exit 1')
+        (self.sys / 'class/video4linux/video0/k2_camera_modes').unlink()
+        result = self.execute()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        final = (self.record / '2').read_text()
+        for marker in ('udisk-probe-exit=1', 'udisk-probe-reason=partition-missing-or-ambiguous',
+                       'camera-capture=not-enumerated', 'chamber-check-unavailable',
+                       'wifi-check=registered-down', 'physical-touch-targets-passed'):
+            self.assertIn(marker, final)
+
     def test_interruption_during_touch_keeps_complete_automatic_evidence(self):
         result = self.execute(touch='kill -9 "$INIT_PID"; exit 0')
         self.assertEqual(result.returncode, -9)

@@ -107,9 +107,13 @@ static void locate_udisk(char *selected, size_t selected_size, char *device, siz
 }
 static void probe_udisk(const char *device) {
     if (mount(device, "/persist", "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC,
-              "noload")) fail("read-only UDISK mount");
+              "noload")) {
+        fprintf(stderr,"udisk-probe-error=mount errno=%d\n",errno);fail("read-only UDISK mount");
+    }
     mounted = 1;
-    if (umount("/persist")) fail("unmount inspected UDISK");
+    if (umount("/persist")) {
+        fprintf(stderr,"udisk-probe-error=unmount errno=%d\n",errno);fail("unmount inspected UDISK");
+    }
     mounted = 0;
     puts("udisk=mounted-read-only");
 }

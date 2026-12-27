@@ -313,7 +313,22 @@ screen_stage udiskcheck
 if run_bounded 17 /bin/k2-persist probe-udisk >/run/udisk-check.log 2>/run/udisk-check.err; then
     cat /run/udisk-check.log >>"$log"
 else
-    printf 'udisk=read-only-mount-failed\nudisk-probe-exit=%s\n' "$?" >>"$log"
+    udisk_exit=$?
+    printf 'udisk=read-only-mount-failed\nudisk-probe-exit=%s\n' "$udisk_exit" >>"$log"
+    if [ "$udisk_exit" = 124 ]; then
+        udisk_reason=timeout
+    elif grep -q 'expected exactly one UDISK partition' /run/udisk-check.err; then
+        udisk_reason=partition-missing-or-ambiguous
+    elif grep -Eq 'UDISK is not internal MMC|UDISK block node mismatch|device numbers|partition parent' /run/udisk-check.err; then
+        udisk_reason=device-unverified
+    elif grep -q 'read-only UDISK mount' /run/udisk-check.err; then
+        udisk_reason=mount-failed
+    elif grep -q 'unmount inspected UDISK' /run/udisk-check.err; then
+        udisk_reason=unmount-failed
+    else
+        udisk_reason=unknown
+    fi
+    printf 'udisk-probe-reason=%s\n' "$udisk_reason" >>"$log"
     head -c 512 /run/udisk-check.err >>"$log" || :
     printf '\n' >>"$log"
 fi
@@ -361,10 +376,14 @@ chamber_check() (
         :
     else
         printf 'camera-capture-exit=%s\n' "$?"
-        grep -E '^uvc-(active|capture-summary|1080p-|720p-|frame-interval-)' /run/camera-check.log | head -c 512 || :
+        grep -E '^uvc-(active|capture-summary|1080p-|720p-|frame-interval-|camera-not-enumerated|capture-device)' /run/camera-check.log | head -c 512 || :
         return 1
     fi
-    grep -E '^uvc-(active|capture-summary|1080p-|720p-|frame-interval-)' /run/camera-check.log | head -c 1536
+    grep -E '^uvc-(active|capture-summary|1080p-|720p-|frame-interval-|camera-not-enumerated|capture-device)' /run/camera-check.log | head -c 1536
+    if ! grep -q '^uvc-capture-summary ' /run/camera-check.log; then
+        printf '%s\n' 'camera-capture=no-capture-summary'
+        return 1
+    fi
     grep -E "ehci_hcd:usb${bus}([^0-9]|$)" /proc/interrupts || :
 )
 chamber_check >>"$log" 2>/dev/null || printf '%s\n' 'chamber-check-unavailable' >>"$log"
