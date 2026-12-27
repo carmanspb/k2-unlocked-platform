@@ -157,7 +157,6 @@ def guard(package, state, model, *, inventory=True, names=None):
                                     current['boot_settings'], mounted, held)
     storage.require(baseline.tree_fingerprint(Path('/sys/firmware/fdt').read_bytes())
                     == expected['tree_fingerprint'], 'Stock hardware tree changed')
-    stock_workflow.idle()
     sample = dict(normal_slot=layout['normal_slot'], serial_number=current['serial_number'],
                   layout_sha256=layout['layout_sha256'])
     if inventory:
@@ -177,7 +176,6 @@ def check_logging_parent(package):
 def clear_consumed_developer_route(boot, config, stock, normal, values):
     mounted, held = storage.block_usage(baseline.Stock())
     storage.qualify_layout(stock['partitions'], stock['partitions'], normal, stock['root'], values, mounted, held)
-    stock_workflow.idle()
     restored = boot['clear_saved_developer_boot'](normal, normal, command=stock_boot_command,
                                                  config=config, runtime='/tmp')
     stock_workflow.trial_progress('Cleared a consumed developer boot handler.')
@@ -255,7 +253,6 @@ def prepare_reuse(package, state):
     boot = runpy.run_path(str(package / 'boot-selection.py'))
     config = package / 'fw_env.config'
     boot['verify_devices'](config)
-    stock_workflow.idle()
     # A prior report may already have cleared the handler. The same recovery
     # helper verifies either state against the immutable original fingerprint.
     boot['restore_one_shot'](intent, template, command=stock_boot_command, config=config, runtime=str(state))
@@ -289,7 +286,6 @@ def arm_trial(package, state, original, candidates, boot, config, template, star
         **timings,
     })
     check_logging_parent(package)
-    stock_workflow.idle()
     check_boot_settings()
     progress('Reserving a small evidence area in the test slot…')
     root_slot_evidence.reserve(state, original['normal_slot'], candidates['rootfs' + slot])
@@ -840,7 +836,7 @@ def report(package, state, manual_recovery=False, keep_staged=False):
     original = transaction.load(state, 'shared-stock.json')
 
     callbacks = recovery_callbacks(package, state, model, boot, config, original, template)
-    _, check, check_layout, _ = callbacks
+    _, check, check_layout, verify_stock = callbacks
     result = recover_shared_trial(state, boot, config, original, template, callbacks,
                                   manual_recovery, keep_staged, progress, package)
     announce(REPORT_STAGES, 'archive', progress)
@@ -864,9 +860,10 @@ def report(package, state, manual_recovery=False, keep_staged=False):
     if (state / 'pair-backup').exists():
         progress('Results archived. Removing the verified recovery backups…')
     # Keep the backups until the ZIP is durably saved.
-    shared_transaction.discard_restored_backups(state, check, check_layout=check_layout)
+    shared_transaction.discard_restored_backups(state, check, check_layout=check_layout, verify_stock=verify_stock)
     progress('Removing temporary test files…')
-    transaction.discard_pending(state, 'pair-next-stage-intent.json')
+    for name in ('pair-context.json', 'pair-stage-intent.json', 'pair-next-stage-intent.json'):
+        transaction.discard_pending(state, name)
     lifecycle = prepare_bundle_cleanup(package, release, archive)
     remove_finished_state(state)
     show_report(result, restored=restored, color=sys.stdout.isatty() and 'NO_COLOR' not in os.environ)

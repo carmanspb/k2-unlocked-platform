@@ -212,7 +212,7 @@ def start(manifest, engine, *, reuse_staged=False, snapshot=None):
         if state.exists() or state.is_symlink():
             raise ValueError('A run already exists. Use --report before starting another check.')
         state.mkdir(mode=0o700)
-    notice('Checking the current boot slot and printer readiness…')
+    notice('Checking the current boot slot and storage layout…')
     baseline = (engine.reuse_preflight(PACKAGE, state) if reuse_staged else engine.preflight(PACKAGE, state))
     if baseline.get('safe_to_trial') is not True:
         print('BLOCKED: preflight did not establish eligibility for a trial.')

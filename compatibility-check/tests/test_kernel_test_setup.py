@@ -148,7 +148,7 @@ class KernelTestSetup(unittest.TestCase):
                 boot, 'config', stock, 'A', values), restored)
             qualify.assert_called_with(stock['partitions'], stock['partitions'], 'A',
                                        '/dev/mmcblk0p6', values, {'mounted'}, {'held'})
-            idle.assert_called_once_with()
+            idle.assert_not_called()
             clear.assert_called_once_with('A', 'A', command=workflow.stock_boot_command,
                                           config='config', runtime='/tmp')
 
