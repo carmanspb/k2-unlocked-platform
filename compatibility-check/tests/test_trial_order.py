@@ -48,6 +48,7 @@ class TrialOrder(unittest.TestCase):
         self.stub('k2-persist', 'echo udisk=mounted-read-only')
         self.stub('k2-wifi-firmware', '[ "$1" != probe ] || echo wifi-check=registered-down')
         self.stub('k2-display-evidence', 'echo display-device=fb0')
+        self.stub('k2-pin-evidence', 'echo dt-gpio-panel-reset=PE13')
         self.create_video_fixture()
 
     def write(self, name, data):
@@ -79,7 +80,7 @@ class TrialOrder(unittest.TestCase):
         # Preserve actual control flow; only substitute hardware and commands.
         for name in ('/run/', '/proc/', '/sys/', '/etc/kernel-release'):
             data = data.replace(name, str(self.root) + name)
-        for name in ('k2-root-evidence', 'k2-persist', 'k2-splash', 'k2-wifi-firmware', 'k2-display-evidence'):
+        for name in ('k2-root-evidence', 'k2-persist', 'k2-splash', 'k2-wifi-firmware', 'k2-display-evidence', 'k2-pin-evidence'):
             data = data.replace('/bin/' + name, str(self.bin / name))
         data = data.replace('/dev/fb0', '/dev/null')
         # Keep the real bounded-wait logic, but accelerate fixture time.
@@ -119,7 +120,7 @@ class TrialOrder(unittest.TestCase):
         automatic = [path.read_text() for path in self.record.iterdir()
                      if path.name != '2' and 'touch-target-started' not in path.read_text()]
         pre_touch = max(automatic, key=lambda data: int(data.rsplit('checkpoint-sequence=', 1)[1].splitlines()[0]))
-        for marker in ('display-device=fb0', 'wifi-check=registered-down', 'touchscreen=found',
+        for marker in ('display-device=fb0', 'dt-gpio-panel-reset=PE13', 'wifi-check=registered-down', 'touchscreen=found',
                        'physical-touch-capabilities-read 479 799', 'udisk=mounted-read-only',
                        'uvc-capability video0', 'uvc-capture-summary 30 frames 0 errors',
                        '--- kernel log ---', 'Compatibility noninteractive checks completed.',

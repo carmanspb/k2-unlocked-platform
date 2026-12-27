@@ -521,6 +521,10 @@ class KernelTestSetup(unittest.TestCase):
         self.check_assessment_replay(backend, result, initial)
         return initial
 
+    def pin_report_fixture(self, backend, state):
+        backend.transaction.save(state, 'shared-stock.json', {'pin_evidence': 'dt-gpio /panel reset-gpios=PE13\n'})
+        return {'status': 'passed', 'reason': 'shared-kernel-startup-confirmed', 'stock_restored': True}
+
     def verify_result_archive(self, installed, backend, version):
         state = installed / 'state'
         state.mkdir(mode=0o700)
@@ -528,7 +532,7 @@ class KernelTestSetup(unittest.TestCase):
         backend.discard_unstarted(state)
         self.assertFalse(state.exists())
         state.mkdir(mode=0o700)
-        result = {'status': 'passed', 'reason': 'shared-kernel-startup-confirmed', 'stock_restored': True}
+        result = self.pin_report_fixture(backend, state)
         backend.transaction.save(state, 'shared-trial-result.json', result)
         initial = self.save_initial_assessment(backend, state, result)
         backend.discard_unstarted(state)
@@ -553,9 +557,10 @@ class KernelTestSetup(unittest.TestCase):
         with zipfile.ZipFile(archive) as bundle:
             self.assertEqual(set(bundle.namelist()), {
                 'result.json', 'summary.txt', 'startup.log', 'early-startup.log', 'device-tree-checkpoint.log',
-                'boot-state-before-restore.json', 'initial-hardware.json',
+                'boot-state-before-restore.json', 'initial-hardware.json', 'stock-pin-evidence.txt',
             })
-            self.assertEqual(json.loads(bundle.read('initial-hardware.json')), initial)
+            self.assertEqual((bundle.read('stock-pin-evidence.txt'), json.loads(bundle.read('initial-hardware.json'))),
+                             (b'dt-gpio /panel reset-gpios=PE13\n', initial))
             self.assertNotIn('initial_assessment', json.loads(bundle.read('result.json')))
             self.assertEqual(json.loads(bundle.read('boot-state-before-restore.json')), {
                 'default_slot_before_trial': 'A', 'trial_slot': 'B', 'rtc_request': 'clear',

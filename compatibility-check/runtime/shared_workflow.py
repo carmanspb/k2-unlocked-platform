@@ -182,6 +182,19 @@ def clear_consumed_developer_route(boot, config, stock, normal, values):
     return restored
 
 
+def stock_pin_evidence(package):
+    if not (package / 'k2-pin-evidence').is_file():
+        return 'pin-evidence=unavailable (legacy bundle)\n'
+    try:
+        output = subprocess.run([str(package / 'k2-pin-evidence')], check=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4).stdout
+        if len(output) > 4096:
+            return 'pin-evidence=unavailable (output exceeded bound)\n'
+        return output.decode('ascii')
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        return 'pin-evidence=unavailable (collector failed)\n'
+
+
 def preflight(package, state):
     release, model, template = inputs(package)
     boot = runpy.run_path(str(package / 'boot-selection.py'))
@@ -202,9 +215,12 @@ def preflight(package, state):
     snapshot['tree_fingerprint'] = baseline.tree_fingerprint(Path('/sys/firmware/fdt').read_bytes())
     storage.require(boot['RTC_FLAG'].read_text().strip() == '0x0',
                     'Unexpected stock one-time boot state')
-    transaction.save(state, 'shared-stock.json', {'serial_number': stock['serial_number'],
-                     'hardware': stock_hardware(baseline.Stock()),
-                     'normal_slot': normal, 'stock': snapshot, 'environment_sha256': boot['environment_digest'](config_values)})
+    record = {'serial_number': stock['serial_number'], 'hardware': stock_hardware(baseline.Stock()),
+              'normal_slot': normal, 'stock': snapshot, 'environment_sha256': boot['environment_digest'](config_values)}
+    record['pin_evidence'] = stock_pin_evidence(package)
+    if len(json.dumps(record, indent=2, sort_keys=True).encode()) > 16000:
+        record['pin_evidence'] = 'pin-evidence=unavailable (journal bound)\n'
+    transaction.save(state, 'shared-stock.json', record)
     stock_workflow.trial_progress('Verifying the stock firmware and slot layout before asking for approval…')
     # The launcher already checked both candidate files. The first full
     # partition inventory belongs after consent, immediately before backup.
@@ -662,6 +678,13 @@ def build_results_archive(state, result, kernel, serial):
         bundle.writestr(zipfile.ZipInfo('result.json'),
                         json.dumps(archived_result, indent=2, sort_keys=True) + '\n',
                         compress_type=zipfile.ZIP_DEFLATED)
+        try:
+            pin_evidence = transaction.load(state, 'shared-stock.json').get('pin_evidence')
+        except (FileNotFoundError, ValueError):
+            pin_evidence = None
+        if isinstance(pin_evidence, str) and len(pin_evidence.encode()) <= 4096:
+            bundle.writestr(zipfile.ZipInfo('stock-pin-evidence.txt'), pin_evidence,
+                            compress_type=zipfile.ZIP_DEFLATED)
         for name in (BOOT_STATE, STAGING_DIAGNOSTICS, RECOVERY_TIMING):
             try:
                 diagnostics = transaction.load(state, name)
