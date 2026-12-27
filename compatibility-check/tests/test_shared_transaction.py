@@ -255,7 +255,7 @@ class SharedTransaction(unittest.TestCase):
 
     def test_inventory_includes_unbound_radio_without_usb_serial(self):
         source = (RUNTIME / 'shared-trial/init').read_text()
-        probe = source[source.index('hardware_inventory() ('):source.index('checkpoint device-tree')]
+        probe = source[source.index('hardware_inventory() ('):source.index('\nhardware_inventory 2>/dev/null')]
         node = self.state / 'bus/sdio/devices/mmc1:0001:1'
         node.mkdir(parents=True)
         (node / 'modalias').write_text('sdio:c00v02D0dA9BF')
@@ -384,6 +384,46 @@ class SharedTransaction(unittest.TestCase):
         self.assertEqual(result['last_checkpoint'], 'trial-arguments')
         self.assertEqual(result['checks']['boot'], 'passed')
         self.assertEqual(result['checks']['test_filesystem'], 'unknown')
+
+    def test_newest_alternating_checkpoint_and_legacy_preference(self):
+        self.backend.state_directory.return_value = self.state
+        first = self.state / 'shared-checkpoint.log'
+        second = self.state / 'shared-device-tree.log'
+        for path, content in ((first, b'checkpoint-sequence=9\ncheckpoint=touch-start\n'),
+                              (second, b'checkpoint-sequence=8\ncheckpoint=camera-done\n')):
+            path.write_bytes(content)
+            path.chmod(0o600)
+        self.assertEqual(shared.newest_evidence(self.state), first.read_bytes())
+        first.unlink()  # collector omitted a torn record
+        self.assertEqual(shared.newest_evidence(self.state), second.read_bytes())
+        first.write_bytes(b'checkpoint=ram-workspace\n')
+        first.chmod(0o600)
+        second.write_bytes(b'checkpoint=device-tree\n')
+        self.assertEqual(shared.newest_evidence(self.state), second.read_bytes())
+        final = self.state / 'shared-trial.log'
+        final.write_bytes(b'Compatibility startup checks completed.\n')
+        final.chmod(0o600)
+        self.assertEqual(shared.newest_evidence(self.state), final.read_bytes())
+
+    def test_automatic_checks_available_before_touch(self):
+        request = {'slot': 'B', 'mode': 'compatibility-k2-pro',
+                   'kernel_release': self.release, 'panel': 'st7701_9bit_mipi_tjc_480_800'}
+        output = (b'K2 compatibility check booted\nmodel=k2-pro\nroot=/dev/mmcblk0p7\n'
+                  b'kernel=6.18.66-k2unlocked-0.1.0\ntouchscreen=found\n'
+                  b'k2-panel-enabled=st7701_9bit_mipi_tjc_480_800\n'
+                  b'wifi-check=registered-down\nudisk=mounted-read-only\n'
+                  b'chamber-usb=1d6c:0103 rev=0200 mode=h264-720p15\n'
+                  b'uvc-capture-summary 30 frames 0 errors 2000 ms\n'
+                  b'uvc-720p-repeated-capture-passed\n'
+                  b'device=/sys/devices/platform/soc/2502c00.i2c/i2c-0/0-0014 driver=Goodix-TS modalias=of:NtouchscreenTnullCgoodixgt911 \n'
+                  b'--- kernel log ---\nCompatibility noninteractive checks completed.\n'
+                  b'checkpoint=touch-start\ncheckpoint-sequence=11\n')
+        result = shared.assess(request, output, stock_restored=True)
+        self.assertEqual(result['status'], 'inconclusive')
+        self.assertEqual(result['last_checkpoint'], 'touch-start')
+        for check in ('startup', 'kernel_log', 'device_tree', 'panel', 'touchscreen_found', 'wifi_registration', 'udisk', 'chamber_camera'):
+            self.assertEqual(result['checks'][check], 'passed', check)
+        self.assertIn('i2c:goodix-gt911 driver=Goodix-TS at 0-0014', result['trial_devices'])
 
     def test_only_verified_restored_backup_files_are_removed(self):
         for name in ('pair-stage-intent.json', 'pair-restore-verified.json'):

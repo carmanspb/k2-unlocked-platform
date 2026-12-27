@@ -13,7 +13,7 @@ import tempfile
 from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
-APPLETS = ('cat', 'dmesg', 'grep', 'head', 'ifconfig', 'mkdir', 'mount', 'modprobe', 'reboot', 'sh', 'sleep', 'timeout', 'tr', 'uname')
+APPLETS = ('cat', 'dmesg', 'grep', 'head', 'ifconfig', 'mkdir', 'mount', 'modprobe', 'reboot', 'setsid', 'sh', 'sleep', 'timeout', 'tr', 'uname', 'wc')
 
 
 def digest(path):
@@ -31,6 +31,9 @@ def populate_trial_tree(tree, busybox, release, init):
     (tree / 'etc/kernel-release').write_text(release + '\n')
     (tree / 'sbin/init').write_bytes(init.read_bytes())
     (tree / 'sbin/init').chmod(0o755)
+    display = HERE.parent / 'runtime/shared-trial/display-evidence'
+    (tree / 'bin/k2-display-evidence').write_bytes(display.read_bytes())
+    (tree / 'bin/k2-display-evidence').chmod(0o755)
 
 
 def install_wifi(tree, kernel, release, cc, prepare):

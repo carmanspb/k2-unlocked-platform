@@ -188,11 +188,11 @@ class WiFiRuntime(unittest.TestCase):
     def test_wifi_failure_or_timeout_cannot_stop_startup(self):
         source = (ROOT / 'runtime/shared-trial/init').read_text()
         block = source[source.index('wifi_parameter=/sys/module/firmware_class/parameters/path'):
-                       source.index('screen_stage touchdetect')]
+                       source.index('checkpoint wifi-done')]
         path = self.root / 'wifi-check'
         # Execute the real orchestration with a short test deadline.
         block = block.replace('/bin/k2-wifi-firmware probe', 'setsid ' + str(path)).replace(
-            '/bin/k2-wifi-firmware cleanup', ':').replace(
+            'run_bounded 4 /bin/k2-wifi-firmware cleanup', ':').replace(
             'persist_snapshot shared-device-tree', ':').replace(
             '/sys/module/firmware_class/parameters/path', str(self.parameter)).replace(
             '/run/wifi-check.log', str(self.root / 'probe.log')).replace(

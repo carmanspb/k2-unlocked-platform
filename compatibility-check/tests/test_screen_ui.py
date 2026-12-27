@@ -134,11 +134,13 @@ int check(int cw) {
         self.assertTrue(read_image('usr/share/licenses/k2-kernel-test/Noto-LICENSE'))
         init = read_image('sbin/init').decode()
         self.assertIn('/bin/k2-splash --splash', init)
-        stages = ['starting', 'rootmounted', 'kernelcheck', 'touchdetect', 'udiskcheck', 'gathering', 'saving', 'returning']
+        stages = ['kernelcheck', 'display', 'wifi', 'touchdetect', 'udiskcheck', 'camera', 'gathering', 'saving', 'returning']
         positions = [init.index('screen_stage ' + stage + '\n') for stage in stages]
         self.assertEqual(positions, sorted(positions))
-        self.assertLess(init.index('\npersist_snapshot shared-checkpoint\n'), init.index('/proc/cmdline'))
-        self.assertLess(init.index('\npersist_snapshot shared-device-tree\n'), init.index('screen_stage touchdetect'))
+        self.assertLess(init.index('durable_checkpoint ram-workspace'), init.index('/proc/cmdline'))
+        self.assertLess(init.index('durable_checkpoint device-tree'), init.index('screen_stage display'))
+        self.assertLess(init.index('Compatibility noninteractive checks completed.'), init.index('durable_checkpoint touch-start'))
+        self.assertLess(init.index('durable_checkpoint touch-start'), init.index('/bin/k2-splash --touch-targets'))
         for stage in ('logcontinue', 'logreturn', 'logstopped', 'trialstopped'):
             self.assertIn('screen_stage ' + stage, init)
 

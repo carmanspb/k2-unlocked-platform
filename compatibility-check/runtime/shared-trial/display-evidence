@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+set -u
+for node in /sys/class/graphics/fb0 /sys/class/drm/card*-DSI-* /sys/class/drm/card*-DPI-* /sys/class/backlight/*; do
+    [ -d "$node" ] || continue
+    printf 'display-device=%s\n' "${node##*/}"
+    for attribute in name virtual_size bits_per_pixel stride blank status enabled brightness actual_brightness bl_power max_brightness; do
+        [ -r "$node/$attribute" ] || continue
+        printf 'display-%s=%s\n' "$attribute" "$(head -c 96 "$node/$attribute" 2>/dev/null)" || :
+    done
+done
+dmesg | grep 'k2-panel-enabled=' | head -c 512 || :
+dmesg | grep -Ei 'k2-panel|\bdrm\b|\bdsi\b|backlight|framebuffer|panic|Oops:|BUG:|WARNING: CPU:|probe failed|error -[0-9]+' | head -c 3072 || :
+printf '\n'

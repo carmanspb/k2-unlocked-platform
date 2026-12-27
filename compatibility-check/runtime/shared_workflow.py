@@ -363,6 +363,20 @@ def wifi_description(status, description):
     }.get(status, description)
 
 
+def touch_description(result, checks):
+    reason = result.get('touch_skip_reason')
+    if reason == 'display-unavailable':
+        return 'Skipped: display not verified'
+    if reason == 'input-unavailable':
+        return 'Skipped: compatible touch input unavailable'
+    count = result.get('touch_targets')
+    if count == 0:
+        return 'No target taps registered'
+    if count is not None:
+        return f'{count}/5 target taps registered'
+    return 'Not recorded' if checks.get('boot') == 'passed' else 'Not run'
+
+
 def show_report_checks(result, restored, emphasize, output):
     checks = {'default_slot': 'passed', 'inactive_slot': 'passed' if restored else 'unknown'}
     if result.get('reason') == 'shared-kernel-startup-confirmed':
@@ -379,6 +393,7 @@ def show_report_checks(result, restored, emphasize, output):
         'wifi_registration': 'Wi-Fi driver and interface registration (no connection)',
         'chamber_camera': 'Chamber camera captured 30 frames at 1080p or 720p',
         'panel': 'LCD driver enabled for ' + (result.get('panel') or 'unidentified panel'),
+        'display_readback': 'Framebuffer readback (not optical output)',
         'touchscreen_found': 'Touchscreen found',
         'touchscreen': 'Touchscreen input verified',
         'udisk': 'Printer storage (UDISK)',
@@ -386,6 +401,8 @@ def show_report_checks(result, restored, emphasize, output):
     }
     markers = {'passed': ('✓', 'Passed'), 'failed': ('X', 'Failed'), 'unknown': ('–', 'Unverified')}
     for key, label in labels.items():
+        if key == 'display_readback' and key not in checks:
+            continue
         outcome = checks.get(key, 'unknown')
         mark, description = markers[outcome]
         line_status = 'inconclusive' if outcome == 'unknown' else outcome
@@ -393,13 +410,7 @@ def show_report_checks(result, restored, emphasize, output):
                 'missing-trial-evidence', 'startup-not-confirmed'):
             line_status, description = 'failed', 'Could not confirm'
         if key == 'touchscreen' and outcome == 'unknown':
-            count = result.get('touch_targets')
-            if count == 0:
-                description = 'No target taps registered'
-            elif count is not None:
-                description = f'{count}/5 target taps registered'
-            else:
-                description = 'Not recorded' if checks.get('boot') == 'passed' else 'Not run'
+            description = touch_description(result, checks)
         if key == 'wifi_registration':
             description = wifi_description(result.get('wifi_status'), description)
         output('  ' + emphasize(f'{mark} {label} ({description})', line_status))

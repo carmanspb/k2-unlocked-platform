@@ -34,8 +34,13 @@ for those separate checks.
 | During startup | The bundled runtime checks the running kernel release, selected device tree, and expected read-only root filesystem. It records online CPU cores, visible memory, and a bounded kernel log. |
 | Back on stock firmware | The report checks the original default boot slot, verifies restoration, saves the results ZIP, and then removes the recovery files and bundle. |
 
-The startup runtime detects the touchscreen and displays five targets in
-sequence for up to five minutes. The report records how many registered.
+The runtime first checks the display's framebuffer and driver state, input
+capabilities, SDIO Wi-Fi, storage, camera and startup logs. It saves these
+automatic results before displaying five touchscreen targets in sequence for
+up to five minutes. If framebuffer readback, panel initialization or compatible
+touch input cannot be confirmed, the runtime skips the physical touch targets
+and records the reason. A successful framebuffer readback does not verify
+that the physical screen is visible. The report records how many registered.
 An attempted tap that does not register indicates a touch input failure.
 If you skip the targets, touch input remains inconclusive. The recorded
 count cannot distinguish a skipped tap from an unregistered attempt, and
@@ -50,6 +55,14 @@ connectivity. Unsupported or absent radios, missing radio files, timeouts,
 and failed driver initialization are reported separately; the remaining
 compatibility checks continue. A registration pass does not qualify Wi-Fi
 connection or reconnection.
+
+The runtime retains the two most recent intermediate snapshots in the
+existing reserved test-slot evidence area. A partially written snapshot does
+not replace the other valid snapshot, and final results are saved separately.
+The report uses the most recent valid evidence if the trial is interrupted.
+The historical archive filenames `early-startup.log` and
+`device-tree-checkpoint.log` contain the alternating snapshots;
+`checkpoint-sequence` identifies the newer one.
 
 The trial checks whether UDISK mounts read-only with journal replay
 disabled. The report shows whether the storage check passed or failed.

@@ -19,6 +19,23 @@ CHECKPOINTS = {
     'kernel-version': 'Verified the K2 Unlocked kernel version',
     'read-only-filesystem': 'Verified the read-only test filesystem',
     'device-tree': 'Verified the selected device tree',
+    'display-start': 'Starting display rendering check',
+    'splash-done': 'Completed splash rendering attempt',
+    'display-state-start': 'Collecting display hardware state',
+    'display-done': 'Completed display hardware check',
+    'wifi-start': 'Starting Wi-Fi driver check',
+    'wifi-done': 'Completed Wi-Fi driver check',
+    'input-start': 'Starting touchscreen input discovery',
+    'input-done': 'Completed touchscreen input discovery',
+    'udisk-start': 'Starting read-only storage check',
+    'udisk-done': 'Completed read-only storage check',
+    'camera-start': 'Starting camera capability check',
+    'camera-capture-start': 'Starting chamber camera capture',
+    'camera-done': 'Completed chamber camera check',
+    'collection-start': 'Collecting startup logs and device evidence',
+    'touch-start': 'Automatic checks saved; physical touch test pending',
+    'touch-done': 'Completed or skipped physical touch test',
+    'final-saving': 'Saving final compatibility results',
 }
 STAGED_RESULT = 'shared-staged-result.json'
 TRIAL_MODELS = ('k2-plus', 'k2-pro', 'k2')
@@ -154,6 +171,12 @@ def add_trial_details(result, checks, lines):
         if (touch_counts[0] == 5 and lines.count('physical-touch-targets-passed') == 1
                 and 'touch-target-check-unavailable' not in lines):
             checks['touchscreen'] = 'passed'
+    skipped = [line.partition('=')[2] for line in lines if line.startswith('touch-target-skipped=')]
+    if len(skipped) == 1 and skipped[0] in ('display-unavailable', 'input-unavailable'):
+        result['touch_skip_reason'] = skipped[0]
+    readback = [line.partition('=')[2] for line in lines if line.startswith('screen-readback-valid=')]
+    if readback in (['0'], ['1']):
+        checks['display_readback'] = 'passed' if readback == ['1'] else 'failed'
     checkpoints = [line.partition('=')[2] for line in lines if line.startswith('checkpoint=')]
     last = next((name for name in reversed(checkpoints) if name in CHECKPOINTS), None)
     if last:
@@ -179,6 +202,10 @@ def trial_devices(lines):
         if match:
             path = line.split(' ', 1)[0].removeprefix('device=')
             devices.add(match[2] + ' driver=' + match[1] + device_location(path))
+        else:
+            goodix = re.fullmatch(r'device=(\S+) driver=(Goodix-TS|unbound) modalias=of:NtouchscreenTnullCgoodixgt911\s*', line)
+            if goodix:
+                devices.add('i2c:goodix-gt911 driver=' + goodix[2] + device_location(goodix[1]))
     return sorted(devices)[:48]
 
 
@@ -267,7 +294,8 @@ def assess(request, log, *, stock_restored):
         checks[fields[field]] = 'passed' if observed == [value] else 'failed' if observed else 'unknown'
     tree_mismatch = 'The selected device tree disagrees with the stock model.' in lines
     fault = any(marker in line for line in lines for marker in ('Kernel panic', 'Oops:', 'BUG:', 'WARNING: CPU:'))
-    complete = 'Compatibility startup checks completed.' in lines
+    complete = ('Compatibility startup checks completed.' in lines or
+                'Compatibility noninteractive checks completed.' in lines)
     checks['boot'] = ('passed' if 'K2 compatibility check booted' in lines or 'checkpoint=ram-workspace' in lines
                       else 'unknown')
     checks['startup'] = 'passed' if complete else 'unknown'
@@ -318,6 +346,24 @@ def read_evidence(state, *, early=False, device_tree=False):
         return log
 
 
+def checkpoint_order(log):
+    # New snapshots alternate the two existing evidence records. The
+    # sequence marker is part of their CRC-protected payload.
+    records = re.findall(rb'^checkpoint-sequence=([0-9]{1,4})$', log, re.M)
+    return int(records[-1]) if records else 0
+
+
+def newest_evidence(state):
+    final = read_evidence(state)
+    if final:
+        return final
+    first = read_evidence(state, early=True)
+    second = read_evidence(state, device_tree=True)
+    # A legacy bundle does not include a sequence. It wrote the device-tree
+    # record second, so retain its established fallback preference.
+    return first if checkpoint_order(first) > checkpoint_order(second) else second or first
+
+
 def read_trial_result(state, progress):
     if progress:
         progress("Reading the test startup log…")
@@ -327,7 +373,7 @@ def read_trial_result(state, progress):
         result = {'status': 'inconclusive', 'reason': 'trial-not-requested'}
     else:
         try:
-            log = read_evidence(state) or read_evidence(state, device_tree=True) or read_evidence(state, early=True)
+            log = newest_evidence(state)
         except (OSError, ValueError):
             result = {'status': 'inconclusive', 'reason': 'unsafe-trial-evidence'}
         else:
