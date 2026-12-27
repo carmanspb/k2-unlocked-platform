@@ -388,6 +388,7 @@ class KernelTestSetup(unittest.TestCase):
             'device=/private/4101000.usb/usb1/1-1/1-1:1.0 driver=uvcvideo modalias=usb:v1D6Cp0103',
             'device=/private/4200000.usb/usb2/2-1/2-1.2/2-1.2:1.0 driver=uvcvideo modalias=usb:v32E6p9221',
             'device=/private/i2c-2/2-005d driver=goodix modalias=i2c:gt911'])
+        result['trial_inventory_stage'] = 'settled'
         result['last_checkpoint'] = 'ram-workspace'
         summary = backend.hardware_summary(result)
         self.assertIn('Trial usb:v1D6Cp0103 driver=uvcvideo at 4101000.usb/1', summary)

@@ -41,6 +41,10 @@ class PinEvidence(unittest.TestCase):
     def test_stock_proprietary_and_trial_standard_gpio(self):
         self.prop('soc/lcd0@5461000/lcd_gpio_0', 19, 4, 13, 0)
         self.prop('soc/lcd0@5461000/lcd_bl_en', 19, 5, 0, 0)
+        self.prop('soc/lcd0@5461000/lcd_dclk_freq', 25)
+        self.prop('soc/lcd0@5461000/lcd_hv_sync_polarity', 0)
+        self.prop('soc/dsi@5450000/panel@0/panel-timing/clock-frequency', 25000000)
+        self.prop('soc/dsi@5450000/panel@0/panel-timing/hsync-active', 1)
         self.prop('soc/twi@2502c00/ctp@14/ctp_int_port', 19, 4, 15, 0)
         self.prop('soc/twi@2502c00/ctp@14/ctp_wakeup', 19, 4, 14, 0)
         self.prop('soc/dsi@5450000/pinctrl-0', 21)
@@ -51,13 +55,19 @@ class PinEvidence(unittest.TestCase):
         pinmux = self.debug / 'pinctrl' / '2000000.pinctrl' / 'pinmux-pins'
         pinmux.parent.mkdir(parents=True)
         pinmux.write_text('pin 141 (PE13): panel (GPIO UNCLAIMED)\npin 1 (PA1): PRIVATE-DONT-REPORT\n')
+        drm = self.debug / 'dri' / '0' / 'state'
+        drm.parent.mkdir(parents=True)
+        drm.write_text('   mode: "480x800": 58 25000 480 490 500 510 800 804 824 844 0x48 0x0\n'
+                       '   private: PRIVATE-DONT-REPORT\n')
         actual = self.capture()
         for marker in ('lcd_gpio_0=PE13', 'lcd_bl_en=PF0', 'ctp_int_port=PE15', 'ctp_wakeup=PE14',
                        'reset-gpios=PE13', 'nv-reset-gpios=PD19', 'pinctrl-0=PD0,PD1 function=dsi', 'dt-irq', 'reset-gpios=PG15 flags=0x1',
-                       'live-pin pin 141 (PE13): panel', 'live-pinctrl=available'):
+                       'live-pin pin 141 (PE13): panel', 'live-pinctrl=available',
+                       'lcd_dclk_freq=25', 'lcd_hv_sync_polarity=0', 'clock-frequency=25000000',
+                       'hsync-active=1', 'drm-mode: "480x800"'):
             self.assertIn(marker, actual)
         self.assertNotIn('PRIVATE-DONT-REPORT', actual)
-        self.assertLessEqual(len(actual), 4096)
+        self.assertLessEqual(len(actual), 6144)
 
     def test_unknown_phandle_and_missing_live_state(self):
         self.prop('panel/reset-gpios', 99, 4, 13, 0)

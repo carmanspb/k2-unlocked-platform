@@ -31,6 +31,7 @@ PURPOSE = 'shared-kernel-compatibility-trial'
 BOOT_STATE = 'boot-state-before-restore.json'
 STAGING_DIAGNOSTICS = 'staging-diagnostics.json'
 RECOVERY_TIMING = 'recovery-timing.json'
+STOCK_PIN_LIMIT = 6144
 
 
 def inputs(package):
@@ -188,11 +189,25 @@ def stock_pin_evidence(package):
     try:
         output = subprocess.run([str(package / 'k2-pin-evidence')], check=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4).stdout
-        if len(output) > 4096:
+        if len(output) > STOCK_PIN_LIMIT:
             return 'pin-evidence=unavailable (output exceeded bound)\n'
         return output.decode('ascii')
     except (OSError, UnicodeError, subprocess.SubprocessError):
         return 'pin-evidence=unavailable (collector failed)\n'
+
+
+def preserve_stock_pin_evidence(record, text):
+    """Keep critical display data first, trim only trailing optional evidence."""
+    record['pin_evidence'] = text
+    if len(json.dumps(record, indent=2, sort_keys=True).encode()) <= 16000:
+        return
+    rows = text.splitlines()
+    while rows:
+        rows.pop()
+        record['pin_evidence'] = '\n'.join(rows) + '\npin-evidence=truncated (journal bound)\n'
+        if len(json.dumps(record, indent=2, sort_keys=True).encode()) <= 16000:
+            return
+    record['pin_evidence'] = 'pin-evidence=unavailable (journal bound)\n'
 
 
 def preflight(package, state):
@@ -217,9 +232,7 @@ def preflight(package, state):
                     'Unexpected stock one-time boot state')
     record = {'serial_number': stock['serial_number'], 'hardware': stock_hardware(baseline.Stock()),
               'normal_slot': normal, 'stock': snapshot, 'environment_sha256': boot['environment_digest'](config_values)}
-    record['pin_evidence'] = stock_pin_evidence(package)
-    if len(json.dumps(record, indent=2, sort_keys=True).encode()) > 16000:
-        record['pin_evidence'] = 'pin-evidence=unavailable (journal bound)\n'
+    preserve_stock_pin_evidence(record, stock_pin_evidence(package))
     transaction.save(state, 'shared-stock.json', record)
     stock_workflow.trial_progress('Verifying the stock firmware and slot layout before asking for approval…')
     # The launcher already checked both candidate files. The first full
@@ -474,14 +487,40 @@ def describe_hardware_devices(hw, lines, value):
         lines.append('Partial device inventory')
 
 
+def describe_trial_sdio(result, lines, label):
+    roles = {'required Wi-Fi primary', 'required Wi-Fi secondary',
+             'Bluetooth, not required for Wi-Fi', 'not evaluated by Wi-Fi check', 'unclassified'}
+    for device in result.get('trial_sdio', []):
+        address, alias, driver = (device.get(key, '') for key in ('address', 'alias', 'driver'))
+        role, expected = device.get('role'), device.get('expected_driver')
+        if not (re.fullmatch(r'mmc[0-9]{1,2}:[0-9a-fA-F]{4}:[1-7]', address)
+                and re.fullmatch(r'sdio:c[0-9a-fA-F]{2}v[0-9a-fA-F]{4}d[0-9a-fA-F]{4}', alias)
+                and re.fullmatch(r'[A-Za-z0-9_.-]{1,40}', driver) and role in roles):
+            continue
+        expectation = (', expected ' + expected if expected in ('brcmfmac', 'aicwf_sdio', 'aicbsp_sdio') else '')
+        lines.append(f'{label} SDIO {address}: {alias} driver={driver} ({role}{expectation})')
+
+
 def trial_devices(result, lines):
-    for device in result.get('trial_devices', []):
+    devices = result.get('trial_devices', [])
+    if not devices:
+        return
+    stage = result.get('trial_inventory_stage')
+    settled = stage == 'settled'
+    label = 'Trial' if settled else 'Initial trial'
+    if not settled:
+        lines.append('Initial trial device observations only; final binding state unverified.'
+                     if stage == 'initial-only' else 'Earlier trial device observations; final binding state unverified.')
+    describe_trial_sdio(result, lines, label)
+    for device in devices:
+        if device.startswith('sdio:') and result.get('trial_sdio'):
+            continue
         if re.fullmatch(r'[A-Za-z0-9:._+-]{1,100} driver=[A-Za-z0-9_.-]{1,40}'
-                        r'(?: at (?:[0-9a-fA-F]{6,8}\.usb/[0-9.]{1,20}|[0-9]{1,3}-[0-9a-f]{4}))?', device):
+                        r'(?: at (?:mmc[0-9]{1,2}:[0-9a-fA-F]{4}:[1-7]|[0-9a-fA-F]{6,8}\.usb/[0-9.]{1,20}(?: interface [0-9]{1,2}\.[0-9]{1,2})?|[0-9]{1,3}-[0-9a-f]{4}))?', device):
             if device.lower() == 'usb:v32e6p9221 driver=uvcvideo at 4200000.usb/1.2':
-                lines.append('Trial nozzle camera: 32e6:9221 at 4200000.usb/1.2, uvcvideo bound, capture untested')
+                lines.append(f'{label} nozzle camera: 32e6:9221 at 4200000.usb/1.2, uvcvideo bound, capture untested')
             else:
-                lines.append('Trial ' + device)
+                lines.append(label + ' ' + device)
 
 
 def hardware_summary(result, snapshot=None):
@@ -566,7 +605,17 @@ def validated_assessment(snapshot):
 
 
 def report_inventory(result):
-    return validated_assessment(result.get('initial_assessment'))
+    snapshot = validated_assessment(result.get('initial_assessment'))
+    rows = []
+    for node in result.get('stock_hardware', {}).get('sdio', []):
+        alias, driver = node.get('modalias', ''), node.get('driver', 'unbound')
+        location = shared_transaction.device_location(node.get('path', ''))
+        if (re.fullmatch(r'sdio:c[0-9a-fA-F]{2}v[0-9a-fA-F]{4}d[0-9a-fA-F]{4}', alias)
+                and re.fullmatch(r'[A-Za-z0-9_.-]{1,40}', driver) and location.startswith(' at mmc')):
+            rows.append(alias + ' (' + driver + ')' + location)
+    if snapshot and rows:
+        snapshot['SDIO'] = ', '.join(sorted(set(rows)))
+    return snapshot
 
 
 def show_report(result, *, restored=False, color=False, output=None, snapshot=None):
@@ -596,7 +645,7 @@ def show_report(result, *, restored=False, color=False, output=None, snapshot=No
         'device-tree-not-verified': 'The test could not verify the expected device tree.',
         'udisk-not-verified': 'The printer storage check could not be completed.',
         'panel-not-verified': 'The enabled LCD profile could not be matched to the stock panel.',
-        'touch-not-verified': 'Tap all five visible targets during the check to confirm display and touch input.',
+        'touch-not-verified': 'Visible display output and touchscreen input were not confirmed.',
         'touchscreen-not-found': 'The test kernel did not find a touchscreen input device.',
         'trial-identity-mismatch': 'The startup log reported an unexpected kernel or test slot.',
     }
@@ -682,7 +731,7 @@ def build_results_archive(state, result, kernel, serial):
             pin_evidence = transaction.load(state, 'shared-stock.json').get('pin_evidence')
         except (FileNotFoundError, ValueError):
             pin_evidence = None
-        if isinstance(pin_evidence, str) and len(pin_evidence.encode()) <= 4096:
+        if isinstance(pin_evidence, str) and len(pin_evidence.encode()) <= STOCK_PIN_LIMIT:
             bundle.writestr(zipfile.ZipInfo('stock-pin-evidence.txt'), pin_evidence,
                             compress_type=zipfile.ZIP_DEFLATED)
         for name in (BOOT_STATE, STAGING_DIAGNOSTICS, RECOVERY_TIMING):

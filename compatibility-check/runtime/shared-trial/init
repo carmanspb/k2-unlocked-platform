@@ -140,6 +140,16 @@ fi
 mount -t tmpfs -o size=4m,mode=0700,nosuid,nodev,noexec tmpfs /run
 grep -Eq '^([^ ]+) / squashfs ro([, ]|$)' /proc/mounts
 logging=1
+# A panel or framebuffer failure must not erase kernel evidence from before
+# the first user-visible drawing operation. Keep a small hardware-only excerpt.
+printf '%s\n' '--- early kernel log ---' >>"$log"
+if run_bounded 3 sh -c 'dmesg | grep -Ei "k2-panel|drm|dsi|backlight|framebuffer|goodix|touchscreen|mmc|ehci|ohci|uvcvideo|Kernel panic|Oops:|BUG:|WARNING: CPU:|probe failed|error -[0-9]+" | grep -Eiv "command line|bootargs|serial number|mac.addr|ssid|[0-9a-f]{2}(:[0-9a-f]{2}){5}" | head -c 4096' >/run/early-kernel.log 2>/dev/null; then
+    if [ -s /run/early-kernel.log ]; then printf '%s\n' 'early-kernel-log=collected' >>"$log"; else printf '%s\n' 'early-kernel-log=no-matching-messages' >>"$log"; fi
+else
+    printf 'early-kernel-log=unavailable exit=%s\n' "$?" >>"$log"
+fi
+head -c 4096 /run/early-kernel.log >>"$log" || :
+printf '\n' >>"$log"
 durable_checkpoint ram-workspace
 screen_stage kernelcheck
 if [ "$last_evidence_failed" -eq 1 ]; then
@@ -229,7 +239,7 @@ checkpoint splash-done
 durable_checkpoint display-state-start
 # The same read-only collector runs on stock; optional evidence never gates boot.
 if run_bounded 4 /bin/k2-pin-evidence --trial >/run/pin-evidence.log 2>/dev/null; then
-    head -c 8192 /run/pin-evidence.log >>"$log"
+    head -c 12288 /run/pin-evidence.log >>"$log"
 else
     printf 'pin-evidence=unavailable exit=%s\n' "$?" >>"$log"
 fi

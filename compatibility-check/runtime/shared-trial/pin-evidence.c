@@ -8,6 +8,7 @@
 #include <ftw.h>
 #include <fcntl.h>
 #include <linux/gpio.h>
+#include <linux/fb.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/statfs.h>
@@ -29,7 +30,7 @@ enum { MAX_PATH = 512, MAX_NODES = 1024 };
 static const char *root = "/sys/firmware/devicetree/base";
 static const char *debug_root = "/sys/kernel/debug";
 static struct { uint32_t id; char path[MAX_PATH]; } refs[MAX_NODES];
-static unsigned ref_count, visited, emitted, phase, budget=3800;
+static unsigned ref_count, visited, emitted, phase, budget=5700;
 static bool pins[26][32], truncated;
 
 static void emit(const char *format, ...) {
@@ -109,19 +110,29 @@ static bool gpio_property(const char *key) {
 }
 
 static void gpio_cells(const char *node, const char *key, const uint32_t *cells, size_t count) {
+    char parent[MAX_PATH], hog[MAX_PATH+16];
+    snprintf(hog,sizeof(hog),"%s/gpio-hog",node);
+    struct stat st;
+    bool implicit=!strcmp(key,"gpios") && !lstat(hog,&st) && S_ISREG(st.st_mode);
+    if (implicit) {
+        strcpy(parent,node); char *slash=strrchr(parent,'/');
+        if (!slash) return;
+        *slash=0;
+    }
+    size_t width=implicit?3:4, offset=implicit?0:1;
     for (size_t i = 0; i < count;) {
-        const char *controller = lookup(ntohl(cells[i]));
-        if (!controller || number(controller, "#gpio-cells") != 3 || i + 4 > count) {
+        const char *controller = implicit?parent:lookup(ntohl(cells[i]));
+        if (!controller || number(controller, "#gpio-cells") != 3 || i + width > count) {
             emit("dt-pin-unresolved %s %s\n", node + strlen(root), key); return;
         }
-        uint32_t bank = ntohl(cells[i+1]), pin = ntohl(cells[i+2]), flags = ntohl(cells[i+3]);
+        uint32_t bank = ntohl(cells[i+offset]), pin = ntohl(cells[i+offset+1]), flags = ntohl(cells[i+offset+2]);
         if (bank >= 26 || pin >= 32) {
             emit("dt-pin-unresolved %s %s\n", node + strlen(root), key); return;
         }
         pins[bank][pin] = true;
         emit("dt-gpio %s %s=P%c%u flags=0x%x controller=%s\n",
-             node + strlen(root), key, 'A'+(int)bank, pin, flags, controller + strlen(root));
-        i += 4;
+             node + strlen(root), key, 'A'+(int)bank, pin, flags, strrchr(controller,'/')+1);
+        i += width;
     }
 }
 
@@ -165,6 +176,49 @@ static void irq_cells(const char *node, const char *key, const uint32_t *words, 
     emit("dt-irq %s %s parent=0x%x%s\n",node+strlen(root),key,number(node,"interrupt-parent"),values);
 }
 
+static void dt_timing(const char *node) {
+    const char *const keys[]={
+        "lcd_if","lcd_hv_if","lcd_cpu_if","lcd_x","lcd_y","lcd_dclk_freq",
+        "lcd_hbp","lcd_ht","lcd_hspw","lcd_vbp","lcd_vt","lcd_vspw",
+        "lcd_frm","lcd_io_phase","lcd_hv_clk_phase","lcd_hv_sync_polarity",
+        "lcd_pwm_used","lcd_pwm_ch","lcd_pwm_freq","lcd_pwm_pol",
+        "lcd_dsi_if","lcd_dsi_lane","lcd_dsi_format","lcd_dsi_te",
+        "lcd_rb_swap","lcd_rgb_order","lcd_lvds_if","data-mapping","bus-width",
+        "clock-frequency","hactive","vactive","hfront-porch","hback-porch","hsync-len",
+        "vfront-porch","vback-porch","vsync-len","hsync-active","vsync-active",
+        "de-active","pixelclk-active","syncclk-active",NULL
+    };
+    char values[768]={0};
+    size_t used=0;
+    for (unsigned i=0;keys[i];++i) {
+        uint32_t words[4];
+        size_t n=attribute(node,keys[i],words,sizeof(words));
+        if (n!=4 && n!=12) continue;
+        int written=n==4?snprintf(values+used,sizeof(values)-used," %s=%u",keys[i],ntohl(words[0])):
+            snprintf(values+used,sizeof(values)-used," %s=%u,%u,%u",keys[i],ntohl(words[0]),ntohl(words[1]),ntohl(words[2]));
+        if (written<0 || (size_t)written>=sizeof(values)-used) break;
+        used+=(size_t)written;
+    }
+    if (used) emit("dt-timing %s%s\n",node+strlen(root),values);
+    char name[96];
+    size_t n=attribute(node,"lcd_driver_name",name,sizeof(name));
+    if (n && !name[n-1] && safe(name)) emit("dt-panel-default %s %s\n",node+strlen(root),name);
+    n=attribute(node,"data-mapping",name,sizeof(name));
+    if (n && !name[n-1] && safe(name)) emit("dt-data-mapping %s %s\n",node+strlen(root),name);
+}
+
+static void framebuffer_timing(void) {
+#ifndef K2_PIN_TEST
+    int fd=open("/dev/fb0",O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);
+    struct fb_var_screeninfo v={0};
+    if (fd<0 || ioctl(fd,FBIOGET_VSCREENINFO,&v)) puts("fb-timing=unavailable");
+    else emit("fb-timing width=%u height=%u pixclock_ps=%u hfront=%u hback=%u hsync=%u vfront=%u vback=%u vsync=%u sync_flags=0x%x vmode=0x%x\n",
+              v.xres,v.yres,v.pixclock,v.right_margin,v.left_margin,v.hsync_len,
+              v.lower_margin,v.upper_margin,v.vsync_len,v.sync,v.vmode);
+    if (fd>=0) close(fd);
+#endif
+}
+
 static void inspect_node(const char *node) {
     DIR *dir = opendir(node);
     if (!dir) return;
@@ -202,8 +256,10 @@ static int visit(const char *path, const struct stat *st, int type, struct FTW *
         }
     } else {
         const char *name=path+info->base;
-        if ((phase==1 && display_or_touch(name)) ||
-            (phase==2 && !display_or_touch(name) && other_hardware(name))) inspect_node(path);
+        if (phase==1 && (display_or_touch(name) || strstr(path,"/display-timings/") ||
+                         !strcmp(name,"panel-timing"))) {
+            dt_timing(path); inspect_node(path);
+        } else if (phase==2 && !display_or_touch(name) && other_hardware(name)) inspect_node(path);
     }
     return 0;
 }
@@ -258,7 +314,33 @@ static unsigned live_gpio(void) {
     return matched;
 }
 
-static void live(void) {
+static void drm_modes(void) {
+    char path[MAX_PATH+64];
+    snprintf(path,sizeof(path),"%s/dri",debug_root);
+    DIR *dir=opendir(path);
+    if (!dir) {puts("drm-mode=unavailable");return;}
+    struct dirent *entry;
+    unsigned found=0;
+    while ((entry=readdir(dir))) {
+        if (!*entry->d_name || strspn(entry->d_name,"0123456789")!=strlen(entry->d_name)) continue;
+        snprintf(path,sizeof(path),"%s/dri/%s/state",debug_root,entry->d_name);
+        FILE *f=fopen(path,"r");
+        if (!f) continue;
+        char line[256];
+        while (fgets(line,sizeof(line),f)) {
+            const char *mode=line+strspn(line," \t");
+            if (!starts(mode,"mode: \"") || !strchr(mode,'\n')) continue;
+            if (strspn(mode,"mode: \"x0123456789abcdefABCDEF., \t\n")==strlen(mode)) {
+                emit("drm-%s",mode);++found;
+            }
+        }
+        fclose(f);
+    }
+    closedir(dir);
+    if (!found) puts("drm-mode=unavailable");
+}
+
+static void live(bool other) {
     char path[MAX_PATH+64];
     snprintf(path,sizeof(path),"%s/pinctrl",debug_root);
     DIR *dir=opendir(path);
@@ -274,12 +356,12 @@ static void live(void) {
     }
     snprintf(path,sizeof(path),"%s/gpio",debug_root);
     files+=inspect_live(path);
-    printf("live-pinctrl=%s\n",files?"available":"unavailable");
+    printf("live-pinctrl%s=%s\n",other?"-other":"",files?"available":"unavailable");
 #ifndef K2_PIN_TEST
-    printf("live-gpio-lines=%u\n",live_gpio());
+    printf("live-gpio-lines%s=%u\n",other?"-other":"",live_gpio());
 #else
     (void)live_gpio;
-    puts("live-gpio-lines=fixture-not-probed");
+    printf("live-gpio-lines%s=fixture-not-probed\n",other?"-other":"");
 #endif
 }
 
@@ -311,14 +393,17 @@ int main(int argc,char **argv) {
     bool mounted=false; (void)private_debugfs;
 #else
     bool trial=argc==2 && !strcmp(argv[1],"--trial");
-    if (trial) budget=7800;
+    if (trial) budget=11000;
     bool mounted=trial && private_debugfs();
 #endif
     puts("pin-evidence=begin");
+    framebuffer_timing();
     for (phase=0;phase<3;++phase) {
         visited=0;
         if (nftw(root,visit,8,FTW_PHYS)) {puts("dt-pin-collection=unavailable-or-incomplete");break;}
-        if (phase==1) live();
+        if (phase==1) {drm_modes();live(false);}
+        if (phase==1) memset(pins,0,sizeof(pins));
+        if (phase==2 && !truncated) {puts("other-live-pins=begin");live(true);puts("other-live-pins=end");}
     }
     if (phase<2) puts("live-pinctrl=unavailable");
     if (mounted) {

@@ -6,14 +6,14 @@ set -u
 if [ -d /sys/class/graphics/fb0 ]; then printf '%s\n' 'display-fb0=present'; else printf '%s\n' 'display-fb0=missing'; fi
 backlights=0
 connectors=0
-for node in /sys/class/graphics/fb0 /sys/class/drm/card*-DSI-* /sys/class/drm/card*-DPI-* /sys/class/backlight/*; do
+for node in /sys/class/graphics/fb0 /sys/class/drm/card*-* /sys/class/backlight/*; do
     [ -d "$node" ] || continue
     case "$node" in
         /sys/class/backlight/*) backlights=$((backlights + 1));;
         /sys/class/drm/*) connectors=$((connectors + 1));;
     esac
     printf 'display-device=%s\n' "${node##*/}"
-    for attribute in name virtual_size bits_per_pixel stride blank status enabled brightness actual_brightness bl_power max_brightness; do
+    for attribute in name virtual_size bits_per_pixel stride blank status enabled modes brightness actual_brightness bl_power max_brightness; do
         [ -r "$node/$attribute" ] || continue
         printf 'display-%s=%s\n' "$attribute" "$(head -c 96 "$node/$attribute" 2>/dev/null)" || :
     done

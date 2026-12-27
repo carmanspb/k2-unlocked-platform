@@ -113,6 +113,21 @@ class TrialOrder(unittest.TestCase):
         records = [path.read_text() for path in self.record.iterdir() if path.name != '2']
         return max(records, key=lambda data: int(data.rsplit('checkpoint-sequence=', 1)[1].splitlines()[0]))
 
+    def test_early_kernel_excerpt_survives_first_splash_interruption(self):
+        self.stub('dmesg', 'printf "%s\\n" "k2-panel-enabled=st7701_9bit_mipi_tjc_480_800" '
+                           '"kernel command line: PRIVATE" "serial number PRIVATE"')
+        self.touch_action = ':'
+        self.splash('echo splash-readback-passed')
+        # Kill the actual trial shell as its first drawing operation begins.
+        self.stub('k2-splash', 'kill -9 "$INIT_PID"; exit 0')
+        result = subprocess.run(['/bin/sh', '-c', self.script()], capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, -9)
+        early = self.latest()
+        self.assertIn('checkpoint=ram-workspace', early)
+        self.assertIn('--- early kernel log ---', early)
+        self.assertIn('k2-panel-enabled=st7701_9bit_mipi_tjc_480_800', early)
+        self.assertNotIn('PRIVATE', early)
+
     def test_automatic_results_are_saved_before_physical_touch(self):
         result = self.execute()
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -187,6 +187,9 @@ def add_trial_details(result, checks, lines):
 
 def device_location(path):
     # Publish physical routing, never arbitrary components of a sysfs path.
+    sdio = re.search(r'/(mmc[0-9]{1,2}:[0-9a-fA-F]{4}:[1-7])$', path)
+    if sdio:
+        return ' at ' + sdio[1]
     usb = re.search(r'/([0-9a-fA-F]{6,8}\.usb)/.*/[0-9]+-([0-9]{1,2}(?:\.[0-9]{1,2}){0,6})(?::[0-9]+\.[0-9]+)?$', path)
     if usb:
         return ' at ' + usb[1] + '/' + usb[2]
@@ -194,19 +197,90 @@ def device_location(path):
     return ' at ' + i2c[1] if i2c else ''
 
 
-def trial_devices(lines):
-    devices = set()
+def inventory_snapshot(lines):
+    """The early inventory is never substituted for completed binding evidence."""
+    try:
+        start = lines.index('--- settled devices ---')
+    except ValueError:
+        return 'initial-only', lines
+    if any(line in ('Compatibility noninteractive checks completed.',
+                    'Compatibility startup checks completed.') for line in lines[start + 1:]):
+        return 'settled', lines[start + 1:]
+    return 'initial-only', lines[:start]
+
+
+def observed_devices(lines):
+    records = {}
     for line in lines:
-        match = re.match(r'device=\S+ driver=([A-Za-z0-9_.-]{1,40}) modalias='
-                         r'(sdio:c\w{2}v\w{4}d\w{4}|i2c:[a-zA-Z0-9_.-]{1,48}|usb:v[0-9A-F]{4}p[0-9A-F]{4})', line)
+        match = re.match(r'device=(\S+) driver=([A-Za-z0-9_.-]{1,40}) modalias='
+                         r'(sdio:c[0-9a-fA-F]{2}v[0-9a-fA-F]{4}d[0-9a-fA-F]{4}|'
+                         r'i2c:[a-zA-Z0-9_.-]{1,48}|usb:v[0-9A-F]{4}p[0-9A-F]{4})', line)
         if match:
-            path = line.split(' ', 1)[0].removeprefix('device=')
-            devices.add(match[2] + ' driver=' + match[1] + device_location(path))
+            records[match[1]] = (match[3], match[2])
         else:
             goodix = re.fullmatch(r'device=(\S+) driver=(Goodix-TS|unbound) modalias=of:NtouchscreenTnullCgoodixgt911\s*', line)
             if goodix:
-                devices.add('i2c:goodix-gt911 driver=' + goodix[2] + device_location(goodix[1]))
-    return sorted(devices)[:48]
+                records[goodix[1]] = ('i2c:goodix-gt911', goodix[2])
+    return records
+
+
+def trial_devices(lines):
+    _, snapshot = inventory_snapshot(lines)
+    records = observed_devices(snapshot)
+    # Collapse like-driver USB interfaces only; distinguish genuine different
+    # interface bindings on the same physical device rather than conflating them.
+    groups = {}
+    for path, (alias, driver) in records.items():
+        groups.setdefault((alias, device_location(path)), set()).add(driver)
+    output = set()
+    for path, (alias, driver) in records.items():
+        location = device_location(path)
+        if alias.startswith('usb:') and len(groups[alias, location]) > 1:
+            interface = re.search(r':([0-9]{1,2}\.[0-9]{1,2})$', path)
+            if interface:
+                location += ' interface ' + interface[1]
+        output.add(alias + ' driver=' + driver + location)
+    return sorted(output)[:48]
+
+
+SDIO_RADIOS = {
+    'sdio:c00v02D0dA9BF': ('ap6256', 'brcmfmac', 'brcmfmac', ('sdio:c02v02D0dA9BF', 'sdio:c00v02D0dA9BF')),
+    'sdio:c00v02D0dA9A6': ('ap6212a', 'brcmfmac', 'brcmfmac', ('sdio:c02v02D0dA9A6', 'sdio:c00v02D0dA9A6')),
+    'sdio:c07vC8A1dC08D': ('aic8800dc', 'aicwf_sdio', 'aicbsp_sdio', ('sdio:c07vC8A1dC18D', 'sdio:c07vC8A1dC08D')),
+    'sdio:c07vC8A1d0082': ('aic8800d80', 'aicwf_sdio', 'aicbsp_sdio', ('sdio:c07vC8A1d0182', 'sdio:c07vC8A1d0082')),
+}
+
+
+def sdio_role(address, alias, primary):
+    if primary is None:
+        return 'unclassified', None
+    radio, first, second, aliases = primary
+    function = address.rsplit(':', 1)[1]
+    if function == '1' and alias in SDIO_RADIOS:
+        return 'required Wi-Fi primary', first
+    if function == '2' and alias in aliases:
+        return 'required Wi-Fi secondary', second
+    if (function == '3' and radio.startswith('ap') and alias.startswith('sdio:c02')
+            and alias in aliases):
+        return 'Bluetooth, not required for Wi-Fi', None
+    return 'not evaluated by Wi-Fi check', None
+
+
+def trial_sdio(lines):
+    _, snapshot = inventory_snapshot(lines)
+    devices = {}
+    for path, (alias, driver) in observed_devices(snapshot).items():
+        address = device_location(path).removeprefix(' at ')
+        if alias.startswith('sdio:') and re.fullmatch(r'mmc[0-9]{1,2}:[0-9a-fA-F]{4}:[1-7]', address):
+            devices[address] = (alias, driver)
+    result = []
+    for address, (alias, driver) in sorted(devices.items())[:16]:
+        primary_address = address.rsplit(':', 1)[0] + ':1'
+        detected = devices.get(primary_address, ('', ''))[0]
+        role, expected = sdio_role(address, alias, SDIO_RADIOS.get(detected))
+        result.append({'address': address, 'alias': alias, 'driver': driver,
+                       'role': role, 'expected_driver': expected})
+    return result
 
 
 def chamber_capture(model, lines, result):
@@ -270,9 +344,19 @@ def compare_stock_wifi(result, hardware):
               if isinstance(item, dict) and isinstance(item.get('modalias'), str)
               and item['modalias'] in known}
     if len(radios) == 1:
-        result['wifi_radio'] = radios.pop()
+        result['wifi_expected_stock_radio'] = radios.pop()
         result['wifi_status'] = 'enumeration-failed'
         result['checks']['wifi_registration'] = 'failed'
+
+
+def add_inventory(result, lines):
+    devices = trial_devices(lines)
+    if devices:
+        result['trial_devices'] = devices
+        result['trial_inventory_stage'] = inventory_snapshot(lines)[0]
+        sdio = trial_sdio(lines)
+        if sdio:
+            result['trial_sdio'] = sdio
 
 
 def assess(request, log, *, stock_restored):
@@ -315,9 +399,7 @@ def assess(request, log, *, stock_restored):
     if tree_mismatch:
         checks['device_tree'] = 'failed'
     result = {'checks': checks}
-    devices = trial_devices(lines)
-    if devices:
-        result['trial_devices'] = devices
+    add_inventory(result, lines)
     checks['wifi_registration'] = wifi_registration(lines, result)
     checks['chamber_camera'] = chamber_capture(expected['model'], lines, result)
     checks['panel'] = check_panel(request, lines, result)

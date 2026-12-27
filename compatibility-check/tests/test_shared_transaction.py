@@ -130,9 +130,47 @@ class SharedTransaction(unittest.TestCase):
         result = shared.assess(request, output + b'wifi-check=no-radio\n', stock_restored=True)
         shared.compare_stock_wifi(result, {'sdio': [{'modalias': 'sdio:c07vC8A1dC08D'}]})
         self.assertEqual(result['wifi_status'], 'enumeration-failed')
-        self.assertEqual(result['wifi_radio'], 'aic8800dc')
+        self.assertNotIn('wifi_radio', result)
+        self.assertEqual(result['wifi_expected_stock_radio'], 'aic8800dc')
         self.assertEqual(result['checks']['wifi_registration'], 'failed')
         self.assertEqual(result['status'], 'passed')
+
+    def test_settled_inventory_uses_physical_sdio_functions(self):
+        base = 'device=/sys/devices/platform/soc/4021000.mmc/mmc_host/mmc1/mmc1:0001/mmc1:0001:'
+        aliases = ['sdio:c00v02D0dA9BF', 'sdio:c00v02D0dA9BF', 'sdio:c02v02D0dA9BF']
+        early = [base + f'{i} driver=unbound modalias={alias}' for i, alias in enumerate(aliases, 1)]
+        settled = [base + f'{i} driver={driver} modalias={alias}'
+                   for i, (alias, driver) in enumerate(zip(aliases, ('brcmfmac', 'brcmfmac', 'unbound')), 1)]
+        log = early + ['--- settled devices ---'] + settled + ['Compatibility noninteractive checks completed.']
+        self.assertEqual(shared.inventory_snapshot(log)[0], 'settled')
+        rows = shared.trial_sdio(log)
+        self.assertEqual([(x['address'], x['driver'], x['expected_driver']) for x in rows],
+                         [('mmc1:0001:1', 'brcmfmac', 'brcmfmac'),
+                          ('mmc1:0001:2', 'brcmfmac', 'brcmfmac'),
+                          ('mmc1:0001:3', 'unbound', None)])
+        self.assertEqual(rows[2]['role'], 'Bluetooth, not required for Wi-Fi')
+        self.assertNotIn('sdio:c00v02D0dA9BF driver=unbound', ' '.join(shared.trial_devices(log)))
+        for interrupted in (early, early + ['--- settled devices ---'] + settled[:1]):
+            self.assertEqual(shared.inventory_snapshot(interrupted)[0], 'initial-only')
+            self.assertTrue(all(row['driver'] == 'unbound' for row in shared.trial_sdio(interrupted)))
+
+    def test_settled_usb_interface_not_preprobe_duplicate(self):
+        path = 'device=/sys/devices/platform/soc/4101000.usb/usb3/3-1/3-1:1.'
+        alias = ' modalias=usb:v1D6Cp0103'
+        early = [path + '0 driver=unbound' + alias]
+        settled = [path + '0 driver=uvcvideo' + alias, path + '1 driver=unbound' + alias]
+        log = early + ['--- settled devices ---'] + settled + ['Compatibility noninteractive checks completed.']
+        rows = shared.trial_devices(log)
+        self.assertEqual(rows, ['usb:v1D6Cp0103 driver=unbound at 4101000.usb/1 interface 1.1',
+                                'usb:v1D6Cp0103 driver=uvcvideo at 4101000.usb/1 interface 1.0'])
+
+    def test_aic_required_secondary_and_initial_only(self):
+        path = 'device=/sys/devices/platform/soc/4021000.mmc/mmc_host/mmc1/mmc1:aed9/mmc1:aed9:'
+        rows = [path+'1 driver=unbound modalias=sdio:c07vC8A1dC08D',
+                path+'2 driver=unbound modalias=sdio:c07vC8A1dC18D']
+        self.assertEqual(shared.inventory_snapshot(rows)[0], 'initial-only')
+        self.assertEqual([x['expected_driver'] for x in shared.trial_sdio(rows)], ['aicwf_sdio', 'aicbsp_sdio'])
+        self.assertTrue(all(x['driver']=='unbound' for x in shared.trial_sdio(rows)))
 
     def test_report_requires_verified_stock_and_complete_matching_output(self):
         request = {'slot': 'B', 'mode': 'compatibility-k2-plus',
