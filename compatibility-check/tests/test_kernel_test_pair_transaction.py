@@ -208,10 +208,16 @@ class PairTransaction(PairFixture, unittest.TestCase):
         rtc['value'] = '0x0'
         root = '7' if self.normal == 'A' else '6'
         panel = 'gc9503cv_ue_480_800' if model == 'k2-plus' else 'nv3049_mipi_tjc39_480_800'
+        resolution = '1080p' if model == 'k2-plus' else '720p'
+        radio = 'ap6256' if model == 'k2-plus' else 'aic8800dc'
         self.tx.publish(self.state, 'shared-trial.log',
                         (f'k2-panel-enabled={panel}\ntouchscreen=found\nphysical-touch-targets-result 5/5\nphysical-touch-targets-passed\n'
                          f'K2 compatibility check booted\nmodel={model}\nkernel={release}\n'
-                         f'root=/dev/mmcblk0p{root}\nCompatibility startup checks completed.\n').encode())
+                         f'root=/dev/mmcblk0p{root}\nscreen-readback-valid=1\nudisk=mounted-read-only\n'
+                         f'wifi-radio={radio}\nwifi-check=registered-down\n'
+                         f'chamber-usb=1d6c:0103 rev=0200 mode=h264-{resolution}15\n'
+                         f'uvc-capture-summary 30 frames 0 errors 2100 ms\nuvc-{resolution}-repeated-capture-passed\n'
+                         '--- kernel log ---\nCompatibility startup checks completed.\n').encode())
 
         def verify():
             self.assert_originals()

@@ -117,34 +117,46 @@ def restore(state, guard, reconcile, *, progress=None, check_layout=None):
     return transaction.restore(state, guard, progress=progress, check_layout=check_layout)
 
 
-def classify_trial(log, lines, checks, fault, fields, udisk):
+REQUIRED_CHECKS = {
+    'device_tree': ('trial-identity-mismatch', 'device-tree-not-verified'),
+    'kernel_version': ('trial-identity-mismatch', 'incomplete-trial-evidence'),
+    'test_filesystem': ('trial-identity-mismatch', 'incomplete-trial-evidence'),
+    'panel': ('panel-not-verified', 'panel-not-verified'),
+    'display_readback': ('display-not-verified', 'display-not-verified'),
+    'touchscreen_found': ('touchscreen-not-found', 'touch-not-verified'),
+    'touchscreen': ('touch-not-verified', 'touch-not-verified'),
+    'udisk': ('udisk-not-verified', 'udisk-not-verified'),
+    'chamber_camera': ('chamber-camera-failed', 'chamber-camera-unverified'),
+    'wifi_registration': ('wifi-registration-failed', 'wifi-registration-unverified'),
+    'startup': ('incomplete-trial-evidence', 'incomplete-trial-evidence'),
+    'kernel_log': ('trial-fault-observed', 'incomplete-trial-evidence'),
+    'evidence_log': ('unsafe-trial-evidence', 'incomplete-trial-evidence'),
+}
+VERDICT_POLICY = 'required-checks-v1'
+
+
+def classify_trial(log, lines, checks, fault):
+    """Confirmed failures outrank missing evidence; consent/recovery are separate."""
     if fault:
-        status, reason = 'failed', 'trial-fault-observed'
-    elif not log:
-        status, reason = 'failed', 'missing-trial-evidence'
-    elif checks['boot'] != 'passed':
-        status, reason = 'failed', 'startup-not-confirmed'
-    elif 'trial-arguments=invalid' in lines:
-        status, reason = 'failed', 'invalid-trial-arguments'
-    elif 'K2 compatibility check booted' not in lines:
-        status, reason = 'inconclusive', 'incomplete-trial-evidence'
-    elif any(checks[key] == 'failed' for key in ('kernel_version', 'test_filesystem')):
-        status, reason = 'failed', 'trial-identity-mismatch'
-    elif checks['device_tree'] != 'passed':
-        status, reason = 'inconclusive', 'device-tree-not-verified'
-    elif checks['touchscreen_found'] == 'failed':
-        status, reason = 'inconclusive', 'touchscreen-not-found'
-    elif any(checks[key] == 'unknown' for key in ('boot', 'startup', *fields.values())):
-        status, reason = 'inconclusive', 'incomplete-trial-evidence'
-    elif checks['panel'] != 'passed':
-        status, reason = 'inconclusive', 'panel-not-verified'
-    elif checks.get('touchscreen') != 'passed' or checks['touchscreen_found'] != 'passed':
-        status, reason = 'inconclusive', 'touch-not-verified'
-    elif udisk and checks['udisk'] != 'passed':
-        status, reason = 'inconclusive', 'udisk-not-verified'
-    else:
-        status, reason = 'passed', 'shared-kernel-startup-confirmed'
-    return status, reason
+        return 'failed', 'trial-fault-observed'
+    if not log:
+        return 'inconclusive', 'missing-trial-evidence'
+    if 'trial-arguments=invalid' in lines:
+        return 'failed', 'invalid-trial-arguments'
+    for key, (failed, _unknown) in REQUIRED_CHECKS.items():
+        if checks.get(key) == 'failed':
+            return 'failed', failed
+    if checks.get('boot') != 'passed':
+        return 'inconclusive', 'startup-not-confirmed'
+    if 'K2 compatibility check booted' not in lines:
+        return 'inconclusive', 'incomplete-trial-evidence'
+    for key, (_failed, unknown) in REQUIRED_CHECKS.items():
+        outcome = checks.get(key, 'unknown')
+        if key == 'wifi_registration' and outcome == 'not-applicable':
+            continue
+        if outcome != 'passed':
+            return 'inconclusive', unknown
+    return 'passed', 'shared-kernel-startup-confirmed'
 
 
 def check_panel(request, lines, result):
@@ -295,13 +307,16 @@ def chamber_capture(model, lines, result):
         return 'unknown'
     result['chamber_device'] = devices[0]
     if len(samples) != 1:
+        if len(samples) == 0 and 'uvc-1080p-negotiation-failed' in lines:
+            return 'failed'
         return 'unknown'
     sample = re.fullmatch(r'uvc-capture-summary ([0-9]{1,3}) frames ([0-9]{1,6}) errors ([0-9]{1,6}) ms', samples[0])
     if not sample:
         return 'unknown'
     result['chamber_capture'] = samples[0]
-    if ('chamber-check-unavailable' in lines or sample.group(1, 2) != ('30', '0') or
-            markers != [f'uvc-{resolution}-repeated-capture-passed']):
+    if sample.group(1, 2) != ('30', '0'):
+        return 'failed'
+    if ('chamber-check-unavailable' in lines or markers != [f'uvc-{resolution}-repeated-capture-passed']):
         return 'unknown'
     return 'passed'
 
@@ -329,24 +344,36 @@ def wifi_registration(lines, result):
     radios = [line.partition('=')[2] for line in lines if line.startswith('wifi-radio=')]
     if len(radios) == 1 and radios[0] in ('ap6256', 'ap6212a', 'aic8800dc', 'aic8800d80'):
         result['wifi_radio'] = radios[0]
+    if statuses[0] == 'registered-down' and 'wifi_radio' not in result:
+        result['wifi_status'] = 'probe-evidence-incomplete'
+        return 'unknown'
     return WIFI_OUTCOMES[statuses[0]]
 
 
 def compare_stock_wifi(result, hardware):
-    """A missing trial radio is not proof that a stock radio is absent."""
-    if result.get('wifi_status') != 'no-radio':
+    """A missing trial radio is not evidence of an absent stock radio."""
+    if not isinstance(hardware, dict):
         return
-    known = {
-        'sdio:c00v02D0dA9BF': 'ap6256', 'sdio:c00v02D0dA9A6': 'ap6212a',
-        'sdio:c07vC8A1dC08D': 'aic8800dc', 'sdio:c07vC8A1d0082': 'aic8800d80',
-    }
-    radios = {known[item['modalias']] for item in hardware.get('sdio', [])
+    observed = hardware.get('sdio')
+    if not isinstance(observed, list):
+        return
+    radios = {SDIO_RADIOS[item['modalias']][0] for item in observed
               if isinstance(item, dict) and isinstance(item.get('modalias'), str)
-              and item['modalias'] in known}
+              and item['modalias'] in SDIO_RADIOS}
     if len(radios) == 1:
-        result['wifi_expected_stock_radio'] = radios.pop()
-        result['wifi_status'] = 'enumeration-failed'
-        result['checks']['wifi_registration'] = 'failed'
+        expected = next(iter(radios))
+        if result.get('wifi_status') == 'no-radio':
+            result['wifi_expected_stock_radio'] = expected
+            result['wifi_status'] = 'enumeration-failed'
+            result['checks']['wifi_registration'] = 'failed'
+        elif result.get('wifi_status') == 'registered-down' and result.get('wifi_radio') != expected:
+            result['wifi_expected_stock_radio'] = expected
+            result['wifi_status'] = 'radio-identity-mismatch'
+            result['checks']['wifi_registration'] = 'failed'
+    elif (result.get('wifi_status') == 'no-radio' and not observed and hardware.get('sdio_inventory_complete') is True
+          and hardware.get('stock_wlan0') == 'absent' and not hardware.get('truncated')):
+        result['wifi_status'] = 'not-applicable-no-radio'
+        result['checks']['wifi_registration'] = 'not-applicable'
 
 
 def add_inventory(result, lines):
@@ -359,7 +386,22 @@ def add_inventory(result, lines):
             result['trial_sdio'] = sdio
 
 
-def assess(request, log, *, stock_restored):
+def udisk_result(lines):
+    udisk = [line.partition('=')[2] for line in lines if line.startswith('udisk=')]
+    udisk_statuses = {
+        'mounted-read-only': 'passed',
+        'mounted-read-only-journal-recovery-required': 'passed',
+        'read-only-mount-failed': 'failed',
+    }
+    status = udisk_statuses.get(udisk[0], 'unknown') if len(udisk) == 1 else 'unknown'
+    if status == 'failed' and any(line in lines for line in (
+            'udisk-probe-reason=timeout', 'udisk-probe-reason=unknown',
+            'udisk-probe-reason=device-unverified', 'udisk-probe-reason=partition-missing-or-ambiguous')):
+        return 'unknown'
+    return status
+
+
+def assess(request, log, *, stock_restored, stock_hardware=None):
     """Classify bounded trial output after stock restoration has been verified."""
     if stock_restored is not True:
         raise ValueError('Stock restoration must verify before reporting a trial result')
@@ -389,22 +431,17 @@ def assess(request, log, *, stock_restored):
     checks['touchscreen_found'] = ('passed' if touchscreen == ['touchscreen=found']
                                    else 'failed' if touchscreen == ['touchscreen=missing']
                                    else 'unknown')
-    udisk = [line.partition('=')[2] for line in lines if line.startswith('udisk=')]
-    udisk_statuses = {
-        'mounted-read-only': 'passed',
-        'mounted-read-only-journal-recovery-required': 'passed',
-        'read-only-mount-failed': 'failed',
-    }
-    checks['udisk'] = udisk_statuses.get(udisk[0], 'unknown') if len(udisk) == 1 else 'unknown'
+    checks['udisk'] = udisk_result(lines)
     if tree_mismatch:
         checks['device_tree'] = 'failed'
-    result = {'checks': checks}
+    result = {'checks': checks, 'verdict_policy': VERDICT_POLICY}
     add_inventory(result, lines)
     checks['wifi_registration'] = wifi_registration(lines, result)
     checks['chamber_camera'] = chamber_capture(expected['model'], lines, result)
     checks['panel'] = check_panel(request, lines, result)
     add_trial_details(result, checks, lines)
-    result['status'], result['reason'] = classify_trial(log, lines, checks, fault, fields, udisk)
+    compare_stock_wifi(result, stock_hardware)
+    result['status'], result['reason'] = classify_trial(log, lines, checks, fault)
     return result
 
 
@@ -452,14 +489,19 @@ def read_trial_result(state, progress):
     try:
         request = transaction.load(state, 'shared-trial-request.json')
     except FileNotFoundError:
-        result = {'status': 'inconclusive', 'reason': 'trial-not-requested'}
+        result = {'status': 'inconclusive', 'reason': 'trial-not-requested', 'verdict_policy': VERDICT_POLICY}
     else:
         try:
             log = newest_evidence(state)
         except (OSError, ValueError):
-            result = {'status': 'inconclusive', 'reason': 'unsafe-trial-evidence'}
+            result = {'status': 'inconclusive', 'reason': 'unsafe-trial-evidence', 'verdict_policy': VERDICT_POLICY}
         else:
-            result = assess(request, log, stock_restored=True)
+            try:
+                original = transaction.load(state, 'shared-stock.json')
+            except (OSError, ValueError):
+                original = {}
+            hardware = original.get('hardware') if isinstance(original, dict) else None
+            result = assess(request, log, stock_restored=True, stock_hardware=hardware)
     return result
 
 

@@ -105,6 +105,27 @@ def collect_devices(stock, nodes, devices):
             continue
 
 
+def record_stock_radio_inventory(stock, nodes, devices, result):
+    """Only a readable complete inventory can support a not-applicable verdict."""
+    try:
+        roots = [stock.paths('/sys/bus/sdio/devices'), stock.paths('/sys/class/net')]
+        if not all(len(paths) == 1 and paths[0].is_dir() and os.access(paths[0], os.R_OK | os.X_OK)
+                   for paths in roots):
+            return
+        with os.scandir(roots[0][0]) as entries:
+            names = sorted(entry.name for entry in entries)
+        with os.scandir(roots[1][0]) as entries:
+            interfaces = [entry.name for entry in entries]
+        if names != sorted(node.name for node in nodes):
+            return
+    except (OSError, ValueError, RuntimeError, TypeError):
+        return
+    result['stock_wlan0'] = 'present' if 'wlan0' in interfaces else 'absent'
+    result['sdio_inventory_complete'] = (len(nodes) == len(devices) <= 64 and
+                                           all(re.fullmatch(r'sdio:c[0-9a-fA-F]{2}v[0-9a-fA-F]{4}d[0-9a-fA-F]{4}',
+                                                            device.get('modalias', '')) for device in devices))
+
+
 def stock_hardware(stock):
     """Best-effort diagnostics, separate from the recovery identity."""
     result = {}
@@ -126,6 +147,8 @@ def stock_hardware(stock):
         except OSError:
             continue
         collect_devices(stock, nodes, devices)
+        if bus == 'sdio':
+            record_stock_radio_inventory(stock, nodes, devices, result)
     # Older baseline modules lack the optional installer inventory.
     if hasattr(baseline, 'hardware_details'):
         details = baseline.optional_detail(lambda: baseline.hardware_details(stock))
@@ -134,6 +157,8 @@ def stock_hardware(stock):
     # Keep the optional inventory well below the 16 KiB transaction limit.
     while len(json.dumps(result, indent=2)) > 8192:
         largest = max(('usb', 'i2c', 'sdio'), key=lambda bus: len(result[bus]))
+        if not result[largest]:
+            break
         result[largest].pop()
         result['truncated'] = True
     return result
@@ -383,10 +408,13 @@ def wifi_description(status, description):
         'bind-or-registration-failed': 'Driver binding or interface registration failed',
         'interface-unexpected-up': 'Interface unexpectedly active',
         'probe-error': 'Probe did not complete',
+        'probe-evidence-incomplete': 'Radio identity evidence unavailable',
+        'radio-identity-mismatch': 'Registered radio differs from the stock radio',
         'probe-timeout': 'Probe timed out',
         'firmware-unavailable': 'Matching stock radio files unavailable',
         'no-radio': 'No SDIO radio detected',
         'enumeration-failed': 'Stock radio did not enumerate in the trial',
+        'not-applicable-no-radio': 'Not applicable: no radio detected in stock or trial',
         'unsupported': 'Unrecognized SDIO radio',
         'ambiguous': 'Ambiguous SDIO radio',
     }.get(status, description)
@@ -426,18 +454,22 @@ def show_report_checks(result, restored, emphasize, output):
         'touchscreen_found': 'Touchscreen found',
         'touchscreen': 'Touchscreen input verified',
         'udisk': 'Printer storage (UDISK)',
+        'kernel_log': 'Kernel log checked for startup faults',
         'evidence_log': 'System behavior and startup evidence logs saved',
     }
-    markers = {'passed': ('✓', 'Passed'), 'failed': ('X', 'Failed'), 'unknown': ('–', 'Unverified')}
+    markers = {'passed': ('✓', 'Passed'), 'failed': ('X', 'Failed'), 'unknown': ('–', 'Unverified'),
+               'not-applicable': ('–', 'Not applicable')}
     for key, label in labels.items():
-        if key == 'display_readback' and key not in checks:
+        if key == 'kernel_log' and not result.get('verdict_policy'):
+            continue
+        if key == 'display_readback' and not result.get('verdict_policy') and key not in checks:
             continue
         outcome = checks.get(key, 'unknown')
         mark, description = markers[outcome]
-        line_status = 'inconclusive' if outcome == 'unknown' else outcome
+        line_status = 'inconclusive' if outcome in ('unknown', 'not-applicable') else outcome
         if key == 'boot' and outcome == 'unknown' and result['reason'] in (
                 'missing-trial-evidence', 'startup-not-confirmed'):
-            line_status, description = 'failed', 'Could not confirm'
+            line_status, description = result['status'], 'Could not confirm'
         if key == 'touchscreen' and outcome == 'unknown':
             description = touch_description(result, checks)
         if key == 'wifi_registration':
@@ -645,6 +677,11 @@ def show_report(result, *, restored=False, color=False, output=None, snapshot=No
         'device-tree-not-verified': 'The test could not verify the expected device tree.',
         'udisk-not-verified': 'The printer storage check could not be completed.',
         'panel-not-verified': 'The enabled LCD profile could not be matched to the stock panel.',
+        'display-not-verified': 'Framebuffer readback failed or was not verified.',
+        'chamber-camera-failed': 'The required chamber camera capture failed.',
+        'chamber-camera-unverified': 'The required chamber camera capture was not verified.',
+        'wifi-registration-failed': 'The required Wi-Fi driver binding or interface registration failed.',
+        'wifi-registration-unverified': 'Wi-Fi driver binding and interface registration were not verified.',
         'touch-not-verified': 'Visible display output and touchscreen input were not confirmed.',
         'touchscreen-not-found': 'The test kernel did not find a touchscreen input device.',
         'trial-identity-mismatch': 'The startup log reported an unexpected kernel or test slot.',
@@ -946,7 +983,6 @@ def report(package, state, manual_recovery=False, keep_staged=False):
     restored = (state / 'pair-restore-verified.json').is_file()
     if 'hardware' in original:
         hw = result['stock_hardware'] = dict(original['hardware'])
-        shared_transaction.compare_stock_wifi(result, hw)
         while len(json.dumps(result, indent=2)) > 15800:
             bus = max(('usb', 'i2c', 'sdio'), key=lambda key: len(hw.get(key, [])))
             if not hw.get(bus):

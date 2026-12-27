@@ -382,6 +382,8 @@ class KernelTestSetup(unittest.TestCase):
         self.assertIn('– Printer storage (UDISK) (Unverified)', report)
 
         self.check_archive_summary(backend)
+        self.check_strict_verdict_archive(backend)
+        self.check_stock_radio_inventory_completeness(backend)
 
     def check_report_routes(self, backend, result):
         result['trial_devices'] = backend.shared_transaction.trial_devices([
@@ -399,6 +401,54 @@ class KernelTestSetup(unittest.TestCase):
         self.assertIn('Please submit a compatibility report on GitHub', '\n'.join(invite))
         self.assertIn('https://github.com/carmanspb/k2-unlocked/issues/new?template=printer_compatibility.yml', invite)
         self.assertTrue(any(line.startswith('Last startup checkpoint: ') for line in summary))
+
+    def check_stock_radio_inventory_completeness(self, backend):
+        radio = self.directory / 'radio-inventory'
+        net = self.directory / 'net-inventory'
+        radio.mkdir(); net.mkdir()
+        stock = mock.Mock()
+        stock.paths.side_effect = lambda path: [radio] if path == '/sys/bus/sdio/devices' else [net]
+        result = {}
+        backend.record_stock_radio_inventory(stock, [], [], result)
+        self.assertEqual(result, {'stock_wlan0': 'absent', 'sdio_inventory_complete': True})
+        (net / 'wlan0').mkdir()
+        result = {}
+        backend.record_stock_radio_inventory(stock, [], [], result)
+        self.assertEqual(result['stock_wlan0'], 'present')
+        (radio / 'mmc1:0001:1').mkdir()
+        result = {}
+        backend.record_stock_radio_inventory(stock, [], [], result)
+        self.assertEqual(result, {})  # observed directory and saved inventory disagree
+
+    def check_strict_verdict_archive(self, backend):
+        request = {'slot': 'B', 'mode': 'compatibility-k2-plus',
+                   'kernel_release': '6.18.66-k2unlocked-0.1.0', 'panel': 'st7701_9bit_spi_dc_480_800'}
+        log = (b'K2 compatibility check booted\nmodel=k2-plus\nroot=/dev/mmcblk0p7\n'
+               b'kernel=6.18.66-k2unlocked-0.1.0\nk2-panel-enabled=st7701_9bit_spi_dc_480_800\n'
+               b'touchscreen=found\nphysical-touch-targets-result 5/5\nphysical-touch-targets-passed\n'
+               b'screen-readback-valid=1\nudisk=mounted-read-only\n'
+               b'chamber-usb=1d6c:0103 rev=0100 mode=h264-1080p15\n'
+               b'uvc-capture-summary 30 frames 0 errors 2100 ms\nuvc-1080p-repeated-capture-passed\n'
+               b'--- kernel log ---\nCompatibility startup checks completed.\n')
+        for wifi, status in (('registered-down', 'passed'), ('module-load-failed', 'failed'),
+                             ('firmware-unavailable', 'inconclusive'), ('no-radio', 'passed')):
+            hardware = {'sdio': [], 'sdio_inventory_complete': True, 'stock_wlan0': 'absent'}
+            identity = b'wifi-radio=ap6256\n' if wifi == 'registered-down' else b''
+            result = backend.shared_transaction.assess(request, log + identity + f'wifi-check={wifi}\n'.encode(),
+                                                       stock_restored=True, stock_hardware=hardware)
+            result.update(stock_restored=True, kernel=request['kernel_release'])
+            lines = []
+            backend.show_report(result, output=lines.append)
+            archive = backend.build_results_archive(self.directory, result, request['kernel_release'], '0123456789ABCD')
+            with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+                saved = json.loads(bundle.read('result.json'))
+                self.assertEqual(saved['status'], status)
+                self.assertEqual(saved['verdict_policy'], backend.shared_transaction.VERDICT_POLICY)
+                self.assertEqual(bundle.read('summary.txt').decode().splitlines(), lines)
+                self.assertIn(f'Kernel compatibility result: {status.upper()}', lines)
+                if wifi == 'no-radio':
+                    self.assertEqual(saved['checks']['wifi_registration'], 'not-applicable')
+                    self.assertTrue(any('Not applicable: no radio' in line for line in lines))
 
     def check_archive_summary(self, backend):
         for outcome, status, reason, line in (
