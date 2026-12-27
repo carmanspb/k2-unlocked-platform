@@ -13,6 +13,11 @@ automatic Platform version. A patch to Alpine within the same series or
 a production kernel change increments the Platform patch once. A change
 of Alpine series (3.25 to 3.26 or 4.0) takes precedence and proposes
 the next Platform major. Commit labels do not set the Platform increment.
+Release preparation reads verified draft manifests and passes the previous
+Platform version and calculated base to the read-only artifact build. The
+build checks the requested version against that calculation. Standalone
+builds calculate versions from their own checkout.
+
 The release workflow accepts the calculated
 base with an optional candidate suffix such as `-beta.2`. To change the
 major version, the owner must select the exact new major, such as `2.0.0`.

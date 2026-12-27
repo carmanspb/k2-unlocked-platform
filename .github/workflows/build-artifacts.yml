@@ -6,6 +6,14 @@ on:
         description: Optional Platform version for a release draft build
         type: string
         default: ''
+      calculated-version:
+        description: Platform base calculated with verified release drafts
+        type: string
+        default: ''
+      previous-version:
+        description: Platform baseline used for the release calculation, initial at bootstrap
+        type: string
+        default: ''
       kernel-version:
         description: Verified kernel version selected by release preparation
         type: string
@@ -64,6 +72,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Calculate Platform version
+        # Only release preparation can read the draft manifests.
+        if: inputs.release-version == ''
         id: semantic
         uses: ./.github/actions/platform-version
         with:
@@ -76,11 +86,21 @@ jobs:
           REQUESTED_VERSION: ${{ inputs.release-version }}
           K2_INITIAL_PLATFORM_VERSION: ${{ vars.K2_INITIAL_PLATFORM_VERSION }}
           APPROVED_MAJOR: ${{ inputs.approved-major-version }}
-          STABLE_BASELINE: ${{ steps.semantic.outputs.previous-version }}
-          CALCULATED_VERSION: ${{ steps.semantic.outputs.version }}
+          STABLE_BASELINE: ${{ inputs.previous-version || steps.semantic.outputs.previous-version }}
+          CALCULATED_VERSION: ${{ inputs.calculated-version || steps.semantic.outputs.version }}
           KERNEL_VERSION: ${{ inputs.kernel-version || steps.semantic.outputs.kernel-version }}
           COMPATIBILITY_VERSION: ${{ inputs.compatibility-version || steps.semantic.outputs.compatibility-version }}
         run: |
+          if [[ -n "$REQUESTED_VERSION" ]]; then
+            : "${STABLE_BASELINE:?Missing prepared Platform baseline}"
+            if [[ "$STABLE_BASELINE" == initial ]]; then
+              export STABLE_BASELINE=''
+            else
+              : "${CALCULATED_VERSION:?Missing prepared Platform calculation}"
+            fi
+            : "${KERNEL_VERSION:?Missing prepared kernel version}"
+            : "${COMPATIBILITY_VERSION:?Missing prepared Compatibility Check version}"
+          fi
           version=$(python3 .github/scripts/select-build-version.py)
           echo "platform=$version" >> "$GITHUB_OUTPUT"
           echo "kernel=$KERNEL_VERSION" >> "$GITHUB_OUTPUT"
