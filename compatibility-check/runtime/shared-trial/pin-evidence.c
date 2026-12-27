@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
 // Source: https://github.com/carmanspb/k2-unlocked-platform
+#define _GNU_SOURCE
 #define _XOPEN_SOURCE 700
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -8,6 +9,11 @@
 #include <fcntl.h>
 #include <linux/gpio.h>
 #include <sys/ioctl.h>
+#include <sys/mount.h>
+#include <sys/statfs.h>
+#include <sys/statvfs.h>
+#include <linux/magic.h>
+#include <sched.h>
 #include <unistd.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -19,11 +25,11 @@
 #include <sys/stat.h>
 
 // Only known hardware properties, never raw device-tree or debugfs dumps.
-enum { MAX_PATH = 512, MAX_NODES = 1024, MAX_BYTES = 3800 };
+enum { MAX_PATH = 512, MAX_NODES = 1024 };
 static const char *root = "/sys/firmware/devicetree/base";
 static const char *debug_root = "/sys/kernel/debug";
 static struct { uint32_t id; char path[MAX_PATH]; } refs[MAX_NODES];
-static unsigned ref_count, visited, emitted, phase;
+static unsigned ref_count, visited, emitted, phase, budget=3800;
 static bool pins[26][32], truncated;
 
 static void emit(const char *format, ...) {
@@ -32,7 +38,7 @@ static void emit(const char *format, ...) {
     va_start(args, format);
     int n = vsnprintf(line, sizeof(line), format, args);
     va_end(args);
-    if (n < 0 || (unsigned)n >= sizeof(line) || emitted + (unsigned)n > MAX_BYTES) {
+    if (n < 0 || (unsigned)n >= sizeof(line) || emitted + (unsigned)n > budget) {
         truncated = true; return;
     }
     if (truncated) return;
@@ -277,11 +283,36 @@ static void live(void) {
 #endif
 }
 
+static bool private_debugfs(void) {
+    struct statfs fs;
+    struct statvfs vfs;
+    if (!statfs(debug_root,&fs) && fs.f_type==DEBUGFS_MAGIC) {
+        puts("live-pinctrl-source=existing");return false;
+    }
+    // The trial helper alone owns a new mount namespace. Even a timeout or
+    // SIGKILL cannot leave a new debugfs mount in the diagnostic environment.
+    if (unshare(CLONE_NEWNS) || mount(NULL,"/",NULL,MS_REC|MS_PRIVATE,NULL)) {
+        puts("live-pinctrl-source=private-namespace-unavailable");return false;
+    }
+    if (mount("debugfs",debug_root,"debugfs",MS_RDONLY|MS_NOSUID|MS_NODEV|MS_NOEXEC,NULL)) {
+        puts("live-pinctrl-source=read-only-mount-unavailable");return false;
+    }
+    if (statfs(debug_root,&fs) || fs.f_type!=DEBUGFS_MAGIC ||
+        statvfs(debug_root,&vfs) || !(vfs.f_flag&ST_RDONLY)) {
+        umount2(debug_root,MNT_DETACH);
+        puts("live-pinctrl-source=read-only-mount-unverified");return false;
+    }
+    puts("live-pinctrl-source=private-read-only-debugfs");return true;
+}
+
 int main(int argc,char **argv) {
 #ifdef K2_PIN_TEST
     if (argc==3) {root=argv[1];debug_root=argv[2];}
+    bool mounted=false; (void)private_debugfs;
 #else
-    (void)argc;(void)argv;
+    bool trial=argc==2 && !strcmp(argv[1],"--trial");
+    if (trial) budget=7800;
+    bool mounted=trial && private_debugfs();
 #endif
     puts("pin-evidence=begin");
     for (phase=0;phase<3;++phase) {
@@ -290,6 +321,10 @@ int main(int argc,char **argv) {
         if (phase==1) live();
     }
     if (phase<2) puts("live-pinctrl=unavailable");
+    if (mounted) {
+        if (umount(debug_root)) {umount2(debug_root,MNT_DETACH);puts("live-pinctrl-unmount=detached");}
+        else puts("live-pinctrl-unmount=completed");
+    }
     printf("pin-evidence=%s\n",truncated?"truncated":"complete");
     return 0;
 }

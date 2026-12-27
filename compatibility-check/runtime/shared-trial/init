@@ -228,8 +228,8 @@ screen_stage display
 checkpoint splash-done
 durable_checkpoint display-state-start
 # The same read-only collector runs on stock; optional evidence never gates boot.
-if run_bounded 4 /bin/k2-pin-evidence >/run/pin-evidence.log 2>/dev/null; then
-    head -c 4096 /run/pin-evidence.log >>"$log"
+if run_bounded 4 /bin/k2-pin-evidence --trial >/run/pin-evidence.log 2>/dev/null; then
+    head -c 8192 /run/pin-evidence.log >>"$log"
 else
     printf 'pin-evidence=unavailable exit=%s\n' "$?" >>"$log"
 fi
