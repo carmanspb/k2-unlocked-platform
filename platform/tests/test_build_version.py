@@ -3,7 +3,9 @@
 # Source: https://github.com/carmanspb/k2-unlocked-platform
 """Check calculated, initially assigned and manually approved Platform versions."""
 from pathlib import Path
+import os
 import runpy
+import textwrap
 import subprocess
 import tempfile
 import unittest
@@ -20,6 +22,38 @@ class PlatformVersion(unittest.TestCase):
             self.assertEqual(select(requested, '1.2.0', '1.1.1', ''), requested or '1.2.0')
         with self.assertRaisesRegex(ValueError, 'match the calculated'):
             select('1.2.1', '1.2.0', '1.1.1', '')
+
+    def test_build_uses_draft_aware_release_calculation(self):
+        workflows = ROOT / '.github/workflows'
+        prepare = (workflows / 'prepare-release.yml').read_text()
+        build = (workflows / 'build-artifacts.yml').read_text()
+        for name, output in [('previous-version', 'previous-version'), ('calculated-version', 'version')]:
+            self.assertIn(name + ': ${{ steps.semantic.outputs.' + output, prepare)
+            self.assertIn(name + ': ${{ needs.version.outputs.' + name + ' }}', prepare)
+        self.assertIn("if: inputs.release-version == ''", build)
+        self.assertIn('STABLE_BASELINE: ${{ inputs.previous-version || steps.semantic.outputs.previous-version }}', build)
+        self.assertIn('CALCULATED_VERSION: ${{ inputs.calculated-version || steps.semantic.outputs.version }}', build)
+
+        # Run the actual selector step with the beta baseline and the kernel floor correction.
+        step = build.split('id: build-versions', 1)[1].split('run: |', 1)[1].split('\n  layers:', 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'outputs'
+            env = dict(os.environ, GITHUB_OUTPUT=str(output), REQUESTED_VERSION='2.0.6',
+                       CALCULATED_VERSION='2.0.6', STABLE_BASELINE='2.0.5', APPROVED_MAJOR='',
+                       KERNEL_VERSION='2.0.0', COMPATIBILITY_VERSION='0.4.0')
+
+            def run(**changes):
+                return subprocess.run(['bash', '-ec', textwrap.dedent(step)], cwd=ROOT,
+                                      env={**env, **changes}, text=True, capture_output=True)
+
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(output.read_text().splitlines(),
+                             ['platform=2.0.6', 'kernel=2.0.0', 'compatibility=0.4.0'])
+            self.assertNotEqual(run(CALCULATED_VERSION='2.0.5').returncode, 0)
+            self.assertNotEqual(run(STABLE_BASELINE='').returncode, 0)
+            self.assertEqual(run(STABLE_BASELINE='initial', CALCULATED_VERSION='',
+                                 REQUESTED_VERSION='0.1.0-alpha.1').returncode, 0)
 
     def test_major_requires_owner_selection_for_release(self):
         self.assertEqual(select('', '2.0.0', '1.9.2', ''), '1.9.2')
