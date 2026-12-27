@@ -22,17 +22,19 @@ SPDX-License-Identifier: GPL-2.0-only
  #define MD5(x) x[0],x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8],x[9],x[10],x[11],x[12],x[13],x[14],x[15]
 --- a/aic8800_bsp/aicsdio.c
 +++ b/aic8800_bsp/aicsdio.c
-@@ -521,7 +521,8 @@
+@@ -521,7 +521,10 @@
  }
  
  static const struct sdio_device_id aicbsp_sdmmc_ids[] = {
 -	{SDIO_DEVICE_CLASS(SDIO_CLASS_WLAN)},
 +	{ .class = SDIO_CLASS_WLAN, .vendor = 0xc8a1, .device = 0xc08d },
 +	{ .class = SDIO_CLASS_WLAN, .vendor = 0xc8a1, .device = 0x0082 },
++	{ .class = SDIO_CLASS_WLAN, .vendor = 0xc8a1, .device = 0xc18d },
++	{ .class = SDIO_CLASS_WLAN, .vendor = 0xc8a1, .device = 0x0182 },
  	{ },
  };
  
-@@ -1461,7 +1462,7 @@
+@@ -1461,7 +1464,7 @@
  #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)
  static void aicwf_sdio_bus_pwrctl(struct timer_list *t)
  {
@@ -41,7 +43,7 @@ SPDX-License-Identifier: GPL-2.0-only
  #else
  static void aicwf_sdio_bus_pwrctl(ulong data)
  {
-@@ -1666,7 +1667,7 @@
+@@ -1666,7 +1669,7 @@
  	spin_lock_bh(&sdiodev->pwrctl_lock);
  	if (!duration) {
  		if (timer_pending(&sdiodev->timer))

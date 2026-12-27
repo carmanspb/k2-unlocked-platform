@@ -21,8 +21,14 @@ for device in C08D 0082; do
     plan=$(modprobe -d "$PWD/$audit_root" -S "$release" --show-depends "sdio:c07vC8A1d$device")
     [[ "$plan" == *aic8800_bsp.ko* && "$plan" == *aic8800_fdrv.ko* && "$plan" != *brcmfmac.ko* ]]
 done
-plan=$(modprobe -d "$PWD/$audit_root" -S "$release" --show-depends sdio:c00v02D0dA9BF)
-[[ "$plan" == *brcmfmac.ko* && "$plan" != *aic8800* ]]
+for device in C18D 0182; do
+    plan=$(modprobe -d "$PWD/$audit_root" -S "$release" --show-depends "sdio:c07vC8A1d$device")
+    [[ "$plan" == *aic8800_bsp.ko* && "$plan" != *aic8800_fdrv.ko* && "$plan" != *brcmfmac.ko* ]]
+done
+for device in A9BF A9A6; do
+    plan=$(modprobe -d "$PWD/$audit_root" -S "$release" --show-depends "sdio:c00v02D0d$device")
+    [[ "$plan" == *brcmfmac.ko* && "$plan" != *aic8800* ]]
+done
 work/ci/audit/bin/python kernel/tests/audit-shared-boot.py \
   --image "kernel/artifacts/$release/$release.img" \
   --compressed-elf work/ci/kernel/build/arch/arm/boot/compressed/vmlinux
