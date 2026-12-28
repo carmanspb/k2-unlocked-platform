@@ -241,10 +241,10 @@ unsigned int command_count(int pro) {
 
     def test_reference_panel_transactions(self):
         self.library.commands.restype = ctypes.POINTER(Command)
-        # Frozen from the public release's independent binary trace, including delays.
+        # Plus: public release trace. TJC: stock 1.1.8.3 executed command table, including delays.
         for pro, count, expected in [
             (0, 39, 'af2498d142ae81ab915d1eef84e822fdcee6a693726ad41cc72c5b286d5852ae'),
-            (1, 49, '9952ff8700cdb200b741a50a7776753eda3df367e8144e5248817f04be20f289'),
+            (1, 50, '8bcb67879d80329a0cc229dae1806617b3eb770a7cfc8b970d0d301339a24f3f'),
         ]:
             self.assertEqual(self.library.command_count(pro), count)
             commands = self.library.commands(pro)

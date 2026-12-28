@@ -179,8 +179,25 @@ The ST7701 TJC and NV3049 sequences are:
 
 The TJC reset sequence and DSI pin configuration match the shared board in
 [Creality firmware 1.1.8.3](https://file2-cdn.creality.com/file/40221eb2684f795cac326080ea3c0135/CR0CN200400C10_R_202610280949_ota_img_V1.1.8.3.img)
-and 1.1.8.9. The driver retains the RGB888 video format and existing command
-timing. The Plus RGB panel does not use PD19 as a secondary reset.
+and 1.1.8.9. The Plus RGB panel does not use PD19 as a secondary reset.
+
+The ST7701 TJC uses the stock non-burst video mode: two DSI lanes, RGB888
+pixel stream at 25 MHz, and RGB666 dithering for the panel. The stock
+`lcd_dsi_if=0`, `lcd_dsi_format=0`, and `lcd_frm=1` values follow the
+[Allwinner LCD parameter definitions](https://docs.allwinnertech.com/docs/soc/f102-melis/en/software/display/lcd/).
+For this 480×800 mode with 510 horizontal pixels total, burst mode would
+underflow the DSI host's instruction-loop delay calculation (22 − 50).
+The TJC command table follows the executed stock payloads and delays,
+including DCS pixel format `3A 66` and display-on `29 00` followed by
+254 ms. Unlike the shorter unexecuted delay-table parameter bytes, the
+stock callback reads the count field, which is 254 ms for those entries.
+The panel waits another 60 ms before the host starts high-speed video,
+allowing the final low-power write to finish. The native DSI backend retains
+its normal backlight sequencing; NV3049 and Plus RGB profiles are unchanged.
+
+These settings match the stock video profile and panel command
+sequence. Framebuffer readback and emulated initialization alone cannot
+establish visible panel output.
 
 ## Display mixer routing
 
