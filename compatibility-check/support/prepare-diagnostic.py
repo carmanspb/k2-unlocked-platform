@@ -45,7 +45,7 @@ REQUIRED = ('K2_BOARD_SUPPORT', 'BLK_DEV_INITRD', 'ARM_APPENDED_DTB', 'IKCONFIG'
             'INPUT_TOUCHSCREEN', 'TOUCHSCREEN_GOODIX', 'THERMAL', 'THERMAL_OF', 'SUN8I_THERMAL',
             'RTC_CLASS', 'RTC_DRV_SUN6I', 'RTC_INTF_SYSFS', 'WATCHDOG', 'SUNXI_WATCHDOG', 'WATCHDOG_SYSFS', 'WATCHDOG_HANDLE_BOOT_ENABLED')
 APPLETS = ('ash', 'cat', 'dmesg', 'echo', 'grep', 'head', 'httpd', 'ifconfig', 'ln', 'mkdir', 'modprobe',
-           'mount', 'printf', 'route', 'sh', 'sleep', 'tee', 'test', 'tr', 'udhcpc', 'uname', 'timeout', 'reboot', 'rm', 'nslookup', 'wget')
+           'mount', 'printf', 'route', 'sh', 'sleep', 'tee', 'test', 'tr', 'udhcpc', 'uname', 'wc', 'timeout', 'reboot', 'setsid', 'rm', 'nslookup', 'wget')
 CMDLINE = 'console=ttyS0,115200 rdinit=/init init=/k2-diagnostic-no-fallback loglevel=7 panic=0'
 
 

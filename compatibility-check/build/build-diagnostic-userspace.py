@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SHA256 = '3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4'
 APPLETS = {'ash', 'cat', 'dmesg', 'echo', 'grep', 'head', 'httpd', 'ifconfig',
            'ln', 'mkdir', 'modprobe', 'mount', 'printf', 'route', 'sh', 'sleep', 'tee', 'test', 'tr',
-           'udhcpc', 'uname', 'timeout', 'reboot', 'rm', 'nslookup', 'wget'}
+           'udhcpc', 'uname', 'wc', 'timeout', 'reboot', 'setsid', 'rm', 'nslookup', 'wget'}
 
 
 def digest(path):

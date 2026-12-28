@@ -382,12 +382,15 @@ class KernelTestSetup(unittest.TestCase):
         self.assertIn('– Printer storage (UDISK) (Unverified)', report)
 
         self.check_archive_summary(backend)
+        self.check_strict_verdict_archive(backend)
+        self.check_stock_radio_inventory_completeness(backend)
 
     def check_report_routes(self, backend, result):
         result['trial_devices'] = backend.shared_transaction.trial_devices([
             'device=/private/4101000.usb/usb1/1-1/1-1:1.0 driver=uvcvideo modalias=usb:v1D6Cp0103',
             'device=/private/4200000.usb/usb2/2-1/2-1.2/2-1.2:1.0 driver=uvcvideo modalias=usb:v32E6p9221',
             'device=/private/i2c-2/2-005d driver=goodix modalias=i2c:gt911'])
+        result['trial_inventory_stage'] = 'settled'
         result['last_checkpoint'] = 'ram-workspace'
         summary = backend.hardware_summary(result)
         self.assertIn('Trial usb:v1D6Cp0103 driver=uvcvideo at 4101000.usb/1', summary)
@@ -398,6 +401,54 @@ class KernelTestSetup(unittest.TestCase):
         self.assertIn('Please submit a compatibility report on GitHub', '\n'.join(invite))
         self.assertIn('https://github.com/carmanspb/k2-unlocked/issues/new?template=printer_compatibility.yml', invite)
         self.assertTrue(any(line.startswith('Last startup checkpoint: ') for line in summary))
+
+    def check_stock_radio_inventory_completeness(self, backend):
+        radio = self.directory / 'radio-inventory'
+        net = self.directory / 'net-inventory'
+        radio.mkdir(); net.mkdir()
+        stock = mock.Mock()
+        stock.paths.side_effect = lambda path: [radio] if path == '/sys/bus/sdio/devices' else [net]
+        result = {}
+        backend.record_stock_radio_inventory(stock, [], [], result)
+        self.assertEqual(result, {'stock_wlan0': 'absent', 'sdio_inventory_complete': True})
+        (net / 'wlan0').mkdir()
+        result = {}
+        backend.record_stock_radio_inventory(stock, [], [], result)
+        self.assertEqual(result['stock_wlan0'], 'present')
+        (radio / 'mmc1:0001:1').mkdir()
+        result = {}
+        backend.record_stock_radio_inventory(stock, [], [], result)
+        self.assertEqual(result, {})  # observed directory and saved inventory disagree
+
+    def check_strict_verdict_archive(self, backend):
+        request = {'slot': 'B', 'mode': 'compatibility-k2-plus',
+                   'kernel_release': '6.18.66-k2unlocked-0.1.0', 'panel': 'st7701_9bit_spi_dc_480_800'}
+        log = (b'K2 compatibility check booted\nmodel=k2-plus\nroot=/dev/mmcblk0p7\n'
+               b'kernel=6.18.66-k2unlocked-0.1.0\nk2-panel-enabled=st7701_9bit_spi_dc_480_800\n'
+               b'touchscreen=found\nphysical-touch-targets-result 5/5\nphysical-touch-targets-passed\n'
+               b'screen-readback-valid=1\nudisk=mounted-read-only\n'
+               b'chamber-usb=1d6c:0103 rev=0100 mode=h264-1080p15\n'
+               b'uvc-capture-summary 30 frames 0 errors 2100 ms\nuvc-1080p-repeated-capture-passed\n'
+               b'--- kernel log ---\nCompatibility startup checks completed.\n')
+        for wifi, status in (('registered-down', 'passed'), ('module-load-failed', 'failed'),
+                             ('firmware-unavailable', 'inconclusive'), ('no-radio', 'passed')):
+            hardware = {'sdio': [], 'sdio_inventory_complete': True, 'stock_wlan0': 'absent'}
+            identity = b'wifi-radio=ap6256\n' if wifi == 'registered-down' else b''
+            result = backend.shared_transaction.assess(request, log + identity + f'wifi-check={wifi}\n'.encode(),
+                                                       stock_restored=True, stock_hardware=hardware)
+            result.update(stock_restored=True, kernel=request['kernel_release'])
+            lines = []
+            backend.show_report(result, output=lines.append)
+            archive = backend.build_results_archive(self.directory, result, request['kernel_release'], '0123456789ABCD')
+            with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+                saved = json.loads(bundle.read('result.json'))
+                self.assertEqual(saved['status'], status)
+                self.assertEqual(saved['verdict_policy'], backend.shared_transaction.VERDICT_POLICY)
+                self.assertEqual(bundle.read('summary.txt').decode().splitlines(), lines)
+                self.assertIn(f'Kernel compatibility result: {status.upper()}', lines)
+                if wifi == 'no-radio':
+                    self.assertEqual(saved['checks']['wifi_registration'], 'not-applicable')
+                    self.assertTrue(any('Not applicable: no radio' in line for line in lines))
 
     def check_archive_summary(self, backend):
         for outcome, status, reason, line in (
@@ -521,6 +572,10 @@ class KernelTestSetup(unittest.TestCase):
         self.check_assessment_replay(backend, result, initial)
         return initial
 
+    def pin_report_fixture(self, backend, state):
+        backend.transaction.save(state, 'shared-stock.json', {'pin_evidence': 'dt-gpio /panel reset-gpios=PE13\n'})
+        return {'status': 'passed', 'reason': 'shared-kernel-startup-confirmed', 'stock_restored': True}
+
     def verify_result_archive(self, installed, backend, version):
         state = installed / 'state'
         state.mkdir(mode=0o700)
@@ -528,7 +583,7 @@ class KernelTestSetup(unittest.TestCase):
         backend.discard_unstarted(state)
         self.assertFalse(state.exists())
         state.mkdir(mode=0o700)
-        result = {'status': 'passed', 'reason': 'shared-kernel-startup-confirmed', 'stock_restored': True}
+        result = self.pin_report_fixture(backend, state)
         backend.transaction.save(state, 'shared-trial-result.json', result)
         initial = self.save_initial_assessment(backend, state, result)
         backend.discard_unstarted(state)
@@ -553,9 +608,10 @@ class KernelTestSetup(unittest.TestCase):
         with zipfile.ZipFile(archive) as bundle:
             self.assertEqual(set(bundle.namelist()), {
                 'result.json', 'summary.txt', 'startup.log', 'early-startup.log', 'device-tree-checkpoint.log',
-                'boot-state-before-restore.json', 'initial-hardware.json',
+                'boot-state-before-restore.json', 'initial-hardware.json', 'stock-pin-evidence.txt',
             })
-            self.assertEqual(json.loads(bundle.read('initial-hardware.json')), initial)
+            self.assertEqual((bundle.read('stock-pin-evidence.txt'), json.loads(bundle.read('initial-hardware.json'))),
+                             (b'dt-gpio /panel reset-gpios=PE13\n', initial))
             self.assertNotIn('initial_assessment', json.loads(bundle.read('result.json')))
             self.assertEqual(json.loads(bundle.read('boot-state-before-restore.json')), {
                 'default_slot_before_trial': 'A', 'trial_slot': 'B', 'rtc_request': 'clear',

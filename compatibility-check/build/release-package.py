@@ -99,6 +99,11 @@ def add_trial_rootfs(contents, manifest, trial_rootfs, digest, kernel_release):
             trial['files'].get(name) != actual):
         raise ValueError('Trial rootfs differs from its manifest')
     contents[name] = rootfs
+    if 'k2-pin-evidence' in trial['files']:
+        helper = (trial_rootfs / 'k2-pin-evidence').read_bytes()
+        if len(helper) > 1024 * 1024 or hashlib.sha256(helper).hexdigest() != trial['files']['k2-pin-evidence']:
+            raise ValueError('Pin evidence helper differs from trial manifest')
+        contents['k2-pin-evidence'] = helper
     manifest['files'][name] = actual
     manifest['trial_rootfs'] = name
     manifest['splash'] = splash
@@ -121,7 +126,7 @@ def write_release_package(contents, manifest, output):
         for name, data in sorted(contents.items()):
             entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
             entry.create_system = 3
-            entry.external_attr = (stat.S_IFREG | (0o755 if name == 'kernel-test' else 0o644)) << 16
+            entry.external_attr = (stat.S_IFREG | (0o755 if name in ('kernel-test', 'k2-pin-evidence') else 0o644)) << 16
             entry.compress_type = zipfile.ZIP_DEFLATED
             bundle.writestr(entry, data)
     checksum = hashlib.sha256(archive.read_bytes()).hexdigest()

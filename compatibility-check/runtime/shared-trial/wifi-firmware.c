@@ -29,10 +29,11 @@ static int directory(int parent, const char *name) {
 static int copy_file(int from, int to, const char *source, const char *dest) {
     int fd = openat(from, source, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     struct stat st;
-    if (fd < 0) return 1;
+    if (fd < 0) {printf("wifi-firmware-file-unavailable=%s errno=%d\n", source, errno);return 1;}
     if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != 0 ||
         st.st_size <= 0 || st.st_size > 4 * 1024 * 1024 ||
         (size_t)st.st_size > LIMIT - copied) {
+        printf("wifi-firmware-file-invalid=%s\n", source);
         close(fd);
         return 1;
     }
@@ -92,7 +93,7 @@ static int aic(int source, int destination, bool dc) {
     const char *folder = dc ? "aic8800dc" : "aic8800D80";
     const char *chip = dc ? "8800dc" : "8800d80";
     int input = directory(source, folder);
-    if (input < 0) return 1;
+    if (input < 0) {printf("wifi-firmware-folder-unavailable=%s\n",folder);return 1;}
     DIR *entries = fdopendir(input);
     if (!entries) { close(input); return 1; }
     struct dirent *entry;
@@ -113,7 +114,7 @@ static int aic(int source, int destination, bool dc) {
     for (int i = 0; required[i]; ++i) {
         char name[96];
         snprintf(name, sizeof(name), required[i], chip);
-        if (faccessat(destination, name, R_OK, AT_SYMLINK_NOFOLLOW)) error = 1;
+        if (faccessat(destination, name, R_OK, AT_SYMLINK_NOFOLLOW)) {printf("wifi-firmware-required-missing=%s\n",name);error = 1;}
     }
     return error;
 }
@@ -178,12 +179,12 @@ int main(int argc, char **argv) {
     if (argc != 2 || (strcmp(argv[1], "ap6256") && strcmp(argv[1], "ap6212a") &&
         strcmp(argv[1], "aic8800dc") && strcmp(argv[1], "aic8800d80"))) return 2;
     const char *device;
-    if (stock_device(&device)) return 1;
+    if (stock_device(&device)) {puts("wifi-firmware-source=stock-slot-unverified");return 1;}
     if (mkdir(STOCK, 0700) || mkdir(FIRMWARE, 0700) ||
-        mount("tmpfs", FIRMWARE, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "size=18m,mode=0700")) return 1;
+        mount("tmpfs", FIRMWARE, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "size=18m,mode=0700")) {puts("wifi-firmware-source=ram-workspace-unavailable");return 1;}
     // Qualified Creality stock is SquashFS. No fallback to a journaled FS.
     // Never run firmware from this mount or follow symlinks into other mounts.
-    if (mount(device, STOCK, "squashfs", MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC, "")) return 1;
+    if (mount(device, STOCK, "squashfs", MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC, "")) {printf("wifi-firmware-source=stock-mount-failed errno=%d\n",errno);return 1;}
     int root = open(STOCK, O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC);
     int lib = root < 0 ? -1 : directory(root, "lib");
     int source = lib < 0 ? -1 : directory(lib, "firmware");
@@ -193,10 +194,12 @@ int main(int argc, char **argv) {
         result = !strncmp(argv[1], "ap", 2) ?
             broadcom(source, destination, !strcmp(argv[1], "ap6256")) :
             aic(source, destination, !strcmp(argv[1], "aic8800dc"));
+    else puts("wifi-firmware-source=stock-firmware-folder-unavailable");
     if (source >= 0) close(source);
     if (lib >= 0) close(lib);
     if (root >= 0) close(root);
     if (destination >= 0) close(destination);
-    if (umount(STOCK)) result = 1;
+    if (umount(STOCK)) {puts("wifi-firmware-source=stock-unmount-failed");result = 1;}
+    if (!result) printf("wifi-firmware-source=stock-files-loaded bytes=%zu\n",copied);
     return result;
 }
