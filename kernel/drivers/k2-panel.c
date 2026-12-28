@@ -201,6 +201,8 @@ static int k2_tjc_reset(struct k2_panel *ctx)
 	msleep(30);
 	gpiod_set_value_cansleep(ctx->secondary_reset, 1);
 	msleep(150);
+	/* Stock waits 10 ms after enabling the DSI clock before commands. */
+	msleep(10);
 	return 0;
 }
 
@@ -287,8 +289,11 @@ static int k2_panel_prepare(struct drm_panel *panel)
 		else if (commands[i].delay_ms)
 			msleep(commands[i].delay_ms);
 	}
+	/* TJC stock open flow waits 60 ms after its final display-on delay. */
+	if (ctx->dsi && !ctx->nv3049)
+		msleep(60);
 	/* Stock SPI open flow waits after initialization, before scanout. */
-	if (ctx->spi)
+	else if (ctx->spi)
 		msleep(200);
 	return 0;
 fail:
@@ -315,7 +320,7 @@ static int k2_panel_enable(struct drm_panel *panel)
 		id = ctx->spi->id;
 	} else if (ctx->nv3049)
 		id = NV3049_ID;
-	else if (!ctx->stock_rgb)
+	else if (!ctx->stock_rgb && !ctx->dsi)
 		ret = k2_panel_command(ctx, 0x29);
 	if (!ret && ctx->powered)
 		dev_info(ctx->dev, "k2-panel-enabled=%s\n", id);
@@ -368,7 +373,8 @@ static int k2_panel_get_modes(struct drm_panel *panel, struct drm_connector *con
 	drm_mode_set_name(mode);
 	drm_mode_probed_add(connector, mode);
 	if (ctx->dsi) {
-		connector->display_info.bpc = 8;
+		/* Stock TJC dithers RGB888 to the panel's six-bit color depth. */
+		connector->display_info.bpc = ctx->nv3049 ? 8 : 6;
 		connector->display_info.width_mm = 52;
 		connector->display_info.height_mm = 86;
 	} else {
@@ -473,8 +479,11 @@ static int k2_dsi_probe(struct mipi_dsi_device *dsi)
 
 	dsi->lanes = 2;
 	dsi->format = MIPI_DSI_FMT_RGB888;
-	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST |
-		MIPI_DSI_MODE_LPM | MIPI_DSI_CLOCK_NON_CONTINUOUS;
+	/* Stock TJC uses non-burst video (lcd_dsi_if=0), not burst (=2). */
+	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_LPM |
+		MIPI_DSI_CLOCK_NON_CONTINUOUS;
+	if (boot_nv3049)
+		dsi->mode_flags |= MIPI_DSI_MODE_VIDEO_BURST;
 	ret = k2_panel_probe(&dsi->dev, dsi);
 	if (ret)
 		return ret;
