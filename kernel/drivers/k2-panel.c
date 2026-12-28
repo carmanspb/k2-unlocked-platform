@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* K2 Plus RGB/9-bit control panel and K2 Pro DSI panel integration. */
 #include <linux/delay.h>
+#include <linux/export.h>
 #include <linux/gpio/consumer.h>
 #include <linux/init.h>
 #include <linux/of.h>
@@ -10,6 +11,7 @@
 #include <drm/drm_mipi_dsi.h>
 #include <drm/drm_modes.h>
 #include <drm/drm_panel.h>
+#include <drm/k2_panel.h>
 #include <linux/media-bus-format.h>
 #include "panel-data.h"
 #include "k2-st7701.h"
@@ -131,13 +133,37 @@ static int k2_panel_command(struct k2_panel *ctx, u8 command)
 	return k2_panel_write(ctx, &command, 1);
 }
 
-static void k2_spi_prepare(struct k2_panel *ctx)
+static int k2_rgb_lines_prepare(struct k2_panel *ctx)
 {
+	int ret;
+
+	ret = gpiod_direction_output(ctx->cs, 1);
+	if (!ret)
+		ret = gpiod_direction_output(ctx->scl, 1);
+	if (!ret)
+		ret = gpiod_direction_output(ctx->sda, 1);
+	return ret;
+}
+
+static int k2_spi_prepare(struct k2_panel *ctx)
+{
+	int ret;
+
+	if (ctx->spi->commands != k2_lc_commands) {
+		ret = gpiod_direction_output(ctx->sda, 1);
+		if (!ret)
+			ret = gpiod_direction_output(ctx->scl, 1);
+		if (!ret)
+			ret = gpiod_direction_output(ctx->cs, 1);
+		if (ret)
+			return ret;
+	}
 	usleep_range(5000, 6000);
 	gpiod_set_value_cansleep(ctx->sda, 0);
 	gpiod_set_value_cansleep(ctx->scl, 0);
 	if (ctx->spi->settle_ms)
 		msleep(ctx->spi->settle_ms);
+	return 0;
 }
 
 static int k2_nv3049_reset(struct k2_panel *ctx)
@@ -173,12 +199,10 @@ static int k2_panel_reset_and_select(struct k2_panel *ctx,
 		*commands = k2_pro_commands;
 		*count = ARRAY_SIZE(k2_pro_commands);
 	} else {
-		if (!ctx->stock_rgb) {
-			ret = gpiod_direction_output(ctx->cs, 1);
-			if (!ret)
-				ret = gpiod_direction_output(ctx->scl, 1);
-			if (!ret)
-				ret = gpiod_direction_output(ctx->sda, 1);
+		/* The LC variant keeps its existing reset and line setup. */
+		if (!ctx->stock_rgb && (!ctx->spi ||
+					ctx->spi->commands == k2_lc_commands)) {
+			ret = k2_rgb_lines_prepare(ctx);
 			if (ret)
 				return ret;
 		}
@@ -188,7 +212,9 @@ static int k2_panel_reset_and_select(struct k2_panel *ctx,
 		gpiod_set_value_cansleep(ctx->reset, 1);
 		msleep(ctx->spi ? 180 : 150);
 		if (ctx->spi) {
-			k2_spi_prepare(ctx);
+			ret = k2_spi_prepare(ctx);
+			if (ret)
+				return ret;
 			*commands = ctx->spi->commands;
 			*count = ctx->spi->count;
 		} else if (ctx->stock_rgb) {
@@ -241,6 +267,9 @@ static int k2_panel_prepare(struct drm_panel *panel)
 		else if (commands[i].delay_ms)
 			msleep(commands[i].delay_ms);
 	}
+	/* Stock SPI open flow waits after initialization, before scanout. */
+	if (ctx->spi)
+		msleep(200);
 	return 0;
 fail:
 	gpiod_set_value_cansleep(ctx->reset, 0);
@@ -256,9 +285,13 @@ static int k2_panel_enable(struct drm_panel *panel)
 	const char *id = ctx->dsi ? "st7701_9bit_mipi_tjc_480_800" : "gc9503cv_ue_480_800";
 	int ret = 0;
 
-	if (ctx->spi)
+	if (ctx->spi) {
+		if (!ctx->powered)
+			return -EIO;
+		/* Scanout is now enabled; settle it before DRM enables backlight. */
+		msleep(150);
 		id = ctx->spi->id;
-	else if (ctx->nv_reset)
+	} else if (ctx->nv_reset)
 		id = NV3049_ID;
 	else if (!ctx->stock_rgb)
 		ret = k2_panel_command(ctx, 0x29);
@@ -331,6 +364,13 @@ static const struct drm_panel_funcs k2_panel_funcs = {
 	.enable = k2_panel_enable, .disable = k2_panel_disable,
 	.get_modes = k2_panel_get_modes,
 };
+
+bool k2_panel_uses_spi_open_flow(struct drm_panel *panel)
+{
+	return panel && panel->funcs == &k2_panel_funcs &&
+		to_k2_panel(panel)->spi;
+}
+EXPORT_SYMBOL_GPL(k2_panel_uses_spi_open_flow);
 
 static int k2_panel_probe(struct device *dev, struct mipi_dsi_device *dsi)
 {
