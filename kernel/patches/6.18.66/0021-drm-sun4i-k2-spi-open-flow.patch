@@ -1,0 +1,227 @@
+diff --git a/drivers/gpu/drm/sun4i/sun4i_rgb.c b/drivers/gpu/drm/sun4i/sun4i_rgb.c
+--- a/drivers/gpu/drm/sun4i/sun4i_rgb.c
++++ b/drivers/gpu/drm/sun4i/sun4i_rgb.c
+@@ -1,32 +1,33 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ /*
+  * Copyright (C) 2015 Free Electrons
+  * Copyright (C) 2015 NextThing Co
+  *
+  * Maxime Ripard <maxime.ripard@free-electrons.com>
+  */
+ 
+ #include <linux/clk.h>
+ 
+ #include <drm/drm_atomic_helper.h>
+ #include <drm/drm_bridge.h>
+ #include <drm/drm_of.h>
+ #include <drm/drm_panel.h>
++#include <drm/k2_panel.h>
+ #include <drm/drm_print.h>
+ #include <drm/drm_probe_helper.h>
+ #include <drm/drm_simple_kms_helper.h>
+ 
+ #include "sun4i_crtc.h"
+ #include "sun4i_tcon.h"
+ #include "sun4i_rgb.h"
+ 
+ struct sun4i_rgb {
+ 	struct drm_connector	connector;
+ 	struct drm_encoder	encoder;
+ 
+ 	struct sun4i_tcon	*tcon;
+ 	struct drm_panel	*panel;
+ 	struct drm_bridge	*bridge;
+ };
+ 
+ static inline struct sun4i_rgb *
+@@ -148,58 +149,85 @@
+ 	drm_connector_cleanup(connector);
+ }
+ 
+ static const struct drm_connector_funcs sun4i_rgb_con_funcs = {
+ 	.fill_modes		= drm_helper_probe_single_connector_modes,
+ 	.destroy		= sun4i_rgb_connector_destroy,
+ 	.reset			= drm_atomic_helper_connector_reset,
+ 	.atomic_duplicate_state	= drm_atomic_helper_connector_duplicate_state,
+ 	.atomic_destroy_state	= drm_atomic_helper_connector_destroy_state,
+ };
+ 
+ static void sun4i_rgb_encoder_enable(struct drm_encoder *encoder)
+ {
+ 	struct sun4i_rgb *rgb = drm_encoder_to_sun4i_rgb(encoder);
+ 
+ 	DRM_DEBUG_DRIVER("Enabling RGB output\n");
+ 
+ 	if (rgb->panel) {
+-		drm_panel_prepare(rgb->panel);
++		if (k2_panel_uses_spi_open_flow(rgb->panel)) {
++			/* The CRTC has already prepared this panel. */
++			if (!rgb->panel->prepared)
++				return;
++		} else {
++			drm_panel_prepare(rgb->panel);
++		}
+ 		drm_panel_enable(rgb->panel);
+ 	}
+ }
+ 
+ static void sun4i_rgb_encoder_disable(struct drm_encoder *encoder)
+ {
+ 	struct sun4i_rgb *rgb = drm_encoder_to_sun4i_rgb(encoder);
+ 
+ 	DRM_DEBUG_DRIVER("Disabling RGB output\n");
+ 
+ 	if (rgb->panel) {
+-		drm_panel_disable(rgb->panel);
+-		drm_panel_unprepare(rgb->panel);
++		if (k2_panel_uses_spi_open_flow(rgb->panel)) {
++			if (rgb->panel->enabled)
++				drm_panel_disable(rgb->panel);
++			if (rgb->panel->prepared)
++				drm_panel_unprepare(rgb->panel);
++		} else {
++			drm_panel_disable(rgb->panel);
++			drm_panel_unprepare(rgb->panel);
++		}
+ 	}
+ }
+ 
+ static const struct drm_encoder_helper_funcs sun4i_rgb_enc_helper_funcs = {
+ 	.disable	= sun4i_rgb_encoder_disable,
+ 	.enable		= sun4i_rgb_encoder_enable,
+ 	.mode_valid	= sun4i_rgb_mode_valid,
+ };
++
++void sun4i_rgb_prepare_before_tcon(struct drm_encoder *encoder)
++{
++	struct sun4i_rgb *rgb;
++
++	if (!encoder || encoder->helper_private != &sun4i_rgb_enc_helper_funcs)
++		return;
++	rgb = drm_encoder_to_sun4i_rgb(encoder);
++	if (!k2_panel_uses_spi_open_flow(rgb->panel) || rgb->panel->prepared)
++		return;
++	drm_panel_prepare(rgb->panel);
++	if (!rgb->panel->prepared)
++		drm_err(encoder->dev, "K2 SPI panel preparation failed; backlight stays off\n");
++}
+ 
+ int sun4i_rgb_init(struct drm_device *drm, struct sun4i_tcon *tcon)
+ {
+ 	struct drm_encoder *encoder;
+ 	struct sun4i_rgb *rgb;
+ 	int ret;
+ 
+ 	rgb = devm_kzalloc(drm->dev, sizeof(*rgb), GFP_KERNEL);
+ 	if (!rgb)
+ 		return -ENOMEM;
+ 	rgb->tcon = tcon;
+ 	encoder = &rgb->encoder;
+ 
+ 	ret = drm_of_find_panel_or_bridge(tcon->dev->of_node, 1, 0,
+ 					  &rgb->panel, &rgb->bridge);
+ 	if (ret) {
+ 		dev_info(drm->dev, "No panel or bridge found... RGB output disabled\n");
+ 		return 0;
+diff --git a/drivers/gpu/drm/sun4i/sun4i_rgb.h b/drivers/gpu/drm/sun4i/sun4i_rgb.h
+--- a/drivers/gpu/drm/sun4i/sun4i_rgb.h
++++ b/drivers/gpu/drm/sun4i/sun4i_rgb.h
+@@ -1,14 +1,17 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+ /*
+  * Copyright (C) 2015 Free Electrons
+  * Copyright (C) 2015 NextThing Co
+  *
+  * Maxime Ripard <maxime.ripard@free-electrons.com>
+  */
+ 
+ #ifndef _SUN4I_RGB_H_
+ #define _SUN4I_RGB_H_
+ 
++struct drm_encoder;
++
++void sun4i_rgb_prepare_before_tcon(struct drm_encoder *encoder);
+ int sun4i_rgb_init(struct drm_device *drm, struct sun4i_tcon *tcon);
+ 
+ #endif /* _SUN4I_RGB_H_ */
+diff --git a/drivers/gpu/drm/sun4i/sun4i_crtc.c b/drivers/gpu/drm/sun4i/sun4i_crtc.c
+--- a/drivers/gpu/drm/sun4i/sun4i_crtc.c
++++ b/drivers/gpu/drm/sun4i/sun4i_crtc.c
+@@ -11,36 +11,37 @@
+ #include <linux/of_address.h>
+ #include <linux/of_graph.h>
+ #include <linux/of_irq.h>
+ #include <linux/regmap.h>
+ 
+ #include <video/videomode.h>
+ 
+ #include <drm/drm_atomic.h>
+ #include <drm/drm_atomic_helper.h>
+ #include <drm/drm_crtc.h>
+ #include <drm/drm_modes.h>
+ #include <drm/drm_print.h>
+ #include <drm/drm_probe_helper.h>
+ #include <drm/drm_vblank.h>
+ 
+ #include "sun4i_backend.h"
+ #include "sun4i_crtc.h"
+ #include "sun4i_drv.h"
++#include "sun4i_rgb.h"
+ #include "sunxi_engine.h"
+ #include "sun4i_tcon.h"
+ 
+ /*
+  * While this isn't really working in the DRM theory, in practice we
+  * can only ever have one encoder per TCON since we have a mux in our
+  * TCON.
+  */
+ static struct drm_encoder *sun4i_crtc_get_encoder(struct drm_crtc *crtc)
+ {
+ 	struct drm_encoder *encoder;
+ 
+ 	drm_for_each_encoder(encoder, crtc->dev)
+ 		if (encoder->crtc == crtc)
+ 			return encoder;
+ 
+ 	return NULL;
+ }
+@@ -119,36 +120,38 @@
+ 
+ 	if (crtc->state->event && !crtc->state->active) {
+ 		spin_lock_irq(&crtc->dev->event_lock);
+ 		drm_crtc_send_vblank_event(crtc, crtc->state->event);
+ 		spin_unlock_irq(&crtc->dev->event_lock);
+ 
+ 		crtc->state->event = NULL;
+ 	}
+ }
+ 
+ static void sun4i_crtc_atomic_enable(struct drm_crtc *crtc,
+ 				     struct drm_atomic_state *state)
+ {
+ 	struct drm_encoder *encoder = sun4i_crtc_get_encoder(crtc);
+ 	struct sun4i_crtc *scrtc = drm_crtc_to_sun4i_crtc(crtc);
+ 
+ 	DRM_DEBUG_DRIVER("Enabling the CRTC\n");
+ 
++	/* K2 SPI panels require commands and settling before scanout. */
++	sun4i_rgb_prepare_before_tcon(encoder);
+ 	sun4i_tcon_set_status(scrtc->tcon, encoder, true);
+ 
+ 	drm_crtc_vblank_on(crtc);
+ }
+ 
+ static void sun4i_crtc_mode_set_nofb(struct drm_crtc *crtc)
+ {
+ 	struct drm_display_mode *mode = &crtc->state->adjusted_mode;
+ 	struct drm_encoder *encoder = sun4i_crtc_get_encoder(crtc);
+ 	struct sun4i_crtc *scrtc = drm_crtc_to_sun4i_crtc(crtc);
+ 
+ 	sun4i_tcon_mode_set(scrtc->tcon, encoder, mode);
+ 	sunxi_engine_mode_set(scrtc->engine, mode);
+ }
+ 
+ static const struct drm_crtc_helper_funcs sun4i_crtc_helper_funcs = {
+ 	.atomic_check	= sun4i_crtc_atomic_check,
+ 	.atomic_begin	= sun4i_crtc_atomic_begin,
