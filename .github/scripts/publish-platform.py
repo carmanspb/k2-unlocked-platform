@@ -126,20 +126,19 @@ def record_component_tags(version, source):
         return
     manifest = json.loads((WORK / 'assets' / MANIFEST).read_text())
     revision = source['source_commit']
-    for component in ('kernel', 'compatibility'):
-        component_version = checked_version(manifest[component + '_version'])
-        if '-' in component_version:
-            raise ValueError('Component baselines must be stable versions')
-        tag = component + '-v' + component_version
-        existing = subprocess.run(['git', 'rev-parse', '--verify', '--quiet', f'refs/tags/{tag}^{{commit}}'],
-                                  cwd=ROOT, capture_output=True, text=True)
-        if existing.returncode == 0:
-            subprocess.run(['git', 'merge-base', '--is-ancestor', existing.stdout.strip(), revision],
-                           cwd=ROOT, check=True)
-        elif existing.returncode == 1:
-            ensure_tag(tag, revision)
-        else:
-            existing.check_returncode()
+    component_version = checked_version(manifest['kernel_version'])
+    if '-' in component_version:
+        raise ValueError('Component baselines must be stable versions')
+    tag = 'kernel-v' + component_version
+    existing = subprocess.run(['git', 'rev-parse', '--verify', '--quiet', f'refs/tags/{tag}^{{commit}}'],
+                              cwd=ROOT, capture_output=True, text=True)
+    if existing.returncode == 0:
+        subprocess.run(['git', 'merge-base', '--is-ancestor', existing.stdout.strip(), revision],
+                       cwd=ROOT, check=True)
+    elif existing.returncode == 1:
+        ensure_tag(tag, revision)
+    else:
+        existing.check_returncode()
 
 
 def verify_uploaded_release(release_id, tag, checksums):

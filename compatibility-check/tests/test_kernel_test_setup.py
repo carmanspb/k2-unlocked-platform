@@ -796,15 +796,15 @@ class KernelTestSetup(unittest.TestCase):
         assets = [{'name': name, 'state': 'uploaded'} for name in
                   ('kernel-test.py', 'kernel-test.zip', 'kernel-test.zip.sha256')]
         releases = [
-            dict(tag_name='v0.2.0', published_at='2026-03-01T00:00:00Z', draft=False,
+            dict(tag_name='compatibility-v0.2.0', published_at='2026-03-01T00:00:00Z', draft=False,
                  prerelease=False, assets=[]),
-            dict(tag_name='v0.2.0-alpha.1', published_at='2026-02-01T00:00:00Z', draft=False,
+            dict(tag_name='compatibility-v0.2.0-alpha.1', published_at='2026-02-01T00:00:00Z', draft=False,
                  prerelease=True, assets=assets),
-            dict(tag_name='v0.2.0-beta.1', published_at='2026-03-01T00:00:00Z', draft=False,
+            dict(tag_name='compatibility-v0.2.0-beta.1', published_at='2026-03-01T00:00:00Z', draft=False,
                  prerelease=False, assets=assets),
-            dict(tag_name='v0.3.0', published_at='2026-04-01T00:00:00Z', draft=True,
+            dict(tag_name='compatibility-v0.3.0', published_at='2026-04-01T00:00:00Z', draft=True,
                  prerelease=False, assets=assets),
-            dict(tag_name='v0.1.0', published_at='2026-01-01T00:00:00Z', draft=False,
+            dict(tag_name='compatibility-v0.1.0', published_at='2026-01-01T00:00:00Z', draft=False,
                  prerelease=False, assets=assets),
         ]
         url = 'https://api.github.com/repos/example/kernel-project/releases?per_page=100'
@@ -812,12 +812,12 @@ class KernelTestSetup(unittest.TestCase):
             response = network.return_value.__enter__.return_value
             response.geturl.return_value = url
             response.read.return_value = json.dumps(releases).encode()
-            self.assertEqual(self.installer.latest_release('example/kernel-project'), 'v0.1.0')
+            self.assertEqual(self.installer.latest_release('example/kernel-project'), 'compatibility-v0.1.0')
             self.assertEqual(network.call_args.args[0].full_url, url)
-            standalone = dict(tag_name='compatibility-v1.0.0', published_at='2026-05-01T00:00:00Z',
+            platform = dict(tag_name='v1.0.0', published_at='2026-05-01T00:00:00Z',
                               draft=False, prerelease=False, assets=assets)
-            response.read.return_value = json.dumps(releases + [standalone]).encode()
-            self.assertEqual(self.installer.latest_release('example/kernel-project'), 'v0.1.0')
+            response.read.return_value = json.dumps(releases + [platform]).encode()
+            self.assertEqual(self.installer.latest_release('example/kernel-project'), 'compatibility-v0.1.0')
             response.read.return_value = json.dumps(releases[:-1]).encode()
             with self.assertRaisesRegex(ValueError, 'No stable published GitHub release'):
                 self.installer.latest_release('example/kernel-project')
