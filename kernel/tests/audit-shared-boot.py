@@ -66,6 +66,22 @@ def check_camera_hosts(expect, tree, model):
             raise ValueError(f'{model}: unexpected camera role at {host}')
 
 
+def check_dsi_pinmux(tree, model):
+    dsi = '/soc/dsi@5450000'
+    pins = '/soc/pinctrl@2000000/lcd-dsi2lane-k2-pins'
+    expected = {
+        (dsi, 'pinctrl-names'): b'default\0',
+        (dsi, 'pinctrl-0'): tree.get((pins, 'phandle')),
+        (pins, 'pins'): b'PD0\0PD1\0PD2\0PD3\0PD4\0PD5\0',
+        (pins, 'function'): b'dsi\0',
+        (pins, 'drive-strength'): struct.pack('>I', 30),
+        (pins, 'bias-disable'): b'',
+    }
+    for key, value in expected.items():
+        if value is None or tree.get(key) != value:
+            raise ValueError(f'{model}: invalid DSI pin configuration {key}')
+
+
 def check_board(tree, model, panel, panel_supplies):
     def expect(path, prop, value):
         if tree.get((path, prop)) != value:
@@ -284,8 +300,10 @@ def audit(image, compressed_elf):
     if (pro.get((dsi, 'clock-names')) != b'bus\0mod\0' or
             pro.get((dsi, 'clocks')) != clocks):
         raise ValueError('K2 Pro DSI needs its bus clock and the TCON TOP DSI gate')
+    check_dsi_pinmux(pro, 'k2pro')
     check_board(pro, 'k2pro', dsi + '/panel@0', ('VCC-supply', 'IOVCC-supply'))
     k2 = properties(parse_tree(base))
+    check_dsi_pinmux(k2, 'k2')
     check_board(k2, 'k2', dsi + '/panel@0', ('VCC-supply', 'IOVCC-supply'))
     expected = {**pro, ('/', 'model'): b'Creality K2\0', ('/', 'compatible'): b'creality,k2\0allwinner,sun8i-t113s\0'}
     if k2 != expected:

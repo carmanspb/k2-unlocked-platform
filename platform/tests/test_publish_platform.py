@@ -132,7 +132,7 @@ class PlatformPublication(unittest.TestCase):
             publisher.verify_uploaded_release(17, 'v1.2.3', {'rootfs.tar': '1' * 64})
             self.assertEqual(sleep.call_count, 2)
 
-    def test_stable_platform_records_both_internal_version_tags(self):
+    def test_stable_platform_records_only_kernel_tag(self):
         source = {'source_commit': 'a' * 40}
         with tempfile.TemporaryDirectory() as folder:
             work = Path(folder)
@@ -145,8 +145,7 @@ class PlatformPublication(unittest.TestCase):
                   patch.object(publisher, 'ensure_tag') as tag):
                 publisher.record_component_tags('1.0.0', source)
                 self.assertEqual([call.args for call in tag.call_args_list],
-                                 [('kernel-v1.2.3', source['source_commit']),
-                                  ('compatibility-v2.0.0', source['source_commit'])])
+                                 [('kernel-v1.2.3', source['source_commit'])])
                 tag.reset_mock()
                 publisher.record_component_tags('1.0.1-alpha.1', source)
                 tag.assert_not_called()
