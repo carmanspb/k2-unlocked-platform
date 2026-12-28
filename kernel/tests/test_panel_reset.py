@@ -19,7 +19,7 @@ class PanelReset(unittest.TestCase):
         source = (DRIVER / 'k2-panel.c').read_text()
         functions = [re.search(r'static (?:void|int) ' + name + r'\(.*?\n}', source, re.S).group()
                      for name in ('k2_spi_prepare', 'k2_nv3049_reset', 'k2_tjc_reset',
-                                  'k2_panel_reset_and_select', 'k2_panel_prepare')]
+                                  'k2_panel_reset_and_select', 'k2_panel_prepare', 'k2_panel_enable')]
         harness = directory / 'harness.c'
         harness.write_text(PREFIX + '\n'.join(functions) + SUFFIX)
         library = directory / 'harness.so'
@@ -39,7 +39,12 @@ class PanelReset(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertTrue(trace.startswith(
             'dir1=1;50ms;set1=0;50ms;set1=1;20ms;dir2=1;30ms;'
-            'set2=0;30ms;set2=1;150ms;cmd01;'), trace)
+            'set2=0;30ms;set2=1;150ms;10ms;cmd01;'), trace)
+
+        self.assertEqual(trace.count('254ms;'), 4)
+        self.assertEqual(trace.count('cmd29;'), 1)
+        self.assertTrue(trace.endswith(
+            'cmd3a;cmd29;254ms;60ms;enabled=st7701_9bit_mipi_tjc_480_800;'), trace)
 
     def test_nv3049_keeps_its_pulse_timing_and_commands(self):
         result, trace = self.run_prepare(2)
@@ -73,6 +78,7 @@ PREFIX = r'''
 #include <stdarg.h>
 #include <string.h>
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#define NV3049_ID "nv3049_mipi_tjc39_480_800"
 #include "panel-data.h"
 #include "k2-st7701.h"
 #include "k2-nv3049.h"
@@ -80,6 +86,7 @@ PREFIX = r'''
 struct gpio_desc { int id; };
 struct k2_panel {
     bool dsi, nv3049, powered, stock_rgb;
+    void *dev;
     int supplies[2], supply_count;
     struct gpio_desc *reset, *secondary_reset, *cs, *scl, *sda, *aux;
     const struct k2_spi_profile *spi;
@@ -115,6 +122,10 @@ static int regulator_bulk_disable(int count, int *supplies) {
 static int k2_panel_write(struct k2_panel *ctx, const unsigned char *bytes, size_t count) {
     (void)ctx; (void)count; event("cmd%02x;", bytes[0]); return 0;
 }
+static int k2_panel_command(struct k2_panel *ctx, unsigned char cmd) {
+    return k2_panel_write(ctx, &cmd, 1);
+}
+#define dev_info(dev, fmt, arg) do { (void)(dev); (void)(fmt); event("enabled=%s;", arg); } while (0)
 '''
 
 SUFFIX = r'''
@@ -130,7 +141,8 @@ int prepare(int profile, int fail) {
     };
     struct drm_panel panel = { &ctx };
     offset = 0; events[0] = 0; failure = fail;
-    return k2_panel_prepare(&panel);
+    int ret = k2_panel_prepare(&panel);
+    return ret ? ret : k2_panel_enable(&panel);
 }
 const char *trace(void) { return events; }
 '''
