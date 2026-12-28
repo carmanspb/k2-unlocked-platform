@@ -34,9 +34,14 @@ class DiagnosticPolicy(unittest.TestCase):
         config = (ROOT / 'compatibility-check/runtime/diagnostic/busybox.config').read_text()
         userspace.check_config(config)
         for feature in ('STATIC', 'HEAD', 'FEATURE_FANCY_HEAD', 'TIMEOUT',
-                        'FEATURE_SH_MATH', 'FEATURE_SH_MATH_BASE'):
+                        'FEATURE_SH_MATH', 'FEATURE_SH_MATH_BASE', 'MODPROBE'):
             with self.subTest(feature=feature), self.assertRaises(ValueError):
                 userspace.check_config(config.replace(f'CONFIG_{feature}=y\n', ''))
+
+        for key in ('CONFIG_DEFAULT_MODULES_DIR="/lib/modules"',
+                    'CONFIG_DEFAULT_DEPMOD_FILE="modules.dep"'):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                userspace.check_config(config.replace(key, key.partition('=')[0] + '=""'))
 
     def test_safety_profile(self):
         prepare.check_config(self.config())

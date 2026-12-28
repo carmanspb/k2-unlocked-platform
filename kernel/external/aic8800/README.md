@@ -16,8 +16,9 @@ kernel/external/aic8800/build.sh /tmp/k2-aic-source "$KERNEL_BUILD" kernel/artif
 
 The script extracts the pinned Git tree and applies the local API and device ID
 patch. The driver requests firmware through Linux. No calibration files, radio
-firmware or Bluetooth modules are included. The only SDIO IDs are `c8a1:c08d`
-(DC) and `c8a1:0082` (D80). The BSP also requires the WLAN function class.
+firmware or Bluetooth modules are included. The primary SDIO IDs are `c8a1:c08d` (DC) and `c8a1:0082` (D80).
+The BSP also matches their respective function-two IDs `c8a1:c18d` and
+`c8a1:0182` with the WLAN function class.
 The Broadcom radio uses its existing separate module.
 
 For an integrated development build, pass `--aic-source /tmp/k2-aic-source`

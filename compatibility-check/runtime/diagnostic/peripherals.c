@@ -228,20 +228,27 @@ static unsigned char *load_splash_asset(void) {
 }
 static int splash(void) {
     unsigned char *rgb=load_splash_asset();
-    if(!rgb)return 1;
+    if(!rgb){puts("splash-error=asset-unavailable");return 1;}
     int fd=-1;
     for(unsigned attempt=0;attempt<6;attempt++) {
         fd=device("/dev/fb0",O_RDWR);if(fd>=0)break;sleep(1);
     }
-    if(fd<0){free(rgb);return 1;}
+    if(fd<0){puts("splash-error=framebuffer-open");free(rgb);return 1;}
     struct fb_var_screeninfo v;struct fb_fix_screeninfo f;
-    if(query(fd,FBIOGET_VSCREENINFO,&v) || query(fd,FBIOGET_FSCREENINFO,&f) || !framebuffer_layout(&v,&f)) {
-        close(fd);free(rgb);return 1;
+    if(query(fd,FBIOGET_VSCREENINFO,&v) || query(fd,FBIOGET_FSCREENINFO,&f)) {
+        puts("splash-error=framebuffer-query");close(fd);free(rgb);return 1;
+    }
+    printf("splash-framebuffer=%ux%u virtual=%ux%u bpp=%u stride=%u offset=%u,%u rgb=%u:%u,%u:%u,%u:%u\n",
+           v.xres,v.yres,v.xres_virtual,v.yres_virtual,v.bits_per_pixel,f.line_length,v.xoffset,v.yoffset,
+           v.red.offset,v.red.length,v.green.offset,v.green.length,v.blue.offset,v.blue.length);
+    if(!framebuffer_layout(&v,&f)) {
+        puts("splash-error=framebuffer-layout");close(fd);free(rgb);return 1;
     }
     size_t span=(size_t)f.line_length*v.yres;
     unsigned char *expected=calloc(1,span);
     unsigned char *map=mmap(NULL,f.smem_len,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
     if(!expected || map==MAP_FAILED) {
+        puts("splash-error=framebuffer-map");
         if(map!=MAP_FAILED)munmap(map,f.smem_len);
         free(expected);free(rgb);close(fd);return 1;
     }
@@ -399,6 +406,30 @@ static void capture_camera(int fd,int operator,unsigned n,const struct v4l2_form
     for (unsigned i=0;i<2;i++) if (maps[i]!=MAP_FAILED) munmap(maps[i],sizes[i]);
     request.count=0; query(fd,VIDIOC_REQBUFS,&request);
 }
+#ifdef K2_SPLASH_ONLY
+/* Query only already-enumerated UVC nodes; do not power or stream them. */
+static void camera_info(void) {
+    unsigned found=0;
+    for(unsigned n=0;n<16;n++) {
+        char path[64];snprintf(path,sizeof(path),"/dev/video%u",n);
+        int fd=device(path,O_RDONLY);
+        if(fd<0)continue;
+        struct v4l2_capability cap={0};
+        if(query(fd,VIDIOC_QUERYCAP,&cap) || strcmp((char*)cap.driver,"uvcvideo")) {close(fd);continue;}
+        uint32_t caps=(cap.capabilities&V4L2_CAP_DEVICE_CAPS)?cap.device_caps:cap.capabilities;
+        if(!(caps&V4L2_CAP_VIDEO_CAPTURE) || !(caps&V4L2_CAP_STREAMING)) {close(fd);continue;}
+        found++;
+        struct v4l2_format fmt={.type=V4L2_BUF_TYPE_VIDEO_CAPTURE};
+        if(!query(fd,VIDIOC_G_FMT,&fmt))
+            printf("uvc-capability video%u format=%08x width=%u height=%u\n",n,fmt.fmt.pix.pixelformat,
+                   fmt.fmt.pix.width,fmt.fmt.pix.height);
+        else printf("uvc-capability video%u format-unavailable\n",n);
+        close(fd);
+    }
+    if(!found)puts("uvc-capability no-capture-node");
+}
+
+#endif
 static void camera(int operator) {
     unsigned found=0;
     for (unsigned n=0;n<16;n++) {
@@ -541,7 +572,8 @@ static void physical_targets(int trial_seconds) {
 }
 int main(int argc,char **argv) {
     if(argc==2 && (!strcmp(argv[1],"--splash") || !strcmp(argv[1],"--splash-ccw"))) {
-        if(screen_lock_at("/run/private/screen-draw.lock",0)<0)return 1;
+        setvbuf(stdout,NULL,_IOLBF,0);
+        if(screen_lock_at("/run/private/screen-draw.lock",0)<0){puts("splash-error=draw-lock");return 1;}
         screen_clockwise=!strcmp(argv[1],"--splash");return splash();
     }
     if(argc==2 && !strcmp(argv[1],"--touch-targets")) {
@@ -550,6 +582,8 @@ int main(int argc,char **argv) {
         physical_targets(298);return 0;
     }
 #ifdef K2_SPLASH_ONLY
+    if(argc==2 && !strcmp(argv[1],"--camera-info")) {setvbuf(stdout,NULL,_IOLBF,0);camera_info();return 0;}
+    if(argc==2 && !strcmp(argv[1],"--touch-info")) {setvbuf(stdout,NULL,_IOLBF,0);touch();return 0;}
     if (argc==4 && !strcmp(argv[1],"--chamber-check")) {
         if (!strcmp(argv[3],"k2-pro") || !strcmp(argv[3],"k2")) {
             capture_width=1280; capture_height=720;

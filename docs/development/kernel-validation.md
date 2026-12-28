@@ -264,7 +264,7 @@ The restoration evidence below applies to the Compatibility Check.
 | --- | --- |
 | Return | The temporary request is consumed. Stock firmware starts and the expected services return. |
 | Restoration | Verify the original default boot selection and protected payloads. If the trial backed up inactive payloads for restoration, verify their restoration before deleting the backup. |
-| Report | Logs are bounded. No startup evidence yields **Failed**. Partial evidence can yield **Inconclusive**. A successful read-only UDISK mount passes. Optional touchscreen taps do not affect the verdict. The report records a manual power cycle separately. |
+| Report | Logs are bounded. A confirmed required-check failure yields **Failed**; missing or unverified startup, storage, camera, display, physical touch or required Wi-Fi evidence yields **Inconclusive**. **Passed** requires all applicable checks to pass. Wi-Fi absence is **Not applicable** only when a complete pre-trial stock inventory and the trial both show no radio. All independent probes continue after an individual failure. The final verdict is saved after stock comparison, and the terminal and ZIP use that same result. The report records a manual power cycle separately. |
 
 ## Record the result
 

@@ -13,7 +13,7 @@ import tempfile
 from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
-APPLETS = ('cat', 'dmesg', 'grep', 'head', 'mkdir', 'mount', 'reboot', 'sh', 'sleep', 'timeout', 'tr', 'uname')
+APPLETS = ('cat', 'dmesg', 'grep', 'head', 'ifconfig', 'mkdir', 'mount', 'modprobe', 'reboot', 'setsid', 'sh', 'sleep', 'timeout', 'tr', 'uname', 'wc')
 
 
 def digest(path):
@@ -31,6 +31,33 @@ def populate_trial_tree(tree, busybox, release, init):
     (tree / 'etc/kernel-release').write_text(release + '\n')
     (tree / 'sbin/init').write_bytes(init.read_bytes())
     (tree / 'sbin/init').chmod(0o755)
+    display = HERE.parent / 'runtime/shared-trial/display-evidence'
+    (tree / 'bin/k2-display-evidence').write_bytes(display.read_bytes())
+    (tree / 'bin/k2-display-evidence').chmod(0o755)
+
+
+def install_wifi(tree, kernel, release, cc, prepare):
+    wifi_modules = runpy.run_path(str(HERE / 'wifi-modules.py'))['install'](tree, kernel, release)
+    (tree / 'sbin/modprobe').symlink_to('../bin/busybox')
+    wifi = HERE.parent / 'runtime/shared-trial/wifi-check'
+    (tree / 'bin/k2-wifi-check').write_bytes(wifi.read_bytes())
+    (tree / 'bin/k2-wifi-check').chmod(0o755)
+    firmware_helper = HERE.parent / 'runtime/shared-trial/wifi-firmware.c'
+    firmware_binary = tree / 'bin/k2-wifi-firmware'
+    subprocess.run([cc, '-static', '-O2', '-Wall', '-Wextra', '-Werror', '-s',
+                    '-o', str(firmware_binary), str(firmware_helper)], check=True)
+    prepare['check_static_arm'](firmware_binary.read_bytes())
+    return wifi_modules
+
+
+def install_pin_evidence(tree, output, cc, prepare):
+    source = HERE.parent / 'runtime/shared-trial/pin-evidence.c'
+    binary = tree / 'bin/k2-pin-evidence'
+    subprocess.run([cc, '-static', '-O2', '-Wall', '-Wextra', '-Werror', '-s',
+                    '-o', str(binary), str(source)], check=True)
+    prepare['check_static_arm'](binary.read_bytes())
+    (output / 'k2-pin-evidence').write_bytes(binary.read_bytes())
+    return digest(binary)
 
 
 def build(kernel, userspace, output, cc='arm-linux-gnueabihf-gcc'):
@@ -50,6 +77,8 @@ def build(kernel, userspace, output, cc='arm-linux-gnueabihf-gcc'):
     with tempfile.TemporaryDirectory(prefix='shared-trial-') as temporary:
         tree = Path(temporary)
         populate_trial_tree(tree, busybox, release, init)
+        wifi_modules = install_wifi(tree, kernel, release, cc, prepare)
+        pin_digest = install_pin_evidence(tree, output, cc, prepare)
         logger_binary = tree / 'bin/k2-persist'
         subprocess.run([cc, '-static', '-O2', '-s', '-o', str(logger_binary), str(logger)], check=True)
         prepare['check_static_arm'](logger_binary.read_bytes())
@@ -71,10 +100,10 @@ def build(kernel, userspace, output, cc='arm-linux-gnueabihf-gcc'):
                         '-no-xattrs', '-no-progress', '-comp', 'gzip', '-processors', '2',
                         '-mkfs-time', '0', '-all-time', '0'], check=True)
     record = {'schema': 1, 'profile': 'shared-compatibility', 'bundle_layout': 1, 'kernel_release': release,
-              'kernel_sha256': kernel_digest, 'splash': splash_record,
+              'kernel_sha256': kernel_digest, 'splash': splash_record, 'wifi_modules': wifi_modules,
               'slot_evidence_source_sha256': digest(slot_writer), 'peripherals_sha256': digest(peripherals),
               'init_sha256': digest(init), 'logger_source_sha256': digest(logger), 'busybox_sha256': manifest['files']['busybox'],
-              'files': {'rootfs.squashfs': digest(image)}}
+              'files': {'rootfs.squashfs': digest(image), 'k2-pin-evidence': pin_digest}}
     (output / 'manifest.json').write_text(json.dumps(record, indent=2) + '\n')
 
 
