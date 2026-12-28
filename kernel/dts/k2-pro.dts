@@ -136,6 +136,13 @@
 				phandle = <0x3a>;
 			};
 
+			lcd_dsi2lane_pins: lcd-dsi2lane-k2-pins {
+				pins = "PD0", "PD1", "PD2", "PD3", "PD4", "PD5";
+				function = "dsi";
+				drive-strength = <0x1e>;
+				bias-disable;
+			};
+
 			lcd-rgb666-k2-pins {
 				pins = "PD0", "PD1", "PD2", "PD3", "PD4", "PD5", "PD6", "PD7", "PD8", "PD9", "PD10", "PD11", "PD12", "PD13", "PD14", "PD15", "PD16", "PD17", "PD18", "PD19", "PD20", "PD21";
 				function = "lcd0";
@@ -775,6 +782,8 @@
 			resets = <&n4 0x33>;
 			phys = <&n21>;
 			phy-names = "dphy";
+			pinctrl-names = "default";
+			pinctrl-0 = <&lcd_dsi2lane_pins>;
 			status = "okay";
 			#address-cells = <0x1>;
 			#size-cells = <0x0>;
