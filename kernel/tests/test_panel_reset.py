@@ -18,7 +18,7 @@ class PanelReset(unittest.TestCase):
         directory = Path(cls.temp.name)
         source = (DRIVER / 'k2-panel.c').read_text()
         functions = [re.search(r'static (?:void|int) ' + name + r'\(.*?\n}', source, re.S).group()
-                     for name in ('k2_spi_prepare', 'k2_nv3049_reset', 'k2_tjc_reset',
+                     for name in ('k2_rgb_lines_prepare', 'k2_spi_prepare', 'k2_nv3049_reset', 'k2_tjc_reset',
                                   'k2_panel_reset_and_select', 'k2_panel_prepare', 'k2_panel_enable')]
         harness = directory / 'harness.c'
         harness.write_text(PREFIX + '\n'.join(functions) + SUFFIX)
@@ -73,6 +73,7 @@ class PanelReset(unittest.TestCase):
 
 PREFIX = r'''
 #include <stdbool.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>
