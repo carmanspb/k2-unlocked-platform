@@ -220,18 +220,27 @@ uses that source, preserving the develop version baseline without an extra tag. 
 coordinator can download that artifact for dependency review and firmware
 assembly before publishing a release.
 
-### Release Platform with its Compatibility Check
+### Release the Compatibility Check
 
-Every Platform release includes the Compatibility Check and its verification
-files. CI calculates an independent Compatibility Check version from the checker
-and kernel inputs, then records that version in the Platform manifest and a
-stable internal Git tag. It does not create a separate Compatibility Check
-release.
+The **Release Compatibility Check** workflow uses the latest published stable
+Platform kernel. It verifies the archive and every extracted file against
+the Platform manifest. It never builds a kernel from unpublished changes.
+A stable full firmware release runs this workflow after Platform publication,
+including when the firmware reuses a previous Platform. The selected Platform
+tag must match the latest stable release.
 
-Kernel changes invalidate the dependent Compatibility Check layers.
-A checker-only change ships with the next Platform release. An Alpine
-base change can reuse matching Compatibility Check bytes. Download the
-checker from the latest stable Platform release.
+Use a manual run without publication to test a branch. On main, select
+**Publish verified assets from main** for a standalone release. The workflow
+compares checker sources and released kernel files with the prior receipt.
+Unchanged inputs reuse the existing release. Changed inputs use the component
+version calculation and advance past existing internal tags. Only this workflow
+publishes new stable `compatibility-vX.Y.Z` tags.
+
+Platform archives retain their embedded diagnostic snapshots for layer reuse.
+The public launcher reads the dedicated release. Publish the first checker
+immediately after promoting the launcher to main. Automatic installation is
+unavailable until that publication succeeds. For recovery, select a known
+good tag with `--release` or publish a corrected checker. Keep prior releases intact.
 
 ### Retain an unchanged Platform release
 
