@@ -27,7 +27,7 @@ class SpiOpenFlow(unittest.TestCase):
         patched = '\n'.join(line[1:] for line in patch.splitlines()
                             if line.startswith((' ', '+')) and not line.startswith('+++'))
         panel_functions = '\n'.join(function(panel, name) for name in (
-            'k2_rgb_lines_prepare', 'k2_spi_prepare', 'k2_nv3049_reset',
+            'k2_rgb_lines_prepare', 'k2_spi_prepare', 'k2_nv3049_reset', 'k2_tjc_reset',
             'k2_panel_reset_and_select', 'k2_panel_prepare', 'k2_panel_enable',
             'k2_panel_disable', 'k2_panel_unprepare'))
         native = '\n'.join(function(patched, name) for name in (
@@ -110,10 +110,10 @@ PREFIX = r'''
 #include "k2-nv3049.h"
 struct gpio_desc { int id; };
 struct k2_panel {
-    bool dsi, powered, stock_rgb;
+    bool dsi, powered, stock_rgb, nv3049;
     int supplies[2], supply_count;
     void *dev;
-    struct gpio_desc *reset, *nv_reset, *cs, *scl, *sda, *aux;
+    struct gpio_desc *reset, *secondary_reset, *cs, *scl, *sda, *aux;
     const struct k2_spi_profile *spi;
 };
 struct drm_panel_funcs { int kind; };
