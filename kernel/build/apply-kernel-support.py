@@ -140,6 +140,7 @@ def apply_board_patches(source):
     apply_emac_clock_patch(source)
     apply_tcon_route_patch(source)
     apply_driver_patch(source, '0020-drm-d1-dsi-clock-at-bind.patch')
+    apply_driver_patch(source, '0021-drm-sun4i-k2-spi-open-flow.patch')
     apply_ehci_threshold_patch(source)
     apply_ehci_controller_threshold_patch(source)
     apply_driver_patch(source, '0017-uvc-chamber-packet-batching.patch')
@@ -190,6 +191,9 @@ def install_board_files(source, destination, policy_header):
             shutil.copyfile(path, destination / path.name)
     policy_header.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / 'kernel/drivers/k2-root-policy.h', policy_header)
+    panel_header = source / 'include/drm/k2_panel.h'
+    panel_header.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / 'kernel/drivers/k2-panel.h', panel_header)
     for relative, addition in [
         ("drivers/Kconfig", 'source "drivers/k2/Kconfig"'),
         ("drivers/Makefile", "obj-$(CONFIG_K2_BOARD_SUPPORT) += k2/"),
@@ -213,6 +217,9 @@ def apply(source):
     policy_header = source / 'include/linux/k2-root-policy.h'
     if policy_header.is_symlink() or (policy_header.exists() and not destination.exists()):
         raise ValueError('Refusing to overwrite an unrecognized root-policy header')
+    panel_header = source / 'include/drm/k2_panel.h'
+    if panel_header.is_symlink() or (panel_header.exists() and not destination.exists()):
+        raise ValueError('Refusing to overwrite an unrecognized K2 panel header')
     # The NVMEM-aware driver must create cpufreq-dt after selecting its profile.
     cpufreq_target = source / "drivers/cpufreq/cpufreq-dt-platdev.c"
     cpufreq_text = cpufreq_target.read_text()

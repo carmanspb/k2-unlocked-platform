@@ -133,6 +133,35 @@ does not replace physical validation of a model's connector wiring.
 Normal builds include IRQ-time accounting so CPU statistics distinguish interrupt
 handling from other kernel work. Tracing and USB monitoring remain disabled.
 
+## K2 Plus SPI panel startup
+
+The four ST7701 SPI panel profiles use the same open-flow delays in Creality
+1.1.8.0: panel reset and preparation, initialization commands, a 200 ms wait,
+TCON scanout enable, a 150 ms wait, then backlight enable. The LC profile is
+present in the stock bootloader; the other three also have kernel callbacks.
+The shared stock kernel executes each callback before its associated delay
+(the `disp_lcd_enable` loop at `0xc03d6a30`–`0xc03d6a54` in the reference
+kernel). The verified reference is the decompressed ARM kernel payload from [Creality
+1.1.8.0](https://file2-cdn.creality.com/file/f6cd77396fd708ed5f68bac33567fa35/CR0CN240110C10_R_202611020923_ota_img_V1.1.8.01.img),
+SHA-256 `94b58226665d98a61070f3fe14855b91e52b8b7a92becff743423cf28ac49ecd`.
+
+The [SPI open-flow patch](../../kernel/patches/6.18.66/0021-drm-sun4i-k2-spi-open-flow.patch)
+prepares only these four panels before enabling the sun4i CRTC's TCON. The
+panel driver waits after commands and before DRM enables the backlight. A
+failed preparation is not repeated by the encoder and cannot enable its
+backlight; the CRTC still maintains its normal vblank lifecycle. The existing
+panel reset, command tables, SPI bit framing, mode timings, and shutdown
+sequence remain unchanged. The TJC, LC6 and DC profiles configure serial
+GPIO directions after reset, as stock does; LC retains its existing GPIO
+and reset sequence. GC9503, DSI and other native DRM paths retain their
+existing enable order.
+
+The [SPI lifecycle tests](../../kernel/tests/test_spi_open_flow.py) exercise
+these callbacks with modeled GPIO and DRM panel-state transitions. A
+successful framebuffer or emulated boot does not establish optical display
+behavior. Validate the affected panels on physical printers, including
+repeated starts from stock firmware.
+
 ## DSI panel reset and pin configuration
 
 K2 Pro and base K2 share a two-lane DSI connection. The board tree assigns
