@@ -138,7 +138,7 @@ example `work/compatibility-check/trial-rootfs`. With `--kernel` and no
 `--output` override, the packager writes the download set to
 `compatibility-check/artifacts/compatibility-check-<kernel-release>/`.
 
-The Platform release draft attaches `kernel-test.py`, `kernel-test.zip`,
+The [checker workflow](platform-versioning.md#release-the-compatibility-check) publishes `kernel-test.py`, `kernel-test.zip`,
 and `kernel-test.zip.sha256` together. The ZIP includes the trial rootfs and supporting files. The
 launcher installs the verified ZIP contents under `bundle/`. The
 [printer owner's guide](https://k2unlocked.org/kernel-compatibility.html) covers
@@ -148,7 +148,7 @@ running the published check.
 
 Run `python3 kernel-test.py` from the test folder on stock Creality. With
 no flags, the launcher selects the most recently published stable GitHub
-release that includes all three assets. Use `--release TAG` to choose an
+`compatibility-vX.Y.Z` release that includes all three assets. Use `--release TAG` to choose an
 exact published release, including an alpha or beta. Setup stops when a
 bundle is already installed. Use `--info` to inspect that bundle and
 `--report` to finish a pending test. Completed checks remove their bundle

@@ -117,7 +117,7 @@ def restore(root, stage, metadata, asset):
         staged = Path(directory) / 'layer'
         output = staged / suffix
         output.mkdir(parents=True)
-        names = {Path(name).name: digest for name, digest in record['files'].items()}
+        names = {Path(name).name: checksum for name, checksum in record['files'].items()}
         unpack_stage(stage, output, names, metadata, asset)
         if {path.name: digest(path) for path in output.iterdir()} != names:
             raise ValueError(f'Released {stage} files differ from original build receipt')
