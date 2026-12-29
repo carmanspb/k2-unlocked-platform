@@ -10,6 +10,22 @@ Run the [host tests](../../tests/README.md) and
 [boot-image layout checks](boot-layout-validation.md) first. Record the
 results separately from physical tests.
 
+## Stateful panel emulation gate
+
+The shared-kernel audit runs the pinned Scribbler F012 TJC and Goodix fixture
+against each actual newly built image. When the full PR diff touches kernel
+inputs or the audit harness (including its emulator pin), the existing required
+`Verification` check waits for the kernel audit and fails if it is not successful.
+Unrelated documentation and userland changes skip the heavy kernel audit.
+A guest writes five targets through the
+Linux framebuffer and receives real input events from the emulated Goodix
+controller. The emulated screen must show each target; driver registration
+alone cannot pass. The gate is based on the stock-derived, independently
+frozen fixture qualified against the original owner-tested development images.
+It does not establish physical optical behavior, other panel variants, or
+Wi-Fi registration and association. Keep the fixture static when investigating
+regressions; update its evidence only with explicit owner approval.
+
 ## Choose the validation route
 
 | Route | What it establishes | What it does not establish |

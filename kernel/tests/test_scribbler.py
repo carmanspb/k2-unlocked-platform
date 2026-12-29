@@ -129,7 +129,11 @@ class ScribblerTriggers(unittest.TestCase):
         root = SCRIPT.parents[3]
         workflow = (root / '.github/workflows/kernel-audit.yml').read_text()
         self.assertIn('workflow_dispatch:', workflow)
-        self.assertIn('paths: *inputs', workflow)
+        self.assertIn('workflow_call:', workflow)
+        self.assertNotIn('pull_request:', workflow)
+        verification = (root / '.github/workflows/verify.yml').read_text()
+        self.assertIn('uses: ./.github/workflows/kernel-audit.yml', verification)
+        self.assertIn('needs: [host, kernel-inputs, kernel-audit]', verification)
         patterns = re.findall(r"^      - '([^']+)'$", workflow.split('permissions:')[0], re.M)
 
         def matches(path):
@@ -144,13 +148,79 @@ class ScribblerTriggers(unittest.TestCase):
         for source in sources:
             self.assertTrue(matches(source if source.endswith(('.py', '.sh')) else source + '/input'), source)
         for path in ('kernel/dts/board.dts', 'shared/device_tree.py', 'kernel/tests/audit-shared-boot.py',
-                     '.github/scripts/scribbler/capture.c', 'platform/build/host-tools.sh'):
+                     '.github/scripts/scribbler/capture.c', 'platform/build/host-tools.sh',
+                     'kernel/tests/test_scribbler.py', '.github/workflows/verify.yml',
+                     '.github/workflows/kernel-audit.yml'):
             self.assertTrue(matches(path), path)
         for path in ('compatibility-check/installer/install.py', 'compatibility-check/runtime/kernel_test.py',
                      'compatibility-check/tests/test_kernel_test_setup.py', 'platform/slot-trial/k2-install.py',
-                     'shared/baseline.py', 'shared/sync_inventory.py', 'kernel/tests/test_scribbler.py',
+                     'shared/baseline.py', 'shared/sync_inventory.py',
                      'kernel/drivers/README.md', '.github/actions/platform-tests/action.yml'):
             self.assertFalse(matches(path), path)
+
+
+    def test_required_gate_selects_paths_and_fails_closed(self):
+        import runpy
+        import subprocess
+        import sys
+        script = SCRIPT.with_name('inputs.py')
+        policy = runpy.run_path(str(script))
+        patterns = policy['patterns']()
+        for path in ('kernel/dts/k2-pro.dts', 'kernel/drivers/k2-panel.c',
+                     '.github/scripts/scribbler/inputs.py', '.github/workflows/verify.yml',
+                     '.github/workflows/kernel-audit.yml', 'kernel/tests/test_scribbler.py'):
+            self.assertTrue(policy['required']([path], patterns), path)
+        for path in ('docs/development/kernel-validation.md', 'kernel/drivers/README.md',
+                     'compatibility-check/installer/install.py'):
+            self.assertFalse(policy['required']([path], patterns), path)
+        for host, inputs, required, audit, valid in (
+            ('success', 'success', 'true', 'success', True),
+            ('success', 'success', 'false', 'skipped', True),
+            ('success', 'success', 'true', 'failure', False),
+            ('success', 'success', 'true', 'skipped', False),
+            ('success', 'success', 'false', 'failure', False),
+            ('success', 'failure', '', 'skipped', False),
+            ('failure', 'success', 'true', 'success', False),
+            ('success', 'success', '', 'skipped', False),
+        ):
+            with self.subTest(host=host, inputs=inputs, required=required, audit=audit):
+                result = subprocess.run([sys.executable, str(script), 'gate',
+                    '--host', host, '--inputs', inputs, '--required', required,
+                    '--audit', audit], stdout=subprocess.PIPE)
+                self.assertEqual(result.returncode == 0, valid)
+
+
+    def test_actual_git_diff_handles_renamed_kernel_inputs(self):
+        import runpy
+        import subprocess
+        from types import SimpleNamespace
+        choose = runpy.run_path(str(SCRIPT.with_name('inputs.py')))['changed']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=root).decode().strip()
+            git('init', '-q')
+            git('config', 'user.name', 'Fixture')
+            git('config', 'user.email', 'fixture@example.invalid')
+            (root / 'kernel/drivers').mkdir(parents=True)
+            (root / 'docs').mkdir()
+            (root / 'kernel/drivers/file.c').write_text('kernel')
+            (root / 'docs/guide.md').write_text('docs')
+            git('add', '.')
+            git('commit', '-qm', 'base')
+            base = git('rev-parse', 'HEAD')
+            (root / 'docs/guide.md').write_text('updated')
+            git('commit', '-qam', 'docs')
+            docs = git('rev-parse', 'HEAD')
+            git('mv', 'kernel/drivers/file.c', 'docs/file.md')
+            git('commit', '-qm', 'rename kernel to docs')
+            moved = git('rev-parse', 'HEAD')
+            with patch.dict(choose.__globals__, {'ROOT': root}):
+                self.assertFalse(choose(SimpleNamespace(event='pull_request', base=base, head=docs)))
+                self.assertTrue(choose(SimpleNamespace(event='pull_request', base=docs, head=moved)))
+                self.assertTrue(choose(SimpleNamespace(event='workflow_dispatch', base='', head='')))
+                with self.assertRaises(ValueError):
+                    choose(SimpleNamespace(event='pull_request', base='', head=moved))
 
 
 class RadioPackages(unittest.TestCase):
@@ -192,6 +262,20 @@ class RadioPackages(unittest.TestCase):
 
 
 class CombinedReport(unittest.TestCase):
+    @staticmethod
+    def panel_fixture(root):
+        (root / 'panel-contract').mkdir()
+        panel_path = root / 'panel-contract/result.json'
+        targets = [dict(xy=xy, visible=True, goodix_event=True, panel_state='ready',
+                        pixel=[0, 255, 0], outside=[0, 0, 0])
+                   for xy in [[60, 60], [419, 60], [240, 400], [60, 739], [419, 739]]]
+        panel = dict(image_sha256='a' * 64, targets=targets, visible_targets=5,
+                     goodix_events=5, panel_states=['ready'],
+                     boot_model=['Creality K2 Pro'], panel_driver_enabled=True,
+                     kernel_errors=[])
+        panel_path.write_text(json.dumps(panel))
+        return panel_path, panel, targets
+
     def test_both_reports_must_describe_one_kernel(self):
         import json
         import runpy
@@ -208,6 +292,7 @@ class CombinedReport(unittest.TestCase):
             (root / 'results.json').write_text(json.dumps(camera))
             (root / 'summary.md').write_text('Camera checks')
             (root / 'hardware/hardware.md').write_text('Device checks')
+            panel_path, panel, targets = self.panel_fixture(root)
             for digest, status, jobs, expected in [('b', 'PASS', 'success', False),
                                                    ('a', 'FAIL', 'success', False),
                                                    ('a', 'PASS', 'failure', False),
@@ -217,3 +302,19 @@ class CombinedReport(unittest.TestCase):
                 text, passed = combine(root, 'test', jobs)
                 self.assertEqual(passed, expected)
                 self.assertIn('Retried', text)
+            self.assertIn('All five rendered targets', text)
+            for changed in (dict(visible_targets=0), dict(goodix_events=4),
+                            dict(image_sha256='b' * 64), dict(panel_states=['panel-display-off']),
+                            dict(targets=targets[:-1]),
+                            dict(targets=[{**targets[0], 'pixel': [0, 0, 0]}] + targets[1:]),
+                            dict(kernel_errors=['Kernel panic']),
+                            dict(boot_model=['Creality K2']),
+                            dict(panel_driver_enabled=False)):
+                with self.subTest(changed=changed):
+                    panel_path.write_text(json.dumps({**panel, **changed}))
+                    text, passed = combine(root, 'test', 'success')
+                    self.assertFalse(passed)
+            panel_path.unlink()
+            text, passed = combine(root, 'test', 'success')
+            self.assertFalse(passed)
+            self.assertIn('Missing, invalid or failed F012', text)
