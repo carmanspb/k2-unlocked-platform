@@ -97,6 +97,9 @@ def capture(root, cmd):
 
 def stream_errors(log, host, mode, pro):
     errors = [item for item in ('Kernel panic', 'Oops:', 'Internal error:', 'BUG:') if item in log]
+    for address, microframes, usec in (('4101000', 64, 8000), ('4200000', 1, 125)):
+        if f'ehci-platform {address}.usb: IRQ threshold {microframes} microframes ({usec} us)' not in log:
+            errors.append(f'wrong IRQ threshold at {address}')
     mmio, _ = HOSTS[host]
     bus = re.search(rf'ehci-platform {mmio}\.usb: new USB bus registered, assigned bus number (\d+)', log)
     if not bus or f'uvcvideo {bus[1]}-1:1.0: Found UVC ' not in log:

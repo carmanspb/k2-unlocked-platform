@@ -11,13 +11,17 @@ SPEC = importlib.util.spec_from_file_location('scribbler_matrix', SCRIPT)
 matrix = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(matrix)
 
-CHAMBER = """ehci-platform 4101000.usb: new USB bus registered, assigned bus number 3
+THRESHOLDS = """ehci-platform 4101000.usb: IRQ threshold 64 microframes (8000 us)
+ehci-platform 4200000.usb: IRQ threshold 1 microframes (125 us)
+"""
+
+CHAMBER = THRESHOLDS + """ehci-platform 4101000.usb: new USB bus registered, assigned bus number 3
 uvcvideo 3-1:1.0: Found UVC 1.10
 H264 1920x1080 1/15
 usb 3-1: K2 chamber bulk capture: IRQ every 5 buffers, 8 ms scan
 PROBE frames=60 errors=0
 """
-SECONDARY = """ehci-platform 4200000.usb: new USB bus registered, assigned bus number 1
+SECONDARY = THRESHOLDS + """ehci-platform 4200000.usb: new USB bus registered, assigned bus number 1
 uvcvideo 1-1:1.0: Found UVC 1.10
 H264 1280x720 1/15
 PROBE frames=60 errors=0
@@ -80,6 +84,12 @@ input: Goodix Capacitive TouchScreen
             CHAMBER, 'chamber', 'iso', False))
         self.assertIn('batching on secondary controller', matrix.stream_errors(
             SECONDARY + 'K2 chamber capture: 64 packets per URB', 'secondary', 'iso', True))
+
+    def test_real_boot_must_keep_regular_usb_at_low_latency(self):
+        for log, address in ((CHAMBER.replace("64 microframes (8000 us)", "1 microframes (125 us)"), "4101000"),
+                             (CHAMBER.replace("1 microframes (125 us)", "64 microframes (8000 us)"), "4200000")):
+            with self.subTest(address=address):
+                self.assertIn(f"wrong IRQ threshold at {address}", matrix.stream_errors(log, "chamber", "bulk", False))
 
     def test_missing_evidence_and_kernel_faults_fail(self):
         for log in (CHAMBER.replace('60', '59'), CHAMBER.replace('H264', 'MJPEG'),

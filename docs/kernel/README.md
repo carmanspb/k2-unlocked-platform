@@ -79,9 +79,15 @@ camera frame rate or USB bus speed. Fewer notifications reduce interrupt
 handling overhead, while longer delays can postpone buffer resubmission and
 request/response processing.
 
-Both device trees set the EHCI interrupt threshold to 125 µs on both
-controllers. This protects other devices when the USB wiring changes. The
-driver fallback for controllers without a setting remains 1 ms.
+The supported board trees set the dedicated chamber-camera controller
+(`usb@4101000`, marked `k2,chamber-camera`) to 8 ms and the regular USB
+controller (`usb@4200000`) to 125 µs. Cartographer and other devices on
+regular USB retain their low-latency setting. The 8 ms threshold is
+controller-wide: it also delays completion notifications for other devices
+if connected to the dedicated camera controller. New board trees must
+identify the dedicated camera controller and set the ordinary USB threshold
+explicitly, based on their physical wiring. The driver fallback for
+controllers without a setting remains 1 ms.
 
 Both models reserve the direct high-speed socket on port 1 of
 `usb@4101000` for the chamber camera. The UVC driver checks the active
@@ -98,11 +104,14 @@ Smaller frames or memory pressure can shorten it. The reference camera uses bulk
 [bulk patch](../../kernel/patches/6.18.66/0018-uvc-chamber-bulk-irq.patch)
 keeps a completion interrupt on the last of five capture buffers and
 schedules an 8 ms EHCI scan for pending partial batches. This is a timer
-target, not a guaranteed interrupt rate. The scanner uses the existing EHCI
+target, not a guaranteed interrupt rate. Short IN packets can trigger
+completion interrupts even without an IOC flag, so transfer batching alone
+does not limit the interrupt rate. The scanner uses the existing EHCI
 timer and lock. EHCI tracks only bulk IN requests marked by UVC with both
 `URB_K2_CHAMBER` and `URB_NO_INTERRUPT` on the dedicated route.
-Devices behind a hub, control requests and the external
-controller keep their usual interrupt behavior.
+Devices behind a hub and control requests do not receive UVC transfer
+batching. All transfers on the dedicated camera controller still share its
+8 ms hardware threshold; the external controller stays at 125 µs.
 
 The built-in UVC driver exposes `k2_camera_modes` on capture nodes.
 The platform checks the USB host and port before using these modes to map
