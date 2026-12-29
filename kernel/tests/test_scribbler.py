@@ -291,6 +291,23 @@ class CombinedReport(unittest.TestCase):
         panel_path.write_text(json.dumps(panel))
         return panel_path, panel, targets
 
+    def assert_plus_mismatches(self, combine, root, plus_path, plus):
+        revision = plus_path.parent / 'scribbler-revision.txt'
+        revision.write_text('b' * 40 + '\n')
+        text, passed = combine(root, 'test', 'success')
+        self.assertFalse(passed)
+        self.assertIn('different Scribbler revisions', text)
+        revision.write_text('a' * 40 + '\n')
+        for changed in (dict(visible_targets=4),dict(image_sha256='b' * 64),dict(boot_model=['Creality K2 Pro'])):
+            plus_path.write_text(json.dumps({**plus,**changed}))
+            text, passed = combine(root, 'test', 'success')
+            self.assertFalse(passed)
+        plus_path.unlink()
+        text, passed = combine(root, 'test', 'success')
+        self.assertFalse(passed)
+        self.assertIn('Missing, invalid or failed F008', text)
+        plus_path.write_text(json.dumps(plus))
+
     def test_both_reports_must_describe_one_kernel(self):
         import json
         import runpy
@@ -331,21 +348,7 @@ class CombinedReport(unittest.TestCase):
                     text, passed = combine(root, 'test', 'success')
                     self.assertFalse(passed)
             panel_path.write_text(json.dumps(panel))
-            revision = plus_path.parent / 'scribbler-revision.txt'
-            revision.write_text('b' * 40 + '\n')
-            text, passed = combine(root, 'test', 'success')
-            self.assertFalse(passed)
-            self.assertIn('different Scribbler revisions', text)
-            revision.write_text('a' * 40 + '\n')
-            for changed in (dict(visible_targets=4),dict(image_sha256='b' * 64),dict(boot_model=['Creality K2 Pro'])):
-                plus_path.write_text(json.dumps({**plus,**changed}))
-                text, passed = combine(root, 'test', 'success')
-                self.assertFalse(passed)
-            plus_path.unlink()
-            text, passed = combine(root, 'test', 'success')
-            self.assertFalse(passed)
-            self.assertIn('Missing, invalid or failed F008', text)
-            plus_path.write_text(json.dumps(plus))
+            self.assert_plus_mismatches(combine, root, plus_path, plus)
             panel_path.unlink()
             text, passed = combine(root, 'test', 'success')
             self.assertFalse(passed)

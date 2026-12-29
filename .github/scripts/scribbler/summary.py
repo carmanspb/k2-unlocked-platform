@@ -39,6 +39,23 @@ def target_passed(target):
             and green > 2 * max(red, blue) and len(outside) == 3 and max(outside) < 10)
 
 
+def add_optical_reports(root, sections, counts, hashes, errors):
+    revisions = set()
+    for folder, title, model in (('panel-contract', 'F012 TJC panel and Goodix', 'Creality K2 Pro'),
+                                 ('plus-panel-contract', 'F008 GC9503 panel and Goodix', 'Creality K2 Plus')):
+        try:
+            digest, revision, prose = panel_report(root, folder, title, model)
+            hashes.add(digest)
+            revisions.add(revision)
+            counts.append(f'| {title} | 1 | 0 | 0 | 🟢 Passed |')
+            sections.append(prose)
+        except (OSError, KeyError, TypeError, ValueError):
+            errors.append(f'Missing, invalid or failed {title} evidence')
+            counts.append(f'| {title} | — | — | — | 🔴 Incomplete or failed |')
+    if len(revisions) > 1:
+        errors.append('The optical fixtures used different Scribbler revisions')
+
+
 def combine(root, version, jobs):
     sections, counts, hashes, errors = [], [], set(), []
     for title, data, prose in [('Boot and cameras', 'results.json', 'summary.md'),
@@ -68,20 +85,7 @@ def combine(root, version, jobs):
                 '| Model | Panel | USB path | Transfer | Result |', '|---|---|---|---|---|'] +
                 [f"| {'Base K2' if r['model'] == 'K2' else 'K2 ' + r['model']} | {r['panel']} | {r['host']} | {r['mode']} | {r['status']} |"
                  for r in record['cases']]))
-    revisions = set()
-    for folder, title, model in (('panel-contract', 'F012 TJC panel and Goodix', 'Creality K2 Pro'),
-                                 ('plus-panel-contract', 'F008 GC9503 panel and Goodix', 'Creality K2 Plus')):
-        try:
-            digest, revision, prose = panel_report(root, folder, title, model)
-            hashes.add(digest)
-            revisions.add(revision)
-            counts.append(f'| {title} | 1 | 0 | 0 | 🟢 Passed |')
-            sections.append(prose)
-        except (OSError, KeyError, TypeError, ValueError):
-            errors.append(f'Missing, invalid or failed {title} evidence')
-            counts.append(f'| {title} | — | — | — | 🔴 Incomplete or failed |')
-    if len(revisions) > 1:
-        errors.append('The optical fixtures used different Scribbler revisions')
+    add_optical_reports(root, sections, counts, hashes, errors)
     if len(hashes) > 1:
         errors.append('The jobs used different kernel images')
     if jobs != 'success':
