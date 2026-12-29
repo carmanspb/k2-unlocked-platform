@@ -434,6 +434,68 @@ class AlpineBuild(unittest.TestCase):
         self.assertEqual((root / 'dev/k2-chamber-camera').resolve(), root / 'dev/video2')
         self.assertFalse(nozzle.is_symlink())
 
+    def test_base_camera_alias_requires_exact_identity_and_direct_720p15_mode(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for folder in ('dev', 'run', 'sys/class/video4linux/video0',
+                           'sys/bus/usb/drivers/uvcvideo', 'sys/firmware/devicetree/base'):
+                (root / folder).mkdir(parents=True)
+            hook = (ROOT / 'platform/rootfs/profiles/system/devices/k2-video-device').read_text()
+            hook = hook.replace('/sys/', temporary + '/sys/').replace('/dev/', temporary + '/dev/')
+            hook = hook.replace('/run/', temporary + '/run/').replace('[ -c ', '[ -f ')
+            video = root / 'sys/class/video4linux/video0'
+            (root / 'dev/video0').touch()
+            index = video / 'index'
+            index.write_text('0')
+            usb = root / 'sys/4101000.usb/1'
+            (usb / 'interface').mkdir(parents=True)
+            (usb / 'interface/driver').symlink_to(root / 'sys/bus/usb/drivers/uvcvideo')
+            (video / 'device').symlink_to(usb / 'interface')
+            (usb / 'idVendor').write_text('a108')
+            (usb / 'idProduct').write_text('2240')
+            (usb / 'speed').write_text('480')
+            (usb / 'devpath').write_text('1')
+            dt = root / 'sys/firmware/devicetree/base/compatible'
+            modes = video / 'k2_camera_modes'
+            chamber = root / 'dev/k2-chamber-camera'
+
+            def check(selected):
+                subprocess.run(['sh', '-c', hook], check=True)
+                if selected:
+                    self.assertEqual(chamber.resolve(), root / 'dev/video0')
+                else:
+                    self.assertFalse(chamber.is_symlink())
+
+            for identity, stream, expected in (
+                (b'creality,k2\0allwinner,sun8i-t113\0', 'h264-720p15', True),
+                (b'creality,k2\0', 'h264-1080p15', False),
+                (b'creality,k2\0', 'h264-720p15x', False),
+                (b'creality,k2-unknown\0', 'h264-720p15', False),
+                (b'creality,k2pro\0', 'h264-720p15', True),
+                (b'creality,k2pro\0', 'h264-1080p15', False),
+                (b'creality,k2plus\0', 'h264-720p15', False),
+                (b'creality,k2plus\0', 'h264-1080p15', True),
+            ):
+                with self.subTest(identity=identity, stream=stream):
+                    dt.write_bytes(identity)
+                    modes.write_text(stream)
+                    check(expected)
+            dt.write_bytes(b'creality,k2\0')
+            modes.write_text('h264-720p15')
+            for entry, rejected, valid in ((usb / 'speed', '12', '480'),
+                                           (usb / 'devpath', '1.2', '1'),
+                                           (index, '1', '0')):
+                with self.subTest(entry=entry.name):
+                    entry.write_text(rejected)
+                    check(False)
+                    entry.write_text(valid)
+                    check(True)
+            # Preserve the known legacy VID:PID fallback even with no mode file.
+            (usb / 'idVendor').write_text('1d6c')
+            (usb / 'idProduct').write_text('0103')
+            modes.unlink()
+            check(True)
+
     def test_linux_base_installs_and_tracks_cartographer_hotplug_hook(self):
         with tempfile.TemporaryDirectory() as temporary:
             target = Path(temporary)
