@@ -2,6 +2,7 @@
 #include <fcntl.h>
 #include <linux/videodev2.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -31,7 +32,8 @@ static void stream(int fd)
 {
     int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     struct v4l2_requestbuffers req = { .type = type, .count = 4, .memory = V4L2_MEMORY_MMAP };
-    int errors = 0;
+    unsigned frames = 0, clean = 0, errors = 0, startup_errors = 0, sequence_gaps = 0;
+    uint32_t expected_sequence = 0;
 
     REQUIRE(ioctl(fd, VIDIOC_REQBUFS, &req) == 0);
     for (unsigned i = 0; i < req.count; ++i) {
@@ -42,18 +44,36 @@ static void stream(int fd)
         REQUIRE(ioctl(fd, VIDIOC_QBUF, &buf) == 0);
     }
     REQUIRE(ioctl(fd, VIDIOC_STREAMON, &type) == 0);
-    for (int i = 0; i < 60; ++i) {
+    /* A known nonempty, flagged sequence-zero buffer may precede capture.
+     * Keep this stream open and require another full 60 clean consecutive
+     * buffers; do not retry the stream or discard any later fault. */
+    while (frames < 60 + startup_errors) {
         struct v4l2_buffer buf = { .type = type, .memory = req.memory };
         REQUIRE(ioctl(fd, VIDIOC_DQBUF, &buf) == 0);
-        if (!buf.bytesused || (buf.flags & V4L2_BUF_FLAG_ERROR)) {
-            printf("flag frame=%d bytes=%u flags=%x\n", i, buf.bytesused, buf.flags);
-            ++errors;
+        if (buf.sequence != expected_sequence) {
+            printf("gap frame=%u expected=%u actual=%u\n", frames,
+                   expected_sequence, buf.sequence);
+            ++sequence_gaps;
         }
+        expected_sequence = buf.sequence + 1;
+        if (!buf.bytesused || (buf.flags & V4L2_BUF_FLAG_ERROR)) {
+            printf("flag frame=%u sequence=%u bytes=%u flags=%x\n", frames,
+                   buf.sequence, buf.bytesused, buf.flags);
+            if (frames == 0 && buf.sequence == 0 && buf.bytesused &&
+                (buf.flags & V4L2_BUF_FLAG_ERROR))
+                ++startup_errors;
+            else
+                ++errors;
+        } else {
+            ++clean;
+        }
+        ++frames;
         REQUIRE(ioctl(fd, VIDIOC_QBUF, &buf) == 0);
     }
     REQUIRE(ioctl(fd, VIDIOC_STREAMOFF, &type) == 0);
     close(fd);
-    printf("PROBE frames=60 errors=%d\n", errors);
+    printf("PROBE frames=%u clean=%u errors=%u startup_errors=%u sequence_gaps=%u\n",
+           frames, clean, errors, startup_errors, sequence_gaps);
 }
 
 int main(void)

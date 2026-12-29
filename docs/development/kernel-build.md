@@ -197,9 +197,10 @@ at a time. The combined report checks both image hashes and shows clean first
 attempts for each model. Download `kernel-validation` for the combined Markdown
 report or
 `scribbler-kernel-report` for the image SHA-256, per-panel JSON results and
-serial logs. A flagged first frame triggers one retry. Yellow means the retry
-passed. A repeated error, a later bad frame or incorrect interrupt batching
-fails the job.
+serial logs. A nonempty flagged sequence-zero startup buffer is reported in
+yellow only if the same open stream produces 60 subsequent clean consecutive
+frames. A later error, missing sequence, short capture or incorrect interrupt
+batching fails the job. The test does not reopen the stream.
 
 The [Scribbler probe](https://github.com/carmanspb/scribbler/tree/369d62f9fa1cfbdffbf4da285e0b8d61672a5286/tools/k2-kernel)
 injects five K2 Plus and two K2 Pro panel names. Each boot checks the selected
@@ -216,7 +217,7 @@ controller in turn. They check 60 frames per transfer mode and confirm the
 kernel logs batching only on the chamber controller. The secondary controller
 is a negative control. Isochronous streams use QEMU instruction-counted
 time to keep USB scheduling independent of host load during frame encoding.
-Every frame, including the first, is checked. These tests cannot verify the real nozzle camera's
+Every buffer, including the startup buffer, is checked and any fault is reported. These tests cannot verify the real nozzle camera's
 MJPEG stream, display output, touch response, Wi-Fi association or physical
 interrupt rates. See [hardware validation](kernel-validation.md) for printer tests.
 
