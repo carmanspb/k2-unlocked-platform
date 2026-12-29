@@ -48,9 +48,9 @@ class PanelDsi(unittest.TestCase):
         delay = burst_delay & 0xfff if flags & (1 << 1) else 49
         self.assertEqual(delay, 49)
 
-    def test_nv3049_profile_unchanged(self):
+    def test_nv3049_stock_video_profile(self):
         flags, lanes, fmt, bpc, *mode = self.profile(1)
-        self.assertEqual(flags, (1 << 0) | (1 << 1) | (1 << 10) | (1 << 11))
+        self.assertEqual(flags, (1 << 0) | (1 << 10) | (1 << 11))
         self.assertEqual((lanes, fmt, bpc), (2, 0, 8))
         self.assertEqual(mode, [25000, 480, 490, 500, 510, 800, 820, 824, 844])
 

@@ -52,6 +52,8 @@ class PanelReset(unittest.TestCase):
         self.assertTrue(trace.startswith(
             'dir1=0;set1=1;dir2=1;10ms;set2=0;10ms;set2=1;70ms;cmd01;'), trace)
         self.assertIn('cmdff;cmdff;cmdff;', trace)
+        self.assertTrue(trace.endswith(
+            'cmd3a;cmd11;220ms;cmd29;100ms;50ms;enabled=nv3049_mipi_tjc39_480_800;'), trace)
 
     def test_plus_does_not_request_the_dsi_secondary_reset(self):
         for profile in (0, 3):
