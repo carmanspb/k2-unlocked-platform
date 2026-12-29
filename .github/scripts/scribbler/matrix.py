@@ -18,7 +18,8 @@ QEMU = WORK / 'arm/build-arm/qemu-system-arm'
 LOGS = WORK / 'results'
 HOSTS = {'chamber': ('4101000', 0), 'secondary': ('4200000', 2)}
 MODES = ('bulk', 'iso')
-STARTUP = 'only frame 0 flagged'
+STARTUP = 'sequence-zero startup buffer flagged; 60 clean subsequent frames'
+CAPTURE_TOTAL = r'PROBE frames=(\d+) clean=(\d+) errors=(\d+) startup_errors=(\d+) sequence_gaps=(\d+)'
 
 
 def feed(sock):
@@ -73,7 +74,7 @@ def wait_for_capture(proc, serial):
     try:
         while time.monotonic() < deadline and proc.poll() is None:
             time.sleep(0.25)
-            if re.search(rb'PROBE frames=\d+ errors=\d+\r?\n', serial.read_bytes()):
+            if re.search(CAPTURE_TOTAL.encode() + rb'\r?\n', serial.read_bytes()):
                 break
     finally:
         exited = proc.poll() is not None
@@ -113,11 +114,17 @@ def stream_errors(log, host, mode, pro):
         errors.append('missing chamber batching')
     if host == 'secondary' and 'K2 chamber' in log:
         errors.append('batching on secondary controller')
-    frames = re.findall(r'flag frame=(\d+) ', log)
-    totals = re.findall(r'PROBE frames=60 errors=(\d+)', log)
-    if frames == ['0'] and totals == ['1']:
+    flags = re.findall(r'flag frame=(\d+) sequence=(\d+) bytes=(\d+) flags=([a-fA-F0-9]+)', log)
+    totals = re.findall(CAPTURE_TOTAL + r'\r?(?:\n|$)', log)
+    gaps = log.count('gap frame=')
+    flag_count = log.count('flag frame=')
+    if log.count('PROBE frames=') != 1:
+        errors.append('missing or duplicate capture receipt')
+    elif (totals == [('61', '60', '0', '1', '0')] and flag_count == 1
+        and len(flags) == 1 and flags[0][:2] == ('0', '0')
+        and int(flags[0][2]) > 0 and int(flags[0][3], 16) & 0x40 and not gaps):
         errors.append(STARTUP)
-    elif frames or totals != ['0']:
+    elif flag_count or gaps or totals != [('60', '60', '0', '0', '0')]:
         errors.append('incomplete or corrupt capture')
     return errors
 
@@ -159,18 +166,16 @@ def trial(check, panel, mode, host, base, path):
 def run_case(check, panel, mode, host, base=False):
     model = 'K2' if base else 'Pro' if panel in check.PRO else 'Plus'
     name = f'{model}-{panel}-{host}-{mode}'
-    retried = False
     try:
         errors = trial(check, panel, mode, host, base, LOGS / (name + '.log'))
-        if errors == [STARTUP]:
-            retried = True
-            errors = trial(check, panel, mode, host, base, LOGS / (name + '-retry.log'))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         errors = [str(exc)]
-    status = 'FAIL' if errors else 'WARN' if retried else 'PASS'
-    print(name, status, *errors, flush=True)
+    startup_warning = STARTUP in errors
+    errors = [error for error in errors if error != STARTUP]
+    status = 'FAIL' if errors else 'WARN' if startup_warning else 'PASS'
+    print(name, status, *([STARTUP] if startup_warning else []), *errors, flush=True)
     return dict(model=model, panel=panel, host=host,
-                mode=mode, status=status, retried=retried, errors=errors)
+                mode=mode, status=status, startup_warning=startup_warning, errors=errors)
 
 
 def report(rows, digest):
@@ -186,17 +191,17 @@ def report(rows, digest):
             icon = '🔴' if 'FAIL' in results else '🟡' if 'WARN' in results else '🟢'
             cells.append(f"{icon} {results.count('PASS')}/{len(results)}")
         summary.append('| ' + ' | '.join(cells) + ' |')
-    summary += ['', 'Counts show clean first attempts. Yellow indicates a frame-zero error followed '
-                'by a clean retry. Red indicates a failure.', '',
+    summary += ['', 'Counts show captures without startup flags. Yellow indicates a flagged sequence-zero buffer followed '
+                'by 60 clean consecutive frames on the same open stream. Red indicates a failure.', '',
                 'Boot checks cover panel selection, framebuffer and Goodix registration. Bulk and iso '
                 'boots also check UARTs, UVC binding and Pro SDIO enumeration. The capture runs include '
                 'base K2 boot checks on both DSI panels. Each stream checks '
-                '60 synthetic H.264 frames and driver logs for batching, without measuring IRQ rates.', '']
+                '60 clean consecutive synthetic H.264 frames (plus any logged startup buffer), '
+                'with no sequence gaps, and driver logs for batching, without measuring IRQ rates.', '']
     for row in rows:
         if row['status'] != 'PASS':
-            note = ', '.join(row['errors']) or STARTUP
-            retry = ' (retried)' if row['retried'] else ''
-            summary.append(f"- {row['status']} {row['model']} {row['panel']} {row['host']} {row['mode']} — {note}{retry}")
+            note = ', '.join(([STARTUP] if row.get('startup_warning') else []) + row['errors'])
+            summary.append(f"- {row['status']} {row['model']} {row['panel']} {row['host']} {row['mode']} — {note}")
     return '\n'.join(summary) + '\n'
 
 
