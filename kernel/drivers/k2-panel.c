@@ -289,8 +289,11 @@ static int k2_panel_prepare(struct drm_panel *panel)
 		else if (commands[i].delay_ms)
 			msleep(commands[i].delay_ms);
 	}
+	/* NV3049 stock open flow waits another 50 ms before scanout. */
+	if (ctx->dsi && ctx->nv3049)
+		msleep(50);
 	/* TJC stock open flow waits 60 ms after its final display-on delay. */
-	if (ctx->dsi && !ctx->nv3049)
+	else if (ctx->dsi)
 		msleep(60);
 	/* Stock SPI open flow waits after initialization, before scanout. */
 	else if (ctx->spi)
@@ -479,11 +482,9 @@ static int k2_dsi_probe(struct mipi_dsi_device *dsi)
 
 	dsi->lanes = 2;
 	dsi->format = MIPI_DSI_FMT_RGB888;
-	/* Stock TJC uses non-burst video (lcd_dsi_if=0), not burst (=2). */
+	/* Stock TJC and NV3049 use non-burst video (lcd_dsi_if=0). */
 	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_LPM |
 		MIPI_DSI_CLOCK_NON_CONTINUOUS;
-	if (boot_nv3049)
-		dsi->mode_flags |= MIPI_DSI_MODE_VIDEO_BURST;
 	ret = k2_panel_probe(&dsi->dev, dsi);
 	if (ret)
 		return ret;
