@@ -19,12 +19,12 @@ CHAMBER = THRESHOLDS + """ehci-platform 4101000.usb: new USB bus registered, ass
 uvcvideo 3-1:1.0: Found UVC 1.10
 H264 1920x1080 1/15
 usb 3-1: K2 chamber bulk capture: IRQ every 5 buffers, 8 ms scan
-PROBE frames=60 errors=0
+PROBE frames=60 clean=60 errors=0 startup_errors=0 sequence_gaps=0
 """
 SECONDARY = THRESHOLDS + """ehci-platform 4200000.usb: new USB bus registered, assigned bus number 1
 uvcvideo 1-1:1.0: Found UVC 1.10
 H264 1280x720 1/15
-PROBE frames=60 errors=0
+PROBE frames=60 clean=60 errors=0 startup_errors=0 sequence_gaps=0
 """
 
 
@@ -97,26 +97,40 @@ input: Goodix Capacitive TouchScreen
             with self.subTest(log=log):
                 self.assertTrue(matrix.stream_errors(log, 'chamber', 'bulk', False))
 
-    def test_only_first_frame_can_trigger_retry(self):
-        log = SECONDARY.replace('errors=0', 'errors=1') + 'flag frame=0 bytes=4 flags=12041'
+    def test_startup_flag_requires_full_clean_window_and_no_later_errors(self):
+        log = SECONDARY.replace('PROBE frames=60', 'flag frame=0 sequence=0 bytes=4 flags=12041\nPROBE frames=61').replace(
+            'startup_errors=0', 'startup_errors=1')
         self.assertEqual(matrix.stream_errors(log, 'secondary', 'iso', True), [matrix.STARTUP])
-        later = log.replace('frame=0', 'frame=1')
-        self.assertEqual(matrix.stream_errors(later, 'secondary', 'iso', True),
-                         ['incomplete or corrupt capture'])
+        for bad in (log.replace('frame=0', 'frame=1'), log.replace('sequence=0', 'sequence=1'),
+                    log.replace('bytes=4', 'bytes=0'), log.replace('flags=12041', 'flags=12001'),
+                    log.replace('clean=60', 'clean=59'), log.replace('frames=61', 'frames=60'),
+                    log.replace('errors=0 startup', 'errors=1 startup'),
+                    log.replace('sequence_gaps=0', 'sequence_gaps=1'),
+                    log.replace('startup_errors=1', 'startup_errors=2'),
+                    log + 'flag frame=4 sequence=4 bytes=4 flags=12041\n',
+                    log + 'gap frame=5 expected=5 actual=6\n'):
+            with self.subTest(log=bad):
+                self.assertIn('incomplete or corrupt capture',
+                              matrix.stream_errors(bad, 'secondary', 'iso', True))
+        for extra in ('PROBE frames=60 clean=60 errors=0 startup_errors=0 sequence_gaps=0\n',
+                      'PROBE frames=malformed\n'):
+            self.assertIn('missing or duplicate capture receipt',
+                          matrix.stream_errors(log + extra, 'secondary', 'iso', True))
 
-    def test_retry_keeps_first_result_visible(self):
-        for second, status in [([], 'WARN'), ([matrix.STARTUP], 'FAIL')]:
-            with patch.object(matrix, 'trial', side_effect=[[matrix.STARTUP], second]) as trial:
-                row = matrix.run_case(self, 'panel', 'iso', 'secondary')
-            self.assertEqual(row['status'], status)
-            self.assertNotEqual(trial.call_args_list[0].args[-1], trial.call_args_list[1].args[-1])
-            self.assertIn(f'{status} Pro panel', matrix.report([row], 'abc'))
+    def test_startup_warning_is_visible_without_reopening_stream(self):
+        with patch.object(matrix, 'trial', return_value=[matrix.STARTUP]) as trial:
+            row = matrix.run_case(self, 'panel', 'iso', 'secondary')
+            self.assertEqual(row['status'], 'WARN')
+            self.assertTrue(row['startup_warning'])
+            trial.assert_called_once()
+            self.assertIn('WARN Pro panel', matrix.report([row], 'abc'))
 
-    def test_isolation_failure_cannot_be_retried_away(self):
+    def test_isolation_failure_remains_failure_even_with_startup_warning(self):
         with patch.object(matrix, 'trial', return_value=[matrix.STARTUP, 'wrong UVC controller']) as trial:
             row = matrix.run_case(self, 'panel', 'iso', 'secondary')
-        self.assertEqual(row['status'], 'FAIL')
-        trial.assert_called_once()
+            self.assertEqual(row['status'], 'FAIL')
+            self.assertTrue(row['startup_warning'])
+            trial.assert_called_once()
 
 
 class ScribblerTriggers(unittest.TestCase):
@@ -301,7 +315,7 @@ class CombinedReport(unittest.TestCase):
                 (root / 'hardware/hardware.json').write_text(json.dumps(devices))
                 text, passed = combine(root, 'test', jobs)
                 self.assertEqual(passed, expected)
-                self.assertIn('Retried', text)
+                self.assertIn('Startup flag', text)
             self.assertIn('All five rendered targets', text)
             for changed in (dict(visible_targets=0), dict(goodix_events=4),
                             dict(image_sha256='b' * 64), dict(panel_states=['panel-display-off']),

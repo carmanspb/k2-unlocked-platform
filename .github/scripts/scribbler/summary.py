@@ -58,7 +58,7 @@ def combine(root, version, jobs):
             continue
         if statuses['FAIL']:
             errors.append(f"{title} recorded {statuses['FAIL']} failures")
-        icon = '🔴 Failed' if statuses['FAIL'] else ('🟡 Retried' if statuses['WARN'] else '🟢 Passed')
+        icon = '🔴 Failed' if statuses['FAIL'] else ('🟡 Startup flag' if statuses['WARN'] else '🟢 Passed')
         counts.append(f"| {title} | {statuses['PASS']} | {statuses['WARN']} | {statuses['FAIL']} | {icon} |")
         if title == 'Boot and cameras':
             sections.append('\n'.join(['### Individual boot and stream results', '',
@@ -81,7 +81,7 @@ def combine(root, version, jobs):
     heading = '🔴 Needs attention' if errors else 'Completed'
     report = ['# Kernel compatibility in Scribbler', '', f'**{heading}** · Kernel `{version}`', '',
               'These checks exercise emulated hardware. Physical operation still requires a printer.', '',
-              '| Checks | First pass | Passed on retry | Failed | Result |', '|---|---|---|---|---|',
+              '| Checks | Clean | Startup flag then clean | Failed | Result |', '|---|---|---|---|---|',
               *counts, '', *['- ' + issue for issue in errors], '', *sections]
     return '\n'.join(report) + '\n', not errors
 
