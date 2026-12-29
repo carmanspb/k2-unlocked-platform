@@ -508,9 +508,10 @@ def describe_buses(hw, lines, value):
 
 def describe_hardware_devices(hw, lines, value):
     details = hw.get('details', {})
-    for label in ('Running kernel', 'eMMC manufacturer', 'eMMC revision', 'eMMC sectors'):
-        if label in details:
-            lines.append(('Stock kernel' if label == 'Running kernel' else 'Stock ' + label) + ': ' + value(details[label]))
+    if 'Running kernel' in details:
+        lines.append('Stock kernel: ' + value(details['Running kernel']))
+    for label, detail in baseline.assessment_fields(details).get('Storage', {}).items():
+        lines.append('Stock ' + label + ': ' + detail)
     compatible = details.get('Device tree compatible', '')
     if re.fullmatch(r'[a-zA-Z0-9_,. +-]{1,360}', compatible):
         lines.append('Stock device tree compatible: ' + compatible)
@@ -1003,6 +1004,55 @@ def recover_shared_trial(state, boot, config, original, template, callbacks, man
     return result
 
 
+def saved_storage_assessment(assessment, details, partitions):
+    """Prefer the original stock scan; fill missing geometry from saved preflight evidence."""
+    geometry = baseline.partition_report_fields(partitions)
+    status = baseline.PARTITION_REPORT_STATUS
+    if assessment:
+        if (status not in assessment or
+                (assessment[status] == 'unknown' and geometry[status] != 'unknown') or
+                (assessment[status] != 'complete' and geometry[status] == 'complete')):
+            for key in list(assessment):
+                if re.fullmatch(baseline.PARTITION_REPORT_KEY, key):
+                    assessment.pop(key)
+            assessment.update(geometry)
+        for key in ('eMMC sectors', 'eMMC logical block size (bytes)', 'eMMC sector unit'):
+            if (assessment.get(key, 'unknown') == 'unknown' and
+                    baseline.valid_storage_detail(key, details.get(key))):
+                assessment[key] = details[key]
+        assessment.setdefault('eMMC sector unit', '512 bytes (Linux sysfs)')
+        assessment.setdefault('eMMC logical block size (bytes)', 'unknown')
+        assessment.setdefault('eMMC sectors', 'unknown')
+        return
+    details.update(geometry)
+    details.setdefault('eMMC sector unit', '512 bytes (Linux sysfs)')
+    details.setdefault('eMMC logical block size (bytes)', 'unknown')
+    details.setdefault('eMMC sectors', 'unknown')
+
+
+def add_saved_hardware(result, original, assessment):
+    hw = dict(original.get('hardware', {}))
+    details = dict(hw.get('details', {}))
+    saved_storage_assessment(assessment, details, original.get('stock', {}).get('partitions'))
+    if details:
+        hw['details'] = details
+    if hw:
+        result['stock_hardware'] = hw
+    while len(json.dumps(result, indent=2)) > 15800:
+        bus = max(('usb', 'i2c', 'sdio'), key=lambda key: len(hw.get(key, [])))
+        if hw.get(bus):
+            hw[bus] = hw[bus][:-1]
+            hw['truncated'] = True
+            continue
+        # Legacy reports without an initial assessment keep the extra rows here.
+        rows = [key for key in details if re.fullmatch(baseline.PARTITION_REPORT_KEY, key)]
+        if not rows:
+            break
+        details.pop(rows[-1])
+        details[baseline.PARTITION_REPORT_STATUS] = 'partial (report limit reached)'
+    result['initial_assessment'] = assessment
+
+
 def report(package, state, manual_recovery=False, keep_staged=False):
     progress = stock_workflow.trial_progress
     progress("Reading the saved compatibility test record…")
@@ -1020,17 +1070,9 @@ def report(package, state, manual_recovery=False, keep_staged=False):
                                   manual_recovery, keep_staged, progress, package)
     announce(REPORT_STAGES, 'archive', progress)
     restored = (state / 'pair-restore-verified.json').is_file()
-    if 'hardware' in original:
-        hw = result['stock_hardware'] = dict(original['hardware'])
-        while len(json.dumps(result, indent=2)) > 15800:
-            bus = max(('usb', 'i2c', 'sdio'), key=lambda key: len(hw.get(key, [])))
-            if not hw.get(bus):
-                break
-            hw[bus] = hw[bus][:-1]
-            hw['truncated'] = True
+    add_saved_hardware(result, original, read_assessment(state))
     result['model'] = model
     result['kernel'] = release['kernel']['release']
-    result['initial_assessment'] = read_assessment(state)
     archive = save_results(package, state, result, release['kernel']['release'], original['serial_number'])
     if keep_staged:
         show_report(result, color=sys.stdout.isatty() and 'NO_COLOR' not in os.environ)
