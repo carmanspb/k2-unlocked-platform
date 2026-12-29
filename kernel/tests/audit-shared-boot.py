@@ -61,7 +61,7 @@ def check_camera_hosts(expect, tree, model):
     for address in ('4101000', '4200000'):
         host = '/soc/usb@' + address
         expect(host, 'status', b'okay\0')
-        expect(host, 'k2,log2-irq-threshold', struct.pack('>I', 0))
+        expect(host, 'k2,log2-irq-threshold', struct.pack('>I', 6 if address == '4101000' else 0))
         if ((host, 'k2,chamber-camera') in tree) != (address == '4101000'):
             raise ValueError(f'{model}: unexpected camera role at {host}')
 

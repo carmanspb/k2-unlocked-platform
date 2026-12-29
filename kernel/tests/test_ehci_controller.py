@@ -323,7 +323,7 @@ int main(void) {
         for tree in trees:
             camera = re.search(r'usb@4101000\s*\{(.*?)\};', tree, re.S).group(1)
             external = re.search(r'usb@4200000\s*\{(.*?)\};', tree, re.S).group(1)
-            self.assertIn('k2,log2-irq-threshold = <0>;', camera)
+            self.assertIn('k2,log2-irq-threshold = <6>;', camera)
             self.assertIn('k2,chamber-camera;', camera)
             self.assertNotIn('k2,chamber-camera;', external)
             self.assertIn('k2,log2-irq-threshold = <0>;', external)

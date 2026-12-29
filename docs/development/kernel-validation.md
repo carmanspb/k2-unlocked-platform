@@ -246,6 +246,18 @@ reconnect behavior. Use the actual controller topology to determine which
 devices are affected. Frame rate alone does not determine an appropriate
 controller-wide interrupt interval.
 
+For the chamber-only threshold, verify the boot log reports 64 microframes
+(8000 µs) at `4101000.usb` and 1 microframe (125 µs) at `4200000.usb`.
+On each supported board, confirm the chamber camera is connected to the
+marked controller and the USB probe and nozzle camera to the regular one.
+Compare baseline and candidate chamber IRQ rate and decoded frame delivery
+while simultaneously exercising ordinary probe traffic (including a mesh
+scan with Cartographer when installed), and the nozzle stream when present.
+Check for USB/probe timeouts, communication errors and disconnects. After
+stopping the active operations, verify normal external USB reconnect and
+repeated camera stream opens. Record physical results separately from
+emulated USB enumeration and kernel initialization.
+
 ## Return and restoration
 
 Use the return procedure for the route under test. For the K2 kernel
