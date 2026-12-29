@@ -60,6 +60,15 @@ def install_pin_evidence(tree, output, cc, prepare):
     return digest(binary)
 
 
+def install_usb_irq_evidence(tree, cc, prepare):
+    source = HERE.parent / 'runtime/shared-trial/usb-irq-evidence.c'
+    binary = tree / 'bin/k2-usb-irq-evidence'
+    subprocess.run([cc, '-static', '-O2', '-Wall', '-Wextra', '-Werror', '-s',
+                    '-o', str(binary), str(source)], check=True)
+    prepare['check_static_arm'](binary.read_bytes())
+    return digest(source)
+
+
 def build(kernel, userspace, output, cc='arm-linux-gnueabihf-gcc'):
     release_builder = runpy.run_path(str(HERE / 'release-package.py'))
     _, _, kernel_digest, release = release_builder['read_shared_kernel'](kernel)
@@ -79,6 +88,7 @@ def build(kernel, userspace, output, cc='arm-linux-gnueabihf-gcc'):
         populate_trial_tree(tree, busybox, release, init)
         wifi_modules = install_wifi(tree, kernel, release, cc, prepare)
         pin_digest = install_pin_evidence(tree, output, cc, prepare)
+        usb_irq_digest = install_usb_irq_evidence(tree, cc, prepare)
         logger_binary = tree / 'bin/k2-persist'
         subprocess.run([cc, '-static', '-O2', '-s', '-o', str(logger_binary), str(logger)], check=True)
         prepare['check_static_arm'](logger_binary.read_bytes())
@@ -102,7 +112,8 @@ def build(kernel, userspace, output, cc='arm-linux-gnueabihf-gcc'):
     record = {'schema': 1, 'profile': 'shared-compatibility', 'bundle_layout': 1, 'kernel_release': release,
               'kernel_sha256': kernel_digest, 'splash': splash_record, 'wifi_modules': wifi_modules,
               'slot_evidence_source_sha256': digest(slot_writer), 'peripherals_sha256': digest(peripherals),
-              'init_sha256': digest(init), 'logger_source_sha256': digest(logger), 'busybox_sha256': manifest['files']['busybox'],
+              'init_sha256': digest(init), 'usb_irq_source_sha256': usb_irq_digest,
+              'logger_source_sha256': digest(logger), 'busybox_sha256': manifest['files']['busybox'],
               'files': {'rootfs.squashfs': digest(image), 'k2-pin-evidence': pin_digest}}
     (output / 'manifest.json').write_text(json.dumps(record, indent=2) + '\n')
 

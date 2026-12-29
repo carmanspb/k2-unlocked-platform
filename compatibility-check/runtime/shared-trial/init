@@ -360,6 +360,11 @@ else
 fi
 head -c 1024 /run/camera-info.log >>"$log" || :
 printf '\n' >>"$log"
+# Observe the physical controller routes and boot-selected threshold without
+# mounting debugfs or reading registers. No new workload or delay is added.
+/bin/k2-usb-irq-evidence config >>"$log" 2>/dev/null || :
+dmesg | grep -E 'ehci-platform [0-9a-f]{6,8}\.usb: IRQ threshold [0-9]{1,2} microframes \([0-9]{1,5} us\)$' | head -c 1024 >>"$log" || :
+printf '\n' >>"$log"
 durable_checkpoint camera-capture-start
 # Only test a direct UVC capture node on the dedicated host.
 chamber_check() (
@@ -389,13 +394,17 @@ chamber_check() (
     printf 'chamber-usb=%s:%s rev=%s mode=%s\n' "$(cat "$camera_usb/idVendor")" \
         "$(cat "$camera_usb/idProduct")" "$(cat "$camera_usb/bcdDevice")" "$mode"
     grep -E "ehci_hcd:usb${bus}([^0-9]|$)" /proc/interrupts || :
+    /bin/k2-usb-irq-evidence begin || :
     if run_bounded 13 /bin/k2-splash --chamber-check "$selected" "$expected" >/run/camera-check.log; then
         :
     else
-        printf 'camera-capture-exit=%s\n' "$?"
+        capture_exit=$?
+        /bin/k2-usb-irq-evidence end || :
+        printf 'camera-capture-exit=%s\n' "$capture_exit"
         grep -E '^uvc-(active|capture-summary|1080p-|720p-|frame-interval-|camera-not-enumerated|capture-device)' /run/camera-check.log | head -c 512 || :
         return 1
     fi
+    /bin/k2-usb-irq-evidence end || :
     grep -E '^uvc-(active|capture-summary|1080p-|720p-|frame-interval-|camera-not-enumerated|capture-device)' /run/camera-check.log | head -c 1536
     if ! grep -q '^uvc-capture-summary ' /run/camera-check.log; then
         printf '%s\n' 'camera-capture=no-capture-summary'

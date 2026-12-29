@@ -16,6 +16,7 @@ from unittest.mock import Mock, call, patch
 RUNTIME = Path(__file__).resolve().parents[1] / 'runtime'
 with patch.object(sys, 'path', [str(RUNTIME), str(RUNTIME.parents[1] / 'shared'), *sys.path]):
     import root_slot_evidence as evidence
+    import shared_workflow
     spec = importlib.util.spec_from_file_location('shared_transaction', RUNTIME / 'shared_transaction.py')
     shared = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(shared)
@@ -126,6 +127,51 @@ class SharedTransaction(unittest.TestCase):
         self.assertEqual(missing['status'], 'failed')
         self.assertEqual(missing['reason'], 'touchscreen-not-found')
         self.assertEqual(missing['checks']['touchscreen_found'], 'failed')
+
+    def test_usb_irq_evidence_is_additive_for_all_models(self):
+        evidence = (b'usb-irq-evidence=observed\nusb-irq-fallback=3\n'
+                    b'usb-irq-config host=4101000.usb marker=present dt=6 bus=3\n'
+                    b'usb-irq-config host=4200000.usb marker=absent dt=0 bus=1\n'
+                    b'[    2.1] ehci-platform 4101000.usb: IRQ threshold 64 microframes (8000 us)\n'
+                    b'[    2.2] ehci-platform 4200000.usb: IRQ threshold 1 microframes (125 us)\n'
+                    b'usb-irq-sample stage=begin host=4101000.usb bus=3 irq=242 uptime=4.10 total=1000\n'
+                    b'usb-irq-sample stage=end host=4101000.usb bus=3 irq=242 uptime=6.10 total=1250\n'
+                    b'usb-irq-sample stage=begin host=4200000.usb bus=1 irq=243 uptime=4.10 total=20\n'
+                    b'usb-irq-sample stage=end host=4200000.usb bus=1 irq=243 uptime=6.10 total=20\n')
+        for model in ('k2-plus', 'k2-pro', 'k2'):
+            request = {'slot': 'B', 'mode': 'compatibility-' + model, 'kernel_release': self.release}
+            prior = shared.assess(request, self.complete_trial_output(), stock_restored=True)
+            actual = shared.assess(request, self.complete_trial_output() + evidence, stock_restored=True)
+            self.assertEqual(actual['checks'], prior['checks'])
+            self.assertEqual(actual['status'], prior['status'])
+            result = actual['usb_irq']
+            self.assertEqual(result['global_fallback_exponent'], 3)
+            camera, regular = result['controllers']
+            self.assertEqual(camera['dt_threshold_exponent'], 6)
+            self.assertEqual(camera['boot_selected_us'], 8000)
+            self.assertIsNone(camera['effective_us'])
+            self.assertEqual(camera['camera_interval'], {'irq': 242, 'elapsed_ms': 2000,
+                                                         'interrupts': 250, 'interrupts_per_second': 125.0})
+            self.assertEqual(regular['boot_selected_us'], 125)
+            self.assertEqual(regular['camera_interval']['interrupts_per_second'], 0.0)
+
+    def test_usb_irq_legacy_missing_ambiguous_and_counter_reset_are_unknown(self):
+        legacy = shared.usb_irq_evidence(['ehci-platform 4101000.usb: IRQ threshold 1 microframes (125 us)'], [])
+        self.assertFalse(legacy['capture_observed'])
+        self.assertEqual(legacy['controllers'][0]['boot_selected_us'], 125)
+        self.assertEqual(legacy['controllers'][0]['dt_threshold_state'], 'unknown')
+        self.assertIsNone(legacy['controllers'][0]['effective_us'])
+        lines = ['usb-irq-config host=4101000.usb marker=present dt=invalid bus=3',
+                 'ehci-platform 4101000.usb: IRQ threshold 64 microframes (8000 us)',
+                 'ehci-platform 4101000.usb: IRQ threshold 1 microframes (125 us)',
+                 'usb-irq-sample stage=begin host=4101000.usb bus=3 irq=242 uptime=4.10 total=1000',
+                 'usb-irq-sample stage=end host=4101000.usb bus=3 irq=242 uptime=6.10 total=999']
+        row = shared.usb_irq_evidence(lines, ['usb:v1D6Cp0103 driver=uvcvideo at 4101000.usb/1'])['controllers'][0]
+        self.assertIsNone(row['boot_selected_us'])
+        self.assertEqual(row['dt_threshold_state'], 'invalid')
+        self.assertNotIn('camera_interval', row)
+        self.assertEqual(len(row['devices']), 1)
+        self.assertFalse(shared.usb_irq_evidence([], [])['controllers'])
 
     def test_wifi_outcomes_gate_only_final_verdict(self):
         request = {'slot': 'B', 'mode': 'compatibility-k2-plus',
@@ -411,6 +457,11 @@ class SharedTransaction(unittest.TestCase):
         self.backend.state_directory.return_value = self.state
         self.backend.load.side_effect = [FileNotFoundError, request, stock]
         output = self.complete_trial_output().replace(b'wifi-check=registered-down', b'wifi-check=no-radio')
+        output += (b'usb-irq-evidence=observed\nusb-irq-fallback=3\n'
+                   b'usb-irq-config host=4101000.usb marker=present dt=6 bus=3\n'
+                   b'ehci-platform 4101000.usb: IRQ threshold 64 microframes (8000 us)\n'
+                   b'usb-irq-sample stage=begin host=4101000.usb bus=3 irq=242 uptime=4.10 total=1000\n'
+                   b'usb-irq-sample stage=end host=4101000.usb bus=3 irq=242 uptime=6.10 total=1250\n')
         with patch.object(shared, 'restore'), patch.object(shared, 'newest_evidence', return_value=output):
             recorded = shared.report(self.state, self.guard, self.backend.reconcile, lambda: True)
         self.assertEqual((recorded['status'], recorded['reason']), ('failed', 'wifi-registration-failed'))
@@ -421,6 +472,11 @@ class SharedTransaction(unittest.TestCase):
         self.backend.load.return_value = recorded
         replayed = shared.report(self.state, self.guard, self.backend.reconcile, lambda: True)
         self.assertEqual(replayed, recorded)
+        rendered = []
+        shared_workflow.describe_usb_irq(replayed, rendered)
+        report = '\n'.join(rendered)
+        self.assertIn('DT configured 8000 µs, driver selected at boot 8000 µs; live register not read.', report)
+        self.assertIn('250 interrupts in 2.00 s (125.00/s)', report)
 
     def test_retries_use_saved_peripheral_versions(self):
         (self.state / 'pair-stage-intent.json').touch()

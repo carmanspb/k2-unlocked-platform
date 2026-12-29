@@ -128,6 +128,7 @@ int check(int cw) {
         self.assertEqual(artwork, runpy.run_path(str(support / 'screen-assets.py'))['pixels']())
         renderer = read_image('bin/k2-splash')
         self.assertTrue(read_image('bin/k2-root-evidence'))
+        runpy.run_path(str(support / 'prepare-diagnostic.py'))['check_static_arm'](read_image('bin/k2-usb-irq-evidence'))
         runpy.run_path(str(support / 'prepare-diagnostic.py'))['check_static_arm'](renderer)
         for name, data in (('renderer', renderer), ('artwork', artwork)):
             self.assertEqual(manifest['splash'][name + '_sha256'], hashlib.sha256(data).hexdigest())

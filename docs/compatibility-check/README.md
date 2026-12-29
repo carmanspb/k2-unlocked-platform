@@ -67,6 +67,16 @@ The historical archive filenames `early-startup.log` and
 The trial checks whether UDISK mounts read-only with journal replay
 disabled. The report shows whether the storage check passed or failed.
 
+The report also records each EHCI USB controller's physical device-tree
+location, chamber-camera marker, root-hub bus, attached device inventory,
+and configured interrupt threshold. The driver's selected boot threshold,
+when recorded, is separate from the device-tree setting and global fallback.
+The check does not read EHCI registers directly, so the live hardware value
+is unverified. Interrupt counts and rates are observed during the existing
+chamber-camera capture, covering all traffic on each controller rather than
+only camera frames. Missing or ambiguous counters remain unverified; the
+additional evidence does not change the compatibility verdict.
+
 For familiar boot messages, see [Known boot warnings and rationale](../kernel/boot-warnings.md).
 An accepted warning still requires the associated initialization or feature check.
 
