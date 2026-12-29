@@ -295,8 +295,7 @@ def trial_sdio(lines):
     return result
 
 
-def usb_irq_evidence(lines, devices):
-    """Parse optional, bounded EHCI evidence. It never changes the trial verdict."""
+def usb_irq_records(lines):
     host = r'([0-9a-f]{6,8}\.usb)'
     configs = {}
     selections = {}
@@ -319,6 +318,12 @@ def usb_irq_evidence(lines, devices):
             stage, address, bus, irq, seconds, centis, total = match.groups()
             samples.setdefault((address, stage), []).append((int(bus), int(irq),
                                                             int(seconds) * 100 + int(centis), int(total)))
+    return configs, selections, samples
+
+
+def usb_irq_evidence(lines, devices):
+    """Parse optional, bounded EHCI evidence. It never changes the trial verdict."""
+    configs, selections, samples = usb_irq_records(lines)
     fallbacks = [line.partition('=')[2] for line in lines if line.startswith('usb-irq-fallback=')]
     fallback = int(fallbacks[0]) if len(fallbacks) == 1 and fallbacks[0] in tuple('0123456') else None
     rows = []
