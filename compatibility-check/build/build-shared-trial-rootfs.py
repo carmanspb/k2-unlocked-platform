@@ -79,6 +79,11 @@ def build(kernel, userspace, output, cc='arm-linux-gnueabihf-gcc'):
         populate_trial_tree(tree, busybox, release, init)
         wifi_modules = install_wifi(tree, kernel, release, cc, prepare)
         pin_digest = install_pin_evidence(tree, output, cc, prepare)
+        usb_irq = tree / 'bin/k2-usb-irq-evidence'
+        usb_irq_source = HERE.parent / 'runtime/shared-trial/usb-irq-evidence.c'
+        subprocess.run([cc, '-static', '-O2', '-Wall', '-Wextra', '-Werror', '-s',
+                        '-o', str(usb_irq), str(usb_irq_source)], check=True)
+        prepare['check_static_arm'](usb_irq.read_bytes())
         logger_binary = tree / 'bin/k2-persist'
         subprocess.run([cc, '-static', '-O2', '-s', '-o', str(logger_binary), str(logger)], check=True)
         prepare['check_static_arm'](logger_binary.read_bytes())
@@ -102,7 +107,8 @@ def build(kernel, userspace, output, cc='arm-linux-gnueabihf-gcc'):
     record = {'schema': 1, 'profile': 'shared-compatibility', 'bundle_layout': 1, 'kernel_release': release,
               'kernel_sha256': kernel_digest, 'splash': splash_record, 'wifi_modules': wifi_modules,
               'slot_evidence_source_sha256': digest(slot_writer), 'peripherals_sha256': digest(peripherals),
-              'init_sha256': digest(init), 'logger_source_sha256': digest(logger), 'busybox_sha256': manifest['files']['busybox'],
+              'init_sha256': digest(init), 'usb_irq_source_sha256': digest(usb_irq_source),
+              'logger_source_sha256': digest(logger), 'busybox_sha256': manifest['files']['busybox'],
               'files': {'rootfs.squashfs': digest(image), 'k2-pin-evidence': pin_digest}}
     (output / 'manifest.json').write_text(json.dumps(record, indent=2) + '\n')
 

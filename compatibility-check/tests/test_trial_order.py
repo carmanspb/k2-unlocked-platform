@@ -49,7 +49,12 @@ class TrialOrder(unittest.TestCase):
         self.stub('k2-wifi-firmware', '[ "$1" != probe ] || echo wifi-check=registered-down')
         self.stub('k2-display-evidence', 'echo display-device=fb0')
         self.stub('k2-pin-evidence', 'echo dt-gpio-panel-reset=PE13')
+        subprocess.run(['cc', '-O2', '-Wall', '-Wextra', '-Werror',
+                        f'-DK2_EVIDENCE_ROOT="{self.root}"',
+                        str(ROOT / 'runtime/shared-trial/usb-irq-evidence.c'),
+                        '-o', str(self.bin / 'k2-usb-irq-evidence')], check=True)
         self.create_video_fixture()
+        self.capture_update = ":"
 
     def write(self, name, data):
         path = self.root / name
@@ -80,7 +85,7 @@ class TrialOrder(unittest.TestCase):
         # Preserve actual control flow; only substitute hardware and commands.
         for name in ('/run/', '/proc/', '/sys/', '/etc/kernel-release'):
             data = data.replace(name, str(self.root) + name)
-        for name in ('k2-root-evidence', 'k2-persist', 'k2-splash', 'k2-wifi-firmware', 'k2-display-evidence', 'k2-pin-evidence'):
+        for name in ('k2-root-evidence', 'k2-persist', 'k2-splash', 'k2-wifi-firmware', 'k2-display-evidence', 'k2-pin-evidence', 'k2-usb-irq-evidence'):
             data = data.replace('/bin/' + name, str(self.bin / name))
         data = data.replace('/dev/fb0', '/dev/null')
         # Keep the real bounded-wait logic, but accelerate fixture time.
@@ -95,6 +100,7 @@ class TrialOrder(unittest.TestCase):
             --touch-info) echo physical-touch-capabilities-read 479 799;;
             --camera-info) echo uvc-capability video0 format=34363248 width=1280 height=720;;
             --chamber-check)
+                {self.capture_update}
                 echo uvc-capture-summary 30 frames 0 errors 2000 ms
                 echo uvc-720p-repeated-capture-passed;;
             --touch-targets)
@@ -168,6 +174,49 @@ class TrialOrder(unittest.TestCase):
         self.assertIn('uvc-capture-summary 30 frames 0 errors', final)
         self.assertIn('touch-target-skipped=display-unavailable', final)
         self.assertIn('rebooted', result.stdout)
+
+    def test_usb_irq_observation_uses_physical_hosts_and_brackets_existing_capture(self):
+        # Reverse the USB bus assignments relative to the conventional numbering.
+        for address, bus, exponent in (('4101000', 1, 6), ('4200000', 3, 0)):
+            node = self.root / 'proc/device-tree/soc' / ('usb@' + address)
+            node.mkdir(parents=True)
+            (node / 'compatible').write_bytes(b'allwinner,sun20i-d1-ehci\0generic-ehci\0')
+            (node / 'k2,log2-irq-threshold').write_bytes(exponent.to_bytes(4, 'big'))
+            self.write(f'sys/bus/platform/devices/{address}.usb/usb{bus}/busnum', str(bus) + '\n')
+        (self.root / 'proc/device-tree/soc/usb@4101000/k2,chamber-camera').touch()
+        self.write('sys/module/ehci_hcd/parameters/log2_irq_thresh', '3\n')
+        self.stub('dmesg', 'printf "%s\\n" "ehci-platform 4101000.usb: IRQ threshold 64 microframes (8000 us)" '
+                           '"ehci-platform 4200000.usb: IRQ threshold 1 microframes (125 us)"')
+        self.write('proc/interrupts', ' CPU0 CPU1\n242: 100 50 GIC 62 Level ehci_hcd:usb1\n243: 40 10 GIC 65 Level ehci_hcd:usb3\n')
+        self.capture_update = (f"printf '3.72 0\\n' > '{self.proc}/uptime'; "
+                               f"printf ' CPU0 CPU1\\n242: 300 100 GIC 62 Level ehci_hcd:usb1\\n243: 60 20 GIC 65 Level ehci_hcd:usb3\\n' > '{self.proc}/interrupts'")
+        result = self.execute()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        final = (self.record / '2').read_text()
+        for expected in ('usb-irq-fallback=3',
+                         'usb-irq-config host=4101000.usb marker=present dt=6 bus=1',
+                         'usb-irq-config host=4200000.usb marker=absent dt=0 bus=3',
+                         'usb-irq-sample stage=begin host=4101000.usb bus=1 irq=242 uptime=1.72 total=150',
+                         'usb-irq-sample stage=end host=4101000.usb bus=1 irq=242 uptime=3.72 total=400',
+                         'usb-irq-sample stage=begin host=4200000.usb bus=3 irq=243 uptime=1.72 total=50',
+                         'usb-irq-sample stage=end host=4200000.usb bus=3 irq=243 uptime=3.72 total=80'):
+            self.assertIn(expected, final)
+        self.assertLess(final.index('usb-irq-sample stage=begin'), final.index('usb-irq-sample stage=end'))
+        self.assertIn('uvc-capture-summary 30 frames 0 errors', final)
+
+    def test_usb_irq_invalid_configuration_and_shared_counter_remain_unverified(self):
+        node = self.root / 'proc/device-tree/soc/usb@4101000'
+        node.mkdir(parents=True)
+        (node / 'compatible').write_bytes(b'generic-ehci\0')
+        (node / 'k2,log2-irq-threshold').write_bytes(b'\x00\x00\x00\x07')
+        self.write('sys/bus/platform/devices/4101000.usb/usb1/busnum', '1\n')
+        self.write('proc/interrupts', ' CPU0 CPU1\n242: 100 50 GIC 62 Level other, ehci_hcd:usb1\n')
+        result = self.execute()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        final = (self.record / '2').read_text()
+        self.assertIn('usb-irq-config host=4101000.usb marker=absent dt=invalid bus=1', final)
+        self.assertNotIn('usb-irq-sample', final)
+        self.assertIn('uvc-capture-summary 30 frames 0 errors', final)
 
     def test_missing_storage_and_camera_are_recorded_before_touch(self):
         self.stub('k2-persist', 'echo "expected exactly one UDISK partition" >&2; exit 1')

@@ -295,6 +295,59 @@ def trial_sdio(lines):
     return result
 
 
+def usb_irq_evidence(lines, devices):
+    """Parse optional, bounded EHCI evidence. It never changes the trial verdict."""
+    host = r'([0-9a-f]{6,8}\.usb)'
+    configs = {}
+    selections = {}
+    samples = {}
+    for line in lines:
+        match = re.fullmatch(r'usb-irq-config host=' + host +
+                             r' marker=(present|absent) dt=([0-6]|absent|invalid) bus=([0-9]{1,3}|unknown|ambiguous)', line)
+        if match:
+            configs.setdefault(match[1], []).append(match.groups()[1:])
+        match = re.fullmatch(r'(?:\[\s*[0-9]+\.[0-9]+\]\s*)?ehci-platform ' + host +
+                             r': IRQ threshold ([0-9]{1,2}) microframes \(([0-9]{1,5}) us\)', line)
+        if match:
+            frames, microseconds = int(match[2]), int(match[3])
+            if frames in (1, 2, 4, 8, 16, 32, 64) and microseconds == frames * 125:
+                # The same boot message may appear in the early and final logs.
+                selections.setdefault(match[1], set()).add(microseconds)
+        match = re.fullmatch(r'usb-irq-sample stage=(begin|end) host=' + host +
+                             r' bus=([0-9]{1,3}) irq=([0-9]{1,6}) uptime=([0-9]{1,9})\.([0-9]{2}) total=([0-9]{1,16})', line)
+        if match:
+            stage, address, bus, irq, seconds, centis, total = match.groups()
+            samples.setdefault((address, stage), []).append((int(bus), int(irq),
+                                                            int(seconds) * 100 + int(centis), int(total)))
+    fallbacks = [line.partition('=')[2] for line in lines if line.startswith('usb-irq-fallback=')]
+    fallback = int(fallbacks[0]) if len(fallbacks) == 1 and fallbacks[0] in tuple('0123456') else None
+    rows = []
+    for address in sorted(set(configs) | set(selections))[:16]:
+        config = configs.get(address, [])
+        marker, exponent, bus = config[0] if len(config) == 1 else ('unknown', 'unknown', 'unknown')
+        bus_number = int(bus) if bus.isdigit() else None
+        row = {'controller': address, 'camera_marker': marker,
+               'dt_threshold_exponent': int(exponent) if exponent.isdigit() else None,
+               'dt_threshold_state': 'configured' if exponent.isdigit() else exponent,
+               'root_hub_bus': bus_number, 'boot_selected_us': None, 'effective_us': None,
+               'devices': [device for device in devices if f' at {address}/' in device]}
+        selected = selections.get(address, set())
+        if len(selected) == 1:
+            row['boot_selected_us'] = next(iter(selected))
+        begin = samples.get((address, 'begin'), [])
+        end = samples.get((address, 'end'), [])
+        if len(begin) == len(end) == 1:
+            first, last = begin[0], end[0]
+            if first[:2] == last[:2] and first[0] == bus_number and last[2] > first[2] and last[3] >= first[3]:
+                elapsed = last[2] - first[2]
+                delta = last[3] - first[3]
+                row['camera_interval'] = {'irq': first[1], 'elapsed_ms': elapsed * 10,
+                                          'interrupts': delta, 'interrupts_per_second': round(delta * 100 / elapsed, 2)}
+        rows.append(row)
+    return {'capture_observed': 'usb-irq-evidence=observed' in lines,
+            'global_fallback_exponent': fallback, 'controllers': rows}
+
+
 def chamber_capture(model, lines, result):
     resolution = '720p' if model in ('k2-pro', 'k2') else '1080p'
     markers = [line for line in lines if line in ('uvc-1080p-repeated-capture-passed',
@@ -436,6 +489,7 @@ def assess(request, log, *, stock_restored, stock_hardware=None):
         checks['device_tree'] = 'failed'
     result = {'checks': checks, 'verdict_policy': VERDICT_POLICY}
     add_inventory(result, lines)
+    result['usb_irq'] = usb_irq_evidence(lines, result.get('trial_devices', []))
     checks['wifi_registration'] = wifi_registration(lines, result)
     checks['chamber_camera'] = chamber_capture(expected['model'], lines, result)
     checks['panel'] = check_panel(request, lines, result)
