@@ -562,6 +562,44 @@ def hardware_summary(result, snapshot=None):
     return lines
 
 
+def describe_usb_irq(result, lines):
+    evidence = result.get('usb_irq')
+    if not isinstance(evidence, dict):
+        return  # Archives from older checkers retain their existing rendering.
+    fallback = evidence.get('global_fallback_exponent')
+    lines.append('Trial EHCI global fallback: ' + (f'{125 << fallback} µs (exponent {fallback})' if type(fallback) is int and 0 <= fallback <= 6 else 'unverified'))
+    controllers = evidence.get('controllers', [])
+    if not isinstance(controllers, list) or not controllers:
+        lines.append('Trial USB IRQ moderation and camera-interval counters: not recorded.')
+        return
+    for row in controllers:
+        if not isinstance(row, dict):
+            continue
+        address = row.get('controller', '')
+        if not isinstance(address, str) or not re.fullmatch(r'[0-9a-f]{6,8}\.usb', address):
+            continue
+        prefix = f'Trial EHCI {address}: '
+        marker = row.get('camera_marker')
+        marker = marker if marker in ('present', 'absent') else 'unknown'
+        exponent = row.get('dt_threshold_exponent')
+        state = row.get('dt_threshold_state', 'unknown')
+        configured = f'{125 << exponent} µs' if type(exponent) is int and 0 <= exponent <= 6 else (state if state in ('absent', 'invalid') else 'unknown')
+        selected = row.get('boot_selected_us')
+        selected = f'{selected} µs' if selected in (125, 250, 500, 1000, 2000, 4000, 8000) else 'unknown'
+        bus = row.get('root_hub_bus')
+        bus = str(bus) if type(bus) is int and 0 < bus <= 999 else 'unknown'
+        lines.append(prefix + f'chamber marker {marker}, root hub bus {bus}; DT configured {configured}, driver selected at boot {selected}; live register not read.')
+        interval = row.get('camera_interval', {})
+        if not isinstance(interval, dict):
+            interval = {}
+        count, elapsed, rate, irq = (interval.get(key) for key in ('interrupts', 'elapsed_ms', 'interrupts_per_second', 'irq'))
+        if (type(count) is int and count >= 0 and type(elapsed) is int and elapsed > 0
+                and type(rate) in (int, float) and rate >= 0 and type(irq) is int and irq >= 0):
+            lines.append(prefix + f'IRQ {irq}, {count} interrupts in {elapsed / 1000:.2f} s ({rate:.2f}/s) during chamber-camera check (all controller traffic).')
+        else:
+            lines.append(prefix + 'camera-interval IRQ rate unverified.')
+
+
 def trial_details(result, output):
     lines = []
     checkpoint = shared_transaction.CHECKPOINTS.get(result.get('last_checkpoint'))
@@ -575,6 +613,7 @@ def trial_details(result, output):
     capture = result.get('chamber_capture', '')
     if re.fullmatch(r'uvc-capture-summary [0-9]{1,3} frames [0-9]{1,6} errors [0-9]{1,6} ms', capture):
         lines.append(capture)
+    describe_usb_irq(result, lines)
     trial_devices(result, lines)
     for line in lines:
         output(line)
