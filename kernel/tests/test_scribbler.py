@@ -277,15 +277,16 @@ class RadioPackages(unittest.TestCase):
 
 class CombinedReport(unittest.TestCase):
     @staticmethod
-    def panel_fixture(root):
-        (root / 'panel-contract').mkdir()
-        panel_path = root / 'panel-contract/result.json'
+    def panel_fixture(root, folder, model):
+        (root / folder).mkdir()
+        (root / folder / 'scribbler-revision.txt').write_text('a' * 40 + '\n')
+        panel_path = root / folder / 'result.json'
         targets = [dict(xy=xy, visible=True, goodix_event=True, panel_state='ready',
                         pixel=[0, 255, 0], outside=[0, 0, 0])
                    for xy in [[60, 60], [419, 60], [240, 400], [60, 739], [419, 739]]]
         panel = dict(image_sha256='a' * 64, targets=targets, visible_targets=5,
                      goodix_events=5, panel_states=['ready'],
-                     boot_model=['Creality K2 Pro'], panel_driver_enabled=True,
+                     boot_model=[model], panel_driver_enabled=True,
                      kernel_errors=[])
         panel_path.write_text(json.dumps(panel))
         return panel_path, panel, targets
@@ -306,7 +307,8 @@ class CombinedReport(unittest.TestCase):
             (root / 'results.json').write_text(json.dumps(camera))
             (root / 'summary.md').write_text('Camera checks')
             (root / 'hardware/hardware.md').write_text('Device checks')
-            panel_path, panel, targets = self.panel_fixture(root)
+            panel_path, panel, targets = self.panel_fixture(root, 'panel-contract', 'Creality K2 Pro')
+            plus_path, plus, _ = self.panel_fixture(root, 'plus-panel-contract', 'Creality K2 Plus')
             for digest, status, jobs, expected in [('b', 'PASS', 'success', False),
                                                    ('a', 'FAIL', 'success', False),
                                                    ('a', 'PASS', 'failure', False),
@@ -328,6 +330,22 @@ class CombinedReport(unittest.TestCase):
                     panel_path.write_text(json.dumps({**panel, **changed}))
                     text, passed = combine(root, 'test', 'success')
                     self.assertFalse(passed)
+            panel_path.write_text(json.dumps(panel))
+            revision = plus_path.parent / 'scribbler-revision.txt'
+            revision.write_text('b' * 40 + '\n')
+            text, passed = combine(root, 'test', 'success')
+            self.assertFalse(passed)
+            self.assertIn('different Scribbler revisions', text)
+            revision.write_text('a' * 40 + '\n')
+            for changed in (dict(visible_targets=4),dict(image_sha256='b' * 64),dict(boot_model=['Creality K2 Pro'])):
+                plus_path.write_text(json.dumps({**plus,**changed}))
+                text, passed = combine(root, 'test', 'success')
+                self.assertFalse(passed)
+            plus_path.unlink()
+            text, passed = combine(root, 'test', 'success')
+            self.assertFalse(passed)
+            self.assertIn('Missing, invalid or failed F008', text)
+            plus_path.write_text(json.dumps(plus))
             panel_path.unlink()
             text, passed = combine(root, 'test', 'success')
             self.assertFalse(passed)
