@@ -434,27 +434,31 @@ class AlpineBuild(unittest.TestCase):
         self.assertEqual((root / 'dev/k2-chamber-camera').resolve(), root / 'dev/video2')
         self.assertFalse(nozzle.is_symlink())
 
+    def base_camera_alias_fixture(self, root):
+        for folder in ('dev', 'run', 'sys/class/video4linux/video0',
+                       'sys/bus/usb/drivers/uvcvideo', 'sys/firmware/devicetree/base'):
+            (root / folder).mkdir(parents=True)
+        hook = (ROOT / 'platform/rootfs/profiles/system/devices/k2-video-device').read_text()
+        hook = hook.replace('/sys/', str(root) + '/sys/').replace('/dev/', str(root) + '/dev/')
+        hook = hook.replace('/run/', str(root) + '/run/').replace('[ -c ', '[ -f ')
+        video = root / 'sys/class/video4linux/video0'
+        (root / 'dev/video0').touch()
+        index = video / 'index'
+        index.write_text('0')
+        usb = root / 'sys/4101000.usb/1'
+        (usb / 'interface').mkdir(parents=True)
+        (usb / 'interface/driver').symlink_to(root / 'sys/bus/usb/drivers/uvcvideo')
+        (video / 'device').symlink_to(usb / 'interface')
+        (usb / 'idVendor').write_text('a108')
+        (usb / 'idProduct').write_text('2240')
+        (usb / 'speed').write_text('480')
+        (usb / 'devpath').write_text('1')
+        return hook, video, usb, index
+
     def test_base_camera_alias_requires_exact_identity_and_direct_720p15_mode(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            for folder in ('dev', 'run', 'sys/class/video4linux/video0',
-                           'sys/bus/usb/drivers/uvcvideo', 'sys/firmware/devicetree/base'):
-                (root / folder).mkdir(parents=True)
-            hook = (ROOT / 'platform/rootfs/profiles/system/devices/k2-video-device').read_text()
-            hook = hook.replace('/sys/', temporary + '/sys/').replace('/dev/', temporary + '/dev/')
-            hook = hook.replace('/run/', temporary + '/run/').replace('[ -c ', '[ -f ')
-            video = root / 'sys/class/video4linux/video0'
-            (root / 'dev/video0').touch()
-            index = video / 'index'
-            index.write_text('0')
-            usb = root / 'sys/4101000.usb/1'
-            (usb / 'interface').mkdir(parents=True)
-            (usb / 'interface/driver').symlink_to(root / 'sys/bus/usb/drivers/uvcvideo')
-            (video / 'device').symlink_to(usb / 'interface')
-            (usb / 'idVendor').write_text('a108')
-            (usb / 'idProduct').write_text('2240')
-            (usb / 'speed').write_text('480')
-            (usb / 'devpath').write_text('1')
+            hook, video, usb, index = self.base_camera_alias_fixture(root)
             dt = root / 'sys/firmware/devicetree/base/compatible'
             modes = video / 'k2_camera_modes'
             chamber = root / 'dev/k2-chamber-camera'
@@ -467,7 +471,7 @@ class AlpineBuild(unittest.TestCase):
                     self.assertFalse(chamber.is_symlink())
 
             for identity, stream, expected in (
-                (b'creality,k2\0allwinner,sun8i-t113\0', 'h264-720p15', True),
+                (b'creality,k2\0allwinner,sun8i-t113s\0', 'h264-720p15', True),
                 (b'creality,k2\0', 'h264-1080p15', False),
                 (b'creality,k2\0', 'h264-720p15x', False),
                 (b'creality,k2-unknown\0', 'h264-720p15', False),
