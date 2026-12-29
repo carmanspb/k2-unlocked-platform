@@ -615,6 +615,122 @@ def optional_detail(read):
         return 'unknown'
 
 
+def partition_inventory(stock):
+    """Read the slot labels and geometry from sysfs."""
+    partitions, errors = {}, []
+    for entry in stock.paths('/sys/class/block/mmcblk0p*'):
+        values = {}
+        for key in ('partition', 'start', 'size', 'ro', 'dev'):
+            try:
+                values[key] = stock.read(str(entry / key), 128)
+            except (OSError, ValueError, UnicodeError):
+                errors.append('partitions.' + entry.name + '.' + key)
+        try:
+            event = stock.read(str(entry / 'uevent'), 4096)
+            labels = [row.split('=', 1)[1] for row in event.splitlines() if row.startswith('PARTNAME=')]
+            if len(labels) != 1 or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', labels[0]):
+                raise ValueError('Missing or duplicate factory partition label')
+            values['label'] = labels[0]
+        except (OSError, ValueError, UnicodeError):
+            errors.append('partitions.' + entry.name + '.label')
+        partitions[entry.name] = values
+    return partitions, errors
+
+
+PARTITION_REPORT_STATUS = 'eMMC partition geometry (512-byte sectors)'
+PARTITION_REPORT_KEY = r'eMMC partition p([1-9][0-9]{0,3})'
+PARTITION_REPORT_LIMIT = 64
+
+
+def report_partition_label(label):
+    if not isinstance(label, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', label):
+        return 'unknown'
+    # A label is not a CID/UUID. Do not expose identifiers masquerading as one.
+    if re.fullmatch(r'[0-9a-fA-F]{24,}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', label):
+        return 'unknown'
+    return label
+
+
+def report_sector_value(value):
+    return value if isinstance(value, str) and re.fullmatch(r'[0-9]{1,20}', value) else 'unknown'
+
+
+def partition_report_fields(partitions):
+    """Project the existing read-only inventory, never its private device fields."""
+    fields = {PARTITION_REPORT_STATUS: 'unknown'}
+    if not isinstance(partitions, dict) or not partitions:
+        return fields
+    entries = []
+    for name, row in partitions.items():
+        match = re.fullmatch(r'mmcblk0p([1-9][0-9]{0,3})', name) if isinstance(name, str) else None
+        if match and isinstance(row, dict):
+            entries.append((int(match[1]), row))
+    partial = len(entries) != len(partitions) or len(entries) > PARTITION_REPORT_LIMIT
+    for number, row in sorted(entries)[:PARTITION_REPORT_LIMIT]:
+        observed = str(number) if row.get('partition') == str(number) else 'unknown'
+        values = (observed, report_partition_label(row.get('label')),
+                  report_sector_value(row.get('start')), report_sector_value(row.get('size')))
+        partial |= 'unknown' in values
+        fields[f'eMMC partition p{number}'] = 'number {}, label {}, start {}, sectors {}'.format(*values)
+    if entries:
+        fields[PARTITION_REPORT_STATUS] = 'partial' if partial else 'complete'
+    if len(entries) > PARTITION_REPORT_LIMIT:
+        fields[PARTITION_REPORT_STATUS] = 'partial (report limit reached)'
+    return fields
+
+
+def storage_geometry(stock):
+    # The same bounded sysfs reader is used by the stricter trial preflight.
+    inventory = optional_detail(lambda: partition_inventory(stock))
+    return partition_report_fields(inventory[0] if isinstance(inventory, tuple) else {})
+
+
+def valid_partition_report(key, value):
+    if not isinstance(value, str):
+        return False
+    number = re.fullmatch(PARTITION_REPORT_KEY, key)
+    row = re.fullmatch(r'number (unknown|[1-9][0-9]{0,3}), label ([A-Za-z0-9_-]{1,64}), '
+                       r'start (unknown|[0-9]{1,20}), sectors (unknown|[0-9]{1,20})', value)
+    return bool(number and row and row[1] in ('unknown', number[1]) and
+                report_partition_label(row[2]) == row[2])
+
+
+def valid_storage_detail(key, value):
+    if not isinstance(value, str):
+        return False
+    if key == PARTITION_REPORT_STATUS:
+        return value in ('unknown', 'partial', 'complete', 'partial (report limit reached)')
+    if key == 'eMMC sector unit':
+        return value == '512 bytes (Linux sysfs)'
+    patterns = {'eMMC product': r'[A-Za-z0-9_-]{1,12}',
+                'eMMC manufacturer': r'0x[0-9a-fA-F]{1,8}',
+                'eMMC revision': r'0x[0-9a-fA-F]{1,8}',
+                'eMMC sectors': r'[0-9]{1,20}',
+                'eMMC logical block size (bytes)': r'[1-9][0-9]{0,6}'}
+    return value == 'unknown' or bool(re.fullmatch(patterns.get(key, r'(?!)'), value))
+
+
+def add_partition_report_rows(snapshot, group):
+    rows = []
+    for key in snapshot:
+        match = re.fullmatch(PARTITION_REPORT_KEY, key) if isinstance(key, str) else None
+        if match:
+            rows.append((int(match[1]), key))
+    partial = len(rows) > PARTITION_REPORT_LIMIT
+    for _, key in sorted(rows)[:PARTITION_REPORT_LIMIT]:
+        value = snapshot[key]
+        if valid_partition_report(key, value):
+            group[key] = value
+            partial |= bool(re.search(r'\bunknown\b', value))
+        else:
+            partial = True
+    if group.get(PARTITION_REPORT_STATUS) == 'complete':
+        if not rows:
+            group[PARTITION_REPORT_STATUS] = 'unknown'
+        elif partial:
+            group[PARTITION_REPORT_STATUS] = 'partial'
+
+
 def hardware_details(stock):
     """Bounded read-only kernel attributes. Never scan buses or query controllers."""
     fields = {}
@@ -623,7 +739,9 @@ def hardware_details(stock):
             ('eMMC product', '/sys/block/mmcblk0/device/name', r'[A-Za-z0-9_-]{1,12}'),
             ('eMMC manufacturer', '/sys/block/mmcblk0/device/manfid', r'0x[0-9a-fA-F]{1,8}'),
             ('eMMC revision', '/sys/block/mmcblk0/device/hwrev', r'0x[0-9a-fA-F]{1,8}'),
-            ('eMMC sectors', '/sys/block/mmcblk0/size', r'[0-9]{1,12}')):
+            ('eMMC sectors', '/sys/block/mmcblk0/size', r'[0-9]{1,20}'),
+            ('eMMC logical block size (bytes)', '/sys/block/mmcblk0/queue/logical_block_size',
+             r'[1-9][0-9]{0,6}')):
         fields[label] = optional_detail(lambda: support_value(
             lambda: stock.read(path, 128), r'\A' + pattern + r'\Z'))
 
@@ -634,6 +752,7 @@ def hardware_details(stock):
             r'[a-zA-Z0-9_-]{1,16},[a-zA-Z0-9_.+-]{1,40}', name)) or 'unknown'
 
     fields['Device tree compatible'] = optional_detail(compatible)
+    fields['eMMC sector unit'] = '512 bytes (Linux sysfs)'
     return fields
 
 
@@ -1162,6 +1281,7 @@ def _support_snapshot(stock):
         if not isinstance(peripherals, dict) or group not in peripherals:
             values[group + ' (stock cache)'] = 'no entries' if cache.get(group) in ([], {}) else 'no valid scan data'
     values.update(hardware_details(stock))
+    values.update(storage_geometry(stock))
     for bus in ('sdio', 'usb', 'i2c'):
         values[bus.upper()] = optional_detail(lambda: support_devices(stock, bus))
     add_openklipper_details(stock, values)
@@ -1197,7 +1317,8 @@ ASSESSMENT_GROUPS = (
                              'CFS T4 (Klipper)', 'CFSs (stock cache)', 'CFS discovery (startup)')),
     ('Cameras', ('Chamber camera (stock cache)', 'Nozzle camera (stock cache)', 'Nozzle camera power (stock)')),
     ('Networking', ('SDIO', 'wlan0 link', 'eth0 link', 'K2 Unlocked Wi-Fi')),
-    ('Storage', ('eMMC product', 'eMMC manufacturer', 'eMMC revision', 'eMMC sectors')),
+    ('Storage', ('eMMC product', 'eMMC manufacturer', 'eMMC revision', 'eMMC sectors',
+                 'eMMC sector unit', 'eMMC logical block size (bytes)', PARTITION_REPORT_STATUS)),
     ('USB devices', ('USB',)),
 )
 
@@ -1212,8 +1333,12 @@ def assessment_fields(snapshot):
         group = {}
         for key in keys:
             value = snapshot.get(key)
+            if title == 'Storage' and not valid_storage_detail(key, value):
+                continue
             if isinstance(value, str) and re.fullmatch(r'[a-zA-Z0-9:_,.()!+^~ /\[\]-]{1,8192}', value):
                 group[key] = value
+        if title == 'Storage':
+            add_partition_report_rows(snapshot, group)
         if group:
             fields[title] = group
     return fields

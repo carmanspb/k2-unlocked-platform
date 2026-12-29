@@ -17,6 +17,32 @@ with mock.patch.object(sys, 'path', [str(ROOT / 'compatibility-check/runtime'), 
 
 
 class RecoveryReadiness(unittest.TestCase):
+    def test_final_report_storage_uses_saved_geometry_and_preserves_initial_assessment(self):
+        backend = workflow
+        base = backend.baseline
+        result = {'status': 'inconclusive', 'reason': 'missing-trial-evidence'}
+        original = {'stock': {'partitions': {'mmcblk0p14': {
+            'partition': '14', 'label': 'UDISK', 'start': '1500000', 'size': '50000000',
+            'dev': '179:14', 'ro': '0', 'PARTUUID': 'secret'}}},
+            'hardware': {'details': {'eMMC sectors': '61071360',
+                                     'eMMC logical block size (bytes)': '4096',
+                                     'eMMC sector unit': '512 bytes (Linux sysfs)'}}}
+        initial = {'model': 'F021', base.PARTITION_REPORT_STATUS: 'unknown'}
+        with mock.patch.object(base, 'partition_inventory', side_effect=AssertionError('no rescan')):
+            backend.add_saved_hardware(result, original, initial)
+            lines = []
+            backend.show_report(result, output=lines.append)
+        self.assertIn('  eMMC partition p14: number 14, label UDISK, start 1500000, sectors 50000000', lines)
+        self.assertIn('  eMMC logical block size (bytes): 4096', lines)
+        self.assertNotIn('PARTUUID', str(result))
+        self.assertNotIn('secret', str(result))
+        # An older trial may have missed the initial snapshot entirely.
+        result = {'status': 'inconclusive', 'reason': 'missing-trial-evidence'}
+        backend.add_saved_hardware(result, original, {})
+        lines = backend.legacy_assessment(result)
+        self.assertIn('Stock eMMC partition p14: number 14, label UDISK, start 1500000, sectors 50000000', lines)
+        self.assertNotIn('secret', str(result))
+
     def test_preflight_and_recovery_storage_guards_do_not_require_printer_services(self):
         with tempfile.TemporaryDirectory() as root:
             package = Path(root)

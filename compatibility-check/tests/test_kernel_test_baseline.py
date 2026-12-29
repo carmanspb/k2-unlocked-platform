@@ -228,6 +228,68 @@ class SupportSnapshot(unittest.TestCase):
         stock.command = lambda args: 123
         self.assertEqual(baseline.support_snapshot(stock), {'Hardware information': 'unavailable'})
 
+    def storage_fixture(self):
+        stock = StockFixture()
+        values = {'/sys/block/mmcblk0/size': '61071360',
+                  '/sys/block/mmcblk0/queue/logical_block_size': '4096'}
+        for number, label, start, sectors in ((14, 'UDISK', '1500000', '50000000'),
+                                               (2, 'env', '1280', '256'),
+                                               (10, 'rootfs_data', '1200000', '250000')):
+            root = f'/sys/class/block/mmcblk0p{number}'
+            for field, value in dict(partition=str(number), start=start, size=sectors, ro='0',
+                                     dev=f'179:{number}',
+                                     uevent=f'PARTNAME={label}\nPARTUUID=secret-{number}').items():
+                values[root + '/' + field] = value
+        original = stock.read
+        stock.read = lambda path, *args, **kwargs: values[path] if path in values else original(path, *args, **kwargs)
+        stock.paths = lambda pattern: [Path('/sys/class/block/mmcblk0p' + n) for n in ('10', '14', '2')] if 'mmcblk0p' in pattern else []
+        return stock, values
+
+    def test_storage_geometry_is_read_only_and_sector_units_are_explicit(self):
+        stock, values = self.storage_fixture()
+        snapshot = baseline.support_snapshot(stock)
+        report = baseline.support_report(snapshot, 'Hardware report only')
+        self.assertIn('eMMC sectors: 61071360', report)
+        self.assertIn('eMMC sector unit: 512 bytes (Linux sysfs)', report)
+        self.assertIn('eMMC logical block size (bytes): 4096', report)
+        self.assertIn('eMMC partition geometry (512-byte sectors): complete', report)
+        self.assertIn('eMMC partition p14: number 14, label UDISK, start 1500000, sectors 50000000', report)
+        self.assertLess(report.index('eMMC partition p2:'), report.index('eMMC partition p10:'))
+        self.assertNotIn('secret-', str(snapshot))
+        self.assertFalse(any(path.startswith('/dev/') or path.endswith(('/cid', '/serial')) for path in stock.reads))
+        # The standalone launcher must execute the exact same collector.
+        import runpy
+        launcher = runpy.run_path(str(ROOT / 'compatibility-check/installer/install.py'))
+        self.assertEqual(launcher['storage_geometry'](stock), baseline.storage_geometry(stock))
+        self.assertEqual(launcher['support_report'](snapshot, 'Hardware report only'), report)
+
+    def test_storage_geometry_reports_missing_fields_without_private_data(self):
+        stock, values = self.storage_fixture()
+        original = stock.read
+        stock.read = lambda path, *args, **kwargs: (_ for _ in ()).throw(OSError('secret/path')) if path.endswith('/mmcblk0p14/start') else original(path, *args, **kwargs)
+        values['/sys/class/block/mmcblk0p2/uevent'] = 'PARTNAME=private/path\nPARTUUID=secret'
+        values['/sys/class/block/mmcblk0p10/size'] = 'bad-sector-count'
+        geometry = baseline.storage_geometry(stock)
+        self.assertEqual(geometry[baseline.PARTITION_REPORT_STATUS], 'partial')
+        self.assertIn('start unknown', geometry['eMMC partition p14'])
+        self.assertIn('label unknown', geometry['eMMC partition p2'])
+        self.assertIn('sectors unknown', geometry['eMMC partition p10'])
+        self.assertNotIn('secret', str(geometry))
+        self.assertNotIn('private/path', str(geometry))
+        stock.paths = lambda pattern: []
+        self.assertEqual(baseline.storage_geometry(stock), {baseline.PARTITION_REPORT_STATUS: 'unknown'})
+
+    def test_persisted_partition_rows_are_validated_on_replay(self):
+        snapshot = {baseline.PARTITION_REPORT_STATUS: 'complete',
+                    'eMMC partition p2': 'number 2, label env, start 1280, sectors 256',
+                    'eMMC partition p3': 'number 3, label private/path, start 1536, sectors 256',
+                    'eMMC partition p4': 'number 4, label 0123456789abcdef0123456789abcdef, start 1, sectors 2',
+                    'eMMC logical block size (bytes)': '/private/path'}
+        storage = baseline.assessment_fields(snapshot)['Storage']
+        self.assertEqual(storage, {baseline.PARTITION_REPORT_STATUS: 'partial',
+                                  'eMMC partition p2': snapshot['eMMC partition p2']})
+        self.assertNotIn('private/path', '\n'.join(baseline.inventory_lines(snapshot)))
+
     def test_camera_route_omits_private_paths(self):
         with tempfile.TemporaryDirectory() as root:
             node = Path(root) / 'private/4101000.usb/usb1/1-1.2/1-1.2:1.0'

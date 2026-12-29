@@ -11,9 +11,15 @@ nozzles=0
 nozzle=
 mode=
 if [ -r /sys/firmware/devicetree/base/compatible ]; then
-    case "$(tr '\000' '\n' </sys/firmware/devicetree/base/compatible)" in
+    compatible=$(tr '\000' '\n' </sys/firmware/devicetree/base/compatible)
+    case "$compatible" in
         *creality,k2pro*) mode=h264-720p15 ;;
         *creality,k2plus*) mode=h264-1080p15 ;;
+        *)
+            # Base K2 has the same mode contract as Pro, not a model prefix.
+            if printf '%s\n' "$compatible" | grep -Fxq 'creality,k2'; then
+                mode=h264-720p15
+            fi ;;
     esac
 fi
 preferred=0
