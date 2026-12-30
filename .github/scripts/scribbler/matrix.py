@@ -163,11 +163,12 @@ def trial(check, panel, mode, host, base, path):
         return errors
 
 
-def run_case(check, panel, mode, host, base=False):
+def run_case(check, panel, mode, host, base=False, image_sha256=None):
     model = 'K2' if base else 'Pro' if panel in check.PRO else 'Plus'
     name = f'{model}-{panel}-{host}-{mode}'
+    path = LOGS / (name + '.log')
     try:
-        errors = trial(check, panel, mode, host, base, LOGS / (name + '.log'))
+        errors = trial(check, panel, mode, host, base, path)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         errors = [str(exc)]
     startup_warning = STARTUP in errors
@@ -175,7 +176,9 @@ def run_case(check, panel, mode, host, base=False):
     status = 'FAIL' if errors else 'WARN' if startup_warning else 'PASS'
     print(name, status, *([STARTUP] if startup_warning else []), *errors, flush=True)
     return dict(model=model, panel=panel, host=host,
-                mode=mode, status=status, startup_warning=startup_warning, errors=errors)
+                mode=mode, status=status, startup_warning=startup_warning, errors=errors,
+                image_sha256=image_sha256,
+                serial_sha256=hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None)
 
 
 def report(rows, digest):
@@ -246,14 +249,20 @@ def main():
     cases = [('boot', 'plain')] + [(host, mode) for host in ('boot', *HOSTS) for mode in MODES]
     if args.group:
         cases = [case for case in cases if case[0] == args.group]
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [pool.submit(run_case, check, panel, mode, host)
+    # Serial camera guests avoid host-side synthetic UVC packet ordering races.
+    # Boot-only cases retain the previous parallelism.
+    with ThreadPoolExecutor(max_workers=1 if args.group in HOSTS else 2) as pool:
+        futures = [pool.submit(run_case, check, panel, mode, host, image_sha256=digest)
                    for host, mode in cases for panel in check.PLUS + check.PRO]
         # These boards share both DSI panels. Select F021 explicitly in the handoff.
-        futures.extend(pool.submit(run_case, check, panel, mode, host, True)
+        futures.extend(pool.submit(run_case, check, panel, mode, host, True, digest)
                        for host, mode in cases if host in HOSTS for panel in check.PRO)
         rows = [future.result() for future in futures]
-    (LOGS / f'results{suffix}.json').write_text(json.dumps(dict(sha256=digest, cases=rows), indent=2))
+    revision = (WORK / 'fork-revision.txt').read_text().strip()
+    if not re.fullmatch('[a-f0-9]{40}', revision):
+        raise ValueError('invalid Scribbler revision')
+    (LOGS / f'results{suffix}.json').write_text(json.dumps(
+        dict(sha256=digest, scribbler_revision=revision, cases=rows), indent=2))
     summary = report(rows, digest)
     (LOGS / f'summary{suffix}.md').write_text(summary)
     if 'GITHUB_STEP_SUMMARY' in os.environ:
