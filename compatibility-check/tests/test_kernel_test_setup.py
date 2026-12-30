@@ -82,12 +82,14 @@ class KernelTestSetup(unittest.TestCase):
                 self.installer.main()
             self.assertEqual(stopped.exception.code, 1)
 
-    def test_standalone_report_matches_shared_inventory(self):
-        source = (ROOT / 'shared/baseline.py').read_text()
+    def test_standalone_report_embeds_generated_inventory(self):
+        # Exact generation is checked by platform-tests against the local or
+        # immutable promoted source. The public launcher is standalone.
         launcher = (ROOT / 'compatibility-check/installer/install.py').read_text()
         self.assertIn('# BEGIN GENERATED INVENTORY (shared/baseline.py)\nclass Stock:', launcher)
-        self.assertIn(source[source.index('class Stock:'):source.index('    def sha256(self')], launcher)
-        self.assertIn(source[source.index('def support_value('):source.index('def wireless_status(')].rstrip(), launcher)
+        self.assertIn('def support_value(', launcher)
+        self.assertIn('def inventory_lines(', launcher)
+        self.assertIn('# END GENERATED INVENTORY', launcher)
 
     def test_setup_shows_start_and_report_commands(self):
         with mock.patch.object(sys, 'argv', ['kernel-test.py', '--directory', str(self.directory / 'bundle')]), \
@@ -282,7 +284,7 @@ class KernelTestSetup(unittest.TestCase):
         owner.mkdir(mode=0o700)
         destination = owner / 'bundle'
         sidecar = owner / self.installer.CONFIRMED_HARDWARE_SNAPSHOT
-        raw = (ROOT / 'compatibility-check/installer/confirmed-hardware.json').read_bytes()
+        raw = b'{"schema":1,"reports":[]}'  # Registry publication is independent of downloader.
         response = mock.MagicMock()
         response.__enter__.return_value = response
         response.geturl.return_value = self.installer.CONFIRMED_HARDWARE_URL
@@ -340,9 +342,11 @@ class KernelTestSetup(unittest.TestCase):
                 mock.patch.object(self.installer.urllib.request, 'urlopen', side_effect=AssertionError('network')):
             self.installer.install(None, repository, destination)
         self.assertNotEqual(registry['manifest_mtime_ns'], (destination / 'release.json').stat().st_mtime_ns)
-        with mock.patch.object(sys, 'path', [str(ROOT / 'shared'), *sys.path]):
-            backend = load('report_recommendation_test_setup', 'report_recommendation.py')
-        self.assertIsNone(backend.load_snapshot(destination))
+        # Older published runtimes intentionally have no advisory backend.
+        if (ROOT / 'compatibility-check/runtime/report_recommendation.py').is_file():
+            with mock.patch.object(sys, 'path', [str(ROOT / 'shared'), *sys.path]):
+                backend = load('report_recommendation_test_setup', 'report_recommendation.py')
+            self.assertIsNone(backend.load_snapshot(destination))
 
     def test_offline_and_custom_setup_never_fetch_registry(self):
         owner = self.directory / 'offline-owner'
@@ -474,8 +478,9 @@ class KernelTestSetup(unittest.TestCase):
         self.assertIn('– Printer storage (UDISK) (Unverified)', report)
 
         self.check_archive_summary(backend)
-        self.check_strict_verdict_archive(backend)
-        self.check_stock_radio_inventory_completeness(backend)
+        if hasattr(backend.shared_transaction, 'VERDICT_POLICY'):
+            self.check_strict_verdict_archive(backend)
+            self.check_stock_radio_inventory_completeness(backend)
 
     def check_report_routes(self, backend, result):
         result['trial_devices'] = backend.shared_transaction.trial_devices([
@@ -665,7 +670,8 @@ class KernelTestSetup(unittest.TestCase):
         return initial
 
     def pin_report_fixture(self, backend, state):
-        backend.transaction.save(state, 'shared-stock.json', {'pin_evidence': 'dt-gpio /panel reset-gpios=PE13\n'})
+        if hasattr(backend.shared_transaction, 'VERDICT_POLICY'):
+            backend.transaction.save(state, 'shared-stock.json', {'pin_evidence': 'dt-gpio /panel reset-gpios=PE13\n'})
         return {'status': 'passed', 'reason': 'shared-kernel-startup-confirmed', 'stock_restored': True}
 
     def verify_result_archive(self, installed, backend, version):
@@ -698,12 +704,7 @@ class KernelTestSetup(unittest.TestCase):
         self.assertEqual(archive.parent, self.directory / 'results')
         self.assertTrue(archive.name.startswith(f'compatibility-check-{version}-snABCD-'))
         with zipfile.ZipFile(archive) as bundle:
-            self.assertEqual(set(bundle.namelist()), {
-                'result.json', 'summary.txt', 'startup.log', 'early-startup.log', 'device-tree-checkpoint.log',
-                'boot-state-before-restore.json', 'initial-hardware.json', 'stock-pin-evidence.txt',
-            })
-            self.assertEqual((bundle.read('stock-pin-evidence.txt'), json.loads(bundle.read('initial-hardware.json'))),
-                             (b'dt-gpio /panel reset-gpios=PE13\n', initial))
+            self.check_archive_inventory(bundle, backend, initial)
             self.assertNotIn('initial_assessment', json.loads(bundle.read('result.json')))
             self.assertEqual(json.loads(bundle.read('boot-state-before-restore.json')), {
                 'default_slot_before_trial': 'A', 'trial_slot': 'B', 'rtc_request': 'clear',
@@ -718,6 +719,17 @@ class KernelTestSetup(unittest.TestCase):
                     self.assertNotIn(identifier, bundle.read(filename))
         self.assertEqual(backend.read_saved_result(archive)['initial_assessment'], initial)
         return state, serial, archive
+
+    def check_archive_inventory(self, bundle, backend, initial):
+        expected_names = {
+            'result.json', 'summary.txt', 'startup.log', 'early-startup.log', 'device-tree-checkpoint.log',
+            'boot-state-before-restore.json', 'initial-hardware.json',
+        }
+        if hasattr(backend.shared_transaction, 'VERDICT_POLICY'):
+            expected_names.add('stock-pin-evidence.txt')
+            self.assertEqual(bundle.read('stock-pin-evidence.txt'), b'dt-gpio /panel reset-gpios=PE13\n')
+        self.assertEqual(set(bundle.namelist()), expected_names)
+        self.assertEqual(json.loads(bundle.read('initial-hardware.json')), initial)
 
     def check_assessment_replay(self, backend, result, initial):
         section = '\n'.join(backend.baseline.inventory_lines(initial))
@@ -965,7 +977,9 @@ class KernelTestSetup(unittest.TestCase):
             platform = dict(tag_name='v1.0.0', published_at='2026-05-01T00:00:00Z',
                               draft=False, prerelease=False, assets=assets)
             response.read.return_value = json.dumps(releases + [platform]).encode()
-            self.assertEqual(self.installer.latest_release('example/kernel-project'), 'compatibility-v0.1.0')
+            self.assertEqual(self.installer.latest_release('example/kernel-project'), 'v1.0.0')
+            response.read.return_value = json.dumps([platform]).encode()
+            self.assertEqual(self.installer.latest_release('example/kernel-project'), 'v1.0.0')
             response.read.return_value = json.dumps(releases[:-1]).encode()
             with self.assertRaisesRegex(ValueError, 'No stable published GitHub release'):
                 self.installer.latest_release('example/kernel-project')

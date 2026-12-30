@@ -187,11 +187,13 @@ def latest_release(repository):
         raise ValueError('Invalid GitHub release metadata')
     required = {'kernel-test.py', ASSET, ASSET + '.sha256'}
     candidates = []
+    # Existing stable Platform tags remain valid until standalone stable bundles replace them.
+    pattern = r'(?:compatibility-)?v[0-9]+\.[0-9]+\.[0-9]+'
     for release in releases:
         tag = release.get('tag_name')
         published = release.get('published_at')
         if (release.get('draft') is False and release.get('prerelease') is False and
-                isinstance(tag, str) and re.fullmatch(r'compatibility-v[0-9]+\.[0-9]+\.[0-9]+', tag) and
+                isinstance(tag, str) and re.fullmatch(pattern, tag) and
                 isinstance(published, str) and published and
                 required <= {asset.get('name') for asset in release.get('assets', [])
                              if asset.get('state') == 'uploaded'}):
