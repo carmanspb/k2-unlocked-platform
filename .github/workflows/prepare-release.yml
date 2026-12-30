@@ -36,6 +36,7 @@ jobs:
     permissions:
       contents: write # GitHub requires push access to list untagged drafts.
       pull-requests: read
+      actions: read
     outputs:
       version: ${{ steps.baseline.outputs.version || steps.channel.outputs.version }}
       calculated-version: ${{ steps.semantic.outputs.version }}
@@ -43,33 +44,50 @@ jobs:
       release-required: ${{ steps.baseline.outputs.release-required }}
       approved-major-version: ${{ inputs.approved-major-version || steps.plan.outputs.planned-version }}
       source-sha: ${{ steps.source.outputs.source-sha }}
+      release-sha: ${{ steps.source.outputs.release-sha }}
+      source-artifact-id: ${{ steps.source.outputs.source-artifact-id }}
       kernel-version: ${{ steps.semantic.outputs.kernel-version }}
       compatibility-version: ${{ steps.semantic.outputs.compatibility-version }}
     steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve shared release tooling from reviewed main
+        id: release-tools
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: carmanspb/k2-unlocked-package-feed
+          ref: main
+          path: .release-tools
+          persist-credentials: false
+      - name: Record exact shared release tooling revision
+        run: git -C .release-tools rev-parse HEAD | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Verify canonical release source
         id: source
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@a606df18dab7fb8abdc5e0a133528d9ff8ac48b6
+        uses: ./.release-tools/.github/actions/release-source
         with:
           channel: ${{ inputs.channel }}
       - name: Verify preparation branch and selected source
         env:
           CHANNEL: ${{ inputs.channel }}
           EXPECTED_SHA: ${{ inputs.source-sha }}
-          SOURCE_SHA: ${{ steps.source.outputs.source-sha }}
+          SOURCE_SHA: ${{ steps.source.outputs.release-sha }}
         run: |
-          case "$CHANNEL:$GITHUB_REF" in
-            alpha:refs/heads/develop|beta:refs/heads/develop|stable:refs/heads/main) ;;
-            *) echo "Choose develop for alpha or beta, or main for stable." >&2; exit 1 ;;
-          esac
+          [[ "$GITHUB_REF" == refs/heads/main ]]
           if [[ -n "$EXPECTED_SHA" && "$EXPECTED_SHA" != "$SOURCE_SHA" ]]; then
             echo "The selected release source changed since release planning." >&2
             exit 1
           fi
-      - uses: actions/checkout@v7.0.1
-        with:
-          ref: ${{ steps.source.outputs.source-sha }}
-          fetch-depth: 0
-          persist-credentials: false
+      - name: Check out the exact verified canonical version source
+        env:
+          RELEASE_SHA: ${{ steps.source.outputs.release-sha }}
+        run: |
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --no-tags origin "$RELEASE_SHA"
+          git checkout --detach "$RELEASE_SHA"
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
       - name: Calculate Platform version
         id: semantic
         uses: ./.github/actions/platform-version
@@ -78,18 +96,11 @@ jobs:
           initial-kernel-version: ${{ vars.K2_INITIAL_KERNEL_VERSION }}
           minimum-kernel-version: ${{ vars.K2_MINIMUM_KERNEL_VERSION }}
           initial-compatibility-version: ${{ vars.K2_INITIAL_COMPATIBILITY_VERSION }}
-      - name: Check out shared baseline source verification tools
-        uses: actions/checkout@v7.0.1
-        with:
-          repository: carmanspb/k2-unlocked-package-feed
-          ref: a606df18dab7fb8abdc5e0a133528d9ff8ac48b6
-          path: .release-tools
-          persist-credentials: false
       - name: Recover the prior owner-approved Platform major plan
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ${{ steps.source.outputs.source-sha }}
+          SOURCE_SHA: ${{ steps.source.outputs.release-sha }}
           PREVIOUS_VERSION: ${{ steps.semantic.outputs.previous-version }}
           CHANNEL: ${{ inputs.channel }}
         run: |
@@ -98,7 +109,7 @@ jobs:
             --source-sha "$SOURCE_SHA" --output work/approved-major-plan
       - name: Select channel and sequence
         id: channel
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-channel@a606df18dab7fb8abdc5e0a133528d9ff8ac48b6
+        uses: ./.release-tools/.github/actions/release-channel
         with:
           channel: ${{ inputs.channel }}
           base-version: ${{ steps.semantic.outputs.version }}
@@ -111,7 +122,7 @@ jobs:
         id: baseline
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ${{ steps.source.outputs.source-sha }}
+          SOURCE_SHA: ${{ steps.source.outputs.release-sha }}
           BASE_VERSION: ${{ steps.channel.outputs.base-version }}
           KERNEL_VERSION: ${{ steps.semantic.outputs.kernel-version }}
           CHANNEL: ${{ inputs.channel }}
@@ -147,6 +158,9 @@ jobs:
       release-required: ${{ needs.version.outputs.release-required != 'false' }}
       force-rebuild: ${{ inputs.force-rebuild }}
       source-sha: ${{ needs.version.outputs.source-sha }}
+      release-sha: ${{ needs.version.outputs.release-sha }}
+      source-artifact-id: ${{ needs.version.outputs.source-artifact-id }}
+      release-channel: ${{ inputs.channel }}
       approved-major-version: ${{ needs.version.outputs.approved-major-version }}
       release-version: ${{ needs.version.outputs.version }}
       calculated-version: ${{ needs.version.outputs.calculated-version }}
@@ -164,6 +178,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ needs.version.outputs.source-sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
@@ -254,6 +269,20 @@ jobs:
             work/ci/scribbler/results/confirmed-receipt.json
           if-no-files-found: error
           retention-days: 14
+      - name: Retrieve exact source receipt
+        uses: actions/download-artifact@v7
+        with:
+          artifact-ids: ${{ needs.version.outputs.source-artifact-id }}
+          path: work/release-source
+      - name: Bind retained candidate to its selected source
+        env:
+          RELEASE: ${{ needs.version.outputs.release-sha }}
+          SELECTED: ${{ needs.version.outputs.source-sha }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          python3 .github/scripts/prepare-platform-candidate-source.py reuse \
+            --directory work/reused-release-assets --receipt work/release-source/release-source.json \
+            --release "$RELEASE" --selected "$SELECTED" --channel "$CHANNEL"
       - name: Upload unchanged Platform candidate
         id: release
         uses: actions/upload-artifact@v7.0.2

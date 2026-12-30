@@ -23,7 +23,19 @@ on:
         type: string
         default: ''
       source-sha:
-        description: Verified canonical source commit selected by release preparation
+        description: Verified actual source checkout selected by release preparation
+        type: string
+        default: ''
+      release-sha:
+        description: Verified canonical tag and version source
+        type: string
+        default: ''
+      source-artifact-id:
+        description: Exact immutable source receipt artifact ID
+        type: string
+        default: ''
+      release-channel:
+        description: Verified channel selected by the main preparation workflow
         type: string
         default: ''
       force-rebuild:
@@ -350,6 +362,22 @@ jobs:
           python3 .github/scripts/scribbler/confirmed.py verify-packaged \
             --image kernel/artifacts/*/*.img --rootfs compatibility-check/artifacts/compatibility-rootfs/rootfs.squashfs \
             --version "$K2_KERNEL_VERSION" --release-dir work/ci/release
+      - name: Retrieve exact source receipt
+        if: inputs.prepare-release-assets
+        uses: actions/download-artifact@v7
+        with:
+          artifact-ids: ${{ inputs.source-artifact-id }}
+          path: work/release-source
+      - name: Bind canonical distribution identity to verified selected source
+        if: inputs.prepare-release-assets
+        env:
+          RELEASE: ${{ inputs.release-sha }}
+          SELECTED: ${{ inputs.source-sha }}
+          CHANNEL: ${{ inputs.release-channel }}
+        run: |
+          python3 .github/scripts/prepare-platform-candidate-source.py canonicalize \
+            --directory work/ci/release --receipt work/release-source/release-source.json \
+            --release "$RELEASE" --selected "$SELECTED" --channel "$CHANNEL"
       - name: Retrieve the immutable baseline for a forced unchanged build
         if: inputs.prepare-release-assets && !inputs.release-required
         uses: actions/download-artifact@v7
@@ -369,6 +397,16 @@ jobs:
           path: work/ci/release
           if-no-files-found: warn
           retention-days: 7
+      - name: Attach the exact selected source receipt to the candidate only
+        if: inputs.prepare-release-assets
+        env:
+          RELEASE: ${{ inputs.release-sha }}
+          SELECTED: ${{ inputs.source-sha }}
+          CHANNEL: ${{ inputs.release-channel }}
+        run: |
+          python3 .github/scripts/prepare-platform-candidate-source.py attach \
+            --directory work/ci/release --receipt work/release-source/release-source.json \
+            --release "$RELEASE" --selected "$SELECTED" --channel "$CHANNEL"
       - name: Upload unpublished Platform assets
         if: inputs.prepare-release-assets
         id: release

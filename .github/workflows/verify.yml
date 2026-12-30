@@ -5,6 +5,7 @@ on:
 permissions:
   contents: read
   actions: read
+  pull-requests: read
 jobs:
   host:
     name: Host verification
@@ -19,7 +20,7 @@ jobs:
         id: changes
         uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@03ba30edacd704fb87739fc8d92962de4a820632
       - name: Verify Platform
-        if: steps.changes.outputs.build == 'true'
+        if: steps.changes.outputs.build == 'true' || github.base_ref == 'main'
         uses: ./.github/actions/platform-tests
 
   kernel-inputs:
@@ -28,18 +29,28 @@ jobs:
     timeout-minutes: 5
     outputs:
       required: ${{ steps.kernel.outputs.required }}
+      ci-only: ${{ steps.policy.outputs.ci-only }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify shared main branch policy
+        if: github.base_ref == 'main'
+        id: policy
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-branch-policy@main
       - name: Compare all changed paths with the kernel audit input policy
         id: kernel
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           EVENT: ${{ github.event_name }}
+          CI_ONLY: ${{ steps.policy.outputs.ci-only }}
         run: |
+          if [[ "$CI_ONLY" == true ]]; then
+            echo 'required=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           python3 .github/scripts/scribbler/inputs.py changed \
             --event "$EVENT" --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
 
@@ -48,11 +59,32 @@ jobs:
     if: needs.kernel-inputs.outputs.required == 'true'
     uses: ./.github/workflows/kernel-audit.yml
 
+  ci-only-proof:
+    name: Verify CI-only main promotion against exact develop artifact
+    needs: [host, kernel-inputs]
+    if: needs.kernel-inputs.outputs.ci-only == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact CI-only parity and successful develop hardware receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/verify-ci-only-promotion.py
+      - name: Preserve qualification receipt
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ci-only-main-qualification
+          path: work/ci-only-receipt.json
+          if-no-files-found: error
   verify:
     # Keep the existing protected check name. A failed, skipped-when-needed,
     # or missing kernel audit may not leave this required result green.
     name: Verification
-    needs: [host, kernel-inputs, kernel-audit]
+    needs: [host, kernel-inputs, kernel-audit, ci-only-proof]
     if: always() && !cancelled()
     runs-on: ubuntu-26.04
     timeout-minutes: 2
@@ -66,7 +98,34 @@ jobs:
           INPUT_RESULT: ${{ needs.kernel-inputs.result }}
           AUDIT_REQUIRED: ${{ needs.kernel-inputs.outputs.required }}
           AUDIT_RESULT: ${{ needs.kernel-audit.result }}
+          CI_ONLY: ${{ needs.kernel-inputs.outputs.ci-only }}
+          CI_ONLY_RESULT: ${{ needs.ci-only-proof.result }}
         run: |
-          python3 .github/scripts/scribbler/inputs.py gate \
+          if [[ "$CI_ONLY" == true ]]; then
+            [[ "$HOST_RESULT" == success && "$INPUT_RESULT" == success && "$AUDIT_RESULT" == skipped && "$CI_ONLY_RESULT" == success ]]
+          else
+            python3 .github/scripts/scribbler/inputs.py gate \
             --host "$HOST_RESULT" --inputs "$INPUT_RESULT" \
-            --required "$AUDIT_REQUIRED" --audit "$AUDIT_RESULT"
+              --required "$AUDIT_REQUIRED" --audit "$AUDIT_RESULT"
+          fi
+  ci-only-developed-status:
+    # This is not a claim that the previous main kernel passed the new fixture.
+    # Preserve the required context only after the complete exact develop proof
+    # and actual host verification of the CI-only PR merge tree succeeded.
+    needs: [verify, ci-only-proof, kernel-inputs]
+    if: needs.kernel-inputs.outputs.ci-only == 'true' && needs.verify.result == 'success' && needs.ci-only-proof.result == 'success'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - name: Record verified CI-only qualification on exact PR source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+            -f state=success -f context=platform/develop-build-verified \
+            -f description='CI-only main tree verified; exact develop artifact passed hardware fixtures' \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent

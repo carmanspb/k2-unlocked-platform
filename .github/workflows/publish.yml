@@ -71,8 +71,7 @@ jobs:
         run: |
           case "$CALLER" in
             carmanspb/k2-unlocked-platform)
-              branch=$(jq -er '.branch | select(. == "main" or . == "develop")' <<< "$SOURCE")
-              test "$GITHUB_REF" = "refs/heads/$branch"
+              test "$GITHUB_REF" = refs/heads/main
               ;;
             carmanspb/k2-unlocked) ;;
             *) echo "Unexpected release caller." >&2; exit 1 ;;
@@ -98,10 +97,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Check out shared artifact verification tools
+        id: feed-tools
         uses: actions/checkout@v7.0.1
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: b69a0b436cdc63c136f2ac71de565a579a0c5b24
+          ref: main
           token: ${{ secrets.release-token || steps.read.outputs.token }}
           path: feed-tools
           persist-credentials: false
@@ -109,10 +109,12 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: b69a0b436cdc63c136f2ac71de565a579a0c5b24
+          ref: ${{ steps.feed-tools.outputs.commit }}
           token: ${{ secrets.release-token || steps.read.outputs.token }}
           path: notes-tools
           persist-credentials: false
+      - name: Record exact shared publication tooling revision
+        run: git -C feed-tools rev-parse HEAD | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Verify candidate and promoted assembly
         env:
           GH_TOKEN: ${{ secrets.release-token || steps.read.outputs.token }}

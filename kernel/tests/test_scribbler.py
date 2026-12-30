@@ -147,7 +147,7 @@ class ScribblerTriggers(unittest.TestCase):
         self.assertNotIn('pull_request:', workflow)
         verification = (root / '.github/workflows/verify.yml').read_text()
         self.assertIn('uses: ./.github/workflows/kernel-audit.yml', verification)
-        self.assertIn('needs: [host, kernel-inputs, kernel-audit]', verification)
+        self.assertIn('needs: [host, kernel-inputs, kernel-audit, ci-only-proof]', verification)
         patterns = re.findall(r"^      - '([^']+)'$", workflow.split('permissions:')[0], re.M)
 
         def matches(path):

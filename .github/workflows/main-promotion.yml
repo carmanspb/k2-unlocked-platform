@@ -5,9 +5,10 @@ on:
     types: [opened, reopened, synchronize, edited, ready_for_review]
 permissions:
   contents: read
+  pull-requests: read
 jobs:
   branch-policy:
-    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/release-branch-checks.yml@a606df18dab7fb8abdc5e0a133528d9ff8ac48b6
+    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/release-branch-checks.yml@main
   source:
     name: platform/main-promotion-source
     needs: branch-policy
@@ -23,6 +24,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify the promotion preserves the develop source tree
+        if: needs.branch-policy.outputs.ci-only != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/check-promotion-tree.py

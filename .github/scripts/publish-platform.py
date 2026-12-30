@@ -57,15 +57,20 @@ def unpack_platform(archive, source, output):
         if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta)\.[1-9][0-9]*)?', version):
             raise ValueError('Only stable, alpha and beta releases are supported')
         branch = 'develop' if '-' in version else 'main'
-        if source['branch'] != branch:
+        if candidates.selected_branch(source) != branch:
             raise ValueError(f'Platform {version} must originate on {branch}')
         expected = set(ROLES.values()) | set(COMPAT) | {MANIFEST}
         if 'layers' in manifest:
             expected.add('diagnostic-userspace.tar.gz')
+        candidates.check_archive_source(source, bundle, files)
+        if candidates.explicit_source(source):
+            expected.add(candidates.SOURCE_RECEIPT)
         if set(files) != expected:
             raise ValueError('Unexpected or incomplete Platform asset set')
         output.mkdir()
         for name, info in files.items():
+            if name == candidates.SOURCE_RECEIPT:
+                continue
             with bundle.open(info) as incoming, (output / name).open('xb') as target:
                 shutil.copyfileobj(incoming, target)
     checksums = {p.name: candidates.digest(p) for p in output.iterdir()}

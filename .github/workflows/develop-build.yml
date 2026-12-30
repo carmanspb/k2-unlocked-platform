@@ -33,7 +33,6 @@ jobs:
         uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@03ba30edacd704fb87739fc8d92962de4a820632
         with:
           ignored-paths: |
-            .github/workflows/*
             .github/rulesets/*
             kernel/VERSION
   previous:
