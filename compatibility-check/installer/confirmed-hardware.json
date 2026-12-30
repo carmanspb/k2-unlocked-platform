@@ -1,0 +1,241 @@
+{
+  "schema": 1,
+  "reports": [
+    {
+      "model": "F008",
+      "board": "CR0CN240319C13",
+      "structure": "0",
+      "stock_firmware": "1.1.8.2",
+      "kernel": "2.0.1",
+      "evidence": {
+        "kind": "physical",
+        "source": "maintainer-verified-physical-report",
+        "sha256": "c3f8bad60d66960ac22fe9cc42a17a9b982c521dd8bae1815322bebdb29c450b"
+      },
+      "capabilities": {
+        "boot": true,
+        "display_touch": {
+          "panel": "gc9503cv_ue_480_800",
+          "touch": "goodix-gt911",
+          "address": "0014"
+        },
+        "wifi_registration": {
+          "radio": "ap6256",
+          "functions": [
+            [
+              1,
+              "sdio:c00v02D0dA9BF",
+              "brcmfmac"
+            ],
+            [
+              2,
+              "sdio:c00v02D0dA9BF",
+              "brcmfmac"
+            ]
+          ]
+        },
+        "chamber_camera": {
+          "vid_pid": "1d6c:0103",
+          "revision": "0200",
+          "route": "4101000.usb/1",
+          "speed": "480",
+          "mode": "h264-1080p15"
+        },
+        "udisk": {
+          "product": "DV4032",
+          "manufacturer": "45",
+          "revision": "0",
+          "sectors": 61071360,
+          "logical_block_size": 512,
+          "partitions": [
+            [
+              1,
+              "boot-resource",
+              73728,
+              16384
+            ],
+            [
+              2,
+              "env",
+              90112,
+              2048
+            ],
+            [
+              3,
+              "env-redund",
+              92160,
+              2048
+            ],
+            [
+              4,
+              "bootA",
+              94208,
+              32768
+            ],
+            [
+              5,
+              "bootB",
+              126976,
+              32768
+            ],
+            [
+              6,
+              "rootfsA",
+              159744,
+              614400
+            ],
+            [
+              7,
+              "rootfsB",
+              774144,
+              614400
+            ],
+            [
+              8,
+              "dsp0",
+              1388544,
+              2048
+            ],
+            [
+              9,
+              "private",
+              1390592,
+              32768
+            ],
+            [
+              10,
+              "rootfs_data",
+              1423360,
+              524288
+            ],
+            [
+              11,
+              "rvA",
+              1947648,
+              65536
+            ],
+            [
+              12,
+              "rvB",
+              2013184,
+              65536
+            ],
+            [
+              13,
+              "rv_data",
+              2078720,
+              131072
+            ],
+            [
+              14,
+              "UDISK",
+              2209792,
+              58861535
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "model": "F008",
+      "board": "CR0CN240319C13",
+      "structure": "0",
+      "stock_firmware": "1.1.8.0",
+      "kernel": "2.0.0",
+      "evidence": {
+        "kind": "physical",
+        "source": "https://github.com/carmanspb/k2-unlocked/issues/281"
+      },
+      "capabilities": {
+        "boot": true,
+        "display_touch": {
+          "panel": "gc9503cv_ue_480_800",
+          "touch": "goodix-gt911",
+          "address": "0014"
+        }
+      }
+    },
+    {
+      "model": "F008",
+      "board": "CR0CN240319C13",
+      "structure": "0",
+      "stock_firmware": "1.1.6.1",
+      "kernel": "2.0.0",
+      "evidence": {
+        "kind": "physical",
+        "source": "https://github.com/carmanspb/k2-unlocked/issues/231#issuecomment-8132220042"
+      },
+      "capabilities": {
+        "boot": true,
+        "chamber_camera": {
+          "vid_pid": "1d6c:0103",
+          "revision": "0200",
+          "route": "4101000.usb/1",
+          "speed": "480",
+          "mode": "h264-1080p15"
+        }
+      }
+    },
+    {
+      "model": "F012",
+      "board": "CR0CN200400C10",
+      "structure": "0",
+      "stock_firmware": "1.1.8.3",
+      "kernel": "2.0.3",
+      "evidence": {
+        "kind": "physical",
+        "source": "https://github.com/carmanspb/k2-unlocked/issues/232#issuecomment-8161824801"
+      },
+      "capabilities": {
+        "boot": true,
+        "display_touch": {
+          "panel": "st7701_9bit_mipi_tjc_480_800",
+          "touch": "goodix-gt911",
+          "address": "0014"
+        },
+        "wifi_registration": {
+          "radio": "aic8800dc",
+          "functions": [
+            [
+              1,
+              "sdio:c07vC8A1dC08D",
+              "aicwf_sdio"
+            ],
+            [
+              2,
+              "sdio:c07vC8A1dC18D",
+              "aicbsp_sdio"
+            ]
+          ]
+        },
+        "chamber_camera": {
+          "vid_pid": "1d6c:0103",
+          "revision": "0200",
+          "route": "4101000.usb/1",
+          "speed": "480",
+          "mode": "h264-720p15"
+        }
+      }
+    },
+    {
+      "model": "F021",
+      "board": "CR0CN200400C10",
+      "structure": "0",
+      "stock_firmware": "1.1.8.9",
+      "kernel": "2.0.0",
+      "evidence": {
+        "kind": "physical",
+        "source": "https://github.com/carmanspb/k2-unlocked/issues/309#issuecomment-8167141103"
+      },
+      "capabilities": {
+        "chamber_camera": {
+          "vid_pid": "1d6c:0103",
+          "revision": "0200",
+          "route": "4101000.usb/1",
+          "speed": "480",
+          "mode": "h264-720p15"
+        }
+      }
+    }
+  ]
+}
