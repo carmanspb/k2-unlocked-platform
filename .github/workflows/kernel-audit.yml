@@ -1,9 +1,10 @@
 name: Test kernel boot compatibility (ARM emulation)
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [develop, main]
-    paths: &inputs
+  workflow_call:
+  push:
+    branches: [develop]
+    paths:
       # Keep these aligned with SOURCES['kernel'] in platform/build/build-artifacts.py.
       - 'kernel/boot/**'
       - 'kernel/build/**'
@@ -14,6 +15,7 @@ on:
       - 'kernel/patches/**'
       - 'kernel/validate/**'
       - 'kernel/tests/audit-shared-boot.py'
+      - 'kernel/tests/test_scribbler.py'
       - 'compatibility-check/support/prepare-diagnostic.py'
       - 'shared/boot_image.py'
       - 'shared/device_tree.py'
@@ -23,12 +25,11 @@ on:
       - 'platform/build/build-kernel.sh'
       - 'platform/build/build-artifacts.py'
       - '.github/actions/platform-layer/**'
+      - '.github/actions/platform-version/**'
       - '.github/scripts/scribbler/**'
       - '.github/workflows/kernel-audit.yml'
+      - '.github/workflows/verify.yml'
       - '!**/*.md'
-  push:
-    branches: [develop]
-    paths: *inputs
 permissions:
   contents: read
   actions: read
@@ -84,14 +85,17 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Check out the pinned Scribbler K2 probe
+      - name: Check out the integrated Scribbler K2 probe
         id: fork
         uses: actions/checkout@v7.0.1
         with:
           repository: carmanspb/scribbler
-          ref: 369d62f9fa1cfbdffbf4da285e0b8d61672a5286
+          ref: ${{ (github.base_ref == 'main' || github.ref == 'refs/heads/main') && 'main' || 'develop' }}
           path: work/ci/scribbler/fork
           persist-credentials: false
+      - name: Record resolved Scribbler revision
+        working-directory: work/ci/scribbler
+        run: git -C fork rev-parse HEAD | tee fork-revision.txt
       - uses: actions/cache@v6.1.0
         id: tools
         with:
@@ -109,7 +113,8 @@ jobs:
         working-directory: work/ci/scribbler
         run: |
           tar czf probes.tgz arm/build-arm/qemu-system-arm capture.cpio stub \
-            fork/tools/k2-kernel fork/host/core/parts fork/host/core/src
+            fork/tools/k2-kernel fork/host/core/parts fork/host/core/src \
+            fork/qemu/hw/arm/fixtures fork-revision.txt
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: kernel-probe-tools
@@ -125,7 +130,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        group: [peripherals, boot, chamber, secondary]
+        group: [peripherals, boot, chamber, secondary, panel-contract]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -158,9 +163,20 @@ jobs:
         if: always() && steps.devices.outcome != 'skipped'
         run: cat work/ci/scribbler/results/hardware/hardware.md >> "$GITHUB_STEP_SUMMARY"
       - name: Test K2 Plus and Pro boot, camera streams and interrupt isolation
-        if: matrix.group != 'peripherals'
+        if: matrix.group != 'peripherals' && matrix.group != 'panel-contract'
         timeout-minutes: 20
         run: python3 .github/scripts/scribbler/matrix.py kernel/artifacts/*/*.img --group "${{ matrix.group }}"
+      - name: Enforce the frozen F012 TJC and F008 GC9503 optical contracts
+        if: matrix.group == 'panel-contract'
+        timeout-minutes: 5
+        run: |
+          work=work/ci/scribbler
+          python3 "$work/fork/tools/k2-kernel/panel-contract.py" "$work/arm/build-arm/qemu-system-arm" \
+            kernel/artifacts/*/*.img "$work/results/panel-contract"
+          cp "$work/fork-revision.txt" "$work/results/panel-contract/scribbler-revision.txt"
+          python3 "$work/fork/tools/k2-kernel/plus-panel-contract.py" "$work/arm/build-arm/qemu-system-arm" \
+            kernel/artifacts/*/*.img "$work/results/plus-panel-contract"
+          cp "$work/fork-revision.txt" "$work/results/plus-panel-contract/scribbler-revision.txt"
       - name: Save Scribbler report and serial logs
         if: always()
         uses: actions/upload-artifact@v7.0.2
@@ -184,7 +200,7 @@ jobs:
           merge-multiple: true
           path: results
       - run: python3 .github/scripts/scribbler/matrix.py --merge results
-      - name: Consolidate both reports for the same kernel
+      - name: Consolidate all reports for the same kernel
         if: always()
         env:
           VERSION: ${{ needs.audit.outputs.version }}

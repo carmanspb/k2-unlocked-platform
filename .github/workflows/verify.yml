@@ -4,9 +4,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
-  verify:
-    name: Verification
+  host:
+    name: Host verification
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -20,3 +21,52 @@ jobs:
       - name: Verify Platform
         if: steps.changes.outputs.build == 'true'
         uses: ./.github/actions/platform-tests
+
+  kernel-inputs:
+    name: Determine whether kernel compatibility must run
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      required: ${{ steps.kernel.outputs.required }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare all changed paths with the kernel audit input policy
+        id: kernel
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          python3 .github/scripts/scribbler/inputs.py changed \
+            --event "$EVENT" --base "$BASE" --head "$HEAD" >> "$GITHUB_OUTPUT"
+
+  kernel-audit:
+    needs: kernel-inputs
+    if: needs.kernel-inputs.outputs.required == 'true'
+    uses: ./.github/workflows/kernel-audit.yml
+
+  verify:
+    # Keep the existing protected check name. A failed, skipped-when-needed,
+    # or missing kernel audit may not leave this required result green.
+    name: Verification
+    needs: [host, kernel-inputs, kernel-audit]
+    if: always() && !cancelled()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require successful host verification and the applicable kernel gate
+        env:
+          HOST_RESULT: ${{ needs.host.result }}
+          INPUT_RESULT: ${{ needs.kernel-inputs.result }}
+          AUDIT_REQUIRED: ${{ needs.kernel-inputs.outputs.required }}
+          AUDIT_RESULT: ${{ needs.kernel-audit.result }}
+        run: |
+          python3 .github/scripts/scribbler/inputs.py gate \
+            --host "$HOST_RESULT" --inputs "$INPUT_RESULT" \
+            --required "$AUDIT_REQUIRED" --audit "$AUDIT_RESULT"
