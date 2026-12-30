@@ -161,19 +161,24 @@ class ConfigBackup(unittest.TestCase):
                 self.assertEqual(result, outputs)
                 self.assertEqual(self.merge.call_count, 3)
                 cfg.reset(self.udisk, saved, result)
-                for file in (self.printer, old, geometry):
-                    self.assertEqual(file.read_bytes(), outputs[file.name])
-                    self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o660)
-                self.assertFalse(custom.exists())
-                self.assertFalse(nested.exists())
-                self.assertEqual(preference.read_bytes(), b'alpha\n')
-                self.assertEqual(migration.read_bytes(), b'{}')
-                self.assertEqual((network / 'interfaces').read_bytes(), b'network')
-                self.assertIn(b'first_run_complete = true', prefs.read_bytes())
-                with tarfile.open(self.backups / saved[0]) as archive:
-                    for name, data in inputs.items():
-                        self.assertEqual(archive.extractfile('config/' + name).read(), data)
-                    self.assertEqual(archive.extractfile('config/custom.cfg').read(), b'archive only')
+                self.assert_managed_reset(old, geometry, custom, nested, preference,
+                                          migration, network, prefs, saved, inputs, outputs)
+
+    def assert_managed_reset(self, old, geometry, custom, nested, preference,
+                             migration, network, prefs, saved, inputs, outputs):
+        for file in (self.printer, old, geometry):
+            self.assertEqual(file.read_bytes(), outputs[file.name])
+            self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o660)
+        self.assertFalse(custom.exists())
+        self.assertFalse(nested.exists())
+        self.assertEqual(preference.read_bytes(), b'alpha\n')
+        self.assertEqual(migration.read_bytes(), b'{}')
+        self.assertEqual((network / 'interfaces').read_bytes(), b'network')
+        self.assertIn(b'first_run_complete = true', prefs.read_bytes())
+        with tarfile.open(self.backups / saved[0]) as archive:
+            for name, data in inputs.items():
+                self.assertEqual(archive.extractfile('config/' + name).read(), data)
+            self.assertEqual(archive.extractfile('config/custom.cfg').read(), b'archive only')
 
     def test_unavailable_managed_merge_stops_before_firmware_write(self):
         (self.config / 'printer-overrides.cfg').write_bytes(b'[include dxc2.cfg]\n')
