@@ -115,34 +115,91 @@ class ConfigBackup(unittest.TestCase):
         with tarfile.open(next(self.backups.glob('*.tar.gz'))) as archive:
             self.assertEqual(archive.extractfile('config/printer.cfg').read(), old)
 
-    def test_update_replays_only_known_choices_and_keeps_legacy_preferences(self):
+    def test_update_merges_all_managed_files_through_target_helper(self):
+        for model, profile in [('k2-plus', 'K2Plus'), ('k2-pro', 'K2Pro')]:
+            with self.subTest(model=model):
+                old = self.config / 'printer-overrides.cfg'
+                old.write_bytes(b'[include dxc2.cfg]\n[include micro-swiss-flowtech.cfg]\n'
+                                b'[include cartographer.cfg]\n[external_rfid_reader]\nenabled: False\n'
+                                b'[include custom.cfg]\n')
+                geometry = self.config / 'cartographer.cfg'
+                geometry.write_bytes(b'[cartographer]\nx_offset: 1\ny_offset: -17.95\n'
+                                     b'[bed_mesh]\nmesh_min: 5, 10\nmesh_max: 280, 290\n')
+                custom = self.config / 'custom.cfg'
+                custom.write_bytes(b'archive only')
+                nested = self.services / 'cartographer.cfg'
+                nested.write_bytes(b'not a managed printer setting')
+                prefs = self.services / 'touchscreen-preferences.cfg'
+                prefs.write_bytes(b'[preferences]\nfirst_run_complete = true\n')
+                preference = self.platform / 'firmware-channel'
+                preference.write_bytes(b'alpha\n')
+                migration = self.settings / 'printer.json'
+                migration.write_bytes(b'{}')
+                network = self.platform / 'network'
+                network.mkdir(exist_ok=True)
+                (network / 'interfaces').write_bytes(b'network')
+                self.printer.write_bytes(b'old defaults\n#*# saved')
+                inputs = {entry.name: entry.read_bytes() for entry in (self.printer, old, geometry)}
+                outputs = {'printer.cfg': b'new defaults\n#*# saved',
+                           'printer-overrides.cfg': b'[include dxc2.cfg]\n[include micro-swiss-flowtech.cfg]\n'
+                               b'[include cartographer.cfg]\n[external_rfid_reader]\nenabled: False\n',
+                           'cartographer.cfg': b'target defaults with retained geometry'}
+                self.merge.reset_mock()
+                def target_helper(args, **kwargs):
+                    name = args[2]
+                    self.assertEqual(args[1], '-merge-settings')
+                    self.assertEqual(args[3], '-merge-template')
+                    self.assertEqual(kwargs['input'], inputs[name])
+                    expected = {'printer.cfg': profile + '.cfg',
+                                'printer-overrides.cfg': 'printer-overrides.cfg',
+                                'cartographer.cfg': 'cartographer-' + profile + '.cfg'}
+                    self.assertEqual(args[4], self.udisk / expected[name])
+                    return Mock(returncode=0, stdout=outputs[name])
+                self.merge.side_effect = target_helper
+                saved = cfg.backup(self.udisk)
+                result = cfg.merge_settings(self.udisk, saved, model, self.udisk)
+                self.assertEqual(result, outputs)
+                self.assertEqual(self.merge.call_count, 3)
+                cfg.reset(self.udisk, saved, result)
+                for file in (self.printer, old, geometry):
+                    self.assertEqual(file.read_bytes(), outputs[file.name])
+                    self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o660)
+                self.assertFalse(custom.exists())
+                self.assertFalse(nested.exists())
+                self.assertEqual(preference.read_bytes(), b'alpha\n')
+                self.assertEqual(migration.read_bytes(), b'{}')
+                self.assertEqual((network / 'interfaces').read_bytes(), b'network')
+                self.assertIn(b'first_run_complete = true', prefs.read_bytes())
+                with tarfile.open(self.backups / saved[0]) as archive:
+                    for name, data in inputs.items():
+                        self.assertEqual(archive.extractfile('config/' + name).read(), data)
+                    self.assertEqual(archive.extractfile('config/custom.cfg').read(), b'archive only')
+
+    def test_unavailable_managed_merge_stops_before_firmware_write(self):
+        (self.config / 'printer-overrides.cfg').write_bytes(b'[include dxc2.cfg]\n')
+        self.merge.side_effect = [Mock(returncode=0, stdout=b''), Mock(returncode=1, stdout=b'')]
+        self.assert_refused_before_selection()
+        self.assertTrue((self.config / 'printer-overrides.cfg').exists())
+
+    def test_empty_merge_output_reprovisions_defaults_and_missing_files_are_not_sent(self):
         old = self.config / 'printer-overrides.cfg'
-        old.write_bytes(b'[include cartographer.cfg] # custom\n# [include dxc2.cfg]\n[include old.cfg]\n')
-        template = self.udisk / old.name
-        template.write_bytes(b'# New\n[include dxc2.cfg]\n# [include cartographer.cfg]\n# [include future.cfg]\n')
-        prefs = self.services / 'touchscreen-preferences.cfg'
-        prefs.write_bytes(b'[preferences]\nfirst_run_complete = true\n')
+        old.write_bytes(b'[include unknown.cfg]\n')
         saved = cfg.backup(self.udisk)
-        result = cfg.merge_overrides(self.udisk, saved, self.udisk)
-        cfg.reset(self.udisk, saved, overrides=result)
-        self.assertEqual(old.read_bytes(), b'# New\n# [include dxc2.cfg]\n[include cartographer.cfg]\n# [include future.cfg]\n')
-        self.assertIn(b'first_run_complete = true', prefs.read_bytes())
-        self.assertEqual(stat.S_IMODE(old.stat().st_mode), 0o660)
+        self.merge.return_value.stdout = b''
+        result = cfg.merge_settings(self.udisk, saved, 'k2-plus', self.udisk)
+        self.assertEqual(result, {})
+        self.assertEqual([call.args[0][2] for call in self.merge.call_args_list],
+                         ['printer.cfg', 'printer-overrides.cfg'])
+        cfg.reset(self.udisk, saved, result)
+        self.assertFalse(old.exists())
+        self.assertFalse(self.printer.exists())
 
-    def test_conflicting_selection_stops_before_firmware_write(self):
-        (self.config / 'printer-overrides.cfg').write_bytes(b'[include dxc2.cfg]\n# [include dxc2.cfg]\n')
-        (self.udisk / 'printer-overrides.cfg').write_bytes(b'# [include dxc2.cfg]\n')
-        merge = cfg.merge_overrides
-        with patch.object(cfg, 'merge_overrides', side_effect=lambda root, saved: merge(root, saved, self.udisk)):
-            with self.assertRaisesRegex(ValueError, 'Ambiguous hardware selection'):
-                self.install(Mock(), Mock(), Mock())
-        self.assertFalse((self.udisk / '.k2-firmware-update/pending.json').exists())
-
-    def test_hardware_choices_keep_new_comments_and_ignore_retired_settings(self):
-        old = b'[include dxc2.cfg]\n[include micro-swiss-flowtech.cfg]\n[unknown]\nkey: value\n'
-        new = b'# [include dxc2.cfg] # updated\n# [include micro-swiss-flowtech.cfg]\n'
-        self.assertEqual(cfg.hardware_settings(old, new),
-                         b'[include dxc2.cfg] # updated\n[include micro-swiss-flowtech.cfg]\n')
+    def test_unrecognized_merge_result_cannot_reset_config(self):
+        saved = cfg.backup(self.udisk)
+        with self.assertRaisesRegex(ValueError, 'Unexpected merged printer settings'):
+            cfg.reset(self.udisk, saved, {'camera.cfg': b'unexpected'})
+        self.assertTrue(self.camera.exists())
+        self.assertTrue(self.printer.exists())
 
     def test_missing_platform_directory_rejected_before_handoff_and_writes(self):
         handoff.prepare_settings(self.udisk)
@@ -265,26 +322,48 @@ class ConfigBackup(unittest.TestCase):
 
 
 class CalibrationPacking(unittest.TestCase):
-    def test_requires_target_service_and_both_profiles(self):
+    def test_requires_target_service_and_all_managed_templates(self):
         import runpy
         entries = runpy.run_path(str(ROOT / 'platform/update/pack-firmware-ram.py'))['calibration_entries']
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             binary = root / 'usr/sbin/k2-application-settings'
             binary.parent.mkdir(parents=True)
-            binary.write_bytes(b'old')
-            with self.assertRaisesRegex(ValueError, 'calibration-aware'):
-                list(entries(root))
-            binary.write_bytes(b'merge-printer')
+            for old in (b'old', b'merge-printer', b'merge-settings', b'merge-template'):
+                binary.write_bytes(old)
+                with self.assertRaisesRegex(ValueError, 'managed-settings-aware'):
+                    list(entries(root))
+            helper = b'merge-printer merge-settings merge-template'
+            binary.write_bytes(helper)
             profiles = root / 'etc/k2-unlocked/defaults/klipper'
             profiles.mkdir(parents=True)
-            (profiles / 'K2Plus.cfg').write_bytes(b'plus')
-            with self.assertRaises(FileNotFoundError):
-                list(entries(root))
-            (profiles / 'K2Pro.cfg').write_bytes(b'pro')
-            with self.assertRaises(FileNotFoundError):
-                list(entries(root))
-            (profiles / 'printer-overrides.cfg').write_bytes(b'overrides')
+            names = ('K2Plus.cfg', 'K2Pro.cfg', 'printer-overrides.cfg',
+                     'cartographer-K2Plus.cfg', 'cartographer-K2Pro.cfg')
+            for name in names:
+                with self.assertRaises(FileNotFoundError):
+                    list(entries(root))
+                (profiles / name).write_bytes(name.encode())
             self.assertEqual({name: data for name, _, data, _, _ in entries(root)},
-                             {'installer/settings': b'merge-printer', 'installer/K2Plus.cfg': b'plus',
-                              'installer/K2Pro.cfg': b'pro', 'installer/printer-overrides.cfg': b'overrides'})
+                             {'installer/settings': helper, **{'installer/' + name: name.encode()
+                                                                for name in names}})
+            (profiles / names[-1]).write_bytes(b'#*# saved')
+            with self.assertRaisesRegex(ValueError, 'Invalid printer template'):
+                list(entries(root))
+
+    def test_actual_updater_member_verification_rejects_stale_migration(self):
+        import runpy
+        verify = runpy.run_path(str(ROOT / 'platform/update/verify-firmware-updater.py'))['verify_migration']
+        files = {'installer/' + name: (ROOT / 'platform/update' / name).read_bytes()
+                 for name in ('firmware_config.py', 'firmware_ram.py')}
+        files['installer/settings'] = b'merge-settings merge-template'
+        for name in ('K2Plus.cfg', 'K2Pro.cfg', 'printer-overrides.cfg',
+                     'cartographer-K2Plus.cfg', 'cartographer-K2Pro.cfg'):
+            files['installer/' + name] = b'target template'
+        verify(files)
+        for name in ('installer/firmware_config.py', 'installer/firmware_ram.py'):
+            with self.subTest(stale=name), self.assertRaisesRegex(ValueError, 'stale migration source'):
+                verify({**files, name: b'old source'})
+        with self.assertRaisesRegex(ValueError, 'managed-settings-aware'):
+            verify({**files, 'installer/settings': b'merge-printer'})
+        with self.assertRaisesRegex(ValueError, 'invalid settings template'):
+            verify({**files, 'installer/cartographer-K2Pro.cfg': b''})

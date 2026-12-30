@@ -82,10 +82,11 @@ def firmware_info(archive):
 
 def calibration_entries(rootfs):
     helper = (rootfs / 'usr/sbin/k2-application-settings').read_bytes()
-    if b'merge-printer' not in helper:
-        raise ValueError('Firmware requires a calibration-aware k2-application-settings')
+    if not all(flag in helper for flag in (b'merge-settings', b'merge-template')):
+        raise ValueError('Firmware requires a managed-settings-aware k2-application-settings')
     yield ('installer/settings', stat.S_IFREG | 0o755, helper, 0, 0)
-    for profile in ('K2Plus.cfg', 'K2Pro.cfg', 'printer-overrides.cfg'):
+    for profile in ('K2Plus.cfg', 'K2Pro.cfg', 'printer-overrides.cfg',
+                    'cartographer-K2Plus.cfg', 'cartographer-K2Pro.cfg'):
         data = (rootfs / 'etc/k2-unlocked/defaults/klipper' / profile).read_bytes()
         if not data or len(data) > 8 << 20 or b'#*#' in data:
             raise ValueError('Invalid printer template')
