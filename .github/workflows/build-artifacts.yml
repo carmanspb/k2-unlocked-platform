@@ -26,6 +26,10 @@ on:
         description: Verified canonical source commit selected by release preparation
         type: string
         default: ''
+      source-ref:
+        description: Verified component source branch for the shared hardware contracts
+        type: string
+        default: develop
       force-rebuild:
         description: Bypass all restored build and release artifacts for troubleshooting
         type: boolean
@@ -65,7 +69,10 @@ jobs:
       - name: Validate selected source commit
         env:
           SOURCE_SHA: ${{ inputs.source-sha }}
-        run: '[[ -z "$SOURCE_SHA" || "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]'
+          SOURCE_REF: ${{ inputs.source-ref }}
+        run: |
+          [[ -z "$SOURCE_SHA" || "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$SOURCE_REF" == develop || "$SOURCE_REF" == main ]]
       - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.source-sha || github.sha }}
@@ -251,7 +258,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: carmanspb/scribbler
-          ref: ${{ (github.base_ref == 'main' || github.ref == 'refs/heads/main') && 'main' || 'develop' }}
+          ref: ${{ inputs.source-ref }}
           path: work/ci/scribbler/fork
           persist-credentials: false
       - name: Record resolved Scribbler revision

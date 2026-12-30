@@ -78,3 +78,16 @@ class ConfirmedReceipt(unittest.TestCase):
             self.assertEqual(confirmed.digest(extracted),h(image))
             revised=image[:-1]+b'x'; write_tar(revised); distribution()
             with self.assertRaises(ValueError):confirmed.packaged_pair(root)
+
+    def test_hardware_source_follows_selected_release_channel(self):
+        root=SCRIPT.parents[3]/'.github/workflows'
+        shared=(root/'build-artifacts.yml').read_text()
+        release=(root/'prepare-release.yml').read_text()
+        audit=(root/'kernel-audit.yml').read_text()
+        choice="${{ inputs.channel == 'stable' && 'main' || 'develop' }}"
+        self.assertIn('source-ref: '+choice,release)
+        self.assertIn('ref: '+choice,release)
+        self.assertIn('ref: ${{ inputs.source-ref }}',shared)
+        self.assertIn('default: develop',shared)
+        self.assertIn("github.event_name == 'workflow_dispatch'",audit)
+        self.assertNotIn('github.base_ref ==',audit)
