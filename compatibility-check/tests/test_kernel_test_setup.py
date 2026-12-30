@@ -709,15 +709,7 @@ class KernelTestSetup(unittest.TestCase):
         self.assertEqual(archive.parent, self.directory / 'results')
         self.assertTrue(archive.name.startswith(f'compatibility-check-{version}-snABCD-'))
         with zipfile.ZipFile(archive) as bundle:
-            expected_names = {
-                'result.json', 'summary.txt', 'startup.log', 'early-startup.log', 'device-tree-checkpoint.log',
-                'boot-state-before-restore.json', 'initial-hardware.json',
-            }
-            if hasattr(backend.shared_transaction, 'VERDICT_POLICY'):
-                expected_names.add('stock-pin-evidence.txt')
-                self.assertEqual(bundle.read('stock-pin-evidence.txt'), b'dt-gpio /panel reset-gpios=PE13\n')
-            self.assertEqual(set(bundle.namelist()), expected_names)
-            self.assertEqual(json.loads(bundle.read('initial-hardware.json')), initial)
+            self.check_archive_inventory(bundle, backend, initial)
             self.assertNotIn('initial_assessment', json.loads(bundle.read('result.json')))
             self.assertEqual(json.loads(bundle.read('boot-state-before-restore.json')), {
                 'default_slot_before_trial': 'A', 'trial_slot': 'B', 'rtc_request': 'clear',
@@ -732,6 +724,17 @@ class KernelTestSetup(unittest.TestCase):
                     self.assertNotIn(identifier, bundle.read(filename))
         self.assertEqual(backend.read_saved_result(archive)['initial_assessment'], initial)
         return state, serial, archive
+
+    def check_archive_inventory(self, bundle, backend, initial):
+        expected_names = {
+            'result.json', 'summary.txt', 'startup.log', 'early-startup.log', 'device-tree-checkpoint.log',
+            'boot-state-before-restore.json', 'initial-hardware.json',
+        }
+        if hasattr(backend.shared_transaction, 'VERDICT_POLICY'):
+            expected_names.add('stock-pin-evidence.txt')
+            self.assertEqual(bundle.read('stock-pin-evidence.txt'), b'dt-gpio /panel reset-gpios=PE13\n')
+        self.assertEqual(set(bundle.namelist()), expected_names)
+        self.assertEqual(json.loads(bundle.read('initial-hardware.json')), initial)
 
     def check_assessment_replay(self, backend, result, initial):
         section = '\n'.join(backend.baseline.inventory_lines(initial))

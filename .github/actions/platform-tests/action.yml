@@ -10,7 +10,32 @@ runs:
         ensure_packages busybox dropbear-bin python3-pil squashfs-tools e2fsprogs gcc-arm-linux-gnueabihf libc6-dev-armhf-cross python3-coverage
     - name: Check standalone hardware inventory
       shell: bash
-      run: python3 shared/sync_inventory.py --check
+      env:
+        BASE_REF: ${{ github.base_ref }}
+        HEAD_REF: ${{ github.head_ref }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: |
+        launcher=compatibility-check/installer/install.py
+        if [[ "$BASE_REF" != main || ! "$HEAD_REF" =~ ^repo/ci-only-[a-z0-9][a-z0-9-]*$ ]]; then
+          python3 shared/sync_inventory.py --check
+        elif git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- "$launcher"; then
+          # The protected main launcher is unchanged (for example, a matrix-only PR).
+          echo "Previously reviewed public launcher is unchanged"
+        else
+          # The independently required promotion policy verifies this exact source,
+          # allowlisted blobs and successful develop build. Verify generation too.
+          source_commit=$(git show -s --format=%B "$HEAD_SHA" | sed -nE 's/^Promotion-Source: ([0-9a-f]{40})$/\1/p')
+          [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$source_commit" refs/remotes/origin/develop
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          mkdir -p "$scratch/shared" "$scratch/compatibility-check/installer"
+          git show "$source_commit:shared/baseline.py" > "$scratch/shared/baseline.py"
+          git show "$source_commit:shared/sync_inventory.py" > "$scratch/shared/sync_inventory.py"
+          cp "$launcher" "$scratch/$launcher"
+          python3 "$scratch/shared/sync_inventory.py" --check
+        fi
     - name: Python maintainability
       shell: bash
       run: python3 .github/scripts/check-code-quality.py
