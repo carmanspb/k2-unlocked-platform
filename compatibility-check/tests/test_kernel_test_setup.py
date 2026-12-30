@@ -309,6 +309,11 @@ class KernelTestSetup(unittest.TestCase):
         # Existing cleanup owns only the extracted bundle; sidecar never
         # changes its whitelist or holds recovery files hostage.
         self.installer.cleanup_inventory(destination, manifest['files'])
+        self.check_registry_refresh_failures(destination, registry, response, fetch)
+
+    def check_registry_refresh_failures(self, destination, registry, response, fetch):
+        sidecar = destination.parent / self.installer.CONFIRMED_HARDWARE_SNAPSHOT
+        repository = self.installer.DEFAULT_REPOSITORY
         for failure in (OSError('offline'), ValueError('invalid response'), None):
             shutil.rmtree(destination)
             if not sidecar.exists():
