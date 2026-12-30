@@ -225,46 +225,29 @@ def saved_config(udisk, saved, name):
             return data
 
 
-INCLUDE = re.compile(rb'([ \t]*)(#[ \t]*)?(\[include[ \t]+([\w.-]+\.cfg)\][ \t]*(?:[#;][^\r\n]*)?\r?\n?)')
-
-
-def hardware_settings(previous, template):
-    # Only the target template supplies executable configuration.
-    choices = {}
-    for line in previous.splitlines():
-        match = INCLUDE.fullmatch(line)
-        if match:
-            choices.setdefault(match[4], []).append(match[2] is None)
-    output = []
-    for line in template.splitlines(keepends=True):
-        match = INCLUDE.fullmatch(line)
-        if match and match[4] in choices:
-            selected = choices[match[4]]
-            require(len(selected) == 1, 'Ambiguous hardware selection')
-            line = match[1] + (b'' if selected[0] else b'# ') + match[3]
-        output.append(line)
-    return b''.join(output)
-
-
-def merge_overrides(udisk, saved, installer=Path('/installer')):
-    previous = saved_config(udisk, saved, 'printer-overrides.cfg')
-    if previous is None:
-        return None
-    template = (installer / 'printer-overrides.cfg').read_bytes()
-    return hardware_settings(previous, template)
-
-
-def merge_printer(udisk, saved, model, installer=Path('/installer')):
-    # Use the target firmware's settings service before changing the boot slot.
-    profile = {'k2-plus': 'K2Plus.cfg', 'k2-pro': 'K2Pro.cfg'}[model]
-    data = saved_config(udisk, saved, 'printer.cfg')
-    if data is None:
-        return None
-    result = subprocess.run([installer / 'settings', '-merge-printer', installer / profile],
-                            input=data, stdout=subprocess.PIPE, timeout=30, check=False)
-    require(result.returncode == 0 and len(result.stdout) <= 8 << 20, 'Cannot merge printer calibration')
-    require(b'#*#' not in data or b'#*#' in result.stdout, 'Missing saved calibration')
-    return result.stdout or None
+def merge_settings(udisk, saved, model, installer=Path('/installer')):
+    # Reuse the target release's canonical APK settings migration. The RAM
+    # installer only chooses the bounded, package-owned filenames and supplies
+    # the archive-verified old content; it never replays arbitrary config.
+    profile = {'k2-plus': 'K2Plus', 'k2-pro': 'K2Pro'}[model]
+    templates = {'printer.cfg': profile + '.cfg',
+                 'printer-overrides.cfg': 'printer-overrides.cfg',
+                 'cartographer.cfg': 'cartographer-' + profile + '.cfg'}
+    merged = {}
+    for name, template in templates.items():
+        data = saved_config(udisk, saved, name)
+        if data is None:
+            continue
+        result = subprocess.run([installer / 'settings', '-merge-settings', name,
+                                 '-merge-template', installer / template],
+                                input=data, stdout=subprocess.PIPE, timeout=30, check=False)
+        require(result.returncode == 0 and len(result.stdout) <= 8 << 20,
+                'Cannot merge printer settings: ' + name)
+        if name == 'printer.cfg':
+            require(b'#*#' not in data or b'#*#' in result.stdout, 'Missing saved calibration')
+        if result.stdout:
+            merged[name] = result.stdout
+    return merged
 
 
 def install_config(config, name, content):
@@ -283,8 +266,11 @@ def install_config(config, name, content):
         raise
 
 
-def reset(udisk, saved, printer=None, overrides=None):
+def reset(udisk, saved, merged=None):
     # Check again after both partition readbacks, before removing any settings.
+    merged = merged or {}
+    require(set(merged) <= {'printer.cfg', 'printer-overrides.cfg', 'cartographer.cfg'},
+            'Unexpected merged printer settings')
     with locations(udisk) as (config, backups, base):
         verify_snapshot(config, backups, saved)
         check_reinstall(base, commit=True)
@@ -295,10 +281,8 @@ def reset(udisk, saved, printer=None, overrides=None):
                 if path == 'config/k2-unlocked-services/touchscreen-preferences.cfg':
                     # Older backends store setup completion here until first migration.
                     continue
-                if path == 'config/printer.cfg' and printer:
-                    install_config(parent, leaf, printer)
-                elif path == 'config/printer-overrides.cfg' and overrides:
-                    install_config(parent, leaf, overrides)
+                if path == 'config/' + leaf and leaf in merged:
+                    install_config(parent, leaf, merged[leaf])
                 else:
                     os.unlink(leaf, dir_fd=parent)
                 os.fsync(parent)

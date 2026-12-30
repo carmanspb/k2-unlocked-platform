@@ -156,20 +156,31 @@ preferences. The installer excludes prior backups, `.tk` keys and both
 `moonraker.secrets` and `.moonraker.secrets`. It verifies the archive contents
 and syncs the file and directory before proceeding.
 
+Before writing either image, the installer uses the target release's embedded
+`k2-application-settings` helper to apply the same managed settings rules as
+Config package updates. It merges the following files into their target
+model templates:
+
+- `printer.cfg`: Klipper's saved calibration (`SAVE_CONFIG`).
+- `printer-overrides.cfg`: Cartographer, DXC2, and FlowTech hardware selections,
+  plus an explicit valid `external_rfid_reader` setting.
+- `cartographer.cfg`: The validated probe offsets and mesh bounds as one tuple.
+
+New or invalid managed values keep their shipped defaults. Other custom
+settings remain in the verified backup. The updater packer requires the target
+helper's managed-settings merge capability and all model templates.
+
 The installer selects Creality as the fallback and verifies that selection.
 It writes and reads back the K2 root filesystem first and its boot image
 last. This replaces the writable layer without saving a copy. Extra packages
 and local changes in that layer are lost.
 
 After both images pass readback, the installer rechecks the archive and
-the live file list. It merges saved calibration into the new model profile.
-For matching hardware includes in `printer-overrides.cfg`, it carries the
-enabled or disabled selection into the new template. New options keep their
-shipped defaults. Other custom override lines remain in the backup.
-It keeps touchscreen preferences so the backend can migrate a completed
-wizard. The next boot seeds the remaining defaults. Existing backups, excluded
-secrets and other UDISK data stay in place. If a reset stops partway through,
-recover settings from the verified archive. No automatic restore runs.
+the live file list before installing the merged files. It keeps legacy
+touchscreen preferences so the backend can migrate a completed wizard.
+The next boot seeds the remaining defaults. Existing backups, excluded secrets,
+network settings, and other UDISK data stay in place. If a reset stops partway
+through, recover settings from the verified archive. No automatic restore runs.
 
 The trial reuses the MMC one-shot route and device-bound boot journal.
 K2 System checks the new boot before restoring the previous default.

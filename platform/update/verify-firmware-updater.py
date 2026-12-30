@@ -38,8 +38,25 @@ def members(path):
     return files
 
 
+def verify_migration(files):
+    # An updater assembled from a stale retained tool artifact must not pass
+    # qualification against the selected source. Verify the actual members.
+    for name in ('firmware_config.py', 'firmware_ram.py'):
+        if files.get('installer/' + name) != Path(__file__).with_name(name).read_bytes():
+            raise ValueError('Updater has stale migration source: ' + name)
+    helper = files.get('installer/settings', b'')
+    if not all(flag in helper for flag in (b'merge-settings', b'merge-template')):
+        raise ValueError('Updater lacks managed-settings-aware helper')
+    for name in ('K2Plus.cfg', 'K2Pro.cfg', 'printer-overrides.cfg',
+                 'cartographer-K2Plus.cfg', 'cartographer-K2Pro.cfg'):
+        template = files.get('installer/' + name, b'')
+        if not template or len(template) > 8 << 20 or b'#*#' in template:
+            raise ValueError('Updater has invalid settings template: ' + name)
+
+
 def verify(path, firmware):
     files = members(path)
+    verify_migration(files)
     with firmware.open('rb') as stream:
         digest = hashlib.file_digest(stream, 'sha256').hexdigest()
     if json.loads(files['target.json'])['sha256'] != digest:
