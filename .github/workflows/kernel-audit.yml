@@ -16,7 +16,15 @@ on:
       - 'kernel/validate/**'
       - 'kernel/tests/audit-shared-boot.py'
       - 'kernel/tests/test_scribbler.py'
-      - 'compatibility-check/support/prepare-diagnostic.py'
+      - 'kernel/tests/test_confirmed_receipt.py'
+      - '.github/workflows/build-artifacts.yml'
+      - '.github/workflows/prepare-release.yml'
+      - 'compatibility-check/build/**'
+      - 'compatibility-check/runtime/diagnostic/**'
+      - 'compatibility-check/runtime/shared-trial/**'
+      - 'compatibility-check/assets/**'
+      - 'compatibility-check/support/**'
+      - 'platform/build/build-diagnostics.sh'
       - 'shared/boot_image.py'
       - 'shared/device_tree.py'
       - 'shared/build_cache.py'
@@ -69,6 +77,26 @@ jobs:
         uses: ./.github/actions/platform-layer
         with:
           layer: kernel
+      - name: Build the matching diagnostic userspace
+        uses: ./.github/actions/platform-layer
+        with:
+          layer: diagnostic-userspace
+      - name: Install compatibility image tools
+        run: |
+          source platform/build/host-tools.sh
+          ensure_packages squashfs-tools gcc-arm-linux-gnueabihf libc6-dev-armhf-cross python3-pil
+      - name: Build the exact compatibility rootfs
+        uses: ./.github/actions/platform-layer
+        with:
+          layer: compatibility-rootfs
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: audited-diagnostic-rootfs
+          path: |
+            compatibility-check/artifacts/compatibility-rootfs/rootfs.squashfs
+            compatibility-check/artifacts/compatibility-rootfs/manifest.json
+          retention-days: 1
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: audited-kernel
@@ -106,7 +134,7 @@ jobs:
         run: |
           source platform/build/host-tools.sh
           ensure_packages binutils-arm-linux-gnueabihf gcc-arm-linux-gnueabihf libc6-dev-armhf-cross device-tree-compiler cpio \
-            ninja-build meson libglib2.0-dev libpixman-1-dev libfdt-dev python3-venv
+            ninja-build meson libglib2.0-dev libpixman-1-dev libfdt-dev libslirp-dev python3-venv
           bash .github/scripts/scribbler/prepare.sh
       - name: Share the emulator and probe inputs
         if: steps.tools.outputs.cache-hit != 'true'
@@ -130,7 +158,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        group: [peripherals, boot, chamber, secondary, panel-contract]
+        group: [peripherals, boot, chamber, secondary, panel-contract, confirmed]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -146,7 +174,7 @@ jobs:
       - name: Load the shared probes
         run: |
           source platform/build/host-tools.sh
-          ensure_packages binutils-arm-linux-gnueabihf gcc-arm-linux-gnueabihf libc6-dev-armhf-cross device-tree-compiler cpio libfdt1 libpixman-1-0
+          ensure_packages binutils-arm-linux-gnueabihf gcc-arm-linux-gnueabihf libc6-dev-armhf-cross device-tree-compiler cpio libfdt1 libpixman-1-0 libslirp0
           cd work/ci/scribbler
           tar xzf probes.tgz
           arm/build-arm/qemu-system-arm --version
@@ -163,7 +191,7 @@ jobs:
         if: always() && steps.devices.outcome != 'skipped'
         run: cat work/ci/scribbler/results/hardware/hardware.md >> "$GITHUB_STEP_SUMMARY"
       - name: Test K2 Plus and Pro boot, camera streams and interrupt isolation
-        if: matrix.group != 'peripherals' && matrix.group != 'panel-contract'
+        if: matrix.group != 'peripherals' && matrix.group != 'panel-contract' && matrix.group != 'confirmed'
         timeout-minutes: 20
         run: python3 .github/scripts/scribbler/matrix.py kernel/artifacts/*/*.img --group "${{ matrix.group }}"
       - name: Enforce the frozen F012 TJC and F008 GC9503 optical contracts
@@ -177,12 +205,89 @@ jobs:
           python3 "$work/fork/tools/k2-kernel/plus-panel-contract.py" "$work/arm/build-arm/qemu-system-arm" \
             kernel/artifacts/*/*.img "$work/results/plus-panel-contract"
           cp "$work/fork-revision.txt" "$work/results/plus-panel-contract/scribbler-revision.txt"
+      - name: Load the exact diagnostic image for confirmed guest checks
+        if: matrix.group == 'confirmed'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: audited-diagnostic-rootfs
+          path: compatibility-check/artifacts/compatibility-rootfs
+      - name: Run additional confirmed actual-kernel hardware contracts
+        if: matrix.group == 'confirmed'
+        timeout-minutes: 20
+        env:
+          VERSION: ${{ needs.audit.outputs.version }}
+        run: |
+          source platform/build/host-tools.sh
+          ensure_packages squashfs-tools fdisk e2fsprogs
+          python3 .github/scripts/scribbler/confirmed.py extra \
+            --image kernel/artifacts/*/*.img --rootfs compatibility-check/artifacts/compatibility-rootfs/rootfs.squashfs \
+            --version "$VERSION"
       - name: Save Scribbler report and serial logs
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
           name: kernel-results-${{ matrix.group }}
-          path: work/ci/scribbler/results/
+          path: |
+            work/ci/scribbler/results/results-*.json
+            work/ci/scribbler/results/summary-*.md
+            work/ci/scribbler/results/*.log
+            work/ci/scribbler/results/hardware/
+            work/ci/scribbler/results/panel-contract/
+            work/ci/scribbler/results/plus-panel-contract/
+            work/ci/scribbler/results/confirmed/job-identity.json
+            work/ci/scribbler/results/confirmed/chamber.json
+            work/ci/scribbler/results/confirmed/**/result.json
+            work/ci/scribbler/results/confirmed/**/serial.log
+            work/ci/scribbler/results/confirmed/**/evidence.log
+            work/ci/scribbler/results/confirmed/**/geometry.log
+            work/ci/scribbler/results/confirmed/**/diagnostic.log
+            work/ci/scribbler/results/confirmed-receipt.json
+          if-no-files-found: error
+
+  provisional:
+    needs: [audit, emulator]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: audited-kernel
+          path: kernel/artifacts
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: audited-diagnostic-rootfs
+          path: compatibility-check/artifacts/compatibility-rootfs
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: kernel-probe-tools
+          path: work/ci/scribbler
+      - name: Record provisional hardware separately from required contracts
+        env:
+          VERSION: ${{ needs.audit.outputs.version }}
+        run: |
+          source platform/build/host-tools.sh
+          ensure_packages binutils-arm-linux-gnueabihf gcc-arm-linux-gnueabihf libc6-dev-armhf-cross device-tree-compiler \
+            cpio libfdt1 libpixman-1-0 libslirp0 squashfs-tools fdisk e2fsprogs
+          tar xzf work/ci/scribbler/probes.tgz -C work/ci/scribbler
+          python3 .github/scripts/scribbler/provisional-results.py --image kernel/artifacts/*/*.img \
+            --rootfs compatibility-check/artifacts/compatibility-rootfs/rootfs.squashfs --version "$VERSION"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: provisional-hardware-qualification
+          path: |
+            work/ci/scribbler/results/provisional/provisional-receipt.json
+            work/ci/scribbler/results/provisional/**/provisional.json
+            work/ci/scribbler/results/provisional/**/provisional.md
+            work/ci/scribbler/results/provisional/**/result.json
+            work/ci/scribbler/results/provisional/**/serial.log
+            work/ci/scribbler/results/provisional/**/evidence.log
+            work/ci/scribbler/results/provisional/**/geometry.log
+            work/ci/scribbler/results/provisional/**/diagnostic.log
+            work/ci/scribbler/results/provisional/**/target-*.ppm
           if-no-files-found: error
 
   report:
@@ -200,6 +305,27 @@ jobs:
           merge-multiple: true
           path: results
       - run: python3 .github/scripts/scribbler/matrix.py --merge results
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: audited-kernel
+          path: kernel/artifacts
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: audited-diagnostic-rootfs
+          path: compatibility-check/artifacts/compatibility-rootfs
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: kernel-probe-tools
+          path: work/ci/scribbler
+      - name: Bind every confirmed result to the exact audited artifact pair
+        env:
+          VERSION: ${{ needs.audit.outputs.version }}
+        run: |
+          tar xzf work/ci/scribbler/probes.tgz -C work/ci/scribbler
+          python3 .github/scripts/scribbler/confirmed.py finalize --results results \
+            --image kernel/artifacts/*/*.img --rootfs compatibility-check/artifacts/compatibility-rootfs/rootfs.squashfs \
+            --version "$VERSION"
+
       - name: Consolidate all reports for the same kernel
         if: always()
         env:

@@ -246,6 +246,84 @@ jobs:
         uses: ./.github/actions/platform-layer
         with:
           layer: compatibility-bundle
+      - name: Check out integrated Scribbler for the exact candidate
+        id: scribbler
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: carmanspb/scribbler
+          ref: ${{ (github.base_ref == 'main' || github.ref == 'refs/heads/main') && 'main' || 'develop' }}
+          path: work/ci/scribbler/fork
+          persist-credentials: false
+      - name: Record resolved Scribbler revision
+        working-directory: work/ci/scribbler
+        run: git -C fork rev-parse HEAD | tee fork-revision.txt
+      - name: Cache actual-kernel probe tools
+        id: scribbler-tools
+        uses: actions/cache@v6.1.0
+        with:
+          path: work/ci/scribbler/probes.tgz
+          key: probes-ubuntu26-${{ runner.arch }}-${{ steps.scribbler.outputs.commit }}-${{ hashFiles('.github/scripts/scribbler/prepare.sh', '.github/scripts/scribbler/capture.c', '.github/workflows/kernel-audit.yml') }}
+      - name: Prepare shared emulator and probe tools
+        if: steps.scribbler-tools.outputs.cache-hit != 'true'
+        run: |
+          source platform/build/host-tools.sh
+          ensure_packages binutils-arm-linux-gnueabihf gcc-arm-linux-gnueabihf libc6-dev-armhf-cross device-tree-compiler cpio \
+            ninja-build meson libglib2.0-dev libpixman-1-dev libfdt-dev libslirp-dev python3-venv
+          bash .github/scripts/scribbler/prepare.sh
+          (cd work/ci/scribbler && tar czf probes.tgz arm/build-arm/qemu-system-arm capture.cpio stub \
+            fork/tools/k2-kernel fork/host/core/parts fork/host/core/src fork/qemu/hw/arm/fixtures fork-revision.txt)
+      - name: Require confirmed hardware checks on this exact packaged kernel and rootfs
+        timeout-minutes: 25
+        run: |
+          source platform/build/host-tools.sh
+          ensure_packages binutils-arm-linux-gnueabihf gcc-arm-linux-gnueabihf libc6-dev-armhf-cross device-tree-compiler \
+            cpio libfdt1 libpixman-1-0 libslirp0 squashfs-tools fdisk e2fsprogs
+          tar xzf work/ci/scribbler/probes.tgz -C work/ci/scribbler
+          python3 .github/scripts/scribbler/confirmed.py all --image kernel/artifacts/*/*.img \
+            --rootfs compatibility-check/artifacts/compatibility-rootfs/rootfs.squashfs --version "$K2_KERNEL_VERSION"
+      - name: Record provisional results on the same qualified candidate
+        if: inputs.extended-validation
+        timeout-minutes: 40
+        run: |
+          python3 .github/scripts/scribbler/provisional-results.py --image kernel/artifacts/*/*.img \
+            --rootfs compatibility-check/artifacts/compatibility-rootfs/rootfs.squashfs --version "$K2_KERNEL_VERSION"
+      - name: Preserve provisional evidence separately
+        if: always() && inputs.extended-validation
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: provisional-hardware-qualification
+          path: |
+            work/ci/scribbler/results/provisional/provisional-receipt.json
+            work/ci/scribbler/results/provisional/**/provisional.json
+            work/ci/scribbler/results/provisional/**/provisional.md
+            work/ci/scribbler/results/provisional/**/result.json
+            work/ci/scribbler/results/provisional/**/serial.log
+            work/ci/scribbler/results/provisional/**/evidence.log
+            work/ci/scribbler/results/provisional/**/geometry.log
+            work/ci/scribbler/results/provisional/**/diagnostic.log
+          if-no-files-found: warn
+      - name: Preserve hardware qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: confirmed-hardware-qualification
+          path: |
+            work/ci/scribbler/results/results-*.json
+            work/ci/scribbler/results/summary-*.md
+            work/ci/scribbler/results/*.log
+            work/ci/scribbler/results/hardware/
+            work/ci/scribbler/results/panel-contract/
+            work/ci/scribbler/results/plus-panel-contract/
+            work/ci/scribbler/results/confirmed/job-identity.json
+            work/ci/scribbler/results/confirmed/chamber.json
+            work/ci/scribbler/results/confirmed/**/result.json
+            work/ci/scribbler/results/confirmed/**/serial.log
+            work/ci/scribbler/results/confirmed/**/evidence.log
+            work/ci/scribbler/results/confirmed/**/geometry.log
+            work/ci/scribbler/results/confirmed/**/diagnostic.log
+            work/ci/scribbler/results/confirmed-receipt.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Extended offline package and ARM checks
         if: inputs.extended-validation
         run: |
@@ -266,6 +344,12 @@ jobs:
       - name: Prepare verified distribution files
         if: inputs.prepare-release-assets
         run: python3 platform/build/build-artifacts.py release-assets work/ci/export work/ci/release
+      - name: Verify the release contains the qualified kernel and diagnostic bytes
+        if: inputs.prepare-release-assets
+        run: |
+          python3 .github/scripts/scribbler/confirmed.py verify-packaged \
+            --image kernel/artifacts/*/*.img --rootfs compatibility-check/artifacts/compatibility-rootfs/rootfs.squashfs \
+            --version "$K2_KERNEL_VERSION" --release-dir work/ci/release
       - name: Retrieve the immutable baseline for a forced unchanged build
         if: inputs.prepare-release-assets && !inputs.release-required
         uses: actions/download-artifact@v7
