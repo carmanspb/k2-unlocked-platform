@@ -265,6 +265,93 @@ class KernelTestSetup(unittest.TestCase):
         self.assertIn('Hardware report only', (assets / 'kernel-test.py').read_text())
         self.assertFalse((destination / 'state').exists())
 
+    def test_official_download_refreshes_optional_registry_without_changing_bundle(self):
+        # Build and download the actual qualified ZIP; registry is a separate
+        # official raw-origin fetch, not a manifest entry or release asset.
+        kernel, trial, *_, record, trial_manifest = self.prepare_bundle_inputs()
+        record['splash'] = {'renderer_sha256': '1' * 64, 'artwork_sha256': '2' * 64}
+        record['slot_evidence_source_sha256'] = '3' * 64
+        trial_manifest.write_text(json.dumps(record))
+        assets = self.directory / 'official'
+        repository = self.installer.DEFAULT_REPOSITORY
+        self.builder.build('compat-' + 'b' * 64, repository, assets, kernel=kernel,
+                           trial_rootfs=trial, trial_model='all')
+        with zipfile.ZipFile(assets / 'kernel-test.zip') as bundle:
+            self.assertNotIn('confirmed-hardware.json', bundle.namelist())
+        owner = self.directory / 'owner'
+        owner.mkdir(mode=0o700)
+        destination = owner / 'bundle'
+        sidecar = owner / self.installer.CONFIRMED_HARDWARE_SNAPSHOT
+        raw = (ROOT / 'compatibility-check/installer/confirmed-hardware.json').read_bytes()
+        response = mock.MagicMock()
+        response.__enter__.return_value = response
+        response.geturl.return_value = self.installer.CONFIRMED_HARDWARE_URL
+        response.read.return_value = raw
+        def fetch(url, target, limit):
+            self.assertIn('/releases/download/v2.0.4/', url)
+            shutil.copyfile(assets / url.rsplit('/', 1)[-1], target)
+        with mock.patch.object(self.installer, 'latest_release', return_value='v2.0.4'), \
+                mock.patch.object(self.installer, 'download', side_effect=fetch) as download, \
+                mock.patch.object(self.installer.urllib.request, 'urlopen', return_value=response) as request:
+            manifest, _ = self.installer.install(None, repository, destination)
+        self.assertEqual([call.args[0].rsplit('/', 1)[-1] for call in download.call_args_list],
+                         ['kernel-test.zip.sha256', 'kernel-test.zip'])
+        self.assertEqual(request.call_args.args[0].full_url, self.installer.CONFIRMED_HARDWARE_URL)
+        self.assertEqual(request.call_count, 1)
+        self.assertEqual(stat.S_IMODE(sidecar.stat().st_mode), 0o600)
+        registry = json.loads(sidecar.read_bytes())
+        self.assertEqual(registry['registry'].encode(), raw)
+        self.assertEqual(registry['manifest_sha256'], hashlib.sha256((destination / 'release.json').read_bytes()).hexdigest())
+        self.assertEqual(registry['manifest_mtime_ns'], (destination / 'release.json').stat().st_mtime_ns)
+        self.assertNotIn(self.installer.CONFIRMED_HARDWARE_SNAPSHOT, manifest['files'])
+        with mock.patch.object(self.runner, 'PACKAGE', destination):
+            self.assertEqual(self.runner.package_manifest(), manifest)
+        # Existing cleanup owns only the extracted bundle; sidecar never
+        # changes its whitelist or holds recovery files hostage.
+        self.installer.cleanup_inventory(destination, manifest['files'])
+        for failure in (OSError('offline'), ValueError('invalid response'), None):
+            shutil.rmtree(destination)
+            if not sidecar.exists():
+                sidecar.write_text(json.dumps(registry)); sidecar.chmod(0o600)
+            response.read.return_value = b'not-json'
+            with mock.patch.object(self.installer, 'latest_release', return_value='v2.0.4'), \
+                    mock.patch.object(self.installer, 'download', side_effect=fetch), \
+                    mock.patch.object(self.installer.urllib.request, 'urlopen', return_value=response, side_effect=failure):
+                self.installer.install(None, repository, destination)
+            self.assertFalse(sidecar.exists(), 'a failed fetch retained an earlier snapshot')
+            self.assertTrue((destination / 'kernel-test').is_file())
+        # If the optional stale snapshot cannot be unlinked, setup must still
+        # work and the old snapshot will not bind to this new installation.
+        shutil.rmtree(destination)
+        sidecar.write_text(json.dumps(registry)); sidecar.chmod(0o600)
+        unlink = Path.unlink
+        def failed_unlink(path, *args, **kwargs):
+            if path == sidecar:
+                raise OSError('optional snapshot cannot be removed')
+            return unlink(path, *args, **kwargs)
+        with mock.patch.object(self.installer, 'latest_release', return_value='v2.0.4'), \
+                mock.patch.object(self.installer, 'download', side_effect=fetch), \
+                mock.patch.object(Path, 'unlink', failed_unlink), \
+                mock.patch.object(self.installer.urllib.request, 'urlopen', side_effect=AssertionError('network')):
+            self.installer.install(None, repository, destination)
+        self.assertNotEqual(registry['manifest_mtime_ns'], (destination / 'release.json').stat().st_mtime_ns)
+        with mock.patch.object(sys, 'path', [str(ROOT / 'shared'), *sys.path]):
+            backend = load('report_recommendation_test_setup', 'report_recommendation.py')
+        self.assertIsNone(backend.load_snapshot(destination))
+
+    def test_offline_and_custom_setup_never_fetch_registry(self):
+        owner = self.directory / 'offline-owner'
+        owner.mkdir(mode=0o700)
+        destination = owner / 'bundle'
+        sidecar = owner / self.installer.CONFIRMED_HARDWARE_SNAPSHOT
+        sidecar.write_text('{}'); sidecar.chmod(0o600)
+        archive = self.assets / 'kernel-test.zip'
+        with mock.patch.object(self.installer.urllib.request, 'urlopen', side_effect=AssertionError('network')):
+            self.installer.install('v-test', 'example/kernel-project', destination,
+                                   archive, hashlib.sha256(archive.read_bytes()).hexdigest())
+        self.assertFalse(sidecar.exists())
+        self.assertTrue((destination / 'kernel-test').is_file())
+
     def test_offline_release_verification_without_stock_commands(self):
         kernel, trial, *_, record, manifest = self.prepare_bundle_inputs()
         record['splash'] = {'renderer_sha256': '1' * 64, 'artwork_sha256': '2' * 64}

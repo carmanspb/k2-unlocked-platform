@@ -121,7 +121,7 @@ runs:
         bootstrap-source: ${{ steps.anchor.outputs.compatibility_version != '' && steps.semantic.outputs.previous-sha || '' }}
         fallback-prefix: ${{ inputs.initial-compatibility-version != '' && 'v' || '' }}
         fallback-version: ${{ inputs.initial-compatibility-version }}
-        change-path: 'kernel compatibility-check shared platform/build/build-diagnostics.sh platform/build/build-kernel.sh platform/update/boot-selection :(exclude)compatibility-check/developer/** :(exclude)**/*.md :(exclude)**/tests/** :(exclude)kernel/VERSION'
+        change-path: 'kernel compatibility-check shared platform/build/build-diagnostics.sh platform/build/build-kernel.sh platform/update/boot-selection :(exclude)compatibility-check/developer/** :(exclude)compatibility-check/installer/confirmed-hardware.json :(exclude)**/*.md :(exclude)**/tests/** :(exclude)kernel/VERSION'
 
     - name: Select component versions
       id: selected

@@ -73,7 +73,8 @@ SOURCES = {
                              'shared'),
     'compatibility-bundle': ('compatibility-check/build/release-package.py', 'compatibility-check/runtime',
                              'compatibility-check/installer', 'compatibility-check/support', 'shared',
-                             'platform/update/boot-selection'),
+                             'platform/update/boot-selection',
+                             ':(exclude)compatibility-check/installer/confirmed-hardware.json'),
 }
 
 
