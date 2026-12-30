@@ -118,7 +118,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: carmanspb/scribbler
-          ref: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') && 'main' || 'develop' }}
+          ref: main
           path: work/ci/scribbler/fork
           persist-credentials: false
       - name: Record resolved Scribbler revision

@@ -17,8 +17,9 @@ panel and Goodix fixtures against each actual newly built image. When the full P
 inputs or the audit harness, the existing required
 `Verification` check waits for the kernel audit and fails if it is not successful.
 Unrelated documentation and userland changes skip the heavy kernel audit.
-The audit checks out Scribbler develop for development and main for release,
-and records the resolved revision in its result.
+Firmware checks use the latest reviewed Scribbler main in every channel and
+record the resolved revision in the result. Scribbler develops fixtures on
+its own development branch before promotion.
 A guest writes five targets through the
 Linux framebuffer and receives real input events from the emulated Goodix
 controller. The emulated screen must show each target; driver registration

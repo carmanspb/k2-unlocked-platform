@@ -79,15 +79,10 @@ class ConfirmedReceipt(unittest.TestCase):
             revised=image[:-1]+b'x'; write_tar(revised); distribution()
             with self.assertRaises(ValueError):confirmed.packaged_pair(root)
 
-    def test_hardware_source_follows_selected_release_channel(self):
+    def test_all_firmware_checks_use_reviewed_scribbler_main(self):
         root=SCRIPT.parents[3]/'.github/workflows'
-        shared=(root/'build-artifacts.yml').read_text()
-        release=(root/'prepare-release.yml').read_text()
-        audit=(root/'kernel-audit.yml').read_text()
-        choice="${{ inputs.channel == 'stable' && 'main' || 'develop' }}"
-        self.assertIn('source-ref: '+choice,release)
-        self.assertIn('ref: '+choice,release)
-        self.assertIn('ref: ${{ inputs.source-ref }}',shared)
-        self.assertIn('default: develop',shared)
-        self.assertIn("github.event_name == 'workflow_dispatch'",audit)
-        self.assertNotIn('github.base_ref ==',audit)
+        for name in ('build-artifacts.yml','prepare-release.yml','kernel-audit.yml'):
+            workflow=(root/name).read_text()
+            with self.subTest(workflow=name):
+                self.assertIn('repository: carmanspb/scribbler\n          ref: main',workflow)
+                self.assertIn('git -C fork rev-parse HEAD',workflow)
