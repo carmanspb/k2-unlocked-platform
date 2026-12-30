@@ -22,6 +22,7 @@ RECEIPT = 'checker-release.json'
 VERSION = r'[0-9]+\.[0-9]+\.[0-9]+'
 INPUTS = ('compatibility-check', 'shared', 'platform/build/build-diagnostics.sh',
           'platform/update/boot-selection', ':(exclude)compatibility-check/developer/**',
+          ':(exclude)compatibility-check/installer/confirmed-hardware.json',
           ':(exclude)**/*.md', ':(exclude)**/tests/**')
 
 

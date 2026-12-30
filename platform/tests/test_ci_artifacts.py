@@ -212,6 +212,23 @@ class StageFingerprints(unittest.TestCase):
                 self.assertNotEqual(original, ci.fingerprint('compatibility-bundle'))
                 self.assertEqual(kernel, ci.fingerprint('kernel'))
 
+    def test_registry_only_update_reuses_exact_compatibility_bundle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            launcher = root / 'compatibility-check/installer/install.py'
+            launcher.parent.mkdir(parents=True)
+            registry = launcher.with_name('confirmed-hardware.json')
+            launcher.write_text('launcher')
+            registry.write_text('registry')
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
+            subprocess.run(['git', '-C', str(root), 'add', '.'], check=True)
+            with patch.multiple(ci, ROOT=root, read_json=lambda _: {'files': {}}):
+                original = ci.fingerprint('compatibility-bundle')
+                registry.write_text('more physical evidence')
+                self.assertEqual(ci.fingerprint('compatibility-bundle'), original)
+                launcher.write_text('changed launcher code')
+                self.assertNotEqual(ci.fingerprint('compatibility-bundle'), original)
+
     def test_parent_output_change_invalidates_child(self):
         with (patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION='1.0.0'),
               patch.multiple(ci, git=lambda *_: '', host_identity=lambda: {'distribution': 'test'})):

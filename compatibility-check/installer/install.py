@@ -6,6 +6,7 @@
 import argparse
 import contextlib
 import hashlib
+import http.client
 import io
 import fcntl
 import json
@@ -29,6 +30,11 @@ ASSET = 'kernel-test.zip'
 BUNDLED_SHA256 = None
 MAX_DOWNLOAD = 64 * 1024 * 1024
 MAX_UNPACKED = 128 * 1024 * 1024
+CONFIRMED_HARDWARE_URL = ('https://raw.githubusercontent.com/carmanspb/k2-unlocked-platform/main/'
+                          'compatibility-check/installer/confirmed-hardware.json')
+CONFIRMED_HARDWARE_SNAPSHOT = '.confirmed-hardware.json'
+MAX_CONFIRMED_HARDWARE = 64 * 1024
+MAX_CONFIRMED_SNAPSHOT = 128 * 1024
 
 
 def checked_name(name):
@@ -254,6 +260,57 @@ def validate_install_arguments(release, repository, source_archive, expected_sha
     return automatic
 
 
+def prepare_report_registry(destination, staged, temporary, repository, source_archive):
+    """Refresh one optional, private advisory snapshot, not a bundle input."""
+    if destination.name != 'bundle':
+        return
+    owner = destination.parent
+    snapshot = owner / CONFIRMED_HARDWARE_SNAPSHOT
+    try:
+        # Invalidate the previous download before publishing this installation,
+        # including offline setup or a failed optional network request.
+        if snapshot.exists() or snapshot.is_symlink():
+            private_file(snapshot, MAX_CONFIRMED_SNAPSHOT)
+            snapshot.unlink()
+            sync_directory(owner)
+        if repository != DEFAULT_REPOSITORY or source_archive is not None:
+            return
+        request = urllib.request.Request(CONFIRMED_HARDWARE_URL,
+                                         headers={'User-Agent': 'K2-Unlocked-kernel-test'})
+        with urllib.request.urlopen(request, timeout=8) as response:
+            if response.geturl() != CONFIRMED_HARDWARE_URL:
+                return
+            raw = response.read(MAX_CONFIRMED_HARDWARE + 1)
+        if not 0 < len(raw) <= MAX_CONFIRMED_HARDWARE:
+            return
+        text = raw.decode('utf-8')
+        # Preserve the original bytes for the runtime's strict schema and
+        # duplicate-key validation; this never executes downloaded content.
+        record = json.loads(text)
+        if not isinstance(record, dict) or record.get('schema') != 1:
+            return
+        content = json.dumps({
+            'manifest_sha256': hashlib.sha256((staged / 'release.json').read_bytes()).hexdigest(),
+            'manifest_mtime_ns': (staged / 'release.json').stat().st_mtime_ns,
+            'registry': text,
+        }).encode('utf-8')
+        if len(content) > MAX_CONFIRMED_SNAPSHOT:
+            return
+        pending = temporary / CONFIRMED_HARDWARE_SNAPSHOT
+        with pending.open('xb') as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        # The private installer lock serializes setup. Do not overwrite an
+        # unexpected file even if one appeared after invalidation.
+        if not snapshot.exists() and not snapshot.is_symlink():
+            pending.rename(snapshot)
+            sync_directory(owner)
+    except (OSError, ValueError, TypeError, UnicodeError, RecursionError, http.client.HTTPException):
+        pass  # Always ask for a report when optional evidence is unavailable.
+
+
 def install(release, repository, directory, source_archive=None, expected_sha256=None):
     automatic = validate_install_arguments(release, repository, source_archive, expected_sha256)
     requested = directory.expanduser().absolute()
@@ -285,6 +342,7 @@ def install(release, repository, directory, source_archive=None, expected_sha256
         if automatic and (manifest.get('workflow_qualified') is not True or
                           manifest.get('trial_kind') != 'shared-kernel-rootfs'):
             raise ValueError('The latest kernel-test bundle does not offer a qualified boot workflow')
+        prepare_report_registry(destination, staged, temporary, repository, source_archive)
         # Reserve the final directory without replacing an existing installation.
         destination.mkdir(mode=0o700)
         try:

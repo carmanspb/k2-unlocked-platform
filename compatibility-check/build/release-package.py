@@ -110,7 +110,7 @@ def add_trial_rootfs(contents, manifest, trial_rootfs, digest, kernel_release):
     manifest['trial_kind'] = 'shared-kernel-rootfs'
     for helper in ('pair_storage.py', 'pair_transaction.py', 'stock_helpers.py'):
         contents[helper] = (ROOT.parent / 'shared' / helper).read_bytes()
-    for helper in ('shared_transaction.py', 'shared_workflow.py', 'root_slot_evidence.py'):
+    for helper in ('shared_transaction.py', 'shared_workflow.py', 'root_slot_evidence.py', 'report_recommendation.py'):
         contents[helper] = (ROOT / 'runtime' / helper).read_bytes()
     contents['bundle_setup.py'] = (ROOT / 'installer/install.py').read_bytes()
     contents['boot-selection.py'] = (ROOT.parent / 'platform/update/boot-selection').read_bytes()

@@ -22,6 +22,7 @@ import pair_storage as storage
 import pair_transaction as transaction
 import shared_transaction
 import root_slot_evidence
+import report_recommendation
 import stock_helpers as stock_workflow
 from progress_display import KEEP_STAGED_REPORT_STAGES, REPORT_STAGES, announce
 
@@ -737,7 +738,7 @@ def show_report(result, *, restored=False, color=False, output=None, snapshot=No
         snapshot = report_inventory(result)
     for line in baseline.inventory_lines(snapshot) if snapshot else legacy_assessment(result):
         output(line)
-    for line in baseline.report_footer():
+    for line in report_recommendation.report_footer(result):
         output(line)
 
 
@@ -982,7 +983,7 @@ def recovery_callbacks(package, state, model, boot, config, original, template):
 
 
 def recover_shared_trial(state, boot, config, original, template, callbacks, manual_recovery, keep_staged, progress,
-                         package):
+                         package, collect=None):
     reconcile, check, check_layout, verify_stock = callbacks
     # Capture the temporary route before recovery changes the evidence.
     progress('Checking the boot slot and storage layout before collecting diagnostics…')
@@ -998,7 +999,7 @@ def recover_shared_trial(state, boot, config, original, template, callbacks, man
     recovery_started = time.monotonic()
     result = shared_transaction.report(state, check, reconcile, verify_stock,
                                        manual_recovery=manual_recovery, keep_staged=keep_staged,
-                                       progress=progress, check_layout=check_layout)
+                                       progress=progress, check_layout=check_layout, collect=collect)
     if not keep_staged and not (state / RECOVERY_TIMING).exists():
         transaction.save(state, RECOVERY_TIMING, {'recovery_seconds': round(time.monotonic() - recovery_started, 2)})
     return result
@@ -1053,6 +1054,17 @@ def add_saved_hardware(result, original, assessment):
     result['initial_assessment'] = assessment
 
 
+def collect_report_recommendation(result, package, state, original, model, kernel):
+    """Record advice with the first restored result so archive retries are immutable."""
+    details = dict(result, model=model, kernel=kernel)
+    try:
+        add_saved_hardware(details, original, read_assessment(state))
+        result['report_recommendation'] = report_recommendation.recommendation(
+            details, report_recommendation.load_snapshot(package))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        result['report_recommendation'] = {'schema': 1, 'decision': 'request', 'reason': 'incomplete-evidence'}
+
+
 def report(package, state, manual_recovery=False, keep_staged=False):
     progress = stock_workflow.trial_progress
     progress("Reading the saved compatibility test record…")
@@ -1066,8 +1078,12 @@ def report(package, state, manual_recovery=False, keep_staged=False):
 
     callbacks = recovery_callbacks(package, state, model, boot, config, original, template)
     _, check, check_layout, verify_stock = callbacks
+
+    def collect(result):
+        collect_report_recommendation(result, package, state, original, model, release['kernel']['release'])
+
     result = recover_shared_trial(state, boot, config, original, template, callbacks,
-                                  manual_recovery, keep_staged, progress, package)
+                                  manual_recovery, keep_staged, progress, package, collect=collect)
     announce(REPORT_STAGES, 'archive', progress)
     restored = (state / 'pair-restore-verified.json').is_file()
     add_saved_hardware(result, original, read_assessment(state))

@@ -6,6 +6,7 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -33,6 +34,34 @@ class CheckerRelease(unittest.TestCase):
         self.assertIsNone(checker.next_tag('0.5.0', prior, key, '0.4.1'))
         self.assertEqual(checker.next_tag('0.4.1', prior, changed, '0.4.1'), 'compatibility-v0.4.2')
         self.assertEqual(checker.next_tag('0.5.0', prior, changed, '0.4.1'), 'compatibility-v0.5.0')
+
+    def test_registry_only_refresh_does_not_advance_checker_version_or_fingerprint(self):
+        paths = next(line.split("'", 2)[1].split() for line in
+                     (SCRIPT.parents[1] / 'actions/platform-version/action.yml').read_text().splitlines()
+                     if "change-path: 'kernel compatibility-check" in line)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            install = root / 'compatibility-check/installer/install.py'
+            data = install.with_name('confirmed-hardware.json')
+            install.parent.mkdir(parents=True)
+            install.write_text('launcher')
+            data.write_text('registry one')
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=root, text=True).strip()
+            git('init', '-q')
+            git('add', '.')
+            git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'initial')
+            with patch.object(checker, 'git', side_effect=git):
+                initial = checker.fingerprint({'kernel.img': 'same'})
+                data.write_text('registry two')
+                git('add', '.')
+                self.assertEqual(checker.fingerprint({'kernel.img': 'same'}), initial)
+                self.assertEqual(git('diff', '--cached', '--name-only', '--', *paths), '')
+                install.write_text('revised launcher')
+                git('add', '.')
+                self.assertNotEqual(checker.fingerprint({'kernel.img': 'same'}), initial)
+                self.assertEqual(git('diff', '--cached', '--name-only', '--', *paths),
+                                 'compatibility-check/installer/install.py')
 
     def test_full_release_cannot_substitute_another_platform(self):
         source = dict(draft=False, prerelease=False, published_at='2026', tag_name='v2.0.6')
