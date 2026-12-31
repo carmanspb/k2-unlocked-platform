@@ -260,14 +260,31 @@ def configure_initramfs(args, options, identity, source, obj, output):
     return initramfs_hash, private_identity
 
 
+def validate_c_toolchain(config):
+    lines = set(config.splitlines())
+    if {'CONFIG_RUST=y', 'CONFIG_RUST=m'} & lines:
+        raise ValueError('Rust is not supported by the C-only kernel build')
+    if not {'CONFIG_RUSTC_VERSION=0', 'CONFIG_RUSTC_LLVM_VERSION=0'} <= lines:
+        raise ValueError('Unexpected ambient Rust toolchain detection')
+    if any(line.startswith('CONFIG_RUSTC_HAS_') and line.endswith('=y') for line in lines):
+        raise ValueError('Unexpected ambient Rust toolchain capabilities')
+    if 'CONFIG_CC_CAN_LINK=y' not in lines:
+        raise ValueError('ARM userspace link test failed; install the target C library development headers')
+
+
 def kernel_make(args, source, obj):
+    if re.search(r'^CONFIG_RUST=[ym]$', (obj / '.config').read_text(), re.M):
+        raise ValueError('Rust is not supported by the C-only kernel build')
     env = os.environ.copy()
     env.update(KBUILD_BUILD_USER='builder', KBUILD_BUILD_HOST='k2-unlocked',
                KBUILD_BUILD_TIMESTAMP='Thu Jan 1 00:00:00 UTC 1970',
                KBUILD_BUILD_VERSION='1', SOURCE_DATE_EPOCH='0', LC_ALL='C')
     make = ['make', '-C', str(source), f'O={obj}', 'ARCH=arm',
-            f'CROSS_COMPILE={args.cross_compile}']
+            f'CROSS_COMPILE={args.cross_compile}', 'RUSTC=/bin/false']
+    # The C-only kernel must not embed capability probes for an unrelated host
+    # Rust installation. Kbuild still resolves its real compiler/linker probes.
     subprocess.run(make + ['olddefconfig'], env=env, check=True)
+    validate_c_toolchain((obj / '.config').read_text())
     return make, env
 
 
@@ -445,6 +462,19 @@ def collect_inputs(options, identity, support, inputs):
 
 
 
+def toolchain_receipt(args, config):
+    validate_c_toolchain(config)
+    commands = {'gcc': args.cross_compile + 'gcc', 'assembler': args.cross_compile + 'as',
+                'linker': args.cross_compile + 'ld', 'gzip': 'gzip'}
+    return {
+        **{name: subprocess.check_output([command, '--version'], text=True).splitlines()[0]
+           for name, command in commands.items()},
+        'rust': 'disabled',
+        'cc_can_link': True,
+        'config_sha256': hashlib.sha256(config.encode()).hexdigest(),
+    }
+
+
 def write_manifest(args, options, identity, artifacts, kernel, dtb, release, config, inputs, initramfs_hash, private_identity):
     shared, profile, minimal = options.shared, options.profile, options.minimal
     maintenance, developer_slot = options.maintenance, options.developer_slot
@@ -481,6 +511,7 @@ def write_manifest(args, options, identity, artifacts, kernel, dtb, release, con
         'source_archive_sha256': ARCHIVE_SHA256,
         'module_release': release if minimal or profile == 'standard' else None,
         'compiler': subprocess.check_output([args.cross_compile + 'gcc', '-dumpfullversion'], text=True).strip(),
+        'build_toolchain': toolchain_receipt(args, config),
         'status': 'experimental-offline-only',
         'initramfs_sha256': initramfs_hash,
         'maintenance_entry': bool(maintenance),
@@ -508,10 +539,14 @@ def build(args):
     config = (obj / '.config').read_text()
     diagnostic = validate_configuration(config, options, identity, minimal_profile, command_line)
     release = compile_kernel(args, options, identity, obj, make, env)
+    if (obj / '.config').read_text() != config:
+        raise ValueError('Resolved kernel configuration changed during compilation')
     artifacts = artifact_directory(args, options, output, release)
     dtb = compile_device_tree(args, options, obj, artifacts, diagnostic)
     aic = getattr(args, 'aic_source', None)
     kernel, inputs = package_kernel(options, obj, artifacts, dtb, release, minimal_profile, aic)
+    if (obj / '.config').read_text() != config:
+        raise ValueError('Resolved kernel configuration changed during module packaging')
     if aic is not None:
         inputs.extend(ROOT / 'kernel/external/aic8800' / name for name in ('build.sh', 'linux-6.18.patch'))
     collect_inputs(options, identity, support, inputs)
