@@ -203,6 +203,20 @@ def latest_release(repository):
     return max(candidates)[1]
 
 
+def prepare_shared_parent(directory):
+    # The installation and hardware-report tools use this same outer folder.
+    # Only the per-checker workspace contains private recovery state.
+    if directory != TEST_DIRECTORY / 'bundle':
+        return
+    shared = TEST_DIRECTORY.parent
+    if shared.is_symlink() or any(parent.is_symlink() for parent in shared.parents):
+        raise ValueError(f'Unsafe shared compatibility directory: {shared}')
+    shared.mkdir(mode=0o700, exist_ok=True)
+    info = shared.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise ValueError(f'{shared} must be a root-owned directory not writable by group or others')
+
+
 def install_destination(directory):
     destination = directory.expanduser().absolute()
     if destination.exists() or destination.is_symlink():
@@ -213,7 +227,7 @@ def install_destination(directory):
     if destination == Path(DEFAULT_DIRECTORY):
         parents = [destination.parent]
         if destination == TEST_DIRECTORY / 'bundle':
-            parents.insert(0, TEST_DIRECTORY.parent)
+            prepare_shared_parent(destination)
             if any((TEST_DIRECTORY / name).exists() or (TEST_DIRECTORY / name).is_symlink()
                    for name in ('state', 'kernel-test.lock', 'release.json')):
                 raise ValueError('A previous flat installation exists; keep it until recovery and reporting are complete')
@@ -316,6 +330,7 @@ def prepare_report_registry(destination, staged, temporary, repository, source_a
 def install(release, repository, directory, source_archive=None, expected_sha256=None):
     automatic = validate_install_arguments(release, repository, source_archive, expected_sha256)
     requested = directory.expanduser().absolute()
+    prepare_shared_parent(requested)
     if requested.name == 'bundle' and requested.parent.is_dir():
         resume_cleanup(requested.parent)
     destination = install_destination(directory)
@@ -358,7 +373,9 @@ def install(release, repository, directory, source_archive=None, expected_sha256
 
 @contextlib.contextmanager
 def launcher_lock(directory):
-    owner = directory.expanduser().absolute().parent
+    destination = directory.expanduser().absolute()
+    prepare_shared_parent(destination)
+    owner = destination.parent
     if not owner.exists():
         owner.mkdir(mode=0o700, parents=True)
     private_directory(owner)
