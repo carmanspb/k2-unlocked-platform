@@ -60,13 +60,162 @@ class FirmwareFailurePresentation(unittest.TestCase):
                     self.assertNotIn('from UDISK', text)
 
 
+class FirmwareProgressPresentation(unittest.TestCase):
+    def test_measured_fill_and_indeterminate_segment(self):
+        first = maintenance_screen.frame('preparing', animation=0.2)
+        second = maintenance_screen.frame('preparing', animation=0.9)
+        self.assertNotEqual(first.tobytes(), second.tobytes())
+        # Exact original printer and wordmark; only the tagline is replaced.
+        for region in ((0, 0, 300, 320), (300, 100, 800, 190)):
+            self.assertEqual(first.crop(region).tobytes(),
+                             maintenance_screen.artwork().crop(region).tobytes())
+        measured = maintenance_screen.frame('writing', fraction=0.5)
+        self.assertEqual(measured.getpixel((300, 388)), (235, 238, 242))
+        self.assertEqual(measured.getpixel((600, 388)), (55, 62, 72))
+
+    def test_distinct_payload_phase_labels_and_fraction(self):
+        display = maintenance_screen.ProgressDisplay()
+        with patch.object(display, 'update') as update:
+            display.transfer('rootfs.ext4', 'source', 0, 100)
+            update.assert_called_with('writing', detail='Checking system image')
+            display.transfer('rootfs.ext4', 'write', 46, 100)
+            update.assert_called_with('writing', detail='System image · 46%', fraction=0.46)
+            display.transfer('rootfs.ext4', 'sync', 0, 100)
+            update.assert_called_with('writing', detail='Saving system image')
+            display.transfer('boot.img', 'readback', 81, 100)
+            update.assert_called_with('verifying', detail='Boot image · 81%', fraction=0.81)
+
+    def test_unavailable_display_and_blocked_render_do_not_block_transfer(self):
+        from threading import Event
+        started, unblock = Event(), Event()
+        def render(*args, **kwargs):
+            started.set()
+            unblock.wait(timeout=3)
+        display = maintenance_screen.ProgressDisplay()
+        with patch.object(maintenance_screen, 'show', side_effect=render):
+            try:
+                display.update('preparing')
+                self.assertTrue(started.wait(timeout=1))
+                display.transfer('rootfs.ext4', 'write', 50, 100)
+                self.assertEqual(display.state[1]['fraction'], 0.5)
+                self.assertFalse(display.finish())
+            finally:
+                unblock.set()
+                display.thread.join(timeout=1)
+        self.assertFalse(display.thread.is_alive())
+
+    def test_slow_worker_keeps_final_failure_message_queued(self):
+        from threading import Event
+        started, unblock = Event(), Event()
+        def render(stage, **kwargs):
+            if stage != 'failed':
+                started.set()
+                unblock.wait(timeout=3)
+        display = maintenance_screen.ProgressDisplay()
+        details = {'reason': 'hardware', 'report': '/mnt/UDISK/K2-upgrade.log'}
+        with patch.object(maintenance_screen, 'show', side_effect=render) as show:
+            try:
+                display.update('checking')
+                self.assertTrue(started.wait(timeout=1))
+                self.assertFalse(display.finish('failed', **details))
+                self.assertEqual(display.final_state, ('failed', details))
+            finally:
+                unblock.set()
+                display.thread.join(timeout=1)
+            show.assert_called_with('failed', **details)
+
+    def test_deferred_failure_runs_only_after_original_process_exits(self):
+        with patch.object(maintenance_screen.os, 'getppid', side_effect=[5, 1, 1]), \
+                patch.object(maintenance_screen.time, 'sleep'), patch.object(maintenance_screen, 'show') as show:
+            maintenance_screen.show_failure_after_exit(5, 'hardware', '/mnt/UDISK/K2-upgrade.log')
+        show.assert_called_once_with('failed', reason='hardware', report='/mnt/UDISK/K2-upgrade.log')
+
+    def test_detached_render_survives_failed_parent_exit(self):
+        import subprocess
+        import time
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            marker = root / 'terminal-message'
+            # Exercise the real child launch and process lifetime without
+            # opening a framebuffer in the host test environment.
+            source = (ROOT / 'platform/update/maintenance_screen.py').read_text()
+            source += f"\ndef show(stage, **details):\n    Path({str(marker)!r}).write_text(stage + ':' + details['reason'])\n"
+            (root / 'maintenance_screen.py').write_text(source)
+            subprocess.run([sys.executable, '-EBs', '-c',
+                            'from maintenance_screen import defer_failure; defer_failure("hardware", None)'],
+                           cwd=root, check=True, timeout=3)
+            limit = time.monotonic() + 5
+            while not marker.exists() and time.monotonic() < limit:
+                time.sleep(0.05)
+            self.assertEqual(marker.read_text(), 'failed:hardware')
+
+    def test_failure_timeout_starts_one_detached_render_and_keeps_error(self):
+        with patch.object(os, 'getpid', return_value=12345), patch.object(os, 'getppid', return_value=23456), \
+                patch.object(maintenance_screen.ProgressDisplay, 'finish', return_value=False), \
+                patch.object(maintenance_screen.ProgressDisplay, 'update'), \
+                patch.object(maintenance_screen, 'defer_failure') as deferred:
+            with self.assertRaisesRegex(ValueError, 'Expected installer init'):
+                runpy.run_path(str(ROOT / 'platform/update/firmware_ram.py'), run_name='__main__')
+        deferred.assert_called_once_with('preflight', None)
+
+    def test_successful_finish_renders_restarting_status(self):
+        display = maintenance_screen.ProgressDisplay()
+        with patch.object(maintenance_screen, 'show') as render:
+            display.update('checking')
+            self.assertTrue(display.finish('restarting'))
+        self.assertEqual(render.call_args.args, ('restarting',))
+
+    def test_updater_uses_exact_existing_artwork_and_font(self):
+        pack = runpy.run_path(str(ROOT / 'platform/update/pack-firmware-ram.py'))
+        verify = runpy.run_path(str(ROOT / 'platform/update/verify-firmware-updater.py'))
+        files = {'installer/' + name: path.read_bytes()
+                 for name, path in pack['PACK']['artwork_files']().items()}
+        files['installer/maintenance_screen.py'] = (ROOT / 'platform/update/maintenance_screen.py').read_bytes()
+        verify['verify_display_assets'](files)
+        for name in ('splash.png', 'NotoSans-Regular.ttf', 'Noto-LICENSE'):
+            self.assertEqual(files['installer/' + name],
+                             (ROOT / 'compatibility-check/assets' / name).read_bytes())
+        files['installer/splash.png'] = b'stale'
+        with self.assertRaisesRegex(ValueError, 'missing or stale maintenance artwork'):
+            verify['verify_display_assets'](files)
+
+    def test_progress_observer_cannot_interrupt_actual_write_and_verify(self):
+        import pair_transaction as transaction
+        import pair_storage
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / 'source'
+            target = Path(temporary) / 'target'
+            data = os.urandom(pair_storage.CHUNK + 17)
+            source.write_bytes(data)
+            source.chmod(0o600)
+            target.write_bytes(bytes(len(data)))
+            events = []
+            def observe(phase, done, total):
+                events.append((phase, done, total))
+                raise OSError('display unavailable')
+            def open_block(name, normal_slot=None):
+                self.assertEqual(name, 'bootB')
+                return os.open(target, os.O_RDWR if normal_slot else os.O_RDONLY)
+            with patch.object(pair_storage, 'block_open', side_effect=open_block):
+                transaction.write_payload('bootB', 'A', source, len(data),
+                                          hashlib.sha256(data).hexdigest(), observe=observe)
+            self.assertEqual(data, target.read_bytes())
+            phases = [phase for phase, _, _ in events]
+            self.assertEqual(list(dict.fromkeys(phases)), ['source', 'write', 'sync', 'readback'])
+            for phase in ('write', 'readback'):
+                amounts = [done for name, done, _ in events if name == phase]
+                self.assertEqual(amounts, sorted(amounts))
+                self.assertEqual(amounts[0], 0)
+                self.assertEqual(amounts[-1], len(data))
+
+
 class FirmwareRAM(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.stage = Path(work.name)
         self.target = dict(model='k2-plus', assembly='a' * 64, kernel='6.18', files={'boot.img': 'b' * 64, 'rootfs.ext4': 'c' * 64})
-        display = patch.object(ram, 'show')
+        display = patch.object(ram, 'screen')
         display.start()
         self.addCleanup(display.stop)
         self.config = self.enterContext(patch.object(ram, 'firmware_config'))
@@ -75,9 +224,9 @@ class FirmwareRAM(unittest.TestCase):
         with patch.object(ram.os, 'getpid', return_value=2), patch.object(ram.os, 'getppid', return_value=2):
             with self.assertRaisesRegex(ValueError, 'Expected installer init'):
                 ram.main()
-        ram.show.assert_called_once_with('preparing')
-        self.assertEqual(maintenance_screen.HEADINGS['preparing'], 'Preparing firmware upgrade')
-        self.assertEqual(maintenance_screen.HEADINGS['checking'], 'Checking the kernel')
+        ram.screen.update.assert_called_once_with('checking')
+        self.assertEqual(maintenance_screen.HEADINGS['preparing'], 'Preparing firmware')
+        self.assertEqual(maintenance_screen.HEADINGS['checking'], 'Checking compatibility')
 
     def test_slot_origin(self):
         for slot, minor in [('A', 6), ('B', 7)]:
@@ -211,7 +360,7 @@ class FirmwareRAM(unittest.TestCase):
             self.config.reset.side_effect = lambda path, saved, merged: actions.append(('reset', path))
             storage = Mock()
             storage.default_slot.return_value = fallback
-            storage.write_and_verify.side_effect = lambda dest, name, *_: actions.append((dest, name))
+            storage.write_and_verify.side_effect = lambda dest, name, *_, **kwargs: actions.append((dest, name))
             handoff.start_upgrade_log(self.stage)
             with patch.object(ram, 'log', ram.UpdateLog()) as log:
                 log.start(self.stage)

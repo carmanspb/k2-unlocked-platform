@@ -42,7 +42,8 @@ class EarlyMaintenance(unittest.TestCase):
             contents = archive.read_bytes()
             for name in ("maintenance_storage.py", "maintenance_runtime.py", "update_boot.py",
                          "pair_storage.py", "pair_transaction.py",
-                         "update_manifest.py", "maintenance-bootstrap.py"):
+                         "update_manifest.py", "maintenance-bootstrap.py", "splash.png",
+                         "NotoSans-Regular.ttf", "Noto-LICENSE"):
                 self.assertIn(f"usr/libexec/k2-unlocked/{name}\0".encode(), contents)
             self.assertIn(b"tmp\0", contents)
             self.assertIn(b"usr/libexec/k2-unlocked/boot-selection\0", contents)

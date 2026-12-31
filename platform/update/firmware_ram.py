@@ -18,7 +18,7 @@ import firmware_network
 import pair_storage
 from pair_storage import require
 import pair_transaction as transaction
-from maintenance_screen import show
+from maintenance_screen import ProgressDisplay, defer_failure
 from maintenance_storage import MaintenanceStorage
 
 UDISK = Path('/dev/mmcblk0p14')
@@ -26,6 +26,7 @@ BLOCK = Path('/sys/class/block')
 STAGE = Path('/mnt/UDISK/.k2-firmware-update')
 BOOT = runpy.run_path(str(Path(__file__).with_name('boot-selection')))
 SIZES = {'boot.img': 16 << 20, 'rootfs.ext4': 300 << 20}
+screen = ProgressDisplay()
 
 
 class UpdateLog:
@@ -258,12 +259,12 @@ def install(storage, stage, target, slot, original, select, trial):
     require(storage.default_slot() == fallback, 'Creality fallback did not verify')
     for name in ('rootfs.ext4', 'boot.img'):
         log.reason = 'write-rootfs' if name == 'rootfs.ext4' else 'write-boot'
-        show('writing')
         log.record(f'Writing {name}')
-        storage.write_and_verify(slot, name, stage / name, payloads[name])
+        storage.write_and_verify(slot, name, stage / name, payloads[name],
+                                 observe=lambda phase, done, total: screen.transfer(name, phase, done, total))
         log.record(f'{name} readback verified')
     log.reason = 'select-fallback'
-    show('verifying')
+    screen.update('verifying')
     require(storage.default_slot() == fallback, 'Fallback changed after readback')
     log.reason = 'config-reset'
     firmware_config.reset(stage.parent, saved, settings)
@@ -275,7 +276,7 @@ def install(storage, stage, target, slot, original, select, trial):
 
 
 def main():
-    show('preparing')
+    screen.update('checking')
     require(os.getpid() == 1 or os.getppid() == 1, 'Expected installer init')
     system = Inventory()
     target = json.loads(Path('/target.json').read_bytes())
@@ -302,6 +303,7 @@ def main():
             validation.save(STAGE.parent, report, 'Update interrupted. Check K2-upgrade.log')
         raise
     firmware_network.stop(network, log)
+    screen.finish('restarting')
 
 
 def validate_storage(system, slot, fallback):
@@ -333,6 +335,7 @@ def validate_and_install(system, target, slot, fallback, report):
     report['checks']['Storage and fallback identity'] = 'passed'
     log.reason = 'hardware'
     firmware_probes.validate(report, STAGE.parent, target['model'])
+    screen.update('preparing')
     log.reason = 'preflight'
     log.record('Both slots identified, extracting firmware')
     extract(STAGE, target)
@@ -351,7 +354,10 @@ if __name__ == '__main__':
         main()
     except Exception as error:
         log.failure(error)
-        show('failed', reason=log.reason, report='/mnt/UDISK/K2-upgrade.log' if log.stream else None)
+        report = '/mnt/UDISK/K2-upgrade.log' if log.stream else None
+        if not screen.finish('failed', reason=log.reason, report=report):
+            defer_failure(log.reason, report)
         raise
     finally:
+        screen.finish()
         log.close()

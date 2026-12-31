@@ -16,6 +16,11 @@ RUNTIME_ROOTS = {"bin", "etc", "lib", "sbin", "usr"}
 HELPERS = "usr/libexec/k2-unlocked"
 
 
+def artwork_files():
+    assets = HERE.parents[1] / "compatibility-check/assets"
+    return {name: assets / name for name in ("splash.png", "NotoSans-Regular.ttf", "Noto-LICENSE")}
+
+
 def maintenance_files(runtime, verifier, trust, boot_template):
     files = {f"{HELPERS}/boot-arguments": (HERE / "boot-arguments", 0o644),
              "init": (HERE / "init", 0o755)}
@@ -34,6 +39,8 @@ def maintenance_files(runtime, verifier, trust, boot_template):
         config = runtime / "etc/k2-unlocked/fw_env.config"
         if not config.is_file() or config.is_symlink():
             raise ValueError("Expected Platform boot environment configuration")
+        for name, path in artwork_files().items():
+            files[f"{HELPERS}/{name}"] = (path, 0o644)
         files.update({
             f"{HELPERS}/maintenance-entry": (HERE / "maintenance-entry", 0o755),
             f"{HELPERS}/maintenance-bootstrap.py": (HERE / "maintenance-bootstrap.py", 0o644),

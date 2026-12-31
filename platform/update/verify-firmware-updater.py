@@ -3,6 +3,7 @@
 import gzip
 import hashlib
 import json
+import runpy
 from pathlib import Path
 import subprocess
 import sys
@@ -54,9 +55,20 @@ def verify_migration(files):
             raise ValueError('Updater has invalid settings template: ' + name)
 
 
+def verify_display_assets(files):
+    here = Path(__file__).resolve().parent
+    assets = runpy.run_path(str(here / 'pack-maintenance-initramfs.py'))['artwork_files']()
+    for name, source in assets.items():
+        if files.get('installer/' + name) != source.read_bytes():
+            raise ValueError('Updater has missing or stale maintenance artwork: ' + name)
+    if files.get('installer/maintenance_screen.py') != (here / 'maintenance_screen.py').read_bytes():
+        raise ValueError('Updater has stale maintenance screen source')
+
+
 def verify(path, firmware):
     files = members(path)
     verify_migration(files)
+    verify_display_assets(files)
     with firmware.open('rb') as stream:
         digest = hashlib.file_digest(stream, 'sha256').hexdigest()
     if json.loads(files['target.json'])['sha256'] != digest:

@@ -109,6 +109,8 @@ def pack(rootfs, archive, output):
                                           'maintenance_storage.py', 'maintenance_screen.py', 'boot-selection')] + [
             SHARED / 'pair_transaction.py', SHARED / 'pair_storage.py']:
         entries.append(('installer/' + path.name, stat.S_IFREG | 0o644, path.read_bytes(), 0, 0))
+    for name, artwork in PACK['artwork_files']().items():
+        entries.append(('installer/' + name, stat.S_IFREG | 0o644, artwork.read_bytes(), 0, 0))
     entries.extend(calibration_entries(rootfs))
     entries.extend(diagnostic_entries())
     # The installed launcher reads just this first member after signature verification.

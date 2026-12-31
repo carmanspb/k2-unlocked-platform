@@ -189,7 +189,7 @@ def source_open(path, size, expected, *, progress=None):
         raise
 
 
-def write_and_sync(target, source_fd, size, expected, progress, write_progress):
+def write_and_sync(target, source_fd, size, expected, progress, write_progress, sync_progress=None):
     digest = hashlib.sha256()
     offset = 0
     while offset < size:
@@ -206,29 +206,53 @@ def write_and_sync(target, source_fd, size, expected, progress, write_progress):
             write_progress(offset, size)
     if progress:
         progress('      Saving the write to storage before readback…')
+    if sync_progress:
+        sync_progress()
     os.fsync(target)
     require(digest.hexdigest() == expected and os.fstat(source_fd).st_size == size,
             'Payload source changed during staging; recover from backups')
 
 
-def write_payload(name, normal, source, size, expected, *, progress=None):
+def observe_transfer(observer, phase, done, total):
+    if observer:
+        try:
+            observer(phase, done, total)
+        except Exception:
+            # Observing a transfer is optional and cannot affect its checks.
+            pass
+
+
+def transfer_progress(phase, observer, existing):
+    if not observer:
+        return existing
+
+    def advance(done, total):
+        if existing:
+            existing(done, total)
+        observe_transfer(observer, phase, done, total)
+    return advance
+
+
+def write_payload(name, normal, source, size, expected, *, progress=None, observe=None):
     """Write only the verified prefix, then read it back through a fresh handle."""
     require(name in storage.pair(normal), 'Refusing an original/default payload write')
     require(type(size) is int and 0 < size <= storage.PAYLOADS[name][1], 'Payload does not fit the inactive slot')
+    observe_transfer(observe, 'source', 0, size)
     if progress:
         progress('      Verifying the source file checksum before writing…')
     checksum = storage.byte_progress('Source checksum', progress) if progress else None
     if checksum:
         checksum(0, size)
     source_fd = source_open(source, size, expected, progress=checksum)
-    write_progress = storage.byte_progress('Write', progress) if progress else None
-    read_progress = storage.byte_progress('Readback', progress) if progress else None
+    write_progress = transfer_progress('write', observe, storage.byte_progress('Write', progress) if progress else None)
+    read_progress = transfer_progress('readback', observe, storage.byte_progress('Readback', progress) if progress else None)
     try:
         if write_progress:
             write_progress(0, size)
         target = storage.block_open(name, normal_slot=normal)
         try:
-            write_and_sync(target, source_fd, size, expected, progress, write_progress)
+            write_and_sync(target, source_fd, size, expected, progress, write_progress,
+                           (lambda: observe_transfer(observe, 'sync', 0, size)) if observe else None)
         finally:
             os.close(target)
     finally:
