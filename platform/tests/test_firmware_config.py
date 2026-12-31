@@ -223,6 +223,67 @@ class ConfigBackup(unittest.TestCase):
         self.install(Mock(), Mock(), Mock())
         self.assertFalse((self.services / 'timelapse.cfg').exists())
 
+    def test_full_upgrade_merges_print_watch_using_target_helper(self):
+        path = self.services / 'print-watch.cfg'
+        old = b'[print_watch]\nenabled=false\nfailed_print_enabled=true\nno_extrusion_enabled=bad\nthreshold=0.99\n'
+        new = b'[print_watch]\nenabled=false\nfailed_print_enabled=true\nno_extrusion_enabled=false\nthreshold=0.75\n'
+        path.write_bytes(old)
+        unrelated = self.config / 'print-watch.cfg'
+        unrelated.write_bytes(b'archive only')
+
+        def helper(args, **kwargs):
+            if args[2] == 'print-watch.cfg':
+                self.assertEqual(args[-1], Path('/installer/print-watch.cfg'))
+                self.assertEqual(kwargs['input'], old)
+                return Mock(returncode=0, stdout=new)
+            return Mock(returncode=0, stdout=b'')
+        self.merge.side_effect = helper
+        self.install(Mock(), Mock(), Mock())
+        self.assertEqual(path.read_bytes(), new)
+        self.assertFalse(unrelated.exists())
+        with tarfile.open(next(self.backups.glob('*.tar.gz'))) as archive:
+            self.assertEqual(archive.extractfile('config/k2-unlocked-services/print-watch.cfg').read(), old)
+
+    def test_full_upgrade_missing_or_invalid_print_watch_uses_target_defaults(self):
+        path = self.services / 'print-watch.cfg'
+        path.write_bytes(b'[print_watch]\nenabled=bad\n')
+        self.install(Mock(), Mock(), Mock())
+        self.assertFalse(path.exists())
+
+    def test_full_upgrade_merges_bridge_preferences_without_touching_registration(self):
+        path = self.services / 'creality-bridge.cfg'
+        old = b'[cloud]\nregion=cn\nfile_previews=false\n'
+        new = b'[bridge]\nstate_directory=/target/private\n[cloud]\nregion=cn\nfile_previews=false\n'
+        path.write_bytes(old)
+        private = self.platform.parent / 'creality-bridge-state'
+        private.mkdir(mode=0o700)
+        secret = private / 'cloud-credentials.json'
+        secret.write_bytes(b'synthetic secret')
+        modes = private / 'bridge-modes.json'
+        modes.write_bytes(b'{"print_enabled":true,"cloud_enabled":true}')
+        for entry in (secret, modes):
+            entry.chmod(0o600)
+        key = self.services / 'Device.TK'
+        key.write_bytes(b'synthetic pending key')
+
+        def helper(args, **kwargs):
+            if args[2] == 'creality-bridge.cfg':
+                self.assertEqual(args[-1], Path('/installer/creality-bridge.cfg'))
+                self.assertEqual(kwargs['input'], old)
+                return Mock(returncode=0, stdout=new)
+            return Mock(returncode=0, stdout=b'')
+        self.merge.side_effect = helper
+        self.install(Mock(), Mock(), Mock())
+        self.assertEqual(path.read_bytes(), new)
+        self.assertEqual(secret.read_bytes(), b'synthetic secret')
+        self.assertEqual(stat.S_IMODE(secret.stat().st_mode), 0o600)
+        self.assertEqual(modes.read_bytes(), b'{"print_enabled":true,"cloud_enabled":true}')
+        self.assertEqual(key.read_bytes(), b'synthetic pending key')
+        with tarfile.open(next(self.backups.glob('*.tar.gz'))) as archive:
+            self.assertEqual(archive.extractfile('config/k2-unlocked-services/creality-bridge.cfg').read(), old)
+            self.assertFalse(any(item.endswith(('Device.TK', 'cloud-credentials.json', 'bridge-modes.json'))
+                                 for item in archive.getnames()))
+
     def test_unavailable_managed_merge_stops_before_firmware_write(self):
         (self.config / 'printer-overrides.cfg').write_bytes(b'[include dxc2.cfg]\n')
         self.merge.side_effect = [Mock(returncode=0, stdout=b''), Mock(returncode=1, stdout=b'')]
@@ -381,7 +442,7 @@ class CalibrationPacking(unittest.TestCase):
                 binary.write_bytes(old)
                 with self.assertRaisesRegex(ValueError, 'managed-settings-aware'):
                     list(entries(root))
-            helper = b'merge-printer merge-settings merge-template'
+            helper = b'merge-printer merge-settings merge-template cartographer.cfg or print-watch.cfg; also creality-bridge.cfg'
             binary.write_bytes(helper)
             profiles = root / 'etc/k2-unlocked/defaults/klipper'
             profiles.mkdir(parents=True)
@@ -391,9 +452,20 @@ class CalibrationPacking(unittest.TestCase):
                 with self.assertRaises(FileNotFoundError):
                     list(entries(root))
                 (profiles / name).write_bytes(name.encode())
+            print_watch = root / 'etc/k2-unlocked/defaults/print-watch/print-watch.cfg'
+            print_watch.parent.mkdir()
+            with self.assertRaises(FileNotFoundError):
+                list(entries(root))
+            print_watch.write_bytes(b'target print watch defaults')
+            bridge = root / 'etc/k2-unlocked/defaults/creality-bridge/creality-bridge.cfg'
+            bridge.parent.mkdir()
+            with self.assertRaises(FileNotFoundError):
+                list(entries(root))
+            bridge.write_bytes(b'target bridge defaults')
             self.assertEqual({name: data for name, _, data, _, _ in entries(root)},
-                             {'installer/settings': helper, **{'installer/' + name: name.encode()
-                                                                for name in names}})
+                             {'installer/settings': helper, 'installer/print-watch.cfg': b'target print watch defaults',
+                              'installer/creality-bridge.cfg': b'target bridge defaults',
+                              **{'installer/' + name: name.encode() for name in names}})
             (profiles / names[-1]).write_bytes(b'#*# saved')
             with self.assertRaisesRegex(ValueError, 'Invalid printer template'):
                 list(entries(root))
@@ -403,9 +475,9 @@ class CalibrationPacking(unittest.TestCase):
         verify = runpy.run_path(str(ROOT / 'platform/update/verify-firmware-updater.py'))['verify_migration']
         files = {'installer/' + name: (ROOT / 'platform/update' / name).read_bytes()
                  for name in ('firmware_config.py', 'firmware_ram.py')}
-        files['installer/settings'] = b'merge-settings merge-template'
+        files['installer/settings'] = b'merge-settings merge-template cartographer.cfg or print-watch.cfg; also creality-bridge.cfg'
         for name in ('K2Plus.cfg', 'K2Pro.cfg', 'printer-overrides.cfg',
-                     'cartographer-K2Plus.cfg', 'cartographer-K2Pro.cfg'):
+                     'cartographer-K2Plus.cfg', 'cartographer-K2Pro.cfg', 'print-watch.cfg', 'creality-bridge.cfg'):
             files['installer/' + name] = b'target template'
         verify(files)
         for name in ('installer/firmware_config.py', 'installer/firmware_ram.py'):
