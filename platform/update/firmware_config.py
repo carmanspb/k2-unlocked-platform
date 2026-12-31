@@ -17,6 +17,16 @@ from pair_storage import require
 MOONRAKER_UID = 411
 CONFIG_GID = 415
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+TIMELAPSE_CONFIG = 'k2-unlocked-services/timelapse.cfg'
+# These are the current recorder's supported user-local options and limits.
+TIMELAPSE_LIMITS = {
+    'output_fps': (1, 60),
+    'long_layer_interval': (1, 3600),
+    'minimum_print_duration': (0, 86400),
+    'fallback_frames': (1, 1000000),
+    'max_capture_mib': (1, 4096),
+    'estimated_keyframe_kib': (1, 2048),
+}
 
 
 def mount_id(fd):
@@ -216,13 +226,54 @@ def saved_config(udisk, saved, name):
     record = saved[2].get('config/' + name)
     if record is None:
         return None
-    with locations(udisk) as (config, _, _base):
+    with locations(udisk) as (config, _, _base), ExitStack() as stack:
+        if name == TIMELAPSE_CONFIG:
+            section, name = name.split('/')
+            config = stack.enter_context(directory(config, section))
         info = os.stat(name, dir_fd=config, follow_symlinks=False)
         require(identity(info) == record[0] and info.st_size <= 8 << 20, 'Invalid printer settings')
         with regular(config, name, info) as source:
             data = source.read()
             require(hashlib.sha256(data).digest() == record[1], 'Printer settings changed')
             return data
+
+
+def timelapse_preferences(data):
+    # Reconstruct only supported preferences. Missing or invalid values use
+    # the incoming recorder's defaults; obsolete options remain in the backup.
+    if data is None or len(data) > 16 << 10:
+        return b''
+    try:
+        lines = data.decode('utf-8').splitlines()
+    except UnicodeDecodeError:
+        return b''
+    section = False
+    values = {}
+    seen = set()
+    for raw in lines:
+        line = raw.split('#', 1)[0].strip()
+        if not line:
+            continue
+        if line == '[timelapse]' and not section:
+            section = True
+            continue
+        if not section or line.startswith('[') or '=' not in line:
+            return b''
+        name, value = (part.strip() for part in line.split('=', 1))
+        if name in seen:
+            values.pop(name, None)
+            continue
+        seen.add(name)
+        if name == 'add_opening' and value in ('true', 'false'):
+            values[name] = value
+        elif name in TIMELAPSE_LIMITS and re.fullmatch(r'[+-]?[0-9]{1,10}', value):
+            low, high = TIMELAPSE_LIMITS[name]
+            number = int(value)
+            if low <= number <= high:
+                values[name] = str(number)
+    if not values:
+        return b''
+    return ('[timelapse]\n' + ''.join(f'{name} = {value}\n' for name, value in sorted(values.items()))).encode()
 
 
 def merge_settings(udisk, saved, model, installer=Path('/installer')):
@@ -247,6 +298,9 @@ def merge_settings(udisk, saved, model, installer=Path('/installer')):
             require(b'#*#' not in data or b'#*#' in result.stdout, 'Missing saved calibration')
         if result.stdout:
             merged[name] = result.stdout
+    preferences = timelapse_preferences(saved_config(udisk, saved, TIMELAPSE_CONFIG))
+    if preferences:
+        merged[TIMELAPSE_CONFIG] = preferences
     return merged
 
 
@@ -269,7 +323,7 @@ def install_config(config, name, content):
 def reset(udisk, saved, merged=None):
     # Check again after both partition readbacks, before removing any settings.
     merged = merged or {}
-    require(set(merged) <= {'printer.cfg', 'printer-overrides.cfg', 'cartographer.cfg'},
+    require(set(merged) <= {'printer.cfg', 'printer-overrides.cfg', 'cartographer.cfg', TIMELAPSE_CONFIG},
             'Unexpected merged printer settings')
     with locations(udisk) as (config, backups, base):
         verify_snapshot(config, backups, saved)
@@ -281,8 +335,8 @@ def reset(udisk, saved, merged=None):
                 if path == 'config/k2-unlocked-services/touchscreen-preferences.cfg':
                     # Older backends store setup completion here until first migration.
                     continue
-                if path == 'config/' + leaf and leaf in merged:
-                    install_config(parent, leaf, merged[leaf])
+                if path.removeprefix('config/') in merged:
+                    install_config(parent, leaf, merged[path.removeprefix('config/')])
                 else:
                     os.unlink(leaf, dir_fd=parent)
                 os.fsync(parent)

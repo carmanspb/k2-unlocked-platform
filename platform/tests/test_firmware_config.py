@@ -180,6 +180,49 @@ class ConfigBackup(unittest.TestCase):
                 self.assertEqual(archive.extractfile('config/' + name).read(), data)
             self.assertEqual(archive.extractfile('config/custom.cfg').read(), b'archive only')
 
+    def test_full_upgrade_filters_and_preserves_timelapse_preferences(self):
+        for old, expected in (
+            (b'[timelapse]\nadd_opening = false # owner choice\noutput_fps=24\nshort_print_factor=2\n',
+             b'[timelapse]\nadd_opening = false\noutput_fps = 24\n'),
+            (b'[timelapse]\r\nadd_opening=true\r\nminimum_print_duration=0\r\n',
+             b'[timelapse]\nadd_opening = true\nminimum_print_duration = 0\n'),
+            (b'[timelapse]\noutput_fps=20\n# add_opening=false\n',
+             b'[timelapse]\noutput_fps = 20\n'),
+            (b'[timelapse]\nadd_opening=false\nadd_opening=true\noutput_fps=99\n',
+             None),
+            (b'[timelapse]\nadd_opening=no\n', None),
+            (b'[timelapse]\nadd_opening=false\n[other]\nvalue=1\n', None),
+            (b'[timelapse]\nlong_layer_interval=45\nfallback_frames=12\nmax_capture_mib=128\n'
+             b'estimated_keyframe_kib=32\nunknown=unsafe\n',
+             b'[timelapse]\nestimated_keyframe_kib = 32\nfallback_frames = 12\n'
+             b'long_layer_interval = 45\nmax_capture_mib = 128\n'),
+        ):
+            with self.subTest(old=old):
+                path = self.services / 'timelapse.cfg'
+                path.write_bytes(old)
+                # A same-named unrelated file must never receive the preserved values.
+                unrelated = self.config / 'timelapse.cfg'
+                unrelated.write_bytes(b'archive only')
+                self.install(Mock(), Mock(), Mock())
+                if expected is None:
+                    self.assertFalse(path.exists())
+                else:
+                    self.assertEqual(path.read_bytes(), expected)
+                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o660)
+                self.assertFalse(unrelated.exists())
+                copies = []
+                for backup in self.backups.glob('config-firmware-*.tar.gz'):
+                    with tarfile.open(backup) as archive:
+                        copies.append(archive.extractfile('config/k2-unlocked-services/timelapse.cfg').read())
+                self.assertIn(old, copies)
+                # The following subcase represents a separate upgrade request.
+                for receipt in ('pending.json', 'verified.json'):
+                    (self.udisk / '.k2-firmware-update' / receipt).unlink()
+
+    def test_missing_timelapse_file_is_seeded_by_incoming_defaults(self):
+        self.install(Mock(), Mock(), Mock())
+        self.assertFalse((self.services / 'timelapse.cfg').exists())
+
     def test_unavailable_managed_merge_stops_before_firmware_write(self):
         (self.config / 'printer-overrides.cfg').write_bytes(b'[include dxc2.cfg]\n')
         self.merge.side_effect = [Mock(returncode=0, stdout=b''), Mock(returncode=1, stdout=b'')]
