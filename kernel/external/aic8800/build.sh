@@ -16,11 +16,23 @@ trap 'rm -rf "$work"' EXIT
 git -C "$1" archive "$rev:$tree" > "$work/source.tar"
 tar -xf "$work/source.tar" -C "$work"
 patch -d "$work" -p1 --batch --fuzz=0 < "$(dirname "$0")/linux-6.18.patch"
+# Kbuild maps the external module directory by default, but header
+# __FILE__ strings still contain the absolute kernel source directory.
+kernel_source=$(readlink -f "$2/source")
+kernel_build=$(readlink -f "$2")
+test -f "$kernel_source/Makefile"
 make -C "$2" ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- RUSTC=/bin/false M="$work" \
+    KCFLAGS="-ffile-prefix-map=$kernel_source/= -ffile-prefix-map=$kernel_build/=" \
     CONFIG_AIC8800_BTLPM_SUPPORT=n CONFIG_USE_FW_REQUEST=y modules
 dest=$3/lib/modules/$release/extra
 for name in aic8800_bsp aic8800_fdrv; do
     file=$work/$name/$name.ko
     strings "$file" | grep -F "vermagic=$release " | grep -q ARMv7
+    for prefix in "$kernel_source" "$kernel_build" "$work"; do
+        if strings "$file" | grep -Fq "$prefix/"; then
+            echo "Absolute build path remains in $name" >&2
+            exit 1
+        fi
+    done
     install -Dm644 "$file" "$dest/$name.ko"
 done
