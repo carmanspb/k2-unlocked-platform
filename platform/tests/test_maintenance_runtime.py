@@ -46,7 +46,7 @@ class MaintenanceRuntimeTests(unittest.TestCase):
         io = self.runtime.transaction_io(dict)
         io["publish_handoff"]({"target_slot": "B"})
         self.assertEqual(pair_transaction.load(self.platform, "update-handoff.json")["target_slot"], "B")
-        with self.assertRaisesRegex(ValueError, "Previous update handoff"):
+        with self.assertRaisesRegex(ValueError, "Previous firmware upgrade handoff"):
             io["check_targets"]("B", "A", {})
         with self.assertRaisesRegex(ValueError, "unexpected fallback"):
             io["select_fallback"]("B")

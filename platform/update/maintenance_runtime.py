@@ -76,7 +76,7 @@ class MaintenanceRuntime:
     def check_targets(self, slot, fallback, payloads):
         pair_transaction.state_directory(self.platform)
         pair_transaction.require(not os.path.lexists(self.platform / "update-handoff.json"),
-                                 "Previous update handoff still needs reconciliation")
+                                 "Previous firmware upgrade handoff still needs reconciliation")
         self.storage.check_targets(slot, fallback, payloads)
         backend = self.boot.backend
         backend["verify_devices"]()

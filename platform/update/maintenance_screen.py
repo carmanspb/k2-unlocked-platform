@@ -13,12 +13,12 @@ import textwrap
 
 HEADINGS = {"checking": "Checking the kernel", "preparing": "Preparing firmware upgrade",
             "writing": "Writing firmware", "verifying": "Verifying firmware"}
-REASONS = {"hardware": "Hardware check failed. See K2-update-report.txt on UDISK.",
+REASONS = {"hardware": "Hardware check failed.",
            "boot-request": "The one-time boot request could not be verified.",
            "authenticate-installer": "The installer could not be authenticated.",
            "load-runner": "The maintenance program could not start.",
            "read-installed": "The installed firmware identity could not be verified.",
-           "preflight": "A required update check did not pass.",
+           "preflight": "A required upgrade check did not pass.",
            "config-backup": "Could not prepare the settings backup.",
            "calibration": "Could not preserve printer calibration.",
            "config-reset": "Firmware verified. Could not reset settings.",
@@ -47,20 +47,19 @@ def frame(stage, *, installed_slot=None, next_slot=None, report=None, reason=Non
 
     draw.ellipse((365, 52, 435, 122), fill="#aa3044")
     label("!", 62, 42)
-    stock = next_slot in ("A", "B") and installed_slot in ("A", "B") and next_slot != installed_slot
-    label("K2 Unlocked update failed" if stock else "K2 Unlocked update stopped", 151, 32)
-    if stock:
-        label("Power-cycle the printer to return to Creality.", 223, 21)
-    elif next_slot is not None and next_slot == installed_slot:
-        label("Power-cycle the printer to return to your previous K2 Unlocked version.", 223, 19)
-    else:
-        label("Power-cycle the printer to exit maintenance.", 223, 21)
+    label("Firmware upgrade failed", 151, 32)
     if reason in REASONS:
-        label(REASONS[reason], 260, 19)
+        label(REASONS[reason], 215, 21)
+    # Slot numbers alone do not establish which firmware will boot after a
+    # failure. The normal RAM handler does not supply a verified destination.
+    label("Power-cycle the printer to exit maintenance.", 271, 21)
+    request = "Please report this issue on GitHub."
     if report:
-        label("Failure details saved in", 307, 21, "#c3cbd5")
-        for index, line in enumerate(textwrap.wrap(str(report), 64, break_on_hyphens=False)[:3]):
-            label(line, 342 + index * 23, 17, "#c3cbd5")
+        name = Path(report).name
+        artifact = name if Path(name).suffix in (".zip", ".log", ".txt", ".json") else "update-report.zip"
+        request = f"Please report this issue on GitHub and include {artifact} from UDISK."
+    for index, line in enumerate(textwrap.wrap(request, 65, break_on_hyphens=False)):
+        label(line, 355 + index * 25, 19, "#c3cbd5")
     return image
 
 

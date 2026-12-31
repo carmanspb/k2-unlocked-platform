@@ -74,12 +74,15 @@ def inventory():
 
 
 def report_text(report):
-    lines = ['K2 firmware update', 'Status: ' + report['status']]
+    status = report['status']
+    if status == 'Update interrupted. Check K2-upgrade.log':
+        status = 'Upgrade interrupted. Check K2-upgrade.log'
+    lines = ['K2 firmware upgrade', 'Status: ' + status]
     lines.extend(baseline.inventory_lines(report['hardware']))
     if 'candidate' in report:
         lines.append('Candidate kernel hardware')
         lines.extend(f'{key}: {value}' for key, value in report['candidate'].items())
-    lines.append('================ UPDATE CHECKS ================')
+    lines.append('================ UPGRADE CHECKS ================')
     lines.extend(f'{key}: {value}' for key, value in report['checks'].items())
     lines.extend(['', 'Review this report before sharing it on GitHub.',
                   'https://github.com/carmanspb/k2-unlocked/issues/new?template=printer_compatibility.yml'])
@@ -124,10 +127,10 @@ def resume(mount, arguments):
     fd = os.open(mount / (REPORT + '.json'), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, 'rb') as stream:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise ValueError('Invalid update report')
+            raise ValueError('Invalid firmware upgrade report')
         data = stream.read(65537)
     if len(data) > 65536 or tokens != ['k2_hw=' + hashlib.sha256(data).hexdigest()]:
-        raise ValueError('Missing or changed update assessment')
+        raise ValueError('Missing or changed firmware upgrade assessment')
     return json.loads(data)
 
 

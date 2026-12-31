@@ -2,6 +2,7 @@
 from contextlib import nullcontext
 import hashlib
 import os
+import runpy
 from pathlib import Path
 import stat
 import struct
@@ -16,6 +17,47 @@ sys.path[:0] = [str(ROOT / "platform/update"), str(ROOT / "shared")]
 import maintenance_screen
 import firmware_ram as ram
 import firmware_handoff as handoff
+
+
+class FirmwareFailurePresentation(unittest.TestCase):
+    def test_normal_ram_entrypoint_reports_failure_without_invented_boot_target(self):
+        with patch.object(os, 'getpid', return_value=12345), patch.object(os, 'getppid', return_value=23456), \
+                patch.object(maintenance_screen, 'show') as show:
+            with self.assertRaisesRegex(ValueError, 'Expected installer init'):
+                runpy.run_path(str(ROOT / 'platform/update/firmware_ram.py'), run_name='__main__')
+        self.assertEqual(show.call_args.args, ('failed',))
+        self.assertEqual(show.call_args.kwargs, {'reason': 'preflight', 'report': None})
+
+    def test_failure_frame_has_one_safe_instruction_and_report_name(self):
+        from PIL import ImageDraw
+        original = ImageDraw.ImageDraw.text
+        for case in ({'reason': 'hardware', 'report': '/mnt/UDISK/K2-upgrade.log'},
+                     {'reason': 'write-rootfs', 'report': '/mnt/UDISK/.k2-unlocked/update/reports/example',
+                      'installed_slot': 'A', 'next_slot': 'B'},
+                     {'reason': 'preflight', 'report': None, 'installed_slot': 'A', 'next_slot': 'A'}):
+            with self.subTest(case=case):
+                labels = []
+                def capture(draw, xy, message, *args, **kwargs):
+                    labels.append(message)
+                    return original(draw, xy, message, *args, **kwargs)
+                with patch.object(ImageDraw.ImageDraw, 'text', capture):
+                    frame = maintenance_screen.frame('failed', **case)
+                text = ' '.join(labels)
+                self.assertEqual(frame.size, (800, 480))
+                self.assertEqual(text.count('Firmware upgrade failed'), 1)
+                self.assertEqual(text.count('Power-cycle the printer to exit maintenance.'), 1)
+                self.assertEqual(text.count('Please report this issue on GitHub'), 1)
+                self.assertNotIn('return to Creality', text)
+                self.assertNotIn('return to your previous', text)
+                self.assertNotIn('Failure details saved in', text)
+                if case['reason'] == 'hardware':
+                    self.assertEqual(text.count('Hardware check failed.'), 1)
+                    self.assertEqual(text.count('K2-upgrade.log'), 1)
+                    self.assertNotIn('K2-update-report.txt', text)
+                elif case['reason'] == 'write-rootfs':
+                    self.assertEqual(text.count('update-report.zip'), 1)
+                else:
+                    self.assertNotIn('from UDISK', text)
 
 
 class FirmwareRAM(unittest.TestCase):
