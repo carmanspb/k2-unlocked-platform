@@ -455,6 +455,45 @@ class SourceIntegration(unittest.TestCase):
             compile_kernel.assert_not_called()
             artifact_directory.assert_not_called()
 
+    def test_c_only_toolchain_rejects_ambient_probes_and_missing_target_headers(self):
+        build = load_script('build-kernel')
+        good = 'CONFIG_RUSTC_VERSION=0\nCONFIG_RUSTC_LLVM_VERSION=0\nCONFIG_CC_CAN_LINK=y\n'
+        build.validate_c_toolchain(good)
+        for invalid, message in (
+                (good + 'CONFIG_RUST=y\n', 'Rust is not supported'),
+                (good.replace('CONFIG_RUSTC_VERSION=0', 'CONFIG_RUSTC_VERSION=109500'), 'ambient Rust'),
+                (good.replace('CONFIG_RUSTC_LLVM_VERSION=0', 'CONFIG_RUSTC_LLVM_VERSION=220102'), 'ambient Rust'),
+                (good + 'CONFIG_RUSTC_HAS_SPAN_FILE=y\n', 'ambient Rust'),
+                (good.replace('CONFIG_CC_CAN_LINK=y\n', ''), 'target C library')):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, message):
+                build.validate_c_toolchain(invalid)
+
+    def test_kbuild_excludes_rust_from_config_and_compile(self):
+        build = load_script('build-kernel')
+        config = self.source / '.config'
+        config.write_text('CONFIG_RUSTC_VERSION=0\nCONFIG_RUSTC_LLVM_VERSION=0\nCONFIG_CC_CAN_LINK=y\n')
+        args = SimpleNamespace(cross_compile='arm-linux-gnueabihf-')
+        with mock.patch.object(build.subprocess, 'run') as run:
+            make, env = build.kernel_make(args, self.source, self.source)
+            self.assertIn('RUSTC=/bin/false', make)
+            run.assert_called_once_with(make + ['olddefconfig'], env=env, check=True)
+        config.write_text('CONFIG_RUST=y\n')
+        with mock.patch.object(build.subprocess, 'run') as run:
+            with self.assertRaisesRegex(ValueError, 'Rust is not supported'):
+                build.kernel_make(args, self.source, self.source)
+            run.assert_not_called()
+
+    def test_toolchain_receipt_binds_config_and_real_tool_versions(self):
+        build = load_script('build-kernel')
+        config = 'CONFIG_RUSTC_VERSION=0\nCONFIG_RUSTC_LLVM_VERSION=0\nCONFIG_CC_CAN_LINK=y\n'
+        args = SimpleNamespace(cross_compile='arm-linux-gnueabihf-')
+        with mock.patch.object(build.subprocess, 'check_output',
+                               side_effect=['gcc 15.2\n', 'as 2.46\n', 'ld 2.46\n', 'gzip 1.14\n']):
+            receipt = build.toolchain_receipt(args, config)
+        self.assertEqual(receipt, {'gcc': 'gcc 15.2', 'assembler': 'as 2.46',
+                                   'linker': 'ld 2.46', 'gzip': 'gzip 1.14', 'rust': 'disabled',
+                                   'cc_can_link': True, 'config_sha256': hashlib.sha256(config.encode()).hexdigest()})
+
     def test_standard_kernel_refuses_missing_runtime_prerequisites(self):
         build = load_script('build-kernel')
         args = SimpleNamespace(model='k2-plus', jobs=1, shared=True)

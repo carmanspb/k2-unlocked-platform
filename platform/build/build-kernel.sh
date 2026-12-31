@@ -4,7 +4,7 @@
 # Source: https://github.com/carmanspb/k2-unlocked-platform
 set -euo pipefail
 source platform/build/host-tools.sh
-ensure_packages gcc-arm-linux-gnueabihf flex bison bc libelf-dev libssl-dev kmod
+ensure_packages gcc-arm-linux-gnueabihf libc6-dev-armhf-cross flex bison bc libelf-dev libssl-dev kmod
 aic=work/ci/aic-source
 git init -q "$aic"
 revision=$(sed -n 's/^rev=//p' kernel/external/aic8800/build.sh)

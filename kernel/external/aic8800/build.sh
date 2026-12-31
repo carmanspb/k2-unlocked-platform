@@ -16,7 +16,7 @@ trap 'rm -rf "$work"' EXIT
 git -C "$1" archive "$rev:$tree" > "$work/source.tar"
 tar -xf "$work/source.tar" -C "$work"
 patch -d "$work" -p1 --batch --fuzz=0 < "$(dirname "$0")/linux-6.18.patch"
-make -C "$2" ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- M="$work" \
+make -C "$2" ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- RUSTC=/bin/false M="$work" \
     CONFIG_AIC8800_BTLPM_SUPPORT=n CONFIG_USE_FW_REQUEST=y modules
 dest=$3/lib/modules/$release/extra
 for name in aic8800_bsp aic8800_fdrv; do
