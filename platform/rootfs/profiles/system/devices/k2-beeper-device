@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+# Only the native beeper needs Klipper access, not the other input devices.
+set -eu
+[ "${ACTION:-add}" != remove ] || exit 0
+mdev=${MDEV:-}
+name=${mdev##*/}
+case "$name" in
+    event*) number=${name#event} ;;
+    *) exit 0 ;;
+esac
+case "$number" in
+    ''|*[!0-9]*) exit 0 ;;
+esac
+node="/dev/input/$name"
+[ -c "$node" ] && [ ! -L "$node" ] || exit 0
+driver=$(readlink -f "/sys/class/input/$name/device/device/driver") || exit 0
+case "$driver" in
+    /sys/bus/platform/drivers/pwm-beeper|/sys/bus/platform/drivers/gpio-beeper)
+        chgrp klipper "$node"
+        ;;
+esac

@@ -11,6 +11,7 @@ NETWORK_READY_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/syst
 WIFI_READY_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/network/k2-wifi-ready'
 ETHERNET_DHCP = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/network/k2-ethernet-dhcp'
 VIDEO_DEVICE_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/devices/k2-video-device'
+BEEPER_DEVICE_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/devices/k2-beeper-device'
 SERIAL_DEVICE_HOOK = Path(__file__).resolve().parents[2] / 'rootfs/profiles/system/devices/k2-serial-device'
 
 
@@ -29,6 +30,25 @@ def configure_video_devices(target):
     if hook.is_symlink():
         raise ValueError('Unsafe video device hook path')
     hook.write_bytes(VIDEO_DEVICE_HOOK.read_bytes())
+    hook.chmod(0o755)
+
+
+def configure_beeper_device(target):
+    config = target / 'etc/mdev.conf'
+    if config.is_symlink() or not config.is_file():
+        raise ValueError('Missing packaged mdev configuration')
+    source = config.read_text()
+    marker = 'SUBSYSTEM=input;.*  root:input 0660\n'
+    if source.count(marker) != 1:
+        raise ValueError('Unexpected packaged mdev input rule')
+    config.write_text(source.replace(marker,
+        'SUBSYSTEM=input;(input/)?event[0-9]+\troot:input 0660 @/usr/libexec/k2-unlocked/beeper-device\n'
+        + marker))
+    hook = target / 'usr/libexec/k2-unlocked/beeper-device'
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    if hook.is_symlink():
+        raise ValueError('Unsafe beeper device hook path')
+    hook.write_bytes(BEEPER_DEVICE_HOOK.read_bytes())
     hook.chmod(0o755)
 
 
@@ -198,6 +218,7 @@ def verify_timezone(target):
 
 def configure_linux(target):
     configure_video_devices(target)
+    configure_beeper_device(target)
     configure_serial_devices(target)
     configure_wifi_executor(target)
     configure_ethernet_dhcp(target)
