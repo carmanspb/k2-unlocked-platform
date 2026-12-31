@@ -53,12 +53,9 @@ def verify_reservations(tree):
     require(covered >= 0x42000000, 'Unprotected secure firmware RAM')
 
 
-def audit_allocation(output, tree, iomem, raw_size, initrd_size):
-    """Check the installed ARM kexec-tools allocation, not its command line."""
-    require(len(output) <= 128 << 10, 'Oversized kernel allocation report')
+def parse_segments(lines):
     segments = {}
     counts = set()
-    lines = output.splitlines()
     for line in lines:
         if line.startswith(b'segment['):
             match = re.fullmatch(rb'segment\[(\d+)\]\.(buf|bufsz|mem|memsz)'
@@ -79,21 +76,30 @@ def audit_allocation(output, tree, iomem, raw_size, initrd_size):
             for s in segments.values()), 'Incomplete ARM kernel allocation report')
     require(counts == {3}, 'Unexpected ARM kernel segment count')
 
-    def layout(label):
-        rows = set()
-        for line in lines:
-            if not re.match(rb'^' + label + rb'\s*:', line):
-                continue
-            match = re.fullmatch(label + rb'\s*:\s*address=(0x[0-9a-fA-F]+) '
-                                 rb'size=(0x[0-9a-fA-F]+)\s*', line)
-            require(match is not None, 'Malformed ARM allocation layout')
-            rows.add(match.groups())
-        require(len(rows) == 1, 'Missing or conflicting ARM allocation layout')
-        return tuple(int(value, 16) for value in rows.pop())
+    return segments
 
-    kernel = layout(b'Kernel')
-    initrd = layout(b'Initrd')
-    dtb = layout(b'DT')
+
+def parse_layout(lines, label):
+    rows = set()
+    for line in lines:
+        if not re.match(rb'^' + label + rb'\s*:', line):
+            continue
+        match = re.fullmatch(label + rb'\s*:\s*address=(0x[0-9a-fA-F]+) '
+                             rb'size=(0x[0-9a-fA-F]+)\s*', line)
+        require(match is not None, 'Malformed ARM allocation layout')
+        rows.add(match.groups())
+    require(len(rows) == 1, 'Missing or conflicting ARM allocation layout')
+    return tuple(int(value, 16) for value in rows.pop())
+
+
+def audit_allocation(output, tree, iomem, raw_size, initrd_size):
+    """Check the installed ARM kexec-tools allocation, not its command line."""
+    require(len(output) <= 128 << 10, 'Oversized kernel allocation report')
+    lines = output.splitlines()
+    segments = parse_segments(lines)
+    kernel = parse_layout(lines, b'Kernel')
+    initrd = parse_layout(lines, b'Initrd')
+    dtb = parse_layout(lines, b'DT')
     require(segments[0][b'bufsz'] == raw_size and kernel[0] == segments[0][b'mem'] and
             kernel[1] >= segments[0][b'memsz'] and
             initrd == (segments[1][b'mem'], segments[1][b'bufsz']) and initrd[1] == initrd_size and
