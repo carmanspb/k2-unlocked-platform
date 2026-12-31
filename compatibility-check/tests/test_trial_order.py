@@ -98,15 +98,18 @@ class TrialOrder(unittest.TestCase):
         self.stub('k2-splash', f'''case "$1" in
             --splash) {mode};;
             --touch-info) echo physical-touch-capabilities-read 479 799;;
+            --beeper-info) [ "$2" = k2-pro ] && echo physical-beeper-capability=gpio-beeper;;
             --camera-info) echo uvc-capability video0 format=34363248 width=1280 height=720;;
             --chamber-check)
                 {self.capture_update}
                 echo uvc-capture-summary 30 frames 0 errors 2000 ms
                 echo uvc-720p-repeated-capture-passed;;
             --touch-targets)
+                [ "$2" = k2-pro ] || exit 1
                 echo touch-target-started
                 {self.touch_action}
                 echo physical-touch-targets-result 5/5
+                echo physical-beeper-cues-result 5/5
                 echo physical-touch-targets-passed;;
         esac''')
 
@@ -142,13 +145,14 @@ class TrialOrder(unittest.TestCase):
                      if path.name != '2' and 'touch-target-started' not in path.read_text()]
         pre_touch = max(automatic, key=lambda data: int(data.rsplit('checkpoint-sequence=', 1)[1].splitlines()[0]))
         for marker in ('display-device=fb0', 'dt-gpio-panel-reset=PE13', 'wifi-check=registered-down', 'touchscreen=found',
-                       'physical-touch-capabilities-read 479 799', 'udisk=mounted-read-only',
+                       'physical-touch-capabilities-read 479 799', 'physical-beeper-capability=gpio-beeper', 'udisk=mounted-read-only',
                        'uvc-capability video0', 'uvc-capture-summary 30 frames 0 errors',
                        '--- kernel log ---', 'Compatibility noninteractive checks completed.',
                        'checkpoint=touch-start'):
             self.assertIn(marker, pre_touch)
         self.assertNotIn('touch-target-started', pre_touch)
         self.assertIn('physical-touch-targets-passed', final)
+        self.assertIn('physical-beeper-cues-result 5/5', final)
         self.assertIn('Compatibility startup checks completed.', final)
         self.assertIn('rebooted', result.stdout)
 

@@ -609,6 +609,16 @@ def trial_details(result, output):
         lines.append('Last startup checkpoint: ' + checkpoint)
     if result.get('touch_targets') in range(6):
         lines.append(f"Touch targets: {result['touch_targets']}/5")
+    beeper = result.get('beeper', {})
+    if isinstance(beeper, dict):
+        capability = beeper.get('capability')
+        if capability == 'unavailable':
+            lines.append('Buzzer: supported native device not detected; sound not tested.')
+        elif capability in ('pwm-beeper', 'gpio-beeper'):
+            lines.append(f'Buzzer: {capability} detected; audible output not independently verified.')
+            cues, targets = beeper.get('cue_commands'), beeper.get('touch_targets')
+            if type(cues) is int and type(targets) is int and 0 <= cues <= targets <= 5:
+                lines.append(f'Buzzer commands delivered: {cues}/{targets} successful touch targets.')
     device = result.get('chamber_device', '')
     if re.fullmatch(r'chamber-usb=[0-9a-fA-F]{4}:[0-9a-fA-F]{4} rev=[0-9a-fA-F]{4} mode=h264-(720|1080)p15', device):
         lines.append('Chamber port 4101000.usb/1 (480 Mbps): ' + device)

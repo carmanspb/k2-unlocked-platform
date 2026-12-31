@@ -137,6 +137,69 @@ static int event(int fd, unsigned short type, unsigned short code, int value) {
     struct input_event e = {.type=type, .code=code, .value=value};
     return write(fd, &e, sizeof(e)) == sizeof(e) ? 0 : -1;
 }
+/* Native beepers are model-specific platform devices, not generic sound
+ * capable input devices. Never drive an unqualified GPIO or PWM directly. */
+static const char *beeper_driver(const char *model) {
+    if (!model) return NULL;
+    if (!strcmp(model,"k2-plus")) return "pwm-beeper";
+    if (!strcmp(model,"k2-pro") || !strcmp(model,"k2")) return "gpio-beeper";
+    return NULL;
+}
+static int beeper_identity(const char *driver, const char *name) {
+    return (!strcmp(driver,"pwm-beeper") && !strcmp(name,"pwm-beeper")) ||
+           (!strcmp(driver,"gpio-beeper") &&
+            (!strcmp(name,"beeper") || !strcmp(name,"gpio-beeper")));
+}
+static int beeper_device(const char *model,int flags) {
+    const char *driver=beeper_driver(model);
+    if (!driver) return -1;
+    int selected=-1;
+    for (unsigned n=0;n<64;n++) {
+        char path[128],target[256],name[128]={0};
+        snprintf(path,sizeof(path),"/sys/class/input/event%u/device/device/driver",n);
+        ssize_t length=readlink(path,target,sizeof(target)-1);
+        if (length<=0 || (size_t)length>=sizeof(target)-1) continue;
+        target[length]='\0';
+        const char *base=strrchr(target,'/');
+        if (!base || strcmp(base+1,driver)) continue;
+        snprintf(path,sizeof(path),"/dev/input/event%u",n);
+        int fd=device(path,flags);
+        if (fd<0) continue;
+        unsigned long types=0,sounds=0;
+        if (query(fd,EVIOCGNAME(sizeof(name)-1),name)<0 || !beeper_identity(driver,name) ||
+            query(fd,EVIOCGBIT(0,sizeof(types)),&types)<0 || !(types&(1UL<<EV_SND)) ||
+            query(fd,EVIOCGBIT(EV_SND,sizeof(sounds)),&sounds)<0 || !(sounds&(1UL<<SND_BELL))) {
+            close(fd);continue;
+        }
+        if (selected>=0) { close(selected);close(fd);return -1; }
+        selected=fd;
+    }
+    return selected;
+}
+static void beeper_info(const char *model) {
+    int fd=beeper_device(model,O_RDONLY);
+    if (fd<0) { puts("physical-beeper-capability=unavailable");return; }
+    close(fd);
+    printf("physical-beeper-capability=%s\n",beeper_driver(model));
+}
+/* Close the native device after every short pulse. Both Linux beeper
+ * drivers stop output on their final close, including a timeout kill. */
+static int beeper_pulse_fd(int fd) {
+    int started=event(fd,EV_SND,SND_BELL,1);
+    if (!started) {
+        struct timespec duration={.tv_nsec=75000000L};
+        nanosleep(&duration,NULL);
+    }
+    int stopped=event(fd,EV_SND,SND_BELL,0);
+    return started || stopped ? -1 : 0;
+}
+static int beeper_pulse(const char *model) {
+    int fd=beeper_device(model,O_WRONLY);
+    if (fd<0) return -1;
+    int result=beeper_pulse_fd(fd);
+    int closed=close(fd);
+    return result || closed ? -1 : 0;
+}
 static int inject(void) {
     int fd = device("/dev/uinput", O_WRONLY), receiver = -1, created = 0, result = -1;
     if (fd < 0) return -1;
@@ -523,7 +586,7 @@ static int wait_touch_target(int input,struct touch_state *state,const int point
     }
     return 0;
 }
-static void physical_targets(int trial_seconds) {
+static void physical_targets(int trial_seconds,const char *model) {
     int input=-1,fb=-1; struct input_absinfo ax,ay;
     for (unsigned n=0;n<32;n++) {
         char path[64],name[128]={0}; snprintf(path,sizeof(path),"/dev/input/event%u",n);
@@ -549,7 +612,13 @@ static void physical_targets(int trial_seconds) {
         unsigned x=0,y=0;ui_map((int)landscape[n][0],(int)landscape[n][1],screen_clockwise,&x,&y);
         points[n][0]=(int)x;points[n][1]=(int)y;
     }
-    unsigned passed=0; struct touch_state state={.x=-1,.y=-1,.released=1};
+    unsigned passed=0, cues=0;
+    int beeper_available=0;
+    if (model) {
+        int bell=beeper_device(model,O_RDONLY);
+        if (bell>=0) { close(bell);beeper_available=1; }
+    }
+    struct touch_state state={.x=-1,.y=-1,.released=1};
     double trial_deadline=seconds()+trial_seconds;
     for(unsigned n=0;n<5;n++) {
         if(screen_interactive) {
@@ -560,6 +629,10 @@ static void physical_targets(int trial_seconds) {
         double deadline=trial_seconds?trial_deadline:seconds()+(screen_interactive?8:35);
         if(wait_touch_target(input,&state,points[n],n,trial_seconds,deadline)) {
             passed++;
+            if (beeper_available && !state.dropped && seconds()+0.1<trial_deadline) {
+                if (!beeper_pulse(model)) cues++;
+                else beeper_available=0;
+            }
             continue;
         }
         printf("touch-target-timeout %u\n",n+1);
@@ -567,6 +640,7 @@ static void physical_targets(int trial_seconds) {
     }
     memcpy(active,saved,span);__sync_synchronize();free(saved);munmap(map,f.smem_len);close(fb);close(input);
     printf("physical-touch-targets-result %u/5\n",passed);
+    if (model) printf("physical-beeper-cues-result %u/%u\n",cues,passed);
     if(passed==5 && !state.dropped)puts("physical-touch-targets-passed");
     puts("LCD-optical-output-requires-operator-confirmation");
 }
@@ -576,11 +650,12 @@ int main(int argc,char **argv) {
         if(screen_lock_at("/run/private/screen-draw.lock",0)<0){puts("splash-error=draw-lock");return 1;}
         screen_clockwise=!strcmp(argv[1],"--splash");return splash();
     }
-    if(argc==2 && !strcmp(argv[1],"--touch-targets")) {
+    if((argc==2 || (argc==3 && beeper_driver(argv[2]))) && !strcmp(argv[1],"--touch-targets")) {
         if(screen_lock_at("/run/private/screen-draw.lock",0)<0)return 1;
         setvbuf(stdout,NULL,_IOLBF,0);screen_interactive=1;
-        physical_targets(298);return 0;
+        physical_targets(298,argc==3?argv[2]:NULL);return 0;
     }
+    if(argc==3 && !strcmp(argv[1],"--beeper-info") && beeper_driver(argv[2])) {beeper_info(argv[2]);return 0;}
 #ifdef K2_SPLASH_ONLY
     if(argc==2 && !strcmp(argv[1],"--camera-info")) {setvbuf(stdout,NULL,_IOLBF,0);camera_info();return 0;}
     if(argc==2 && !strcmp(argv[1],"--touch-info")) {setvbuf(stdout,NULL,_IOLBF,0);touch();return 0;}
@@ -602,7 +677,7 @@ int main(int argc,char **argv) {
         setvbuf(stdout,NULL,_IOLBF,0);screen_interactive=1;
         screen_clockwise=!strcmp(argv[1],"--screen-test");
         if(splash())return 1;
-        sleep(3);framebuffer();physical_targets(0);return 0;
+        sleep(3);framebuffer();physical_targets(0,NULL);return 0;
     }
     if (argc==2 && !strcmp(argv[1],"--camera")) {
         setvbuf(stdout,NULL,_IOLBF,0);save_camera_frames=1;camera(1);return 0;
@@ -616,7 +691,7 @@ int main(int argc,char **argv) {
     touch();
     if (inject()) puts("virtual-touch-evdev-delivery-unavailable");
     framebuffer(); camera(operator);
-    if(operator)physical_targets(0);
+    if(operator)physical_targets(0,NULL);
     puts("peripheral-checks-complete");
     return 0;
 #endif

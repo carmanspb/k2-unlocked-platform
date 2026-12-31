@@ -128,6 +128,31 @@ class SharedTransaction(unittest.TestCase):
         self.assertEqual(missing['reason'], 'touchscreen-not-found')
         self.assertEqual(missing['checks']['touchscreen_found'], 'failed')
 
+    def test_beeper_evidence_is_optional_and_never_confirms_audibility(self):
+        request = {'slot': 'B', 'mode': 'compatibility-k2-plus',
+                   'kernel_release': self.release, 'panel': 'st7701_9bit_spi_dc_480_800'}
+        output = self.complete_trial_output()
+        old = shared.assess(request, output, stock_restored=True)
+        for evidence, details in (
+            (b'', None),
+            (b'physical-beeper-capability=unavailable\nphysical-beeper-cues-result 0/5\n',
+             {'capability': 'unavailable', 'audible_confirmation': 'not-tested'}),
+            (b'physical-beeper-capability=pwm-beeper\nphysical-beeper-cues-result 5/5\n',
+             {'capability': 'pwm-beeper', 'audible_confirmation': 'not-tested',
+              'cue_commands': 5, 'touch_targets': 5}),
+            (b'physical-beeper-capability=pwm-beeper\nphysical-beeper-cues-result 0/5\n',
+             {'capability': 'pwm-beeper', 'audible_confirmation': 'not-tested',
+              'cue_commands': 0, 'touch_targets': 5}),
+            (b'physical-beeper-capability=gpio-beeper\nphysical-beeper-cues-result 5/5\n', None),
+            (b'physical-beeper-capability=pwm-beeper\nphysical-beeper-cues-result 5/4\n',
+             {'capability': 'pwm-beeper', 'audible_confirmation': 'not-tested'}),
+        ):
+            with self.subTest(evidence=evidence):
+                result = shared.assess(request, output + evidence, stock_restored=True)
+                self.assertEqual(result.get('beeper'), details)
+                self.assertEqual(result['status'], old['status'])
+                self.assertEqual(result['checks'], old['checks'])
+
     def test_usb_irq_evidence_is_additive_for_all_models(self):
         evidence = (b'usb-irq-evidence=observed\nusb-irq-fallback=3\n'
                     b'usb-irq-config host=4101000.usb marker=present dt=6 bus=3\n'
