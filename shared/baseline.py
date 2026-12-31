@@ -24,7 +24,7 @@ def require_stock_version(model, version, *, base_trial=False):
     normalized = parts + (0,) if len(parts) == 3 else parts
     if model == 'k2' and not base_trial:
         raise ValueError('Verify the base K2 hardware structure and panel before a trial.')
-    minimum = (1, 1, 8, 9) if model == 'k2' else MINIMUM_STOCK_VERSION[model]
+    minimum = (1, 1, 8, 3) if model == 'k2' else MINIMUM_STOCK_VERSION[model]
     if normalized < minimum:
         needed = '.'.join(map(str, minimum))
         if model == 'k2':

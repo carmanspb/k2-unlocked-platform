@@ -844,27 +844,29 @@ class KernelTestSetup(unittest.TestCase):
         nv = 'lcm_id=nv3049_mipi_tjc39_480_800'
         stock = mock.Mock()
         baseline = self.runner.load_baseline()
-        profile = dict(model='F021', board='CR0CN200400C10', struct_ver='0', version='1.1.8.9',
+        profile = dict(model='F021', board='CR0CN200400C10', struct_ver='0', version='1.1.8.3',
                        tree=b'allwinner,t113_i\0arm,sun8iw20p1\0', panel=st)
         stock.command.side_effect = lambda args: (values['version'] if args[-1] == 'version'
                                                   else args[-1] + ' = ' + values[args[-1]])
         stock.read.side_effect = lambda path, **kw: values['tree' if kw else 'panel']
-        for changes in ({}, dict(panel=nv), dict(struct_ver='1'), dict(struct_ver='1', panel=nv)):
-            values = dict(profile, **changes)
-            self.assertEqual(self.runner.shared_preflight(manifest, stock), 'k2')
-            baseline.base_trial_profile(stock)
+        for structure, panel, version in product(('0', '1'), (st, nv), ('1.1.8.3', '1.1.8.8', '1.1.8.9')):
+            values = dict(profile, struct_ver=structure, panel=panel, version=version)
+            with self.subTest(structure=structure, panel=panel, version=version):
+                self.assertEqual(self.runner.shared_preflight(manifest, stock), 'k2')
+                for source in (baseline, self.installer):
+                    source.base_trial_profile(stock)
         for changes in (dict(struct_ver='2'), dict(board='unknown'), dict(tree=b'creality,k2pro\0'),
                         dict(model='F021\nmodel = F021'), dict(panel=st+' k2_compat_model=k2'),
                         dict(panel=''), dict(panel=st+' '+nv), dict(struct_ver='0\nstruct_ver = 1')):
             values = dict(profile, **changes)
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 self.runner.shared_preflight(manifest, stock)
-        older = ('1.1.7.1', '1.1.8.3', '1.1.8.8')
+        older = ('1.1.7.0', '1.1.7.1', '1.1.8.2')
         for structure, panel, version in product(('0', '1'), (st, nv), older):
             values = dict(profile, struct_ver=structure, panel=panel, version=version)
             for source in (baseline, self.installer):
                 with self.subTest(structure=structure, panel=panel, version=version, source=source.__name__):
-                    with self.assertRaisesRegex(ValueError, 'requires Creality firmware version 1[.]1[.]8[.]9'):
+                    with self.assertRaisesRegex(ValueError, 'requires Creality firmware version 1[.]1[.]8[.]3'):
                         source.base_trial_profile(stock)
 
     def test_base_k2_collects_only_inventory_on_both_entry_points(self):

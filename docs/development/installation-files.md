@@ -9,7 +9,7 @@ provides the owner commands. The guide lives in [the website Markdown source](ht
 
 The kernel trial and installer both require K2 Plus 1.1.5.5 or later, or K2 Pro
 1.1.8.3 or later. Base K2 (F021) supports a one-time kernel trial on stock
-board `CR0CN200400C10` with Creality **1.1.8.9 or later**. The same minimum
+board `CR0CN200400C10` with Creality **1.1.8.3 or later**. The same minimum
 applies to structures 0 and 1 with either the ST7701 or NV3049 DSI panel.
 
 The trial requires a matching stock device tree, an explicit panel ID and
@@ -27,7 +27,9 @@ report. Use `--report` separately to restore a trial.
 | Plus 1.1.5.5 | 142 | 6 bytes |
 | Pro and base K2 1.1.0.66 and 1.1.0.94 | 113 | 4 bytes |
 | Pro and base K2 1.1.3.6 and 1.1.4.1 | 122 | 4 bytes |
-| Plus 1.1.8.0 and 1.1.8.2, Pro and base K2 1.1.7.1, 1.1.8.3 and 1.1.8.9 | G30 150, G32 153 | 6 bytes |
+| Pro and base K2 1.1.5.5 and 1.1.6.3 | G30/G32 142 | 6 bytes |
+| Pro and base K2 1.1.6.7 and 1.1.6.7.2 | G30/G32 150 | 6 bytes |
+| Plus 1.1.8.0 and 1.1.8.2, Pro and base K2 1.1.7.0, 1.1.7.1, 1.1.8.3 and 1.1.8.9 | G30 150, G32 153 | 6 bytes |
 
 Klipper expects six bytes for normal status. The separate four-byte event
 (0x30) remains valid. Version 142 is the earliest confirmed six-byte sample.
@@ -56,12 +58,18 @@ The 1.1.8.3 and 1.1.8.9 F012 binary sets match by SHA-256. 1.1.8.3 is
 the first reviewed Pro image with both main MCU families and the NV3049
 boot selector. The previous 1.1.8.0 threshold lacked a Pro package sample.
 
-For base K2, 1.1.7.1 is the earliest sample in this comparison with a verified
-F021 configuration and six-byte CFS0 replies. Its configuration uses ttyS2
-and ttyS3. The 1.1.8.9 selector also recognizes a second F021 configuration.
-There is no dedicated F021 firmware directory in these images. Do not assign
-the Pro MCU versions to base K2. This sample does not set a minimum for inventory.
-Earlier intermediate releases may also work but remain unqualified.
+For base K2, 1.1.5.5 is the earliest sampled stock package with a verified
+F021 configuration and both CFS0 142 images, byte-identical to the qualified
+Plus 142 images. The configuration uses ttyS2 and ttyS3. The 1.1.8.3 bootloader
+recognizes both supported DSI panel IDs. All reviewed shared packages from
+1.1.5.5 through 1.1.8.9 contain the same stock Linux device tree, including the
+RTC mapping, and the same paired A/B update layout. The 1.1.8.9 selector first
+includes and explicitly selects the second F021 configuration for structure 1.
+The common 1.1.8.3 kernel-trial threshold permits both recognized structures
+subject to the existing live hardware and recovery checks; structure 1 on
+1.1.8.3 is not confirmed by stock-package evidence. This is not a full printer
+qualification. There is no dedicated F021 firmware directory in these images.
+Do not assign Pro MCU versions to base K2. Inventory has no minimum version.
 
 ### Qualify an earlier K2 Pro stock version
 
