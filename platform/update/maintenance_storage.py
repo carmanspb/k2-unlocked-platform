@@ -71,12 +71,13 @@ class MaintenanceStorage:
             capacity = pair_storage.PAYLOADS[label + slot][1]
             pair_storage.require(0 < payloads[payload]["size"] <= capacity, "Payload does not fit")
 
-    def write_and_verify(self, slot, payload, source, expected):
+    def write_and_verify(self, slot, payload, source, expected, *, observe=None):
         fallback = self.default_slot()
         pair_storage.require(slot == self.installed_slot and {slot, fallback} == {"A", "B"},
                              "Refusing a write to the selected fallback")
         self._guard(slot, fallback)
         labels = {"boot.img": "boot", "rootfs.ext4": "rootfs"}
         pair_storage.require(payload in labels, "Unexpected maintenance payload")
+        options = {"observe": observe} if observe is not None else {}
         pair_transaction.write_payload(labels[payload] + slot, fallback, source,
-                                       expected["size"], expected["sha256"])
+                                       expected["size"], expected["sha256"], **options)

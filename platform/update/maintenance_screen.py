@@ -4,15 +4,19 @@
 """Show maintenance progress without starting the native touchscreen app."""
 
 import fcntl
+from functools import lru_cache
 import mmap
 import os
 from pathlib import Path
 import stat
 import struct
 import textwrap
+import threading
+import time
 
-HEADINGS = {"checking": "Checking the kernel", "preparing": "Preparing firmware upgrade",
-            "writing": "Writing firmware", "verifying": "Verifying firmware"}
+HEADINGS = {"checking": "Checking compatibility", "preparing": "Preparing firmware",
+            "writing": "Writing firmware", "verifying": "Verifying firmware",
+            "restarting": "Restarting printer"}
 REASONS = {"hardware": "Hardware check failed.",
            "boot-request": "The one-time boot request could not be verified.",
            "authenticate-installer": "The installer could not be authenticated.",
@@ -30,36 +34,86 @@ FORMATS = {(16, 8, 0, 8, 8, 0, 0, 8, 0): "BGRX",
            (0, 8, 0, 8, 8, 0, 16, 8, 0): "RGBX"}
 
 
-def frame(stage, *, installed_slot=None, next_slot=None, report=None, reason=None):
-    from PIL import Image, ImageDraw, ImageFont
+def asset(name):
+    local = Path(__file__).with_name(name)
+    if local.is_file():
+        return local
+    # Repository source path for host previews; both RAM packers include the assets.
+    parents = Path(__file__).resolve().parents
+    return parents[2] / "compatibility-check/assets" / name if len(parents) > 2 else local
 
-    image = Image.new("RGB", (800, 480), "#090b0d")
+
+@lru_cache(maxsize=1)
+def artwork():
+    from PIL import Image
+    with Image.open(asset("splash.png")) as image:
+        if image.size != (800, 480) or image.mode != "RGB":
+            raise ValueError("Unexpected maintenance splash artwork")
+        return image.copy()
+
+
+@lru_cache(maxsize=4)
+def font(size):
+    from PIL import ImageFont
+    return ImageFont.truetype(str(asset("NotoSans-Regular.ttf")), size)
+
+
+def draw_activity(draw, foreground, fraction, animation):
+    draw.rectangle((100, 386, 699, 390), fill="#373e48")
+    if fraction is None:
+        start = 100 + round(480 * abs(1 - (animation % 2)))
+        draw.rectangle((start, 386, start + 119, 390), fill=foreground)
+    elif fraction > 0:
+        end = 100 + min(599, round(599 * fraction))
+        draw.rectangle((100, 386, end, 390), fill=foreground)
+
+
+def frame(stage, *, installed_slot=None, next_slot=None, report=None, reason=None,
+          detail=None, fraction=None, animation=0.0):
+    from PIL import ImageDraw
+
+    image = artwork().copy()
     draw = ImageDraw.Draw(image)
+    background = "#07090b"
+    foreground = "#ebeef2"
 
-    def label(text, y, size, colour="#f2f4f7"):
-        draw.text((400, y), text, font=ImageFont.load_default(size=size), anchor="mt", fill=colour)
+    def label(text, y, size=24, *, bold=False, x=400):
+        draw.text((x, y), text, font=font(size), anchor="mt", fill=foreground,
+                  stroke_width=1 if bold else 0, stroke_fill=foreground)
 
+    draw.rectangle((0, 320, 799, 479), fill=background)
     if stage != "failed":
-        label("K2 Unlocked", 122, 42)
-        label(HEADINGS[stage], 205, 27)
-        draw.rounded_rectangle((112, 307, 688, 314), radius=3, fill="#373e48")
+        # Keep exact wordmark and printer illustration. Replace both tagline
+        # lines with the upgrade heading, and show the current stage below.
+        draw.rectangle((300, 190, 799, 319), fill=background)
+        label("Firmware upgrade in progress", 222, 26, x=515)
+        draw_activity(draw, foreground, fraction, animation)
+        status = HEADINGS[stage] + (" · " + detail if detail else "")
+        label(status, 420, 22)
         return image
 
-    draw.ellipse((365, 52, 435, 122), fill="#aa3044")
-    label("!", 62, 42)
-    label("Firmware upgrade failed", 151, 32)
+    # In failure, replace both the wordmark and tagline area, leaving the
+    # original printer illustration intact. Put only recovery details here.
+    draw.rectangle((300, 100, 799, 319), fill=background)
+    label("Firmware upgrade failed", 125, 31, bold=True, x=515)
+    y = 179
     if reason in REASONS:
-        label(REASONS[reason], 215, 21)
-    # Slot numbers alone do not establish which firmware will boot after a
-    # failure. The normal RAM handler does not supply a verified destination.
-    label("Power-cycle the printer to exit maintenance.", 271, 21)
+        for line in textwrap.wrap(REASONS[reason], 41, break_on_hyphens=False):
+            label(line, y, 21, x=515)
+            y += 26
+        y += 12
+    for line in ("Power-cycle the printer", "to exit maintenance."):
+        label(line, y, 21, x=515)
+        y += 26
+    y += 15
     request = "Please report this issue on GitHub."
     if report:
         name = Path(report).name
         artifact = name if Path(name).suffix in (".zip", ".log", ".txt", ".json") else "update-report.zip"
         request = f"Please report this issue on GitHub and include {artifact} from UDISK."
-    for index, line in enumerate(textwrap.wrap(request, 65, break_on_hyphens=False)):
-        label(line, 355 + index * 25, 19, "#c3cbd5")
+    for line in textwrap.wrap(request, 42, break_on_hyphens=False):
+        label(line, y, 18, x=515)
+        y += 23
     return image
 
 
@@ -96,3 +150,55 @@ def show(stage, **details):
                     memory[start:start + row_bytes] = pixels[row * row_bytes:(row + 1) * row_bytes]
     except (OSError, ValueError, ImportError):
         return
+
+
+class ProgressDisplay:
+    """Best-effort animation in a daemon; framebuffer delays never block storage."""
+
+    def __init__(self):
+        self.state = ("preparing", {})
+        self.stop = threading.Event()
+        self.thread = None
+        self.final_stage = None
+
+    def update(self, stage, **details):
+        self.state = (stage, details)
+        if self.thread is None:
+            try:
+                worker = threading.Thread(target=self._run, daemon=True)
+                worker.start()
+                self.thread = worker
+            except Exception:
+                return
+
+    def _run(self):
+        while True:
+            stopping = self.stop.is_set()
+            if stopping and self.final_stage is None:
+                return
+            stage, details = (self.final_stage, {}) if stopping else self.state
+            try:
+                show(stage, animation=time.monotonic(), **details)
+            except Exception:
+                # The display is optional, including unexpected renderer errors.
+                return
+            if stopping:
+                return
+            self.stop.wait(0.25)
+
+    def transfer(self, payload, phase, done, total):
+        name = {"rootfs.ext4": "System image", "boot.img": "Boot image"}[payload]
+        if phase == "source":
+            self.update("writing", detail="Checking " + name.lower())
+        elif phase == "sync":
+            self.update("writing", detail="Saving " + name.lower())
+        else:
+            stage = "writing" if phase == "write" else "verifying"
+            self.update(stage, detail=f"{name} · {done * 100 // total}%", fraction=done / total)
+
+    def finish(self, final_stage=None):
+        self.final_stage = final_stage
+        self.stop.set()
+        if self.thread is not None:
+            self.thread.join(timeout=0.5)
+        return self.thread is None or not self.thread.is_alive()
