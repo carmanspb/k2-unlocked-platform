@@ -26,6 +26,7 @@ class FailureReports(unittest.TestCase):
             report = failure_report(state, attempt, "1.2.0", "1.4.0",
                                     "write-rootfs", True, "A", {"rootfs-readback": "failed"})
             self.assertEqual(report, state / "reports" / attempt)
+            self.assertTrue((report / "README.txt").read_text().startswith("K2 Unlocked firmware upgrade report\n"))
             self.assertIn("attach update-report.zip", (report / "README.txt").read_text())
             archive = report / "update-report.zip"
             self.assertEqual(archive.stat().st_mode & 0o777, 0o600)

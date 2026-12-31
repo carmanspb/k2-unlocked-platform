@@ -193,9 +193,9 @@ def update_guard(udisk):
     directory(update)
     with locked(update):
         for path in update.iterdir():
-            require(path.name in ('pending', 'reports') and path.is_dir(), 'Firmware update or recovery is pending')
+            require(path.name in ('pending', 'reports') and path.is_dir(), 'Firmware upgrade or recovery is pending')
             directory(path)
-            require(path.name != 'pending' or not any(path.iterdir()), 'A firmware update is staged')
+            require(path.name != 'pending' or not any(path.iterdir()), 'A firmware upgrade is staged')
         yield
 
 
