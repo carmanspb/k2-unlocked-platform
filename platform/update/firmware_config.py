@@ -19,6 +19,7 @@ CONFIG_GID = 415
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 TIMELAPSE_CONFIG = 'k2-unlocked-services/timelapse.cfg'
 PRINT_WATCH_CONFIG = 'k2-unlocked-services/print-watch.cfg'
+BRIDGE_CONFIG = 'k2-unlocked-services/creality-bridge.cfg'
 # These are the current recorder's supported user-local options and limits.
 TIMELAPSE_LIMITS = {
     'output_fps': (1, 60),
@@ -228,7 +229,7 @@ def saved_config(udisk, saved, name):
     if record is None:
         return None
     with locations(udisk) as (config, _, _base), ExitStack() as stack:
-        if name in (TIMELAPSE_CONFIG, PRINT_WATCH_CONFIG):
+        if name in (TIMELAPSE_CONFIG, PRINT_WATCH_CONFIG, BRIDGE_CONFIG):
             section, name = name.split('/')
             config = stack.enter_context(directory(config, section))
         info = os.stat(name, dir_fd=config, follow_symlinks=False)
@@ -285,7 +286,7 @@ def merge_settings(udisk, saved, model, installer=Path('/installer')):
     templates = {'printer.cfg': profile + '.cfg',
                  'printer-overrides.cfg': 'printer-overrides.cfg',
                  'cartographer.cfg': 'cartographer-' + profile + '.cfg',
-                 PRINT_WATCH_CONFIG: 'print-watch.cfg'}
+                 PRINT_WATCH_CONFIG: 'print-watch.cfg', BRIDGE_CONFIG: 'creality-bridge.cfg'}
     merged = {}
     for name, template in templates.items():
         data = saved_config(udisk, saved, name)
@@ -325,7 +326,7 @@ def install_config(config, name, content):
 def reset(udisk, saved, merged=None):
     # Check again after both partition readbacks, before removing any settings.
     merged = merged or {}
-    require(set(merged) <= {'printer.cfg', 'printer-overrides.cfg', 'cartographer.cfg', TIMELAPSE_CONFIG, PRINT_WATCH_CONFIG},
+    require(set(merged) <= {'printer.cfg', 'printer-overrides.cfg', 'cartographer.cfg', TIMELAPSE_CONFIG, PRINT_WATCH_CONFIG, BRIDGE_CONFIG},
             'Unexpected merged printer settings')
     with locations(udisk) as (config, backups, base):
         verify_snapshot(config, backups, saved)
