@@ -1,0 +1,23 @@
+Kernel: address=0x40008000 size=0x01399450
+Initrd: address=0x413a2000 size=0x00b8c792
+DT    : address=0x41f2f000 size=0x00006932
+nr_segments = 3
+segment[0].bufsz = 0x59e168
+segment[0].mem   = 0x40008000
+segment[0].memsz = 0x59f000
+segment[1].bufsz = 0xb8c792
+segment[1].mem   = 0x413a2000
+segment[1].memsz = 0xb8d000
+segment[2].bufsz = 0x6932
+segment[2].mem   = 0x41f2f000
+segment[2].memsz = 0x7000
+nr_segments = 3
+segment[0].bufsz = 0x59e168
+segment[0].mem   = 0x40008000
+segment[0].memsz = 0x59f000
+segment[1].bufsz = 0xb8c792
+segment[1].mem   = 0x413a2000
+segment[1].memsz = 0xb8d000
+segment[2].bufsz = 0x6932
+segment[2].mem   = 0x41f2f000
+segment[2].memsz = 0x7000
