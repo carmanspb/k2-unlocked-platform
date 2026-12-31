@@ -84,7 +84,7 @@ class InstallationCleanup(unittest.TestCase):
         pending.mkdir(mode=0o700, parents=True)
         pending.parent.chmod(0o700)
         (pending / 'payload').write_text('staged update')
-        with self.assertRaisesRegex(ValueError, 'update is staged'):
+        with self.assertRaisesRegex(ValueError, 'upgrade is staged'):
             self.cleanup()
         self.assertTrue((self.package / 'boot.img').exists())
 

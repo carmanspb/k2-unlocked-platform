@@ -78,6 +78,16 @@ class Validation(unittest.TestCase):
             with zipfile.ZipFile(self.mount / 'K2-update-report.zip') as z:
                 self.assertIn('Blocked', json.loads(z.read('report.json'))['status'])
                 self.assertIn(b'failed', z.read('report.txt'))
+                self.assertTrue(z.read('report.txt').startswith(b'K2 firmware upgrade\n'))
+                self.assertIn(b'UPGRADE CHECKS', z.read('report.txt'))
+
+    def test_interrupted_report_uses_upgrade_wording_without_changing_status(self):
+        report = {'hardware': {}, 'checks': {}}
+        status = 'Update interrupted. Check K2-upgrade.log'
+        validation.save(self.mount, report, status)
+        self.assertEqual(json.loads((self.mount / 'K2-update-report.json').read_text())['status'], status)
+        self.assertIn('Status: Upgrade interrupted. Check K2-upgrade.log',
+                      (self.mount / 'K2-update-report.txt').read_text())
 
     def test_regressions_stop_updates_but_camera_is_a_warning(self):
         dt = tree('k2-plus')

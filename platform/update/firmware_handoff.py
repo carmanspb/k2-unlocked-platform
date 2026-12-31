@@ -245,7 +245,7 @@ def load(directory, archive, digest):
     args = Path('/proc/cmdline').read_text().split()
     roots = [arg for arg in args if arg.startswith('root=')]
     require(roots in (['root=/dev/mmcblk0p6'], ['root=/dev/mmcblk0p7']), 'Ambiguous source slot')
-    require(not any(arg.startswith(('k2_maintenance=', 'k2_update_trial=', 'k2_hw=', 'k2_archive=')) for arg in args), 'Pending update')
+    require(not any(arg.startswith(('k2_maintenance=', 'k2_update_trial=', 'k2_hw=', 'k2_archive=')) for arg in args), 'Pending firmware upgrade')
     outer = Path('/.k2-slot')
     device = Path(roots[0].split('=', 1)[1])
     require(outer.is_mount() and outer.stat().st_dev == device.stat().st_rdev,

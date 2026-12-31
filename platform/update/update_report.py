@@ -18,7 +18,7 @@ STAGES = ("boot-request", "authenticate-installer", "load-runner", "read-install
           "preflight", "select-fallback", "write-boot", "write-rootfs",
           "arm-trial", "confirm-boot")
 README = (
-    b"K2 Unlocked firmware update report\n\n"
+    b"K2 Unlocked firmware upgrade report\n\n"
     b"To help diagnose this failure, open an issue at\n"
     b"https://github.com/carmanspb/k2-unlocked/issues and attach update-report.zip.\n"
     b"Sharing the report is optional. Keep configuration backups private.\n"
@@ -35,7 +35,7 @@ def failure_report_locked(state, attempt, previous, version, stage, writes_began
     pair_storage.require(isinstance(attempt, str) and re.fullmatch(r"[0-9a-f]{64}", attempt),
                          "Invalid report attempt")
     pair_storage.require(stage in STAGES and type(writes_began) is bool and next_slot in ("A", "B", None),
-                         "Invalid update report state")
+                         "Invalid firmware upgrade report state")
     pair_storage.require(all(value is None or isinstance(value, str)
                              and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}", value)
                              for value in (previous, version)), "Invalid report version")

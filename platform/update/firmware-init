@@ -4,7 +4,7 @@ export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 umask 077
 phase='RAM PID1 startup'
 halt_update() {
-    echo "K2 update stopped: $phase. Keep the staged files for recovery." >/dev/console || :
+    echo "K2 upgrade stopped: $phase. Keep the staged files for recovery." >/dev/console || :
     /bin/busybox sync
     while :; do sleep 60; done
 }
