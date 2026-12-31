@@ -42,6 +42,26 @@ class StockFixture:
 
 
 class BaselineTests(unittest.TestCase):
+    def test_base_trial_stock_minimum_in_packaged_runtime(self):
+        from itertools import product
+        from unittest.mock import Mock
+        stock = Mock()
+        panels = ('st7701_9bit_mipi_tjc_480_800', 'nv3049_mipi_tjc39_480_800')
+        for structure, panel, version in product(
+                ('0', '1'), panels, ('1.1.7.0', '1.1.7.1', '1.1.8.2', '1.1.8.3', '1.1.8.8', '1.1.8.9')):
+            stock.command.side_effect = lambda args: {
+                'board': 'board = CR0CN200400C10', 'struct_ver': 'struct_ver = ' + structure,
+                'version': version,
+            }[args[-1]]
+            stock.read.side_effect = lambda path, **kw: (
+                b'allwinner,t113_i\0arm,sun8iw20p1\0' if kw else 'lcm_id=' + panel)
+            with self.subTest(structure=structure, panel=panel, version=version):
+                if tuple(map(int, version.split('.'))) >= (1, 1, 8, 3):
+                    baseline.base_trial_profile(stock)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'requires Creality firmware version 1[.]1[.]8[.]3'):
+                        baseline.base_trial_profile(stock)
+
     def test_layout_capture_skips_payload_reads_only_when_requested(self):
         from unittest.mock import patch
         stock = StockFixture()
