@@ -141,6 +141,7 @@ def apply_board_patches(source):
     apply_tcon_route_patch(source)
     apply_driver_patch(source, '0020-drm-d1-dsi-clock-at-bind.patch')
     apply_driver_patch(source, '0021-drm-sun4i-k2-spi-open-flow.patch')
+    apply_driver_patch(source, '0022-serial-8250-dw-allwinner-d1-uart.patch')
     apply_ehci_threshold_patch(source)
     apply_ehci_controller_threshold_patch(source)
     apply_driver_patch(source, '0017-uvc-chamber-packet-batching.patch')
