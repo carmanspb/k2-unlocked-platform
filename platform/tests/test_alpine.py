@@ -20,7 +20,8 @@ from urllib.error import URLError
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-MDEV_FIXTURE = ('video[0-9]+\troot:video 0660 >v4l/\n'
+MDEV_FIXTURE = ('SUBSYSTEM=input;.*  root:input 0660\n'
+                'video[0-9]+\troot:video 0660 >v4l/\n'
                 'ttyACM[0-9]+\troot:dialout 0660 @ln -sf $MDEV modem\n')
 spec = importlib.util.spec_from_file_location('alpine_build', ROOT / 'platform/build/build-alpine.py')
 build = importlib.util.module_from_spec(spec)
@@ -359,6 +360,62 @@ class AlpineBuild(unittest.TestCase):
             with patch('derive_rootfs.build_layer') as layer:
                 runpy.run_path(str(ROOT / 'platform/build/build-linux-base.py'), run_name='__main__')
             self.assertIn(source, layer.call_args.args[-1])
+
+    def test_linux_base_installs_and_tracks_beeper_device_hook(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary)
+            self.configure_base_fixture(target)
+            source = ROOT / 'platform/rootfs/profiles/system/devices/k2-beeper-device'
+            hook = target / 'usr/libexec/k2-unlocked/beeper-device'
+            self.assertEqual(hook.read_bytes(), source.read_bytes())
+            self.assertEqual(hook.stat().st_mode & 0o777, 0o755)
+            rules = (target / 'etc/mdev.conf').read_text().splitlines()
+            default = rules.index('SUBSYSTEM=input;.*  root:input 0660')
+            self.assertEqual(rules[default - 1],
+                             'SUBSYSTEM=input;(input/)?event[0-9]+\troot:input 0660 '
+                             '@/usr/libexec/k2-unlocked/beeper-device')
+            self.assertEqual((target / 'etc/runlevels/sysinit/mdev').readlink(),
+                             Path('/etc/init.d/mdev'))
+            with patch('derive_rootfs.build_layer') as layer:
+                runpy.run_path(str(ROOT / 'platform/build/build-linux-base.py'), run_name='__main__')
+            self.assertIn(source, layer.call_args.args[-1])
+
+    def test_beeper_device_access_is_limited_to_native_platform_drivers(self):
+        source = ROOT / 'platform/rootfs/profiles/system/devices/k2-beeper-device'
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for folder in ('dev/input', 'sys/class/input', 'sys/bus/platform/drivers/pwm-beeper',
+                           'sys/bus/platform/drivers/gpio-beeper', 'sys/bus/usb/drivers/usbhid'):
+                (root / folder).mkdir(parents=True)
+            script = source.read_text().replace('/dev/', f'{root}/dev/')
+            script = script.replace('/sys/', f'{root}/sys/').replace('[ -c ', '[ -f ')
+            chgrp = root / 'chgrp'
+            chgrp.write_text('#!/bin/sh\nprintf "%s\n" "$@"\n')
+            chgrp.chmod(0o755)
+            cases = [('event0', 'pwm-beeper', True), ('event8', 'gpio-beeper', True),
+                     ('event9', 'usbhid', False), ('event5x', 'pwm-beeper', False),
+                     ('mouse0', 'gpio-beeper', False)]
+            for name, driver, allowed in cases:
+                parent = root / 'sys/class/input' / name / 'device/device'
+                parent.mkdir(parents=True)
+                bus = 'usb' if driver == 'usbhid' else 'platform'
+                (parent / 'driver').symlink_to(root / f'sys/bus/{bus}/drivers/{driver}')
+                (root / 'dev/input' / name).touch()
+                env = dict(os.environ, PATH=f'{root}:{os.environ["PATH"]}', MDEV=f'input/{name}')
+                env.pop('ACTION', None)
+                expected = ['klipper', str(root / 'dev/input' / name)] if allowed else []
+                self.assertEqual(subprocess.check_output(['sh', '-c', script], env=env,
+                                                         text=True).splitlines(), expected)
+                self.assertEqual(subprocess.check_output(['sh', '-c', script], env=dict(env, ACTION='remove'),
+                                                         text=True), '')
+            # Bare names during coldplug and hotplug are both supported.
+            env.update(MDEV='event0', ACTION='add')
+            self.assertEqual(subprocess.check_output(['sh', '-c', script], env=env, text=True).splitlines(),
+                             ['klipper', str(root / 'dev/input/event0')])
+            (root / 'dev/input/event0').unlink()
+            self.assertEqual(subprocess.check_output(['sh', '-c', script], env=env, text=True), '')
+            (root / 'dev/input/event0').symlink_to(root / 'dev/input/event8')
+            self.assertEqual(subprocess.check_output(['sh', '-c', script], env=env, text=True), '')
 
     def test_linux_base_installs_and_tracks_chamber_camera_hook(self):
         with tempfile.TemporaryDirectory() as temporary:
