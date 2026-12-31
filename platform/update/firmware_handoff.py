@@ -69,6 +69,22 @@ def start_upgrade_log(mount, event='Starting firmware upgrade'):
         pass  # A log failure must not block recovery.
 
 
+def append_upgrade_log(event, mount=Path('/mnt/UDISK')):
+    # Use the existing log, not the assessment bound to the candidate cmdline.
+    try:
+        flags = os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(mount / 'K2-upgrade.log', flags), 'a', encoding='ascii') as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+                return
+            print(time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime()),
+                  event, file=stream, flush=True)
+            os.fsync(stream.fileno())
+    except OSError:
+        pass  # An unavailable log must not block recovery.
+
+
 def check_settings_paths(mount):
     # The signed launcher runs alone. Leave archive and file checks to the RAM updater.
     flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
@@ -125,14 +141,18 @@ def load(directory, archive, digest):
     verify_reservations(tree)
     args.append('k2_hw=' + token)
     (directory / 'board.dtb').write_bytes(tree)
+    append_upgrade_log('Candidate kernel load requested', archive.parent.parent)
     subprocess.run(['kexec', '--load', '--type=zImage', '--dtb=' + str(directory / 'board.dtb'),
                     '--initrd=' + str(directory / 'installer.cpio.gz'), '--command-line=' + ' '.join(args),
                     str(directory / 'zImage')], check=True)
+    require(Path('/sys/kernel/kexec_loaded').read_text().strip() == '1', 'Candidate kernel not loaded')
+    append_upgrade_log('Candidate kernel load passed', archive.parent.parent)
 
 
 def execute():
     frozen = '/.k2-slot'
     readonly = []
+    append_upgrade_log('Attempting candidate kernel execution (startup not yet verified)')
     try:
         os.sync()
         for mount in ('/mnt/UDISK', '/', '/.k2-slot/writable'):
@@ -148,6 +168,7 @@ def execute():
         subprocess.run(['/sbin/fsfreeze', '-u', frozen])
         for mount in reversed(readonly):
             subprocess.run(['/bin/busybox', 'mount', '-o', 'remount,rw', mount])
+        append_upgrade_log('Candidate kernel execution returned; handoff failed')
 
 
 if __name__ == '__main__':
@@ -161,4 +182,9 @@ if __name__ == '__main__':
     elif sys.argv[1:] == ['execute']:
         execute()
     else:
-        load(Path(sys.argv[0]).parent, Path(sys.argv[1]), sys.argv[2])
+        archive = Path(sys.argv[1])
+        try:
+            load(Path(sys.argv[0]).parent, archive, sys.argv[2])
+        except Exception:
+            append_upgrade_log('Candidate kernel load failed', archive.parent.parent)
+            raise

@@ -283,6 +283,20 @@ class FirmwareUDISK(unittest.TestCase):
             ram.mount_udisk()
         self.state.assert_not_called()
 
+    def test_verified_mount_logs_even_when_stage_missing(self):
+        self.stage.lstat.side_effect = FileNotFoundError
+        with patch.object(ram.log, 'start') as start:
+            with self.assertRaises(FileNotFoundError):
+                ram.mount_udisk(startup=True)
+            start.assert_called_once_with(self.stage.parent, startup=True)
+
+    def test_unverified_mount_never_opens_log(self):
+        self.stage.parent.stat.return_value.st_dev = 0
+        with patch.object(ram.log, 'start') as start:
+            with self.assertRaises(ValueError):
+                ram.mount_udisk(startup=True)
+            start.assert_not_called()
+
 
 class UpdateLogTests(unittest.TestCase):
     def test_support_log_survives_cleanup_and_excludes_exception_data(self):
@@ -311,6 +325,38 @@ class UpdateLogTests(unittest.TestCase):
             self.assertIn('errno=5', data)
             self.assertNotIn('private.cfg', data)
             self.assertNotIn('secret', data)
+
+    def test_source_and_candidate_milestones_share_log(self):
+        with tempfile.TemporaryDirectory() as temp:
+            mount = Path(temp)
+            handoff.start_upgrade_log(mount)
+            handoff.append_upgrade_log('Candidate kernel load passed', mount)
+            handoff.append_upgrade_log('Attempting candidate kernel execution', mount)
+            log = ram.UpdateLog()
+            log.start(mount, startup=True)
+            log.record('RAM updater started, UDISK verified; firmware stage available')
+            log.close()
+            text = (mount / 'K2-upgrade.log').read_text()
+            expected = ['Starting firmware upgrade', 'Candidate kernel load passed',
+                        'Attempting candidate kernel execution', 'RAM PID1 started',
+                        'UDISK identity verified and mounted', 'firmware stage available']
+            offsets = [text.index(event) for event in expected]
+            self.assertEqual(offsets, sorted(offsets))
+
+    def test_execute_logs_before_freeze_and_after_restore_on_failure(self):
+        events = []
+        def command(args, **kwargs):
+            events.append(args)
+            if args[0] == 'kexec':
+                raise OSError('failed')
+        with patch.object(handoff, 'append_upgrade_log', side_effect=events.append), \
+                patch.object(handoff.os, 'sync'), patch.object(handoff.os, 'fork', return_value=1), \
+                patch.object(handoff.subprocess, 'run', side_effect=command):
+            with self.assertRaises(OSError):
+                handoff.execute()
+        self.assertIn('Attempting candidate kernel execution', events[0])
+        self.assertIn('handoff failed', events[-1])
+        self.assertEqual(events[-2], ['/bin/busybox', 'mount', '-o', 'remount,rw', '/mnt/UDISK'])
 
     def test_unavailable_log_does_not_block_recovery(self):
         log = ram.UpdateLog()

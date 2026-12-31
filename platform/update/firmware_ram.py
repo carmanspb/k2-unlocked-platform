@@ -35,7 +35,7 @@ class UpdateLog:
         self.reason = 'preflight'
         self.stream = None
 
-    def start(self, mount):
+    def start(self, mount, *, startup=False):
         try:
             path = mount / 'K2-upgrade.log'
             flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -46,7 +46,11 @@ class UpdateLog:
                 os.close(fd)
                 return
             self.stream = os.fdopen(fd, 'a', encoding='ascii')
-            self.record('RAM updater started, UDISK verified')
+            if startup:
+                self.record('RAM PID1 started; RAM filesystems and UDISK block node available')
+                self.record('UDISK identity verified and mounted')
+            else:
+                self.record('RAM updater started, UDISK verified')
             pair_storage.sync_directory(mount)
         except OSError:
             pass  # Logging must never interrupt a write or recovery.
@@ -107,19 +111,22 @@ def udisk_device():
     return info.st_rdev
 
 
-def verify_udisk_mount(expected):
+def verify_udisk_mount(expected, *, startup=False):
     mount = STAGE.parent
-    require(not mount.is_symlink() and mount.is_mount() and mount.stat().st_dev == expected and
-            STAGE.lstat().st_dev == expected, 'Expected the firmware stage on UDISK')
+    require(not mount.is_symlink() and mount.is_mount() and mount.stat().st_dev == expected,
+            'Expected the UDISK mount')
+    if startup:
+        log.start(mount, startup=True)
+    require(STAGE.lstat().st_dev == expected, 'Expected the firmware stage on UDISK')
     transaction.state_directory(STAGE)
 
 
-def mount_udisk():
+def mount_udisk(*, startup=False):
     expected = udisk_device()
     mount = STAGE.parent
     require(not mount.is_symlink() and not mount.is_mount(), 'UDISK mountpoint already in use')
     subprocess.run(['/bin/mount', '-t', 'ext4', '-o', 'rw,nosuid,nodev,noexec', UDISK, mount], check=True)
-    verify_udisk_mount(expected)
+    verify_udisk_mount(expected, startup=startup)
 
 
 def source_slot(arguments, digest):
@@ -280,8 +287,8 @@ def main():
               if tag in compatible]
     require(len(models) == 1 and models[0] in target['models'], 'Unsupported model')
     target['model'] = models[0]
-    mount_udisk()
-    log.start(STAGE.parent)
+    mount_udisk(startup=True)
+    log.record('RAM updater started, UDISK verified; firmware stage available')
     report = validation.resume(STAGE.parent, system.read('/proc/cmdline'))
     report['checks']['Candidate kernel'] = target['kernel']
     report['checks']['Printer model'] = target['model']
