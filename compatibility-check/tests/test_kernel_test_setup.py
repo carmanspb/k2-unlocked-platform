@@ -128,6 +128,111 @@ class KernelTestSetup(unittest.TestCase):
         latest.assert_not_called()
         self.assertFalse(target.exists())
 
+    @contextlib.contextmanager
+    def managed_workspace(self, parent, uid=0):
+        owner = parent / 'kernel-test'
+        target = owner / 'bundle'
+        original = Path.lstat
+
+        def root_fixture(path, *args, **kwargs):
+            info = original(path, *args, **kwargs)
+            if path in (parent, owner):
+                return SimpleNamespace(st_mode=info.st_mode, st_uid=uid if path == parent else 0)
+            return info
+
+        with (mock.patch.object(self.installer, 'TEST_DIRECTORY', owner),
+              mock.patch.object(self.installer, 'DEFAULT_DIRECTORY', str(target)),
+              mock.patch.object(Path, 'lstat', new=root_fixture),
+              mock.patch.object(self.installer.os, 'geteuid', return_value=0)):
+            yield owner, target
+
+    def test_existing_shared_parent_755_setup_preserves_private_child(self):
+        parent = self.directory / 'k2-unlocked'
+        parent.mkdir()
+        parent.chmod(0o755)
+        installation = parent / 'installation'
+        installation.mkdir(mode=0o700)
+        sentinel = installation / 'keep'
+        sentinel.write_text('previous installation')
+        source = self.assets / 'kernel-test.zip'
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        with self.managed_workspace(parent) as (owner, target):
+            with mock.patch.object(sys, 'argv', [
+                    'kernel-test.py', '--repository', 'example/kernel-project', '--release', 'v-test',
+                    '--archive', str(source), '--sha256', digest]), \
+                    mock.patch.object(subprocess, 'check_output', side_effect=['model = F008', '1.1.5.5']), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.installer.main()
+            self.assertTrue((target / 'release.json').is_file())
+            self.assertEqual(stat.S_IMODE(owner.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(parent.stat().st_mode), 0o755)
+        self.assertEqual(sentinel.read_text(), 'previous installation')
+
+    def lock_workspace(self, target):
+        with self.installer.launcher_lock(target):
+            self.fail('Unsafe compatibility workspace was locked')
+
+    def test_shared_parent_rejects_unsafe_mode_or_owner_before_fetch(self):
+        parent = self.directory / 'k2-unlocked'
+        parent.mkdir()
+        for mode, uid in ((0o775, 0), (0o757, 0), (0o755, 1000)):
+            with self.subTest(mode=mode, uid=uid):
+                parent.chmod(mode)
+                with self.managed_workspace(parent, uid=uid) as (owner, target), \
+                        mock.patch.object(self.installer, 'latest_release') as latest:
+                    self.assertRaisesRegex(ValueError, 'root-owned directory not writable',
+                                           self.installer.install, None, 'example/kernel-project', target)
+                    self.assertRaisesRegex(ValueError, 'root-owned directory not writable',
+                                           self.lock_workspace, target)
+                latest.assert_not_called()
+                self.assertFalse(owner.exists())
+                self.assertEqual(stat.S_IMODE(parent.stat().st_mode), mode)
+
+    def test_shared_parent_rejects_symlink_without_touching_target(self):
+        real = self.directory / 'unrelated'
+        real.mkdir(mode=0o700)
+        parent = self.directory / 'k2-unlocked'
+        parent.symlink_to(real, target_is_directory=True)
+        with self.managed_workspace(parent) as (_, target), \
+                mock.patch.object(self.installer, 'latest_release') as latest:
+            with self.assertRaisesRegex(ValueError, 'Unsafe shared compatibility directory'):
+                self.installer.install(None, 'example/kernel-project', target)
+            with self.assertRaisesRegex(ValueError, 'Unsafe shared compatibility directory'):
+                with self.installer.launcher_lock(target):
+                    self.fail('Symlink parent was locked')
+        latest.assert_not_called()
+        self.assertEqual(list(real.iterdir()), [])
+
+    def test_shared_parent_rejects_symlink_ancestor(self):
+        real = self.directory / 'unrelated'
+        real.mkdir(mode=0o700)
+        ancestor = self.directory / 'alias'
+        ancestor.symlink_to(real, target_is_directory=True)
+        parent = ancestor / 'k2-unlocked'
+        with self.managed_workspace(parent) as (_, target):
+            with self.assertRaisesRegex(ValueError, 'Unsafe shared compatibility directory'):
+                with self.installer.launcher_lock(target):
+                    self.fail('Symlink ancestor was locked')
+        self.assertEqual(list(real.iterdir()), [])
+
+    def test_shared_parent_retains_private_checker_workspace(self):
+        parent = self.directory / 'k2-unlocked'
+        parent.mkdir()
+        parent.chmod(0o755)
+        with self.managed_workspace(parent) as (owner, target):
+            owner.mkdir()
+            owner.chmod(0o755)
+            with mock.patch.object(self.installer, 'latest_release') as latest:
+                with self.assertRaisesRegex(ValueError, 'root-owned directory with permissions 0700'):
+                    self.installer.install(None, 'example/kernel-project', target)
+                with self.assertRaisesRegex(ValueError, 'Unsafe compatibility cleanup directory'):
+                    with self.installer.launcher_lock(target):
+                        self.fail('Nonprivate checker directory was locked')
+            latest.assert_not_called()
+            self.assertFalse(target.exists())
+        self.assertEqual(stat.S_IMODE(parent.stat().st_mode), 0o755)
+
     def test_stock_cleanup_validates_layout_before_clearing_a_developer_handler(self):
         with mock.patch.object(sys, 'path', [str(ROOT / 'shared'), *sys.path]):
             workflow = load('shared_cleanup_workflow', 'shared_workflow.py')
