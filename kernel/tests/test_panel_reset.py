@@ -64,6 +64,18 @@ class PanelReset(unittest.TestCase):
                 self.assertNotIn('dir2=', trace)
                 self.assertNotIn('set2=', trace)
 
+    def test_gc9503_sleep_out_uses_minimum_elapsed_delay(self):
+        for profile in (0, 4):  # stock diagnostic and normal GC9503
+            with self.subTest(profile=profile):
+                result, trace = self.run_prepare(profile)
+                self.assertEqual(result, 0)
+                self.assertIn('cmd11;120000us-121000us;cmd29;', trace)
+        for profile in (1, 2, 3):  # unrelated DSI and ST7701 SPI
+            with self.subTest(profile=profile):
+                result, trace = self.run_prepare(profile)
+                self.assertEqual(result, 0)
+                self.assertNotIn('120000us-121000us;', trace)
+
     def test_failed_secondary_reset_does_not_send_commands(self):
         for profile in (1, 2):
             with self.subTest(profile=profile):
@@ -113,8 +125,10 @@ static void gpiod_set_value_cansleep(struct gpio_desc *gpio, int value) {
 }
 static void msleep(unsigned int ms) { event("%ums;", ms); }
 static void usleep_range(unsigned int us, unsigned int max) {
-    (void)max;
-    msleep(us / 1000);
+    if (us >= 20000)
+        event("%uus-%uus;", us, max);
+    else
+        msleep(us / 1000);
 }
 static int regulator_bulk_enable(int count, int *supplies) {
     (void)count; (void)supplies; return 0;
