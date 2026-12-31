@@ -104,6 +104,60 @@ class FirmwareProgressPresentation(unittest.TestCase):
                 display.thread.join(timeout=1)
         self.assertFalse(display.thread.is_alive())
 
+    def test_slow_worker_keeps_final_failure_message_queued(self):
+        from threading import Event
+        started, unblock = Event(), Event()
+        def render(stage, **kwargs):
+            if stage != 'failed':
+                started.set()
+                unblock.wait(timeout=3)
+        display = maintenance_screen.ProgressDisplay()
+        details = {'reason': 'hardware', 'report': '/mnt/UDISK/K2-upgrade.log'}
+        with patch.object(maintenance_screen, 'show', side_effect=render) as show:
+            try:
+                display.update('checking')
+                self.assertTrue(started.wait(timeout=1))
+                self.assertFalse(display.finish('failed', **details))
+                self.assertEqual(display.final_state, ('failed', details))
+            finally:
+                unblock.set()
+                display.thread.join(timeout=1)
+            show.assert_called_with('failed', **details)
+
+    def test_deferred_failure_runs_only_after_original_process_exits(self):
+        with patch.object(maintenance_screen.os, 'getppid', side_effect=[5, 1, 1]), \
+                patch.object(maintenance_screen.time, 'sleep'), patch.object(maintenance_screen, 'show') as show:
+            maintenance_screen.show_failure_after_exit(5, 'hardware', '/mnt/UDISK/K2-upgrade.log')
+        show.assert_called_once_with('failed', reason='hardware', report='/mnt/UDISK/K2-upgrade.log')
+
+    def test_detached_render_survives_failed_parent_exit(self):
+        import subprocess
+        import time
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            marker = root / 'terminal-message'
+            # Exercise the real child launch and process lifetime without
+            # opening a framebuffer in the host test environment.
+            source = (ROOT / 'platform/update/maintenance_screen.py').read_text()
+            source += f"\ndef show(stage, **details):\n    Path({str(marker)!r}).write_text(stage + ':' + details['reason'])\n"
+            (root / 'maintenance_screen.py').write_text(source)
+            subprocess.run([sys.executable, '-EBs', '-c',
+                            'from maintenance_screen import defer_failure; defer_failure("hardware", None)'],
+                           cwd=root, check=True, timeout=3)
+            limit = time.monotonic() + 5
+            while not marker.exists() and time.monotonic() < limit:
+                time.sleep(0.05)
+            self.assertEqual(marker.read_text(), 'failed:hardware')
+
+    def test_failure_timeout_starts_one_detached_render_and_keeps_error(self):
+        with patch.object(os, 'getpid', return_value=12345), patch.object(os, 'getppid', return_value=23456), \
+                patch.object(maintenance_screen.ProgressDisplay, 'finish', return_value=False), \
+                patch.object(maintenance_screen.ProgressDisplay, 'update'), \
+                patch.object(maintenance_screen, 'defer_failure') as deferred:
+            with self.assertRaisesRegex(ValueError, 'Expected installer init'):
+                runpy.run_path(str(ROOT / 'platform/update/firmware_ram.py'), run_name='__main__')
+        deferred.assert_called_once_with('preflight', None)
+
     def test_successful_finish_renders_restarting_status(self):
         display = maintenance_screen.ProgressDisplay()
         with patch.object(maintenance_screen, 'show') as render:

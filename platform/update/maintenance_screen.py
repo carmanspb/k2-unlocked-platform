@@ -10,6 +10,8 @@ import os
 from pathlib import Path
 import stat
 import struct
+import subprocess
+import sys
 import textwrap
 import threading
 import time
@@ -159,7 +161,8 @@ class ProgressDisplay:
         self.state = ("preparing", {})
         self.stop = threading.Event()
         self.thread = None
-        self.final_stage = None
+        self.final_state = None
+        self.final_rendered = False
 
     def update(self, stage, **details):
         self.state = (stage, details)
@@ -174,15 +177,19 @@ class ProgressDisplay:
     def _run(self):
         while True:
             stopping = self.stop.is_set()
-            if stopping and self.final_stage is None:
+            if stopping and self.final_state is None:
                 return
-            stage, details = (self.final_stage, {}) if stopping else self.state
+            stage, details = self.final_state if stopping else self.state
             try:
-                show(stage, animation=time.monotonic(), **details)
+                if stage == "failed":
+                    show(stage, **details)
+                else:
+                    show(stage, animation=time.monotonic(), **details)
             except Exception:
                 # The display is optional, including unexpected renderer errors.
                 return
             if stopping:
+                self.final_rendered = True
                 return
             self.stop.wait(0.25)
 
@@ -196,9 +203,39 @@ class ProgressDisplay:
             stage = "writing" if phase == "write" else "verifying"
             self.update(stage, detail=f"{name} · {done * 100 // total}%", fraction=done / total)
 
-    def finish(self, final_stage=None):
-        self.final_stage = final_stage
+    def finish(self, final_stage=None, **details):
+        if final_stage is None and self.stop.is_set():
+            return self.thread is None or not self.thread.is_alive()
+        if final_stage is not None:
+            self.final_state = (final_stage, details)
         self.stop.set()
         if self.thread is not None:
             self.thread.join(timeout=0.5)
+        if final_stage is not None:
+            return self.final_rendered
         return self.thread is None or not self.thread.is_alive()
+
+
+def show_failure_after_exit(parent, reason, report):
+    # A temporarily blocked framebuffer worker must not paint an old progress
+    # frame after the failure message. Wait for its Python process to exit.
+    deadline = time.monotonic() + 5
+    while os.getppid() == parent and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if os.getppid() != parent:
+        show("failed", reason=reason, report=report or None)
+
+
+def defer_failure(reason, report):
+    # On failure the RAM Python exits and firmware-init synchronizes storage
+    # before entering its existing halt loop. A daemon thread would disappear
+    # with Python; an independent best-effort draw can survive that exit.
+    command = ("import sys; from maintenance_screen import show_failure_after_exit; "
+               "show_failure_after_exit(int(sys.argv[1]), sys.argv[2], sys.argv[3])")
+    try:
+        subprocess.Popen([sys.executable, "-EBs", "-c", command, str(os.getpid()),
+                          reason, report or ""], cwd=Path(__file__).resolve().parent,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except Exception:
+        pass

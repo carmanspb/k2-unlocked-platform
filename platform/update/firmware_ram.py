@@ -18,7 +18,7 @@ import firmware_network
 import pair_storage
 from pair_storage import require
 import pair_transaction as transaction
-from maintenance_screen import ProgressDisplay, show
+from maintenance_screen import ProgressDisplay, defer_failure
 from maintenance_storage import MaintenanceStorage
 
 UDISK = Path('/dev/mmcblk0p14')
@@ -354,8 +354,9 @@ if __name__ == '__main__':
         main()
     except Exception as error:
         log.failure(error)
-        if screen.finish():
-            show('failed', reason=log.reason, report='/mnt/UDISK/K2-upgrade.log' if log.stream else None)
+        report = '/mnt/UDISK/K2-upgrade.log' if log.stream else None
+        if not screen.finish('failed', reason=log.reason, report=report):
+            defer_failure(log.reason, report)
         raise
     finally:
         screen.finish()
