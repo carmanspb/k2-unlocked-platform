@@ -34,7 +34,7 @@ FORBIDDEN = ('MTD', 'CPU_FREQ', 'K2_CPUFREQ', 'K2_PANEL',
              'I2C_CHARDEV', 'I2C_MUX', 'I2C_HID', 'MOUSE_PS2_SMBUS', 'MOUSE_PS2_SYNAPTICS_SMBUS', 'BRCMFMAC_USB',
              'BRCMFMAC_PCIE', 'CRYPTO_DEV_ALLWINNER', 'FW_LOADER_USER_HELPER',
              'CPU_THERMAL', 'DEVFREQ_THERMAL', 'THERMAL_EMULATION',
-             'BACKLIGHT_CLASS_DEVICE', 'LEDS_PWM', 'SENSORS_PWM_FAN', 'INPUT_PWM_BEEPER', 'INPUT_PWM_VIBRA',
+             'BACKLIGHT_CLASS_DEVICE', 'LEDS_PWM', 'SENSORS_PWM_FAN', 'INPUT_PWM_BEEPER', 'INPUT_GPIO_BEEPER', 'INPUT_PWM_VIBRA',
              'RTC_NVMEM', 'RTC_HCTOSYS', 'RTC_SYSTOHC', 'RTC_INTF_DEV', 'RTC_INTF_PROC', 'WATCHDOG_NOWAYOUT')
 REQUIRED = ('K2_BOARD_SUPPORT', 'BLK_DEV_INITRD', 'ARM_APPENDED_DTB', 'IKCONFIG',
             'USB_CONFIGFS', 'USB_CONFIGFS_SERIAL', 'USB_CONFIGFS_F_FS', 'NETCONSOLE', 'CMDLINE_EXTEND',
@@ -399,6 +399,8 @@ def check_tree(data, model, *, pwm_backlight_only=False, peripheral_drivers=Fals
     properties, nodes = read_tree_properties(data)
     check_touch_tree(properties)
     check_watchdog_tree(properties)
+    if '/beeper' in nodes and properties.get(('/beeper', 'status')) != b'disabled\0':
+        raise ValueError('Beeper must stay disabled in diagnostic tree')
     if pwm_backlight_only:
         check_backlight_pwm_tree(properties, model)
     if peripheral_drivers:

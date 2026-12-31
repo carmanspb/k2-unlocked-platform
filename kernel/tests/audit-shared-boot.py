@@ -36,6 +36,7 @@ def check_config(image, payload, tree):
         'SQUASHFS', 'SQUASHFS_ZLIB', 'SQUASHFS_ZSTD',
         'BLK_DEV_LOOP', 'OVERLAY_FS', 'BLK_DEV_WRITE_MOUNTED',
         'KEXEC', 'KEXEC_CORE', 'HOTPLUG_CPU', 'AUTO_ZRELADDR', 'SYN_COOKIES', 'IPV6',
+        'INPUT_EVDEV', 'INPUT_GPIO_BEEPER', 'INPUT_PWM_BEEPER',
     )
     missing = [symbol for symbol in required if settings.get('CONFIG_' + symbol) != 'y']
     if missing or settings.get('CONFIG_CMDLINE_FORCE', 'n') != 'n':
@@ -82,6 +83,26 @@ def check_dsi_pinmux(tree, model):
             raise ValueError(f'{model}: invalid DSI pin configuration {key}')
 
 
+def check_beeper(expect, tree, model):
+    pwm = tree['/soc/pwm@2000c00', 'phandle']
+    gpio = tree['/soc/pinctrl@2000000', 'phandle']
+    expect('/regulator-vdd-cpu', 'pwms', pwm + struct.pack('>3I', 7, 5000, 1))
+    expect('/backlight', 'pwms', pwm + struct.pack('>3I', 5, 100000, 1))
+    if model == 'k2plus':
+        pins = '/soc/pinctrl@2000000/pwm6-pf4-pin'
+        expect('/beeper', 'compatible', b'pwm-beeper\0')
+        expect('/beeper', 'pwms', pwm + struct.pack('>3I', 6, 250000, 0))
+        expect('/beeper', 'beeper-hz', struct.pack('>I', 4000))
+        expect('/beeper', 'pinctrl-0', tree[pins, 'phandle'])
+        expect(pins, 'pins', b'PF4\0')
+        expect(pins, 'function', b'pwm6\0')
+    else:
+        expect('/beeper', 'compatible', b'gpio-beeper\0')
+        expect('/beeper', 'gpios', gpio + struct.pack('>3I', 5, 4, 0))
+    if tree.get(('/beeper', 'status'), b'okay\0') != b'okay\0':
+        raise ValueError(f'{model}: production beeper is disabled')
+
+
 def check_board(tree, model, panel, panel_supplies):
     def expect(path, prop, value):
         if tree.get((path, prop)) != value:
@@ -112,6 +133,7 @@ def check_board(tree, model, panel, panel_supplies):
     supply(emmc, 'vmmc-supply', '/regulator-3v3')
     supply(emmc, 'vqmmc-supply', '/regulator-1v8')
     check_camera_hosts(expect, tree, model)
+    check_beeper(expect, tree, model)
     bus = '/soc/i2c@2502c00'
     touch = bus + '/touchscreen@14'
     expect(bus, 'status', b'okay\0')

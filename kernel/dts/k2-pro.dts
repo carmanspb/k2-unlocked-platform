@@ -1269,6 +1269,11 @@
 		phandle = <0x23>;
 	};
 
+	beeper {
+		compatible = "gpio-beeper";
+		gpios = <&nf 5 4 0>;
+	};
+
 	n35: regulator-vdd-cpu {
 		compatible = "pwm-regulator";
 		pinctrl-names = "init", "default";
