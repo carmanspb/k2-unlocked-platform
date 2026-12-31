@@ -421,6 +421,17 @@ class SharedTransaction(unittest.TestCase):
         self.assertEqual(subprocess.run(command).returncode, 0)
         (device / 'properties').write_text('1\n')
         self.assertEqual(subprocess.run(command).returncode, 1)
+        # Register the sound input device before the actual touchscreen.
+        (device / 'properties').write_text('0\n')
+        (device / 'capabilities/ev').write_text('40001\n')
+        (device / 'capabilities/abs').write_text('0\n')
+        self.assertEqual(subprocess.run(command).returncode, 1)
+        actual = self.state / 'event1/device'
+        (actual / 'capabilities').mkdir(parents=True)
+        (actual / 'properties').write_text('2\n')
+        (actual / 'capabilities/ev').write_text('b\n')
+        (actual / 'capabilities/abs').write_text('600000 0\n')
+        self.assertEqual(subprocess.run(command).returncode, 0)
 
     def test_persistent_evidence_is_private_bounded_and_link_safe(self):
         self.backend.state_directory.return_value = self.state

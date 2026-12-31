@@ -383,6 +383,7 @@ def compile_device_tree(args, options, obj, artifacts, diagnostic):
             text += 'usb@4101400 { status = "disabled"; };\n'
             text += 'phy@4100400 { /delete-property/ usb0_vbus-supply; };\n'
         text += '}; };\n'
+        text += '/ { beeper { status = "disabled"; }; };\n'
         if not minimal:
             text += '/ { regulator-usb0-vbus { status = "disabled"; }; };\n'
         if pwm_controller:

@@ -123,6 +123,13 @@
 				phandle = <0x33>;
 			};
 
+			beeper_pins: pwm6-pf4-pin {
+				pins = "PF4";
+				function = "pwm6";
+				drive-strength = <10>;
+				bias-pull-up;
+			};
+
 			n3c: pwm7-pd22-pin {
 				pins = "PD22";
 				function = "pwm7";
@@ -1261,6 +1268,14 @@
 		default-brightness-level = <0x5>;
 		power-supply = <&n7>;
 		phandle = <0x40>;
+	};
+
+	beeper {
+		compatible = "pwm-beeper";
+		pinctrl-names = "default";
+		pinctrl-0 = <&beeper_pins>;
+		pwms = <&n3a 6 250000 0>;
+		beeper-hz = <4000>;
 	};
 
 	n36: regulator-vdd-cpu {
