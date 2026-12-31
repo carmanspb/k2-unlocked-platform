@@ -46,10 +46,10 @@ def verify_migration(files):
         if files.get('installer/' + name) != Path(__file__).with_name(name).read_bytes():
             raise ValueError('Updater has stale migration source: ' + name)
     helper = files.get('installer/settings', b'')
-    if not all(flag in helper for flag in (b'merge-settings', b'merge-template')):
+    if not all(flag in helper for flag in (b'merge-settings', b'merge-template', b'cartographer.cfg or print-watch.cfg')):
         raise ValueError('Updater lacks managed-settings-aware helper')
     for name in ('K2Plus.cfg', 'K2Pro.cfg', 'printer-overrides.cfg',
-                 'cartographer-K2Plus.cfg', 'cartographer-K2Pro.cfg'):
+                 'cartographer-K2Plus.cfg', 'cartographer-K2Pro.cfg', 'print-watch.cfg'):
         template = files.get('installer/' + name, b'')
         if not template or len(template) > 8 << 20 or b'#*#' in template:
             raise ValueError('Updater has invalid settings template: ' + name)
