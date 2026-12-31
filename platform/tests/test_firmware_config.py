@@ -83,7 +83,7 @@ class ConfigBackup(unittest.TestCase):
         stage.mkdir(mode=0o700, exist_ok=True)
         storage.default_slot.return_value = 'B'
         target = dict(model='k2-plus', assembly='a' * 64, kernel='6.18', files={'boot.img': 'b' * 64, 'rootfs.ext4': 'c' * 64})
-        with patch.object(ram, 'show'):
+        with patch.object(ram, 'screen'):
             ram.install(storage, stage, target, 'A', 'B', select, trial)
 
     def assert_refused_before_selection(self):
