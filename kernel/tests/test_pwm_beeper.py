@@ -8,13 +8,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 DRIVER = ROOT / 'kernel/drivers/k2-pwm.c'
 
 
-class BeeperPWM(unittest.TestCase):
-    def test_channel_six_never_writes_cpu_timing_or_shared_clocks(self):
-        # Compile the existing driver functions with an in-memory MMIO bank.
-        # No register model or replacement implementation of the apply logic.
-        source = DRIVER.read_text()
-        body = source[source.index('#define K2_PAIR'):source.index('static const struct pwm_ops')]
-        harness = r'''
+HARNESS_PREFIX = r'''
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -48,7 +42,8 @@ static void writel(u32 value, void *addr) {
     writes[(u32 *)addr - registers]++;
     *(u32 *)addr = value;
 }
-''' + body + r'''
+'''
+HARNESS_SUFFIX = r'''
 int main(void) {
     struct clk clk = {24000000};
     struct k2_pwm data = {registers, &clk, {false}};
@@ -99,6 +94,15 @@ int main(void) {
     return 0;
 }
 '''
+
+
+class BeeperPWM(unittest.TestCase):
+    def test_channel_six_never_writes_cpu_timing_or_shared_clocks(self):
+        # Compile the existing driver functions with an in-memory MMIO bank.
+        # No register model or replacement implementation of the apply logic.
+        source = DRIVER.read_text()
+        body = source[source.index('#define K2_PAIR'):source.index('static const struct pwm_ops')]
+        harness = HARNESS_PREFIX + body + HARNESS_SUFFIX
         with tempfile.TemporaryDirectory() as tmp:
             src = pathlib.Path(tmp) / 'pwm.c'
             exe = pathlib.Path(tmp) / 'pwm'

@@ -244,6 +244,12 @@ class DeviceTreePolicy(unittest.TestCase):
                              len(strings), len(structure))
         return header + b'\0' * 16 + structure + strings
 
+    @staticmethod
+    def beeper_node(node, prop, word, status):
+        if status is None:
+            return b''
+        return node(b'beeper') + prop(0, b'pwm-beeper\0') + prop(11, status) + word(2)
+
     def tree(self, model=b'creality,k2plus\0', status=b'disabled\0',
              usb_mode=b'peripheral\0', usb_status=b'okay\0',
              host_status=b'disabled\0', vbus_supply=False,
@@ -259,8 +265,7 @@ class DeviceTreePolicy(unittest.TestCase):
         (strings, argument_index, reg_index, clocks_index, irq_index, phandle_index,
          gpio_index, minimum_index, maximum_index) = self.tree_string_table()
         structure = node(b'') + prop(0, model)
-        if beeper_status is not None:
-            structure += node(b'beeper') + prop(0, b'pwm-beeper\0') + prop(11, beeper_status) + word(2)
+        structure += self.beeper_node(node, prop, word, beeper_status)
         if chosen:
             structure += node(b'chosen')
             if bootargs is not None:
