@@ -46,6 +46,12 @@ If you skip the targets, touch input remains inconclusive. The recorded
 count cannot distinguish a skipped tap from an unregistered attempt, and
 the optional tap check does not change the kernel verdict.
 
+On kernels with a supported native buzzer, each successful target tap also
+requests a short beep. The report records whether the buzzer was detected and
+how many beep commands were delivered. This does not verify the physical sound
+and does not affect the compatibility verdict. If a buzzer is unavailable, the
+touch targets work as before.
+
 The trial identifies SDIO Wi-Fi hardware and, for a recognized radio,
 checks driver loading, binding, and registration of a down `wlan0` interface.
 The check uses only matching radio firmware and board data from the same
