@@ -3,6 +3,7 @@ from contextlib import ExitStack
 import hashlib
 import os
 from pathlib import Path
+import re
 import stat
 import struct
 import subprocess
@@ -27,7 +28,7 @@ def kernel_image(boot):
     return image[:end]
 
 
-def verify_reservations(tree):
+def reserved_ranges(tree):
     offset = struct.unpack_from('>I', tree, 16)[0]
     require(offset >= 40 and offset % 8 == 0, 'Invalid reservation offset')
     ranges = []
@@ -40,11 +41,124 @@ def verify_reservations(tree):
         ranges.append((base, base + size))
     else:
         raise ValueError('Missing reservation terminator')
+    return ranges
+
+
+def verify_reservations(tree):
+    ranges = reserved_ranges(tree)
     covered = 0x41900000
     for start, end in sorted(ranges):
         if start <= covered:
             covered = max(covered, end)
     require(covered >= 0x42000000, 'Unprotected secure firmware RAM')
+
+
+def audit_allocation(output, tree, iomem, raw_size, initrd_size):
+    """Check the installed ARM kexec-tools allocation, not its command line."""
+    require(len(output) <= 128 << 10, 'Oversized kernel allocation report')
+    segments = {}
+    counts = set()
+    lines = output.splitlines()
+    for line in lines:
+        if line.startswith(b'segment['):
+            match = re.fullmatch(rb'segment\[(\d+)\]\.(buf|bufsz|mem|memsz)'
+                                 rb'\s*=\s*(0x[0-9a-fA-F]+)\s*', line)
+            require(match is not None, 'Malformed kernel segment report')
+            index, name, value = match.groups()
+            if name == b'buf':  # Userspace pointer, not a physical allocation.
+                continue
+            fields = segments.setdefault(int(index), {})
+            value = int(value, 16)
+            require(name not in fields or fields[name] == value, 'Conflicting kernel segment report')
+            fields[name] = value
+        elif line.startswith(b'nr_segments'):
+            match = re.fullmatch(rb'nr_segments\s*=\s*(\d+)\s*', line)
+            require(match is not None, 'Malformed kernel segment count')
+            counts.add(int(match.group(1)))
+    require(set(segments) == {0, 1, 2} and all(set(s) == {b'bufsz', b'mem', b'memsz'}
+            for s in segments.values()), 'Incomplete ARM kernel allocation report')
+    require(counts == {3}, 'Unexpected ARM kernel segment count')
+
+    def layout(label):
+        rows = set()
+        for line in lines:
+            if not re.match(rb'^' + label + rb'\s*:', line):
+                continue
+            match = re.fullmatch(label + rb'\s*:\s*address=(0x[0-9a-fA-F]+) '
+                                 rb'size=(0x[0-9a-fA-F]+)\s*', line)
+            require(match is not None, 'Malformed ARM allocation layout')
+            rows.add(match.groups())
+        require(len(rows) == 1, 'Missing or conflicting ARM allocation layout')
+        return tuple(int(value, 16) for value in rows.pop())
+
+    kernel = layout(b'Kernel')
+    initrd = layout(b'Initrd')
+    dtb = layout(b'DT')
+    require(segments[0][b'bufsz'] == raw_size and kernel[0] == segments[0][b'mem'] and
+            kernel[1] >= segments[0][b'memsz'] and
+            initrd == (segments[1][b'mem'], segments[1][b'bufsz']) and initrd[1] == initrd_size and
+            dtb == (segments[2][b'mem'], segments[2][b'bufsz']) and dtb[1] >= len(tree),
+            'ARM allocation does not match candidate payloads')
+    ram = [(int(a, 16), int(b, 16) + 1) for a, b in re.findall(
+           r'^([0-9a-fA-F]+)-([0-9a-fA-F]+) : System RAM$', iomem, re.M)]
+    verify_reservations(tree)
+    reserved = reserved_ranges(tree)
+
+    def extent(start, size):
+        end = start + size
+        require(0 < size and 0 <= start < end <= 1 << 32, 'Invalid ARM kernel memory extent')
+        require(any(a <= start and end <= b for a, b in ram), 'Kernel allocation outside system RAM')
+        require(all(end <= a or b <= start for a, b in reserved), 'Kernel allocation overlaps reserved firmware RAM')
+        return start, end
+
+    ranges = []
+    for index in range(3):
+        segment = segments[index]
+        require(0 < segment[b'bufsz'] <= segment[b'memsz'], 'Invalid ARM kernel segment size')
+        ranges.append(extent(segment[b'mem'], segment[b'memsz']))
+    workspace = extent(*kernel)
+    # The kernel segment itself is inside its decompression workspace by design.
+    # Initramfs and FDT must be outside the entire workspace, not just the raw zImage.
+    for index, (start, end) in enumerate(ranges):
+        require(all(end <= a or b <= start for a, b in ranges[index + 1:]), 'Overlapping kernel segments')
+        if index:
+            require(end <= workspace[0] or workspace[1] <= start, 'Kernel workspace overlaps payload')
+
+
+def loaded_kernel():
+    state = Path('/sys/kernel/kexec_loaded').read_text().strip()
+    require(state in ('0', '1'), 'Unknown kernel load state')
+    return state == '1'
+
+
+def load_kernel(directory, tree, args, mount=Path('/mnt/UDISK')):
+    try:
+        result = subprocess.run(['kexec', '--debug', '--load', '--type=zImage',
+                                 '--dtb=' + str(directory / 'board.dtb'),
+                                 '--initrd=' + str(directory / 'installer.cpio.gz'),
+                                 '--command-line=' + ' '.join(args), str(directory / 'zImage')],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        require(result.returncode == 0 and loaded_kernel(), 'Candidate kernel not loaded')
+        try:
+            audit_allocation(result.stdout, tree, Path('/proc/iomem').read_text(),
+                             (directory / 'zImage').stat().st_size, (directory / 'installer.cpio.gz').stat().st_size)
+        except (OSError, ValueError):
+            append_upgrade_log('Candidate kernel allocation rejected: unsafe or unverified memory placement', mount)
+            raise
+    except Exception:
+        # No candidate may remain armed after a rejected allocation. Never log
+        # the raw debug output or subprocess arguments (they may contain identity).
+        try:
+            try:
+                pending = loaded_kernel()
+            except (OSError, ValueError):
+                pending = True
+            if pending:
+                result = subprocess.run(['kexec', '--unload'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                require(result.returncode == 0 and not loaded_kernel(), 'Could not unload rejected kernel')
+        except Exception:
+            raise ValueError('Could not verify rejected kernel was unloaded') from None
+        raise
 
 
 def start_upgrade_log(mount, event='Starting firmware upgrade'):
@@ -130,7 +244,7 @@ def load(directory, archive, digest):
     device = Path(roots[0].split('=', 1)[1])
     require(outer.is_mount() and outer.stat().st_dev == device.stat().st_rdev,
             'Active overlay mount disagrees with boot arguments')
-    require(Path('/sys/kernel/kexec_loaded').read_text().strip() == '0', 'Another kernel is loaded')
+    require(not loaded_kernel(), 'Another kernel is loaded')
     args = [a for a in args if not a.startswith(('init=', 'rdinit=', 'k2_dev_origin='))]
     args += ['rdinit=/init', 'k2_maintenance=1', 'k2_archive=' + digest]
     tree = Path('/sys/firmware/fdt').read_bytes()
@@ -142,10 +256,7 @@ def load(directory, archive, digest):
     args.append('k2_hw=' + token)
     (directory / 'board.dtb').write_bytes(tree)
     append_upgrade_log('Candidate kernel load requested', archive.parent.parent)
-    subprocess.run(['kexec', '--load', '--type=zImage', '--dtb=' + str(directory / 'board.dtb'),
-                    '--initrd=' + str(directory / 'installer.cpio.gz'), '--command-line=' + ' '.join(args),
-                    str(directory / 'zImage')], check=True)
-    require(Path('/sys/kernel/kexec_loaded').read_text().strip() == '1', 'Candidate kernel not loaded')
+    load_kernel(directory, tree, args, archive.parent.parent)
     append_upgrade_log('Candidate kernel load passed', archive.parent.parent)
 
 
