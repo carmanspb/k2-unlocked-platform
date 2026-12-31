@@ -283,7 +283,13 @@ static int k2_panel_prepare(struct drm_panel *panel)
 			if (ret)
 				goto fail;
 		}
-		if (commands[i].delay_ms && commands[i].delay_ms < 20)
+		/* GC9503 sleep-out requires a minimum elapsed delay, rather than
+		 * a jiffy-based wait.
+		 */
+		if (commands[i].delay_ms &&
+		    (commands[i].delay_ms < 20 ||
+		     (!ctx->dsi && !ctx->spi && commands[i].count &&
+		      commands[i].bytes[0] == 0x11)))
 			usleep_range(commands[i].delay_ms * 1000,
 				     commands[i].delay_ms * 1000 + 1000);
 		else if (commands[i].delay_ms)

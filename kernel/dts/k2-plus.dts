@@ -102,6 +102,8 @@
 			nd: uart5-pb-pins {
 				pins = "PB4", "PB5";
 				function = "uart5";
+				bias-pull-up;
+				drive-strength = <10>;
 				phandle = <0xd>;
 			};
 
@@ -330,15 +332,13 @@
 		};
 
 		serial@2501400 {
-			compatible = "snps,dw-apb-uart";
+			compatible = "allwinner,sun20i-d1-uart", "snps,dw-apb-uart";
 			reg = <0x2501400 0x400>;
 			reg-io-width = <0x4>;
 			reg-shift = <0x2>;
 			interrupts = <0x0 0x7 0x4>;
 			clocks = <&n4 0x43>;
 			resets = <&n4 0x17>;
-			dmas = <&n9 0x13 &n9 0x13>;
-			dma-names = "tx", "rx";
 			status = "okay";
 			pinctrl-names = "default";
 			pinctrl-0 = <&nd>;

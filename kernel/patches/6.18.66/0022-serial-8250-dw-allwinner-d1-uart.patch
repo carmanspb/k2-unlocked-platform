@@ -1,0 +1,384 @@
+Backport the Allwinner D1 UART support for the Linux 6.18.66 kernel.
+
+Based on the public upstream serial 8250_dw D1/T113 work, notably:
+James Hilliard, [PATCH v15 00/12] serial: 8250_dw: finish RX trigger
+setup and describe Allwinner UARTs (parts 07, 09, 10, 11), and Angelo
+Compagnucci, [PATCH v2 2/3] serial: 8250_dw: add the Allwinner D1 UART.
+Adapted to 6.18's static RX-trigger tables and current driver layout.
+
+Link: https://lore.kernel.org/r/20261219-vivid-evasive-meerkat-f78f7a@quoll
+Link: https://lore.kernel.org/r/20261217100130.2445917-3-angelo.compagnucci@gmail.com
+
+Allwinner D1/T113 provides an FCC depth field rather than the generic
+DesignWare CPR. Avoid unsupported optional-register probes, use integer
+divisors, leave the shared APB clock gate alone, and use PIO. Keep the
+existing conservative PIO TX batch size and report real per-port RX
+thresholds. Generic match paths and other UART device trees are unchanged.
+
+diff --git a/drivers/tty/serial/8250/8250_dw.c b/drivers/tty/serial/8250/8250_dw.c
+--- a/drivers/tty/serial/8250/8250_dw.c
++++ b/drivers/tty/serial/8250/8250_dw.c
+@@ -58,20 +58,24 @@
+ #define RZN1_UART_xDMACR_BLK_SZ(x)	((x) << 3)
+ 
+ /* Quirks */
+ #define DW_UART_QUIRK_OCTEON		BIT(0)
+ #define DW_UART_QUIRK_ARMADA_38X	BIT(1)
+ #define DW_UART_QUIRK_SKIP_SET_RATE	BIT(2)
+ #define DW_UART_QUIRK_IS_DMA_FC		BIT(3)
+ #define DW_UART_QUIRK_APMC0D08		BIT(4)
+ #define DW_UART_QUIRK_CPR_VALUE		BIT(5)
+ #define DW_UART_QUIRK_IER_KICK		BIT(6)
++#define DW_UART_QUIRK_SUNXI_D1		BIT(7)
++
++#define SUNXI_UART_FCC			0xf0
++#define SUNXI_UART_FCC_FIFO_DEPTH	GENMASK(31, 8)
+ 
+ /*
+  * Number of consecutive IIR_NO_INT interrupts required to trigger interrupt
+  * storm prevention code.
+  */
+ #define DW_UART_QUIRK_IER_KICK_THRES	4
+ 
+ struct dw8250_platform_data {
+ 	u8 usr_reg;
+ 	u32 cpr_value;
+@@ -175,21 +179,25 @@
+ 		if (serial8250_tx_dma_running(up))
+ 			serial8250_tx_dma_pause(up);
+ 	}
+ 
+ 	/*
+ 	 * Wait until Tx becomes empty + one extra frame time to ensure all bits
+ 	 * have been sent on the wire.
+ 	 *
+ 	 * FIXME: frame_time delay is too long with very low baudrates.
+ 	 */
+-	serial8250_fifo_wait_for_lsr_thre(up, p->fifosize);
++	/* Allwinner PIO refills an empty FIFO with at most one TX batch. */
++	if (d->pdata && (d->pdata->quirks & DW_UART_QUIRK_SUNXI_D1))
++		serial8250_fifo_wait_for_lsr_thre(up, up->tx_loadsz);
++	else
++		serial8250_fifo_wait_for_lsr_thre(up, p->fifosize);
+ 	ndelay(p->frame_time);
+ 
+ 	serial_port_out(p, UART_MCR, up->mcr | UART_MCR_LOOP);
+ 
+ 	retries = 4;	/* Arbitrary limit, 2 was always enough in tests */
+ 	do {
+ 		serial8250_clear_fifos(up);
+ 		if (!(serial_port_in(p, usr_reg) & DW_UART_USR_BUSY))
+ 			break;
+ 		/* FIXME: frame_time delay is too long with very low baudrates. */
+@@ -635,20 +643,50 @@
+ 	struct uart_8250_dma *dma = p->dma;
+ 	u32 val;
+ 
+ 	dw8250_writel_ext(up, RZN1_UART_RDMACR, 0);
+ 	val = dw8250_rzn1_get_dmacr_burst(dma->rxconf.src_maxburst) |
+ 	      RZN1_UART_xDMACR_BLK_SZ(dma->rx_size) |
+ 	      RZN1_UART_xDMACR_DMA_EN;
+ 	dw8250_writel_ext(up, RZN1_UART_RDMACR, val);
+ }
+ 
++/* D1/D1s/T113 does not implement the generic DW optional-register layout. */
++static int dw8250_sunxi_d1_setup(struct uart_port *p)
++{
++	struct uart_8250_port *up = up_to_u8250p(p);
++	u32 fcc = dw8250_readl_ext(p, SUNXI_UART_FCC);
++	unsigned int depth = FIELD_GET(SUNXI_UART_FCC_FIFO_DEPTH, fcc);
++
++	/* These controllers provide 64-byte or 256-byte FIFOs. */
++	if (depth != 64 && depth != 256)
++		return dev_err_probe(p->dev, -EINVAL, "invalid FIFO depth %u\n", depth);
++
++	p->type = PORT_16550A;
++	p->flags |= UPF_FIXED_TYPE;
++	p->fifosize = depth;
++	up->capabilities = UART_CAP_FIFO | UART_CAP_NOTEMT | UART_CAP_AFE;
++	/* Bound interrupt-disabled BUSY handling to a 16550A PIO TX batch. */
++	up->tx_loadsz = 16;
++	up->rxtrig_bytes[0] = 1;
++	up->rxtrig_bytes[1] = depth / 4;
++	up->rxtrig_bytes[2] = depth / 2;
++	up->rxtrig_bytes[3] = depth - 2;
++
++	/* This layout uses integer divisors and the software RS485 helpers. */
++	p->rs485_config = serial8250_em485_config;
++	p->rs485_supported = serial8250_em485_supported;
++	up->rs485_start_tx = serial8250_em485_start_tx;
++	up->rs485_stop_tx = serial8250_em485_stop_tx;
++	return 0;
++}
++
+ static void dw8250_quirks(struct uart_port *p, struct dw8250_data *data)
+ {
+ 	unsigned int quirks = data->pdata->quirks;
+ 	u32 cpr_value = data->pdata->cpr_value;
+ 
+ 	if (quirks & DW_UART_QUIRK_CPR_VALUE)
+ 		data->data.cpr_value = cpr_value;
+ 
+ #ifdef CONFIG_64BIT
+ 	if (quirks & DW_UART_QUIRK_OCTEON) {
+@@ -818,25 +856,31 @@
+ 	/* If the Busy Functionality is not implemented, don't handle it */
+ 	if (data->uart_16550_compatible) {
+ 		p->handle_irq = NULL;
+ 	} else if (data->pdata) {
+ 		p->handle_irq = dw8250_handle_irq;
+ 		p->shutdown = dw8250_shutdown;
+ 	}
+ 
+ 	dw8250_setup_dma_filter(p, data);
+ 
+-	if (!data->skip_autocfg)
++	if (data->pdata && (data->pdata->quirks & DW_UART_QUIRK_SUNXI_D1)) {
++		err = dw8250_sunxi_d1_setup(p);
++		if (err)
++			return err;
++	} else if (!data->skip_autocfg) {
+ 		dw8250_setup_port(p);
+-
+-	/* If we have a valid fifosize, try hooking up DMA */
+-	if (p->fifosize) {
++	}
++
++	/* D1 uses PIO; retain the existing DMA policy for other matches. */
++	if (p->fifosize && !(data->pdata &&
++		(data->pdata->quirks & DW_UART_QUIRK_SUNXI_D1))) {
+ 		data->data.dma.rxconf.src_maxburst = p->fifosize / 4;
+ 		data->data.dma.txconf.dst_maxburst = p->fifosize / 4;
+ 		up->dma = &data->data.dma;
+ 	}
+ 
+ 	data->data.line = serial8250_register_8250_port(up);
+ 	if (data->data.line < 0)
+ 		return data->data.line;
+ 
+ 	/*
+@@ -929,20 +973,25 @@
+ 
+ static const struct dev_pm_ops dw8250_pm_ops = {
+ 	SYSTEM_SLEEP_PM_OPS(dw8250_suspend, dw8250_resume)
+ 	RUNTIME_PM_OPS(dw8250_runtime_suspend, dw8250_runtime_resume, NULL)
+ };
+ 
+ static const struct dw8250_platform_data dw8250_dw_apb = {
+ 	.usr_reg = DW_UART_USR,
+ };
+ 
++static const struct dw8250_platform_data dw8250_sunxi_d1_data = {
++	.usr_reg = DW_UART_USR,
++	.quirks = DW_UART_QUIRK_SUNXI_D1 | DW_UART_QUIRK_SKIP_SET_RATE,
++};
++
+ static const struct dw8250_platform_data dw8250_octeon_3860_data = {
+ 	.usr_reg = OCTEON_UART_USR,
+ 	.quirks = DW_UART_QUIRK_OCTEON,
+ };
+ 
+ static const struct dw8250_platform_data dw8250_armada_38x_data = {
+ 	.usr_reg = DW_UART_USR,
+ 	.quirks = DW_UART_QUIRK_ARMADA_38X,
+ };
+ 
+@@ -956,20 +1005,21 @@
+ 	.usr_reg = DW_UART_USR,
+ 	.quirks = DW_UART_QUIRK_SKIP_SET_RATE,
+ };
+ 
+ static const struct dw8250_platform_data dw8250_intc10ee = {
+ 	.usr_reg = DW_UART_USR,
+ 	.quirks = DW_UART_QUIRK_IER_KICK,
+ };
+ 
+ static const struct of_device_id dw8250_of_match[] = {
++	{ .compatible = "allwinner,sun20i-d1-uart", .data = &dw8250_sunxi_d1_data },
+ 	{ .compatible = "snps,dw-apb-uart", .data = &dw8250_dw_apb },
+ 	{ .compatible = "cavium,octeon-3860-uart", .data = &dw8250_octeon_3860_data },
+ 	{ .compatible = "marvell,armada-38x-uart", .data = &dw8250_armada_38x_data },
+ 	{ .compatible = "renesas,rzn1-uart", .data = &dw8250_renesas_rzn1_data },
+ 	{ .compatible = "sophgo,sg2044-uart", .data = &dw8250_skip_set_rate_data },
+ 	{ .compatible = "starfive,jh7100-uart", .data = &dw8250_skip_set_rate_data },
+ 	{ /* Sentinel */ }
+ };
+ MODULE_DEVICE_TABLE(of, dw8250_of_match);
+ 
+diff --git a/include/linux/serial_8250.h b/include/linux/serial_8250.h
+--- a/include/linux/serial_8250.h
++++ b/include/linux/serial_8250.h
+@@ -121,20 +121,21 @@
+  *
+  *	Locking: Caller holds port's lock.
+  */
+ struct uart_8250_port {
+ 	struct uart_port	port;
+ 	struct timer_list	timer;		/* "no irq" timer */
+ 	struct list_head	list;		/* ports on this IRQ */
+ 	u32			capabilities;	/* port capabilities */
+ 	u16			bugs;		/* port bugs */
+ 	unsigned int		tx_loadsz;	/* transmit fifo load size */
++	unsigned char		rxtrig_bytes[UART_FCR_R_TRIG_MAX_STATE]; /* optional hardware thresholds */
+ 	unsigned char		acr;
+ 	unsigned char		fcr;
+ 	unsigned char		ier;
+ 	unsigned char		lcr;
+ 	unsigned char		mcr;
+ 	unsigned char		cur_iotype;	/* Running I/O type */
+ 	unsigned int		rpm_tx_active;
+ 	unsigned char		canary;		/* non-zero during system sleep
+ 						 *   if no_console_suspend
+ 						 */
+diff --git a/drivers/tty/serial/8250/8250_core.c b/drivers/tty/serial/8250/8250_core.c
+--- a/drivers/tty/serial/8250/8250_core.c
++++ b/drivers/tty/serial/8250/8250_core.c
+@@ -728,20 +728,21 @@
+ 	uart->port.uartclk      = up->port.uartclk;
+ 	uart->port.fifosize     = up->port.fifosize;
+ 	uart->port.regshift     = up->port.regshift;
+ 	uart->port.iotype       = up->port.iotype;
+ 	uart->port.flags        = up->port.flags | UPF_BOOT_AUTOCONF;
+ 	uart->bugs		= up->bugs;
+ 	uart->port.mapbase      = up->port.mapbase;
+ 	uart->port.mapsize      = up->port.mapsize;
+ 	uart->port.private_data = up->port.private_data;
+ 	uart->tx_loadsz		= up->tx_loadsz;
++	memcpy(uart->rxtrig_bytes, up->rxtrig_bytes, sizeof(uart->rxtrig_bytes));
+ 	uart->capabilities	= up->capabilities;
+ 	uart->port.throttle	= up->port.throttle;
+ 	uart->port.unthrottle	= up->port.unthrottle;
+ 	uart->port.rs485_config	= up->port.rs485_config;
+ 	uart->port.rs485_supported = up->port.rs485_supported;
+ 	uart->port.rs485	= up->port.rs485;
+ 	uart->rs485_start_tx	= up->rs485_start_tx;
+ 	uart->rs485_stop_tx	= up->rs485_stop_tx;
+ 	uart->lsr_save_mask	= up->lsr_save_mask;
+ 	uart->dma		= up->dma;
+@@ -870,20 +871,21 @@
+ 	struct uart_8250_port *uart = &serial8250_ports[line];
+ 
+ 	guard(mutex)(&serial_mutex);
+ 
+ 	if (uart->em485) {
+ 		guard(uart_port_lock_irqsave)(&uart->port);
+ 		serial8250_em485_destroy(uart);
+ 	}
+ 
+ 	uart_remove_one_port(&serial8250_reg, &uart->port);
++	memset(uart->rxtrig_bytes, 0, sizeof(uart->rxtrig_bytes));
+ 	if (serial8250_isa_devs) {
+ 		uart->port.flags &= ~UPF_BOOT_AUTOCONF;
+ 		uart->port.type = PORT_UNKNOWN;
+ 		uart->port.dev = &serial8250_isa_devs->dev;
+ 		uart->port.port_id = line;
+ 		uart->capabilities = 0;
+ 		serial8250_init_port(uart);
+ 		serial8250_apply_quirks(uart);
+ 		uart_add_one_port(&serial8250_reg, &uart->port);
+ 	} else {
+diff --git a/drivers/tty/serial/8250/8250_port.c b/drivers/tty/serial/8250/8250_port.c
+--- a/drivers/tty/serial/8250/8250_port.c
++++ b/drivers/tty/serial/8250/8250_port.c
+@@ -2960,40 +2960,46 @@
+ 	serial8250_release_std_resource(up);
+ }
+ 
+ static int serial8250_request_port(struct uart_port *port)
+ {
+ 	struct uart_8250_port *up = up_to_u8250p(port);
+ 
+ 	return serial8250_request_std_resource(up);
+ }
+ 
++static const unsigned char *serial8250_rxtrig_table(struct uart_8250_port *up)
++{
++	return up->rxtrig_bytes[0] ? up->rxtrig_bytes :
++		uart_config[up->port.type].rxtrig_bytes;
++}
++
+ static int fcr_get_rxtrig_bytes(struct uart_8250_port *up)
+ {
+-	const struct serial8250_config *conf_type = &uart_config[up->port.type];
++	const unsigned char *triggers = serial8250_rxtrig_table(up);
+ 	unsigned char bytes;
+ 
+-	bytes = conf_type->rxtrig_bytes[UART_FCR_R_TRIG_BITS(up->fcr)];
++	bytes = triggers[UART_FCR_R_TRIG_BITS(up->fcr)];
+ 
+ 	return bytes ? bytes : -EOPNOTSUPP;
+ }
+ 
+ static int bytes_to_fcr_rxtrig(struct uart_8250_port *up, unsigned char bytes)
+ {
+-	const struct serial8250_config *conf_type = &uart_config[up->port.type];
++	const unsigned char *triggers = serial8250_rxtrig_table(up);
+ 	int i;
+ 
+-	if (!conf_type->rxtrig_bytes[UART_FCR_R_TRIG_BITS(UART_FCR_R_TRIG_00)])
++	if (!triggers[UART_FCR_R_TRIG_BITS(UART_FCR_R_TRIG_00)])
+ 		return -EOPNOTSUPP;
+ 
+ 	for (i = 1; i < UART_FCR_R_TRIG_MAX_STATE; i++) {
+-		if (bytes < conf_type->rxtrig_bytes[i])
++		if (bytes < triggers[i])
+ 			/* Use the nearest lower value */
+ 			return (--i) << UART_FCR_R_TRIG_SHIFT;
+ 	}
+ 
+ 	return UART_FCR_R_TRIG_11;
+ }
+ 
+ static int do_get_rxtrig(struct tty_port *port)
+ {
+ 	struct uart_state *state = container_of(port, struct uart_state, port);
+@@ -3089,23 +3095,21 @@
+ 	&dev_attr_rx_trig_bytes.attr,
+ 	NULL
+ };
+ 
+ static struct attribute_group serial8250_dev_attr_group = {
+ 	.attrs = serial8250_dev_attrs,
+ };
+ 
+ static void register_dev_spec_attr_grp(struct uart_8250_port *up)
+ {
+-	const struct serial8250_config *conf_type = &uart_config[up->port.type];
+-
+-	if (conf_type->rxtrig_bytes[0])
++	if (serial8250_rxtrig_table(up)[0])
+ 		up->port.attr_group = &serial8250_dev_attr_group;
+ }
+ 
+ static void serial8250_config_port(struct uart_port *port, int flags)
+ {
+ 	struct uart_8250_port *up = up_to_u8250p(port);
+ 	int ret;
+ 
+ 	/*
+ 	 * Find the region that we can probe for.  This in turn
+diff --git a/Documentation/devicetree/bindings/serial/snps-dw-apb-uart.yaml b/Documentation/devicetree/bindings/serial/snps-dw-apb-uart.yaml
+--- a/Documentation/devicetree/bindings/serial/snps-dw-apb-uart.yaml
++++ b/Documentation/devicetree/bindings/serial/snps-dw-apb-uart.yaml
+@@ -44,20 +44,21 @@
+     oneOf:
+       - items:
+           - const: renesas,r9a06g032-uart
+           - const: renesas,rzn1-uart
+           - const: snps,dw-apb-uart
+       - items:
+           - const: renesas,r9a06g032-uart
+           - const: renesas,rzn1-uart
+       - items:
+           - enum:
++              - allwinner,sun20i-d1-uart
+               - brcm,bcm11351-dw-apb-uart
+               - brcm,bcm21664-dw-apb-uart
+               - rockchip,px30-uart
+               - rockchip,rk1808-uart
+               - rockchip,rk3036-uart
+               - rockchip,rk3066-uart
+               - rockchip,rk3128-uart
+               - rockchip,rk3188-uart
+               - rockchip,rk3288-uart
+               - rockchip,rk3308-uart
