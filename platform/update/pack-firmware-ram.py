@@ -82,7 +82,7 @@ def firmware_info(archive):
 
 def calibration_entries(rootfs):
     helper = (rootfs / 'usr/sbin/k2-application-settings').read_bytes()
-    if not all(flag in helper for flag in (b'merge-settings', b'merge-template', b'cartographer.cfg or print-watch.cfg')):
+    if not all(flag in helper for flag in (b'merge-settings', b'merge-template', b'cartographer.cfg or print-watch.cfg; also creality-bridge.cfg')):
         raise ValueError('Firmware requires a managed-settings-aware k2-application-settings')
     yield ('installer/settings', stat.S_IFREG | 0o755, helper, 0, 0)
     for profile in ('K2Plus.cfg', 'K2Pro.cfg', 'printer-overrides.cfg',
@@ -95,6 +95,10 @@ def calibration_entries(rootfs):
     if not data or len(data) > 64 << 10 or b'#*#' in data:
         raise ValueError('Invalid Print Watch template')
     yield ('installer/print-watch.cfg', stat.S_IFREG | 0o644, data, 0, 0)
+    data = (rootfs / 'etc/k2-unlocked/defaults/creality-bridge/creality-bridge.cfg').read_bytes()
+    if not data or len(data) > 64 << 10 or b'#*#' in data:
+        raise ValueError('Invalid Creality Bridge template')
+    yield ('installer/creality-bridge.cfg', stat.S_IFREG | 0o644, data, 0, 0)
 
 
 def pack(rootfs, archive, output):
