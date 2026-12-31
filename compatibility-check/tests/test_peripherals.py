@@ -29,6 +29,9 @@ int bounds(unsigned x, unsigned y, unsigned stride, unsigned size, unsigned offs
  return framebuffer_layout(&v,&f);
 }
 int open_path(const char *path) { return device(path,O_RDONLY); }
+const char *test_beeper_driver(const char *model) { return beeper_driver(model); }
+int test_beeper_identity(const char *driver,const char *name) { return beeper_identity(driver,name); }
+int test_beeper_pulse_fd(int fd) { return beeper_pulse_fd(fd); }
 int cursor_control(const char *path) { return stop_cursor_blink(path); }
 int draw_lock(const char *path) { return screen_lock_at(path,0); }
 const char *stage_label(const char *stage) { return ui_stage_text(stage); }
@@ -45,6 +48,10 @@ int save_test_frame(const char *path, unsigned video, const char *data, size_t s
         cls.library = ctypes.CDLL(str(library))
         cls.library.bounds.argtypes = [ctypes.c_uint] * 6
         cls.library.open_path.argtypes = [ctypes.c_char_p]
+        cls.library.test_beeper_driver.argtypes = [ctypes.c_char_p]
+        cls.library.test_beeper_driver.restype = ctypes.c_char_p
+        cls.library.test_beeper_identity.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+        cls.library.test_beeper_pulse_fd.argtypes = [ctypes.c_int]
         cls.library.cursor_control.argtypes = [ctypes.c_char_p]
         cls.library.draw_lock.argtypes = [ctypes.c_char_p]
         cls.library.stage_label.argtypes = [ctypes.c_char_p]
@@ -55,6 +62,35 @@ int save_test_frame(const char *path, unsigned video, const char *data, size_t s
     @classmethod
     def tearDownClass(cls):
         cls.temp.cleanup()
+
+    def test_beeper_uses_only_known_platform_driver_and_name(self):
+        for model, driver in ((b'k2-plus', b'pwm-beeper'), (b'k2-pro', b'gpio-beeper'),
+                              (b'k2', b'gpio-beeper'), (b'unknown', None)):
+            self.assertEqual(self.library.test_beeper_driver(model), driver)
+        for driver, name, accepted in ((b'pwm-beeper', b'pwm-beeper', 1),
+                                       (b'gpio-beeper', b'beeper', 1),
+                                       (b'gpio-beeper', b'gpio-beeper', 1),
+                                       (b'gpio-beeper', b'pwm-beeper', 0),
+                                       (b'hid-generic', b'beeper', 0),
+                                       (b'pwm-beeper', b'Goodix', 0)):
+            self.assertEqual(self.library.test_beeper_identity(driver, name), accepted)
+
+    def test_buzzer_pulse_is_bounded_and_switches_off(self):
+        import struct
+        import time
+        reader, writer = os.pipe()
+        try:
+            start = time.monotonic()
+            self.assertEqual(self.library.test_beeper_pulse_fd(writer), 0)
+            self.assertGreaterEqual(time.monotonic() - start, 0.05)
+            self.assertLess(time.monotonic() - start, 1)
+            events = struct.Struct('@llHHi')
+            data = os.read(reader, events.size * 2)
+            self.assertEqual([row[2:] for row in events.iter_unpack(data)], [(0x12, 1, 1), (0x12, 1, 0)])
+        finally:
+            os.close(reader)
+            os.close(writer)
+        self.assertEqual(self.library.test_beeper_pulse_fd(-1), -1)
 
     def test_qualified_single_and_double_buffer_layouts(self):
         self.assertEqual(self.library.bounds(480, 800, 1920, 1536000, 0, 32), 1)

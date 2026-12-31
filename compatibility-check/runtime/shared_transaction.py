@@ -197,6 +197,25 @@ def add_trial_details(result, checks, lines):
 
 
 
+def add_beeper_details(result, model, lines):
+    """Record native capability and delivered commands; never infer audibility."""
+    capabilities = [line.partition('=')[2] for line in lines
+                    if line.startswith('physical-beeper-capability=')]
+    expected = {'k2-plus': 'pwm-beeper', 'k2-pro': 'gpio-beeper', 'k2': 'gpio-beeper'}.get(model)
+    if capabilities == ['unavailable']:
+        result['beeper'] = {'capability': 'unavailable', 'audible_confirmation': 'not-tested'}
+        return
+    if not expected or capabilities != [expected]:
+        return
+    details = {'capability': expected, 'audible_confirmation': 'not-tested'}
+    counts = [(int(match[1]), int(match[2])) for line in lines
+              if (match := re.fullmatch(r'physical-beeper-cues-result ([0-5])/([0-5])', line))]
+    if (len(counts) == 1 and counts[0][0] <= counts[0][1] == result.get('touch_targets')
+            and 'touch-target-check-unavailable' not in lines):
+        details['cue_commands'], details['touch_targets'] = counts[0]
+    result['beeper'] = details
+
+
 def device_location(path):
     # Publish physical routing, never arbitrary components of a sysfs path.
     sdio = re.search(r'/(mmc[0-9]{1,2}:[0-9a-fA-F]{4}:[1-7])$', path)
@@ -499,6 +518,7 @@ def assess(request, log, *, stock_restored, stock_hardware=None):
     checks['chamber_camera'] = chamber_capture(expected['model'], lines, result)
     checks['panel'] = check_panel(request, lines, result)
     add_trial_details(result, checks, lines)
+    add_beeper_details(result, expected['model'], lines)
     compare_stock_wifi(result, stock_hardware)
     result['status'], result['reason'] = classify_trial(log, lines, checks, fault)
     return result

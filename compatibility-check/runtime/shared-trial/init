@@ -323,6 +323,8 @@ else
 fi
 head -c 512 /run/touch-info.log >>"$log" || :
 printf '\n' >>"$log"
+# Native capability only; audible output is not inferred from enumeration.
+run_bounded 4 /bin/k2-splash --beeper-info "$expected" >>"$log" 2>/dev/null || :
 checkpoint input-done
 
 durable_checkpoint udisk-start
@@ -448,7 +450,7 @@ if [ "$touchscreen" != found ] || ! grep -q '^physical-touch-capabilities-read 4
 elif [ "$screen_valid" != 1 ] || ! grep -Eq 'k2-panel-enabled=[a-z0-9_]+$' "$log"; then
     printf '%s\n' 'touch-target-skipped=display-unavailable' >>"$log"
 else
-    run_bounded 300 /bin/k2-splash --touch-targets >>"$log" ||
+    run_bounded 300 /bin/k2-splash --touch-targets "$expected" >>"$log" ||
         printf '%s\n' 'touch-target-check-unavailable' >>"$log"
 fi
 
