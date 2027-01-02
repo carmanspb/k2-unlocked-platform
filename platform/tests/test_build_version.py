@@ -11,6 +11,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from tests.git_fixture import isolated_git_environment
+
 ROOT = Path(__file__).resolve().parents[2]
 version = runpy.run_path(str(ROOT / '.github/scripts/select-build-version.py'))
 select = version['select_version']
@@ -66,6 +68,7 @@ class PlatformVersion(unittest.TestCase):
     def test_release_can_start_with_owner_assigned_candidate(self):
         self.assertEqual(select('0.1.0-alpha.2', '', '', ''), '0.1.0-alpha.2')
 
+    @isolated_git_environment()
     def test_component_bootstrap_and_stable_tag_are_independent(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict('os.environ',
                 K2_KERNEL_VERSION='', K2_INITIAL_KERNEL_VERSION='1.0.1',
@@ -81,6 +84,7 @@ class PlatformVersion(unittest.TestCase):
             self.assertEqual(resolve(root, 'kernel'), '1.2.0')
             self.assertEqual(resolve(root, 'compatibility'), '0.1.0')
 
+    @isolated_git_environment()
     def test_source_export_requires_explicit_version_and_checkout_can_use_tag(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict('os.environ', K2_PLATFORM_RELEASE_VERSION='', K2_INITIAL_PLATFORM_VERSION=''):
             root = Path(directory)

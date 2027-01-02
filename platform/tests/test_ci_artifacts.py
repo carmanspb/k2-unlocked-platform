@@ -12,6 +12,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from tests.git_fixture import isolated_git_environment
+
 SCRIPT = Path(__file__).resolve().parents[2] / 'platform/build/build-artifacts.py'
 SPEC = importlib.util.spec_from_file_location('platform_ci', SCRIPT)
 ci = importlib.util.module_from_spec(SPEC)
@@ -26,6 +28,7 @@ def setUpModule():
 
 
 class CandidateReuse(unittest.TestCase):
+    @isolated_git_environment()
     def test_kernel_inputs_include_boot_image_packer(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -44,6 +47,7 @@ class CandidateReuse(unittest.TestCase):
                 packer.write_text('# updated packer\n')
                 self.assertNotEqual(ci.fingerprint('kernel'), original)
 
+    @isolated_git_environment()
     def test_splash_changes_invalidate_only_the_platform_layer(self):
         names = ('platform/rootfs/profiles/system/openrc/k2-early-splash',
                  'platform/rootfs/profiles/system/openrc/k2-early-splash-handoff',
@@ -73,6 +77,7 @@ class CandidateReuse(unittest.TestCase):
                                          {stage: after[stage] for stage in unaffected})
                         path.write_bytes(b'initial splash input')
 
+    @isolated_git_environment()
     def test_runtime_policy_change_invalidates_only_runtime_layer_fingerprints(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -196,6 +201,7 @@ class StageFingerprints(unittest.TestCase):
         self.assertNotIn('developer-boot', ci.STAGES)
         self.assertEqual(ci.PARENTS['compatibility-rootfs'], ('kernel', 'diagnostic-userspace'))
 
+    @isolated_git_environment()
     def test_embedded_boot_selection_invalidates_bundle_not_kernel(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -212,6 +218,7 @@ class StageFingerprints(unittest.TestCase):
                 self.assertNotEqual(original, ci.fingerprint('compatibility-bundle'))
                 self.assertEqual(kernel, ci.fingerprint('kernel'))
 
+    @isolated_git_environment()
     def test_registry_only_update_reuses_exact_compatibility_bundle(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

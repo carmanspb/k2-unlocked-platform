@@ -6,6 +6,8 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from tests.git_fixture import isolated_git_environment
+
 SCRIPT = Path(__file__).resolve().parents[2] / '.github/scripts/scribbler/matrix.py'
 SPEC = importlib.util.spec_from_file_location('scribbler_matrix', SCRIPT)
 matrix = importlib.util.module_from_spec(SPEC)
@@ -204,6 +206,7 @@ class ScribblerTriggers(unittest.TestCase):
                 self.assertEqual(result.returncode == 0, valid)
 
 
+    @isolated_git_environment()
     def test_actual_git_diff_handles_renamed_kernel_inputs(self):
         import runpy
         import subprocess

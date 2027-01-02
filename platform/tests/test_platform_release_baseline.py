@@ -11,6 +11,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from tests.git_fixture import isolated_git_environment
+
 SCRIPT = Path(__file__).resolve().parents[2] / '.github/scripts/platform-release-baseline.py'
 SPEC = importlib.util.spec_from_file_location('platform_baseline', SCRIPT)
 baseline = importlib.util.module_from_spec(SPEC)
@@ -19,6 +21,7 @@ SPEC.loader.exec_module(baseline)
 
 class PlatformReleaseBaseline(unittest.TestCase):
     def setUp(self):
+        self.enterContext(isolated_git_environment())
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
