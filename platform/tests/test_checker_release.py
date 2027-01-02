@@ -10,6 +10,8 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
+from tests.git_fixture import isolated_git_environment
+
 SCRIPT = Path(__file__).resolve().parents[2] / '.github/scripts/checker_release.py'
 SPEC = importlib.util.spec_from_file_location('checker', SCRIPT)
 checker = importlib.util.module_from_spec(SPEC)
@@ -35,6 +37,7 @@ class CheckerRelease(unittest.TestCase):
         self.assertEqual(checker.next_tag('0.4.1', prior, changed, '0.4.1'), 'compatibility-v0.4.2')
         self.assertEqual(checker.next_tag('0.5.0', prior, changed, '0.4.1'), 'compatibility-v0.5.0')
 
+    @isolated_git_environment()
     def test_registry_only_refresh_does_not_advance_checker_version_or_fingerprint(self):
         paths = next(line.split("'", 2)[1].split() for line in
                      (SCRIPT.parents[1] / 'actions/platform-version/action.yml').read_text().splitlines()
