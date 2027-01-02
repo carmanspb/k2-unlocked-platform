@@ -37,17 +37,28 @@ def sha256(path):
     return digest.hexdigest()
 
 
+def source_marker():
+    # Applying today's patches cannot remove patches left in an extracted workspace.
+    support = ROOT / 'kernel/build/apply-kernel-support.py'
+    patches = sorted((ROOT / 'kernel/patches' / VERSION).glob('*.patch'))
+    digest = hashlib.sha256()
+    for path in (support, *patches):
+        digest.update(path.name.encode() + b'\0' + bytes.fromhex(sha256(path)))
+    return f'{ARCHIVE_SHA256}\n{digest.hexdigest()}\n'
+
+
 def prepare(archive, output, reuse):
     if sha256(archive) != ARCHIVE_SHA256:
         raise ValueError('Linux source archive checksum mismatch')
+    marker = source_marker()
     if output.exists() and any(output.iterdir()):
-        if not reuse or not (output / MARKER).is_file() or (output / MARKER).read_text() != ARCHIVE_SHA256 + '\n':
-            raise ValueError('Use a fresh output directory or --reuse with this build directory')
+        if not reuse or not (output / MARKER).is_file() or (output / MARKER).read_text() != marker:
+            raise ValueError('Use a fresh output directory; --reuse requires a matching source and patch set')
         return output / f'linux-{VERSION}'
     output.mkdir(parents=True, exist_ok=True)
     with tarfile.open(archive, 'r:xz') as source:
         source.extractall(output, filter='data')
-    (output / MARKER).write_text(ARCHIVE_SHA256 + '\n')
+    (output / MARKER).write_text(marker)
     return output / f'linux-{VERSION}'
 
 
@@ -583,7 +594,7 @@ def main():
     parser.add_argument('--source-archive', type=Path, default=ROOT / 'work/cache' / f'linux-{VERSION}.tar.xz')
     parser.add_argument('--fetch', action='store_true', help='Download the pinned source archive when missing')
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--reuse', action='store_true', help='Reuse this script\'s previous source/build cache')
+    parser.add_argument('--reuse', action='store_true', help='Reuse this script\'s matching source/build cache')
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--cross-compile', default='arm-linux-gnueabihf-')
     args = parser.parse_args()

@@ -9,6 +9,7 @@ from pathlib import Path
 import random
 import re
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
@@ -582,6 +583,45 @@ class SourceIntegration(unittest.TestCase):
                     build.prepare(self.source / 'archive', output, reuse)
         self.assertEqual(precious.read_text(), 'keep')
         self.assertEqual(list(output.iterdir()), [precious])
+
+    def test_source_cache_validates_support_and_patch_inputs(self):
+        build = load_script('build-kernel')
+        support = self.source / 'kernel/build/apply-kernel-support.py'
+        patches = self.source / 'kernel/patches' / build.VERSION
+        support.parent.mkdir(parents=True)
+        patches.mkdir(parents=True)
+        support.write_text('apply original patch')
+        patch = patches / '0023-ethernet-mac.patch'
+        patch.write_text('original patch')
+        archive = self.source / 'source.tar.xz'
+        with tarfile.open(archive, 'w:xz') as compressed:
+            entry = tarfile.TarInfo(f'linux-{build.VERSION}')
+            entry.type = tarfile.DIRTYPE
+            compressed.addfile(entry)
+        output = self.source / 'output'
+        archive_digest = build.sha256(archive)
+        with mock.patch.object(build, 'ROOT', self.source), mock.patch.object(build, 'ARCHIVE_SHA256', archive_digest):
+            source = build.prepare(archive, output, False)
+            marker = output / build.MARKER
+            original = marker.read_text()
+            self.assertEqual(build.prepare(archive, output, True), source)
+            patch.unlink()
+            with self.assertRaisesRegex(ValueError, 'fresh output directory'):
+                build.prepare(archive, output, True)
+            patch.write_text('different patch')
+            with self.assertRaisesRegex(ValueError, 'fresh output directory'):
+                build.prepare(archive, output, True)
+            patch.write_text('original patch')
+            self.assertEqual(build.prepare(archive, output, True), source)
+            support.write_text('different registration')
+            with self.assertRaisesRegex(ValueError, 'fresh output directory'):
+                build.prepare(archive, output, True)
+            self.assertEqual(marker.read_text(), original)
+            marker.write_text(archive_digest + '\n')
+            with self.assertRaisesRegex(ValueError, 'fresh output directory'):
+                build.prepare(archive, output, True)
+            self.assertEqual(marker.read_text(), archive_digest + '\n')
+            self.assertTrue(source.is_dir())
 
     def test_build_rejects_unverified_archive(self):
         build = load_script('build-kernel')
