@@ -137,7 +137,7 @@ def loaded_kernel():
     return state == '1'
 
 
-def load_kernel(directory, tree, args, mount=Path('/mnt/UDISK')):
+def load_kernel(directory, tree, args, mount=Path('/mnt/UDISK'), *, identity=None):
     try:
         result = subprocess.run(['kexec', '--debug', '--load', '--type=zImage',
                                  '--dtb=' + str(directory / 'board.dtb'),
@@ -145,11 +145,12 @@ def load_kernel(directory, tree, args, mount=Path('/mnt/UDISK')):
                                  '--command-line=' + ' '.join(args), str(directory / 'zImage')],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         require(result.returncode == 0 and loaded_kernel(), 'Candidate kernel not loaded')
+        append_upgrade_log('Kernel load returned; verifying ARM allocation', mount, identity=identity)
         try:
             audit_allocation(result.stdout, tree, Path('/proc/iomem').read_text(),
                              (directory / 'zImage').stat().st_size, (directory / 'installer.cpio.gz').stat().st_size)
         except (OSError, ValueError):
-            append_upgrade_log('Candidate kernel allocation rejected: unsafe or unverified memory placement', mount)
+            append_upgrade_log('Candidate kernel allocation rejected: unsafe or unverified memory placement', mount, identity=identity)
             raise
     except Exception:
         # No candidate may remain armed after a rejected allocation. Never log
@@ -167,6 +168,13 @@ def load_kernel(directory, tree, args, mount=Path('/mnt/UDISK')):
         raise
 
 
+def log_identity(info):
+    if (stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+            and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600):
+        return info.st_dev, info.st_ino
+    return None
+
+
 def start_upgrade_log(mount, event='Starting firmware upgrade'):
     # Replace the previous entry atomically, without opening an existing link.
     try:
@@ -177,26 +185,66 @@ def start_upgrade_log(mount, event='Starting firmware upgrade'):
                 print(time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime()),
                       event, file=stream, flush=True)
                 os.fsync(stream.fileno())
+                identity = log_identity(os.fstat(stream.fileno()))
             temp.replace(mount / 'K2-upgrade.log')
             directory = os.open(mount, os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
                 os.fsync(directory)
             finally:
                 os.close(directory)
+            return identity
         finally:
             temp.unlink(missing_ok=True)
     except OSError:
-        pass  # A log failure must not block recovery.
+        return None  # A log failure must not block recovery.
 
 
-def append_upgrade_log(event, mount=Path('/mnt/UDISK')):
+def continue_system_log(mount, event, stage='load candidate kernel'):
+    # Only the current K2 System launch supplies its persisted first-line
+    # timestamp. Old or standalone launchers must not append stale attempts.
+    attempt = os.environ.get('K2_UPGRADE_LOG_ATTEMPT', '')
+    if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} UTC', attempt):
+        return None
+    flags = os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+    matched = None
+    try:
+        with os.fdopen(os.open(mount / 'K2-upgrade.log', flags), 'a+', encoding='ascii') as stream:
+            info = os.fstat(stream.fileno())
+            identity = log_identity(info)
+            if identity is None or info.st_size > 32 << 10:
+                return None
+            stream.seek(0)
+            content = stream.read((32 << 10) + 1)
+            lines = content.splitlines()
+            if (len(content) > 32 << 10 or not content.endswith('\n') or len(lines) < 2
+                    or lines[0] != attempt + ' K2 System: firmware handoff preparation'
+                    or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} UTC '
+                                        r'K2 System: ' + re.escape(stage), lines[-1])):
+                return None
+            matched = identity
+            print(time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime()),
+                  event, file=stream, flush=True)
+            os.fsync(stream.fileno())
+            return matched
+    except (OSError, UnicodeError):
+        # Never replace a verified current attempt just because its append failed.
+        return matched
+
+
+def begin_handoff_log(mount, event='Starting firmware upgrade'):
+    return continue_system_log(mount, event) or start_upgrade_log(mount, event)
+
+
+def append_upgrade_log(event, mount=Path('/mnt/UDISK'), *, identity=None):
+    if mount is None:
+        return
     # Use the existing log, not the assessment bound to the candidate cmdline.
     try:
         flags = os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
         with os.fdopen(os.open(mount / 'K2-upgrade.log', flags), 'a', encoding='ascii') as stream:
             info = os.fstat(stream.fileno())
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
-                    or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+            actual = log_identity(info)
+            if actual is None or (identity is not None and actual != identity):
                 return
             print(time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime()),
                   event, file=stream, flush=True)
@@ -224,12 +272,12 @@ def prepare_settings(mount):
     try:
         check_settings_paths(mount)
     except (OSError, ValueError):
-        start_upgrade_log(mount, 'Stopped before restart: settings paths or update handoff unavailable')
+        begin_handoff_log(mount, 'Stopped before restart: settings paths or update handoff unavailable')
         raise
-    start_upgrade_log(mount)
+    return begin_handoff_log(mount)
 
 
-def load(directory, archive, digest):
+def verify_archive(directory, archive, digest):
     fd = os.open(archive, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, 'rb') as stream:
         info = os.fstat(fd)
@@ -241,7 +289,13 @@ def load(directory, archive, digest):
             require(package.getinfo('boot.img').file_size == 16 << 20, 'Wrong boot size')
             boot = package.read('boot.img')
             (directory / 'zImage').write_bytes(kernel_image(boot))
-    prepare_settings(archive.parent.parent)
+    return boot
+
+
+def load_candidate(directory, archive, digest, boot, identity):
+    mount = archive.parent.parent
+    log_mount = mount if identity is not None else None
+    append_upgrade_log('Firmware ZIP verified; settings paths checked', log_mount, identity=identity)
     args = Path('/proc/cmdline').read_text().split()
     roots = [arg for arg in args if arg.startswith('root=')]
     require(roots in (['root=/dev/mmcblk0p6'], ['root=/dev/mmcblk0p7']), 'Ambiguous source slot')
@@ -251,6 +305,7 @@ def load(directory, archive, digest):
     require(outer.is_mount() and outer.stat().st_dev == device.stat().st_rdev,
             'Active overlay mount disagrees with boot arguments')
     require(not loaded_kernel(), 'Another kernel is loaded')
+    append_upgrade_log('Source slot and overlay verified; kernel not yet loaded', log_mount, identity=identity)
     args = [a for a in args if not a.startswith(('init=', 'rdinit=', 'k2_dev_origin='))]
     args += ['rdinit=/init', 'k2_maintenance=1', 'k2_archive=' + digest]
     tree = Path('/sys/firmware/fdt').read_bytes()
@@ -261,31 +316,169 @@ def load(directory, archive, digest):
     verify_reservations(tree)
     args.append('k2_hw=' + token)
     (directory / 'board.dtb').write_bytes(tree)
-    append_upgrade_log('Candidate kernel load requested', archive.parent.parent)
-    load_kernel(directory, tree, args, archive.parent.parent)
-    append_upgrade_log('Candidate kernel load passed', archive.parent.parent)
+    append_upgrade_log('Candidate kernel load requested', log_mount, identity=identity)
+    load_kernel(directory, tree, args, log_mount, identity=identity)
+    append_upgrade_log('Candidate kernel load passed; ARM allocation verified', log_mount, identity=identity)
 
 
-def execute():
+# The old K2 System does not pass an attempt timestamp to the launcher.
+# Its two invocations share this unique root-private RAM workspace. Record
+# only the private log inode initialized by a successful load, never on UDISK.
+LOG_RECEIPT = 'handoff-log-ready'
+
+
+def private_workspace(directory):
+    if directory is None:
+        return False
+    info = directory.lstat()
+    return stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700
+
+
+def reset_log_receipt(directory):
+    try:
+        if private_workspace(directory):
+            (directory / LOG_RECEIPT).unlink(missing_ok=True)
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def save_log_receipt(directory, identity):
+    if identity is None:
+        return
+    try:
+        if not private_workspace(directory):
+            return
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+        with os.fdopen(os.open(directory / LOG_RECEIPT, flags, 0o600), 'w', encoding='ascii') as stream:
+            print('%d:%d' % identity, file=stream)
+    except OSError:
+        pass
+
+
+def read_log_receipt(directory):
+    try:
+        if not private_workspace(directory):
+            return None
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+        with os.fdopen(os.open(directory / LOG_RECEIPT, flags), 'r', encoding='ascii') as stream:
+            info = os.fstat(stream.fileno())
+            if log_identity(info) is None or info.st_size > 64:
+                return None
+            match = re.fullmatch(r'([0-9]{1,20}):([0-9]{1,20})\n', stream.read(65))
+            return tuple(int(part) for part in match.groups()) if match else None
+    except (OSError, UnicodeError):
+        return None
+
+
+def load(directory, archive, digest):
+    receipt_ready = reset_log_receipt(directory)
+    mount = archive.parent.parent
+    try:
+        boot = verify_archive(directory, archive, digest)
+    except Exception as error:
+        # Before any new log initialization, append only to an explicitly
+        # verified current System attempt, not a stale standalone log.
+        event = 'Firmware ZIP verification failed: ' + validation.failure_class(error)
+        validation.console_marker(event)
+        continue_system_log(mount, event)
+        raise
+    identity = prepare_settings(mount)
+    try:
+        load_candidate(directory, archive, digest, boot, identity)
+    except Exception as error:
+        append_upgrade_log('Candidate kernel load failed: ' + validation.failure_class(error),
+                           mount if identity is not None else None, identity=identity)
+        raise
+    if receipt_ready:
+        save_log_receipt(directory, identity)
+
+
+def command_phase(phase, args, *, check=False):
+    validation.console_marker(phase + ' requested')
+    try:
+        result = subprocess.run(args, check=check)
+    except Exception as error:
+        validation.console_marker(phase + ': failed: ' + validation.failure_class(error))
+        raise
+    outcome = ('passed' if result.returncode == 0 else validation.failure_class(
+        subprocess.CalledProcessError(result.returncode, args)))
+    validation.console_marker(phase + ': ' + outcome)
+    return result.returncode == 0
+
+
+def udisk_writable():
+    try:
+        mount = Path('/mnt/UDISK')
+        device = Path('/dev/mmcblk0p14').stat()
+        return (stat.S_ISBLK(device.st_mode) and mount.is_mount()
+                and mount.stat().st_dev == device.st_rdev
+                and not (os.statvfs(mount).f_flag & os.ST_RDONLY))
+    except OSError:
+        return False
+
+
+def restore_source(frozen, readonly):
+    command_phase('Thaw source slot', ['/sbin/fsfreeze', '-u', frozen])
+    udisk_restored = True
+    for mount in reversed(readonly):
+        restored = command_phase('Remount ' + mount + ' read-write',
+                                 ['/bin/busybox', 'mount', '-o', 'remount,rw', mount])
+        if mount == '/mnt/UDISK':
+            udisk_restored = restored
+    return udisk_restored
+
+
+def execute(directory=None):
     frozen = '/.k2-slot'
     readonly = []
-    append_upgrade_log('Attempting candidate kernel execution (startup not yet verified)')
+    phase = 'sync source filesystems'
+    failure = 'operation interrupted'
+    mount = Path('/mnt/UDISK')
+    event = 'Attempting candidate kernel execution (startup not yet verified); source sync requested'
+    identity = continue_system_log(mount, event, 'execute candidate kernel handoff')
+    if identity is None:
+        identity = read_log_receipt(directory)
+        if identity is not None:
+            append_upgrade_log(event, mount, identity=identity)
+    log_mount = mount if identity is not None else None
+    if log_mount is None:
+        validation.console_marker('Current persistent attempt not verified; console-only')
     try:
+        validation.console_marker('Source sync requested')
         os.sync()
+        validation.console_marker('Source sync returned')
+        if log_mount is not None:
+            append_upgrade_log('Source sync returned; UDISK read-only remount requested', log_mount, identity=identity)
         for mount in ('/mnt/UDISK', '/', '/.k2-slot/writable'):
-            subprocess.run(['/bin/busybox', 'mount', '-o', 'remount,ro', mount], check=True)
+            phase = 'remount ' + mount + ' read-only'
+            command_phase(phase, ['/bin/busybox', 'mount', '-o', 'remount,ro', mount], check=True)
             readonly.append(mount)
+        phase = 'schedule source thaw'
+        validation.console_marker('Thaw worker requested')
         if os.fork() == 0:
             time.sleep(15)
             os.execl('/sbin/fsfreeze', 'fsfreeze', '-u', frozen)
-        subprocess.run(['/sbin/fsfreeze', '-f', frozen], check=True)
-        subprocess.run(['kexec', '--exec', '--no-ifdown'], check=True)
+        validation.console_marker('Thaw worker started')
+        phase = 'freeze source slot'
+        command_phase(phase, ['/sbin/fsfreeze', '-f', frozen], check=True)
+        phase = 'execute candidate kernel'
+        command_phase(phase, ['kexec', '--exec', '--no-ifdown'], check=True)
         raise RuntimeError('kexec returned')
+    except BaseException as error:
+        failure = validation.failure_class(error)
+        validation.console_marker('Handoff interrupted at ' + phase + ': ' + failure)
+        raise
     finally:
-        subprocess.run(['/sbin/fsfreeze', '-u', frozen])
-        for mount in reversed(readonly):
-            subprocess.run(['/bin/busybox', 'mount', '-o', 'remount,rw', mount])
-        append_upgrade_log('Candidate kernel execution returned; handoff failed')
+        # A log append after the read-only transition is permitted only
+        # after the actual UDISK mount is verified writable again.
+        restored = restore_source(frozen, readonly)
+        if log_mount is not None and restored and udisk_writable():
+            append_upgrade_log('Candidate kernel execution returned; handoff failed at ' + phase + ': ' + failure,
+                               log_mount, identity=identity)
+        elif log_mount is not None:
+            validation.console_marker('Handoff failed; UDISK not verified writable, log not updated')
 
 
 if __name__ == '__main__':
@@ -297,11 +490,6 @@ if __name__ == '__main__':
             for candidate in validation.candidate_trees(boot).values():
                 verify_reservations(candidate)
     elif sys.argv[1:] == ['execute']:
-        execute()
+        execute(Path(sys.argv[0]).parent)
     else:
-        archive = Path(sys.argv[1])
-        try:
-            load(Path(sys.argv[0]).parent, archive, sys.argv[2])
-        except Exception:
-            append_upgrade_log('Candidate kernel load failed', archive.parent.parent)
-            raise
+        load(Path(sys.argv[0]).parent, Path(sys.argv[1]), sys.argv[2])

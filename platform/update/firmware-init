@@ -3,8 +3,12 @@ set -eu
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 umask 077
 phase='RAM PID1 startup'
+console_marker() {
+    [ ! -c /dev/kmsg ] || printf '<6>K2 upgrade: %s\n' "$1" >/dev/kmsg || :
+}
 halt_update() {
     echo "K2 upgrade stopped: $phase. Keep the staged files for recovery." >/dev/console || :
+    console_marker "RAM PID1 stopped at $phase"
     /bin/busybox sync
     while :; do sleep 60; done
 }
@@ -13,12 +17,15 @@ trap halt_update EXIT
 echo 'K2 updater RAM PID1 started' >/dev/console || :
 phase='RAM filesystem mounts'
 mount -t devtmpfs devtmpfs /dev
+console_marker 'RAM PID1 started; devtmpfs mounted'
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t tmpfs tmpfs /run
 mount -t tmpfs tmpfs /tmp
 /bin/busybox mkdir -p /run/lock /var/lock
+console_marker 'RAM filesystems mounted'
 phase='waiting for UDISK block device'
+console_marker 'RAM waiting for UDISK block device'
 attempt=0
 while [ ! -b /dev/mmcblk0p14 ]; do
     attempt=$((attempt+1))
@@ -27,8 +34,11 @@ while [ ! -b /dev/mmcblk0p14 ]; do
 done
 phase='RAM installer checks or installation'
 echo 'K2 updater UDISK block device appeared' >/dev/console || :
+console_marker 'RAM UDISK block device appeared; starting installer Python'
 /usr/bin/python3 -EBs /installer/firmware_ram.py
 phase='UDISK unmount and restart'
+console_marker 'RAM installer returned; syncing before UDISK unmount'
 /bin/busybox sync
 /bin/busybox umount /mnt/UDISK
+console_marker 'RAM UDISK unmounted; reboot requested'
 /sbin/reboot -f

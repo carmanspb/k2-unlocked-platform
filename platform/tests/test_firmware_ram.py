@@ -1,11 +1,13 @@
 """Exercise update ordering without opening a block device or changing boot selection."""
 from contextlib import nullcontext
 import hashlib
+import io
 import os
 import runpy
 from pathlib import Path
 import stat
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -17,6 +19,13 @@ sys.path[:0] = [str(ROOT / "platform/update"), str(ROOT / "shared")]
 import maintenance_screen
 import firmware_ram as ram
 import firmware_handoff as handoff
+
+
+def setUpModule():
+    # The host suite must never write to its own kernel log.
+    console = patch.object(handoff.validation, 'console_marker')
+    console.start()
+    unittest.addModuleCleanup(console.stop)
 
 
 class FirmwareFailurePresentation(unittest.TestCase):
@@ -438,6 +447,17 @@ class FirmwareUDISK(unittest.TestCase):
             self.mount.reset_mock()
             self.state.reset_mock()
 
+    def test_mount_console_progress_precedes_durable_start(self):
+        events = []
+        self.mount.side_effect = lambda *a, **k: events.append('mount syscall')
+        with (patch.object(ram.validation, 'console_marker', side_effect=events.append),
+              patch.object(ram.log, 'start', side_effect=lambda *a, **k: events.append('durable start'))):
+            ram.mount_udisk(startup=True)
+        self.assertEqual(events, ['RAM UDISK identity check requested', 'RAM UDISK block identity verified',
+                                  'RAM UDISK read-write mount requested', 'mount syscall',
+                                  'RAM UDISK mount returned; verifying identity', 'durable start',
+                                  'RAM UDISK mount and firmware stage verified'])
+
     def test_wrong_partition_identity_stops_before_mount(self):
         for field, value in [('dev', '179:14'), ('partition', '13'), ('uevent', 'PARTNAME=rootfsB'),
                              ('uevent', 'PARTNAME=UDISK\nPARTNAME=other'), ('../dev', '179:8')]:
@@ -490,6 +510,15 @@ class FirmwareUDISK(unittest.TestCase):
 
 
 class UpdateLogTests(unittest.TestCase):
+    def test_packaged_launcher_contains_current_diagnostics(self):
+        package = runpy.run_path(str(ROOT / 'platform/update/pack-firmware-ram.py'))
+        encoded = package['launcher']()
+        self.assertLessEqual(len(encoded), 65536)
+        with zipfile.ZipFile(io.BytesIO(encoded)) as archive:
+            self.assertEqual(archive.read('__main__.py'), (ROOT / 'platform/update/firmware_handoff.py').read_bytes())
+            self.assertEqual(archive.read('firmware_validation.py'),
+                             (ROOT / 'platform/update/firmware_validation.py').read_bytes())
+
     def test_support_log_survives_cleanup_and_excludes_exception_data(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -534,20 +563,196 @@ class UpdateLogTests(unittest.TestCase):
             offsets = [text.index(event) for event in expected]
             self.assertEqual(offsets, sorted(offsets))
 
-    def test_execute_logs_before_freeze_and_after_restore_on_failure(self):
+    def handoff_events(self, *, fail_stage=None, udisk_restored=True, writable=True, receipt=True):
         events = []
+
         def command(args, **kwargs):
-            events.append(args)
-            if args[0] == 'kexec':
-                raise OSError('failed')
-        with patch.object(handoff, 'append_upgrade_log', side_effect=events.append), \
-                patch.object(handoff.os, 'sync'), patch.object(handoff.os, 'fork', return_value=1), \
-                patch.object(handoff.subprocess, 'run', side_effect=command):
-            with self.assertRaises(OSError):
+            events.append(('command', args))
+            if fail_stage and args == fail_stage:
+                raise subprocess.CalledProcessError(5, args, 'private diagnostic')
+            if args == ['/bin/busybox', 'mount', '-o', 'remount,rw', '/mnt/UDISK'] and not udisk_restored:
+                return subprocess.CompletedProcess(args, 1)
+            return subprocess.CompletedProcess(args, 0)
+
+        def sync():
+            events.append(('sync', None))
+            if fail_stage == 'sync':
+                raise OSError(5, 'private diagnostic')
+
+        with (patch.object(handoff, 'append_upgrade_log', side_effect=lambda event, *a, **k: events.append(('durable', event))),
+              patch.object(handoff, 'continue_system_log', return_value=None),
+              patch.object(handoff, 'read_log_receipt', return_value=(1, 2) if receipt else None),
+              patch.object(handoff.validation, 'console_marker', side_effect=lambda event: events.append(('console', event))),
+              patch.object(handoff, 'udisk_writable', return_value=writable),
+              patch.object(handoff.os, 'sync', side_effect=sync),
+              patch.object(handoff.os, 'fork', return_value=1),
+              patch.object(handoff.subprocess, 'run', side_effect=command)):
+            with self.assertRaises((OSError, RuntimeError, subprocess.CalledProcessError)):
                 handoff.execute()
-        self.assertIn('Attempting candidate kernel execution', events[0])
-        self.assertIn('handoff failed', events[-1])
-        self.assertEqual(events[-2], ['/bin/busybox', 'mount', '-o', 'remount,rw', '/mnt/UDISK'])
+        return events
+
+    def test_execute_logs_before_freeze_and_after_restore_on_failure(self):
+        exec_cmd = ['kexec', '--exec', '--no-ifdown']
+        events = self.handoff_events(fail_stage=exec_cmd)
+        durable = [event for kind, event in events if kind == 'durable']
+        self.assertEqual(len(durable), 3)
+        self.assertIn('source sync requested', durable[0])
+        self.assertIn('UDISK read-only remount requested', durable[1])
+        self.assertIn('handoff failed at execute candidate kernel: command failed (exit=5)', durable[2])
+        self.assertNotIn('private diagnostic', str(events))
+        self.assertLess(events.index(('durable', durable[0])), events.index(('sync', None)))
+        first_ro = ('command', ['/bin/busybox', 'mount', '-o', 'remount,ro', '/mnt/UDISK'])
+        last_rw = ('command', ['/bin/busybox', 'mount', '-o', 'remount,rw', '/mnt/UDISK'])
+        self.assertLess(events.index(('durable', durable[1])), events.index(first_ro))
+        self.assertLess(events.index(last_rw), events.index(('durable', durable[2])))
+        self.assertFalse(any(kind == 'durable' for kind, _ in events[events.index(first_ro):events.index(last_rw)]))
+        console = [event for kind, event in events if kind == 'console']
+        self.assertIn('freeze source slot requested', console)
+        self.assertIn('execute candidate kernel requested', console)
+
+    def test_execute_never_appends_if_udisk_restore_unverified(self):
+        for restored, writable in ((False, True), (True, False)):
+            with self.subTest(restored=restored, writable=writable):
+                events = self.handoff_events(udisk_restored=restored, writable=writable)
+                self.assertEqual(sum(kind == 'durable' for kind, _ in events), 2)
+                self.assertIn(('console', 'Handoff failed; UDISK not verified writable, log not updated'), events)
+
+    def test_sync_and_partial_remount_failures_report_exact_phase(self):
+        for failure, phase in (('sync', 'sync source filesystems'),
+                               (['/bin/busybox', 'mount', '-o', 'remount,ro', '/'], 'remount / read-only'),
+                               (['/sbin/fsfreeze', '-f', '/.k2-slot'], 'freeze source slot')):
+            with self.subTest(phase=phase):
+                events = self.handoff_events(fail_stage=failure)
+                durable = [event for kind, event in events if kind == 'durable']
+                self.assertIn('handoff failed at ' + phase, durable[-1])
+                self.assertNotIn('private diagnostic', str(events))
+                self.assertNotIn(('command', ['kexec', '--exec', '--no-ifdown']), events)
+
+    def test_execute_without_attempt_or_receipt_is_console_only(self):
+        events = self.handoff_events(receipt=False)
+        self.assertFalse(any(kind == 'durable' for kind, _ in events))
+        self.assertIn(('console', 'Current persistent attempt not verified; console-only'), events)
+        self.assertIn(('command', ['kexec', '--exec', '--no-ifdown']), events)
+
+    def test_old_system_receipt_only_binds_current_initialized_log(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            ramdir = root / 'ram'
+            ramdir.mkdir(mode=0o700)
+            stage = root / '.k2-firmware-update'
+            stage.mkdir()
+            archive = stage / 'firmware.zip'
+            log = root / 'K2-upgrade.log'
+            old_identity = handoff.start_upgrade_log(root, 'old attempt')
+            handoff.save_log_receipt(ramdir, old_identity)
+            with (patch.dict(os.environ, K2_UPGRADE_LOG_ATTEMPT=''),
+                  patch.object(handoff, 'verify_archive', side_effect=ValueError('invalid ZIP'))):
+                with self.assertRaises(ValueError):
+                    handoff.load(ramdir, archive, 'hash')
+            self.assertIsNone(handoff.read_log_receipt(ramdir))
+            self.assertIn('old attempt', log.read_text())
+            self.assertNotIn('verification failed', log.read_text())
+            with (patch.object(handoff, 'verify_archive', return_value=b'boot'),
+                  patch.object(handoff, 'prepare_settings', return_value=None),
+                  patch.object(handoff, 'load_candidate')):
+                handoff.load(ramdir, archive, 'hash')
+            self.assertIsNone(handoff.read_log_receipt(ramdir))
+            current = handoff.start_upgrade_log(root)
+            with (patch.object(handoff, 'verify_archive', return_value=b'boot'),
+                  patch.object(handoff, 'prepare_settings', return_value=current),
+                  patch.object(handoff, 'load_candidate')):
+                handoff.load(ramdir, archive, 'hash')
+            self.assertEqual(handoff.read_log_receipt(ramdir), current)
+            handoff.append_upgrade_log('current marker', root, identity=current)
+            self.assertIn('current marker', log.read_text())
+            handoff.start_upgrade_log(root, 'unrelated attempt')
+            handoff.append_upgrade_log('stale marker', root, identity=current)
+            self.assertNotIn('stale marker', log.read_text())
+
+    def test_current_system_execute_marker_matches_same_attempt(self):
+        stamp = '2027-01-02 01:02:03 UTC'
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            log = root / 'K2-upgrade.log'
+            initial = stamp + ' K2 System: firmware handoff preparation\n'
+            log.write_text(initial + stamp + ' K2 System: execute candidate kernel handoff\n')
+            log.chmod(0o600)
+            with patch.dict(os.environ, K2_UPGRADE_LOG_ATTEMPT=stamp):
+                identity = handoff.continue_system_log(root, 'execution starts', 'execute candidate kernel handoff')
+            self.assertIsNotNone(identity)
+            self.assertIn('execution starts', log.read_text())
+            self.assertTrue(log.read_text().startswith(initial))
+
+    def test_existing_system_attempt_marker_is_preserved_only_when_current(self):
+        stamp = '2027-01-02 01:02:03 UTC'
+        first = stamp + ' K2 System: firmware handoff preparation\n'
+        last = stamp + ' K2 System: load candidate kernel\n'
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / 'K2-upgrade.log'
+            for marker, log in ((stamp, first + last), ('', first + last),
+                                ('2027-01-02 01:02:04 UTC', first + last), (stamp, first + 'stale\n'),
+                                (stamp, first + last + 'garbage\n'), (stamp, first + 'A' * (32 << 10) + last)):
+                with self.subTest(marker=marker, size=len(log)):
+                    path.write_text(log)
+                    path.chmod(0o600)
+                    with patch.dict(os.environ, K2_UPGRADE_LOG_ATTEMPT=marker):
+                        handoff.begin_handoff_log(root)
+                    result = path.read_text()
+                    self.assertIn('Starting firmware upgrade', result)
+                    self.assertEqual(result.startswith(first), marker == stamp and log == first + last)
+
+    def test_current_attempt_rejects_untrusted_log_links_and_mode(self):
+        stamp = '2027-01-02 01:02:03 UTC'
+        log = (stamp + ' K2 System: firmware handoff preparation\n' +
+               stamp + ' K2 System: load candidate kernel\n')
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / 'K2-upgrade.log'
+            protected = root / 'protected'
+            protected.write_text(log)
+            protected.chmod(0o600)
+            for link in (path.symlink_to, path.hardlink_to):
+                with self.subTest(link=link):
+                    link(protected)
+                    with patch.dict(os.environ, K2_UPGRADE_LOG_ATTEMPT=stamp):
+                        handoff.begin_handoff_log(root)
+                    self.assertEqual(protected.read_text(), log)
+                    self.assertFalse(path.is_symlink())
+                    self.assertFalse(path.read_text().startswith(log))
+                    path.unlink()
+            path.write_text(log)
+            path.chmod(0o644)
+            with patch.dict(os.environ, K2_UPGRADE_LOG_ATTEMPT=stamp):
+                handoff.begin_handoff_log(root)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertFalse(path.read_text().startswith(log))
+
+    def test_current_attempt_is_not_reset_when_append_fails(self):
+        stamp = '2027-01-02 01:02:03 UTC'
+        log = (stamp + ' K2 System: firmware handoff preparation\n' +
+               stamp + ' K2 System: load candidate kernel\n')
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / 'K2-upgrade.log'
+            path.write_text(log)
+            path.chmod(0o600)
+            with (patch.dict(os.environ, K2_UPGRADE_LOG_ATTEMPT=stamp),
+                  patch.object(os, 'fsync', side_effect=OSError('full')),
+                  patch.object(handoff, 'start_upgrade_log') as reset):
+                handoff.begin_handoff_log(root)
+            reset.assert_not_called()
+            self.assertTrue(path.read_text().startswith(log))
+
+    def test_udisk_writable_requires_verified_mount_and_flags(self):
+        device = os.makedev(179, 14)
+        for mounted, flag, major, expected in ((True, 0, device, True), (True, os.ST_RDONLY, device, False),
+                                               (False, 0, device, False), (True, 0, 0, False)):
+            with (self.subTest(mounted=mounted, flag=flag, major=major),
+                  patch.object(Path, 'is_mount', return_value=mounted),
+                  patch.object(Path, 'stat', side_effect=[Mock(st_mode=stat.S_IFBLK, st_rdev=device), Mock(st_dev=major)]),
+                  patch.object(os, 'statvfs', return_value=Mock(f_flag=flag))):
+                self.assertEqual(handoff.udisk_writable(), expected)
 
     def test_unavailable_log_does_not_block_recovery(self):
         log = ram.UpdateLog()

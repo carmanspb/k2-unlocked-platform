@@ -123,11 +123,16 @@ def verify_udisk_mount(expected, *, startup=False):
 
 
 def mount_udisk(*, startup=False):
+    validation.console_marker('RAM UDISK identity check requested')
     expected = udisk_device()
+    validation.console_marker('RAM UDISK block identity verified')
     mount = STAGE.parent
     require(not mount.is_symlink() and not mount.is_mount(), 'UDISK mountpoint already in use')
+    validation.console_marker('RAM UDISK read-write mount requested')
     subprocess.run(['/bin/mount', '-t', 'ext4', '-o', 'rw,nosuid,nodev,noexec', UDISK, mount], check=True)
+    validation.console_marker('RAM UDISK mount returned; verifying identity')
     verify_udisk_mount(expected, startup=startup)
+    validation.console_marker('RAM UDISK mount and firmware stage verified')
 
 
 def source_slot(arguments, digest):
@@ -276,8 +281,10 @@ def install(storage, stage, target, slot, original, select, trial):
 
 
 def main():
+    validation.console_marker('RAM installer Python entered')
     screen.update('checking')
     require(os.getpid() == 1 or os.getppid() == 1, 'Expected installer init')
+    validation.console_marker('RAM installer checking candidate and source identity')
     system = Inventory()
     target = json.loads(Path('/target.json').read_bytes())
     slot = source_slot(system.read('/proc/cmdline'), target['sha256'])
@@ -288,6 +295,7 @@ def main():
               if tag in compatible]
     require(len(models) == 1 and models[0] in target['models'], 'Unsupported model')
     target['model'] = models[0]
+    validation.console_marker('RAM candidate and source identity verified')
     mount_udisk(startup=True)
     log.record('RAM updater started, UDISK verified; firmware stage available')
     report = validation.resume(STAGE.parent, system.read('/proc/cmdline'))
@@ -353,6 +361,7 @@ if __name__ == '__main__':
     try:
         main()
     except Exception as error:
+        validation.console_marker('RAM installer stopped: ' + validation.failure_class(error))
         log.failure(error)
         report = '/mnt/UDISK/K2-upgrade.log' if log.stream else None
         if not screen.finish('failed', reason=log.reason, report=report):

@@ -1,5 +1,7 @@
 """Candidate hardware checks never open a real device or execute kexec."""
 import json
+import os
+import stat
 from pathlib import Path
 import runpy
 import struct
@@ -7,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,6 +20,31 @@ import firmware_probes as probes
 import firmware_ram as ram
 
 PANEL = 'gc9503cv_ue_480_800'
+
+
+class DiagnosticMarkers(unittest.TestCase):
+    def test_console_only_writes_verified_kernel_character_device(self):
+        for mode, device, expected in ((stat.S_IFCHR, os.makedev(1, 11), True),
+                                       (stat.S_IFREG, 0, False),
+                                       (stat.S_IFCHR, os.makedev(1, 3), False)):
+            with (self.subTest(mode=mode, device=device), patch.object(os, 'open', return_value=7) as opening,
+                  patch.object(os, 'fstat', return_value=Mock(st_mode=mode, st_rdev=device)),
+                  patch.object(os, 'write') as write, patch.object(os, 'close') as close):
+                validation.console_marker('safe stage')
+                self.assertEqual(write.called, expected)
+                if expected:
+                    write.assert_called_once_with(7, b'<6>K2 upgrade: safe stage\n')
+                opening.assert_called_once_with('/dev/kmsg', os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+                close.assert_called_once_with(7)
+        with patch.object(os, 'open', side_effect=OSError('unavailable')):
+            validation.console_marker('safe stage')
+
+    def test_failure_class_excludes_raw_exception_text(self):
+        errors = (OSError(5, 'private', 'secret'), subprocess.CalledProcessError(7, ['private'], 'secret'),
+                  ValueError('private'), RuntimeError('secret'), KeyboardInterrupt())
+        self.assertEqual([validation.failure_class(error) for error in errors],
+                         ['OS error (errno=5)', 'command failed (exit=7)', 'verification failed',
+                          'unexpected return', 'operation interrupted'])
 
 
 def tree(model, pro=b'', extra=b''):

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import stat
 import struct
+import subprocess
 import zipfile
 
 import baseline
@@ -12,6 +13,35 @@ import device_tree
 
 MODELS = {'k2-plus': b'creality,k2plus', 'k2-pro': b'creality,k2pro'}
 REPORT = 'K2-update-report'
+
+
+def console_marker(event):
+    """Best-effort kernel log only; safe after source filesystems are frozen."""
+    try:
+        fd = os.open('/dev/kmsg', os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            info = os.fstat(fd)
+            if stat.S_ISCHR(info.st_mode) and info.st_rdev == os.makedev(1, 11):
+                os.write(fd, ('<6>K2 upgrade: ' + event + '\n').encode('ascii'))
+        finally:
+            os.close(fd)
+    except (OSError, UnicodeError):
+        pass
+
+
+def failure_class(error):
+    """Bounded diagnostic category; never print exception text or arguments."""
+    if isinstance(error, subprocess.CalledProcessError):
+        code = error.returncode
+        return 'command failed (exit=%d)' % code if isinstance(code, int) and -255 <= code <= 255 else 'command failed'
+    if isinstance(error, OSError):
+        number = error.errno
+        return 'OS error (errno=%d)' % number if isinstance(number, int) and 0 <= number <= 4095 else 'OS error'
+    if isinstance(error, ValueError):
+        return 'verification failed'
+    if isinstance(error, RuntimeError):
+        return 'unexpected return'
+    return 'operation interrupted'
 
 
 def model_for(tree):
