@@ -138,7 +138,6 @@ def apply_tcon_route_patch(source):
 
 def apply_board_patches(source):
     apply_emac_clock_patch(source)
-    apply_driver_patch(source, '0023-net-sun8i-stable-ethernet-mac.patch')
     apply_tcon_route_patch(source)
     apply_driver_patch(source, '0020-drm-d1-dsi-clock-at-bind.patch')
     apply_driver_patch(source, '0021-drm-sun4i-k2-spi-open-flow.patch')
